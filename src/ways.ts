@@ -3,8 +3,9 @@
 import { isFluid, type Port } from "satisfactory-blueprint-viewer/plan";
 import { mineOf } from "./mines.ts";
 import { pathTo, placesIn, shownAs } from "./outposts.ts";
-import { findWay, straight, type Area, type Other, type Vec2, type Vec3 } from "./router.ts";
-import { goesFirst, portAt, space, toSink, type Joint, type Place, type Plan, type Result, type Sources } from "./plan.ts";
+import { findWay, meets, straight, type Area, type Other, type Vec2, type Vec3 } from "./router.ts";
+import { portAt, space } from "./stack.ts";
+import { goesFirst, toSink, type Joint, type Place, type Plan, type Result, type Sources } from "./plan.ts";
 
 export interface Way {
   /** The parts of the belt that are level. */
@@ -78,7 +79,7 @@ const ASIDE = 4;
 const far = (p: Vec2[]) => p.slice(1).reduce((sum, q, i) => sum + Math.abs(q[0] - p[i][0]) + Math.abs(q[1] - p[i][1]), 0);
 const long3 = (l: Vec3[]) => l.slice(1).reduce((sum, q, i) => sum + q.reduce((a, v, k) => a + Math.abs(v - l[i][k]), 0), 0);
 /** A way from all its points: the level parts, and the lifts between them. */
-function wayOf(points: Vec3[], sky?: Skyway): Way {
+export function wayOf(points: Vec3[], sky?: Skyway): Way {
   const path = straight(points),
     flat: Vec3[][] = [[path[0]]],
     lifts: Way["lifts"] = [];
@@ -111,6 +112,29 @@ function beside(path: Vec2[], by: number): Vec2[] {
     for (const d of a && b && a.join() !== b.join() ? [a, b] : [(a ?? b)!]) ((dx -= d[1] * by), (dz += d[0] * by));
     return [x + dx, z + dz];
   });
+}
+
+/** How many times a belt or a pipe goes through a blueprint, or through another belt where it had no other way. */
+export function tangled(plan: Plan, sources: Sources, result: Result, ways: Map<string, Way>) {
+  const boxes = plan.places.map((p) => space(p, sources.get(p.source)!, result.copies[p.id].copies)),
+    all = plan.links.flatMap((link) => {
+      const way = ways.get(link.id);
+      return way ? [{ link, way, parts: way.path.slice(1).map((q, i): [Vec3, Vec3] => [way.path[i], q]) }] : [];
+    }),
+    wide = (l: Joint) => (isFluid(l.item) ? 0.65 : 1);
+  let n = 0;
+  all.forEach(({ link: a, way, parts }, i) => {
+    // The first and the last part are at the openings.
+    if (!way.sky)
+      for (const [p, q] of parts.slice(1, -1)) if (boxes.some((b) => [0, 1, 2].every((k) => Math.min(p[k], q[k]) < b.max[k] - 0.1 && Math.max(p[k], q[k]) > b.min[k] + 0.1))) n++;
+    for (const { link: b, parts: others } of all.slice(i + 1)) {
+      if ((a.from === b.from && a.fromPort === b.fromPort) || (a.to === b.to && a.toPort === b.toPort)) continue;
+      const near = { room: wide(a) + wide(b), over: 1.5 };
+      for (const [p, q] of parts)
+        for (const [s, t] of others) if ((p[1] === q[1] ? meets(p, q, { ...near, from: s, to: t }) : s[1] === t[1] ? meets(s, t, { ...near, from: p, to: q }) : 0) > 0.2) n++;
+    }
+  });
+  return n;
 }
 
 /** Each mine sends its items out at the end of the row that gives the shorter belts. The usual end stays if there is almost no difference. */
@@ -239,14 +263,33 @@ export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Ma
       key = [shownAs(plan, a.id, up), shownAs(plan, b.id, up)].join("\n");
     groups.set(key, [...(groups.get(key) ?? []), l]);
   }
-  const low: Joint[] = [];
+  const area = (id: string) => {
+      const l = place.has(id) ? [place.get(id)!] : placesIn(plan, id),
+        b = l.map((p) => space(p, sources.get(p.source)!, copies(p)));
+      return [0, 2].map((k) => [Math.min(...b.map((q) => q.min[k])), Math.max(...b.map((q) => q.max[k]))]);
+    },
+    // The deck starts in front of the side where the first belt comes out. It is on the grid.
+    gate = (id: string, { at, out: [dx, dz] }: End): Vec2 => {
+      const [x, z] = area(id),
+        grid = (v: number) => Math.round((v - 4) / 8) * 8 + 4;
+      return [dx ? (dx > 0 ? x[1] + ROOM : x[0] - ROOM) : grid(at[0]), dz ? (dz > 0 ? z[1] + ROOM : z[0] - ROOM) : grid(at[2])];
+    };
+  const low: Joint[] = [],
+    asks: { from: string; to: string; links: Joint[] }[] = [];
   for (const [key, all] of groups) {
     const [from, to] = key.split("\n"),
       apart = !!mineOf(place.get(from)?.source ?? "") || !place.has(from) || !place.has(to),
       links = all.filter((l) => l.way !== "belt" && (l.way === "skyway" || apart) && ends(l)),
-      sky = links.length ? skyway(from, to, links) : undefined;
-    low.push(...all.filter((l) => !sky || !links.includes(l)));
+      rest = all.filter((l) => !links.includes(l));
+    if (links.length) asks.push({ from, to, links });
+    low.push(...rest);
   }
+  // The lifts of a skyway stand at its two ends, thus the others do not go there.
+  const gates = asks.map(({ from, to, links }) => ((e) => [gate(from, e.from), gate(to, e.to)])(ends(links[0])!));
+  asks.forEach(({ from, to, links }, i) => {
+    const near = gates.filter((_, k) => k !== i).flat();
+    if (!skyway(from, to, links, near)) low.push(...links);
+  });
   // The lifts of a skyway have their place, and the belts on the ground go around them.
   low.forEach(ground);
   // The belts of an opening part where its Smart Splitter is.
@@ -260,19 +303,8 @@ export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Ma
   });
   return { ways, skyways, joins, overflows };
 
-  function skyway(from: string, to: string, links: Joint[]): Skyway | undefined {
-    const area = (id: string) => {
-        const l = place.has(id) ? [place.get(id)!] : placesIn(plan, id),
-          b = l.map((p) => space(p, sources.get(p.source)!, copies(p)));
-        return [0, 2].map((k) => [Math.min(...b.map((q) => q.min[k])), Math.max(...b.map((q) => q.max[k]))]);
-      },
-      // The deck starts in front of the side where the first belt comes out. It is on the grid.
-      gate = (id: string, { at, out: [dx, dz] }: End): Vec2 => {
-        const [x, z] = area(id),
-          grid = (v: number) => Math.round((v - 4) / 8) * 8 + 4;
-        return [dx ? (dx > 0 ? x[1] + ROOM : x[0] - ROOM) : grid(at[0]), dz ? (dz > 0 ? z[1] + ROOM : z[0] - ROOM) : grid(at[2])];
-      },
-      first = ends(links[0])!,
+  function skyway(from: string, to: string, links: Joint[], stands: Vec2[]): Skyway | undefined {
+    const first = ends(links[0])!,
       p = gate(from, first.from),
       q = gate(to, first.to);
     // A step that is smaller than the deck is not a corner.
@@ -294,6 +326,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Ma
         clear: DECK.wide / 2,
         beside: [ROOM],
         corner: 16,
+        others: stands.filter((g) => [p, q].every((e) => far([g, e]) > DECK.wide)).map(([x, z]) => ({ from: [x, 0, z], to: [x, 0, z], room: DECK.wide / 2 + 2, over: 1 })),
         grid: (v, away) => (away > 0 ? Math.ceil((v - 4) / 8) : Math.floor((v - 4) / 8)) * 8 + 4,
       }).map(([x, , z]): Vec2 => [x, z]),
       long = far(path),

@@ -4,11 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
-import { RAW, mineKey, mineSource } from "../src/mines.ts";
-import { arrange, connect, fill, giveWork, layout, makersOf, space, work } from "../src/plan.ts";
+import { SPREAD, arrange } from "../src/arrange.ts";
+import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
+import { connect, fill, giveWork, layout, makersOf, work } from "../src/plan.ts";
+import { feedsOf, solid, space, stackOf } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
-import { chooseEnds, waysOf } from "../src/ways.ts";
+import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
 
 const GUIDE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "guide.json"), "utf8")),
   problems = [],
@@ -266,6 +268,90 @@ for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
   const same = work(plan, sources).problems.filter((q) => /same space/.test(q.text));
   check(!same.length, `${name}: ${same.map((q) => q.text)}`);
   looks(plan, sources, work(plan, sources), name);
+}
+
+// Stacks: each row and each floor gets its items, and the lines of a stack never meet each other or go through its blueprints.
+for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
+  const s = { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) };
+  for (const [copies, rows, floors, columns] of [
+    [9, 3, 1, 3],
+    [9, 1, 3, 3],
+    [7, 2, 2, 2],
+    [12, 2, 3, 2],
+  ])
+    for (let turn = 0; turn < 4; turn++) {
+      const p = { id: "a", source: g.id, x: 0, y: 0, z: 0, turn, stack: { rows, floors } },
+        name = `${g.name}, ${copies} copies in ${rows} rows and ${floors} floors, turn ${turn}`,
+        stack = stackOf(p, s, copies),
+        feeds = feedsOf(p, s, copies),
+        box = solid(p, s, copies),
+        out = space(p, s, copies);
+      check(stack.columns === columns && stack.rows === rows && stack.floors === floors, `${name}: it is ${stack.columns} × ${stack.rows} × ${stack.floors}`);
+      check(new Set(Array.from({ length: copies }, (_, i) => stack.spot(i).join())).size === copies, `${name}: two copies at one place`);
+      check(feeds.length === s.piece.ports.length, `${name}: an opening has no lines`);
+      const parts = feeds.map(({ port, parts }) => {
+        const pieces = parts.flatMap(({ path }) => path.slice(1).map((q, i) => [path[i], q])),
+          inside = (q) => [0, 2].every((k) => q[k] > box.min[k] + 0.1 && q[k] < box.max[k] - 0.1);
+        for (const l of pieces) {
+          check(l[0].filter((v, k) => Math.abs(v - l[1][k]) > 0.01).length < 2, `${name}: a line is not along one direction`);
+          check(
+            l.every((q) => [0, 2].every((k) => q[k] > out.min[k] - 0.1 && q[k] < out.max[k] + 0.1)),
+            `${name}: a line is outside the space of the stack`,
+          );
+        }
+        // Only the end of a row that is not full goes along an empty place.
+        const deep = pieces.filter((l) => l.every(inside)).length;
+        check(!deep, `${name}: ${deep} lines in the blueprints`);
+        const ends = parts.filter(({ path }) => path.some((q) => [0, 2].some((k) => Math.abs(q[k] - box.min[k]) < 0.6 || Math.abs(q[k] - box.max[k]) < 0.6)) || path.some(inside));
+        check(Math.abs(ends.reduce((sum, e) => sum + e.share, 0) - 1) < 1e-6, `${name}: the rows get ${ends.reduce((sum, e) => sum + e.share, 0)} of the items`);
+        return { port, pieces };
+      });
+      parts.forEach((a, i) =>
+        parts.slice(i + 1).forEach((b) => {
+          const o = { room: (a.port.pipe ? 0.65 : 1) + (b.port.pipe ? 0.65 : 1), over: 1.5 };
+          for (const [q, r] of a.pieces)
+            for (const [t, u] of b.pieces) {
+              const m = q[1] === r[1] ? meets(q, r, { ...o, from: t, to: u }) : t[1] === u[1] ? meets(t, u, { ...o, from: q, to: r }) : 0;
+              check(m < 0.2, `${name}: ${a.port.id} and ${b.port.id} meet: ${JSON.stringify([q, r, t, u])}`);
+            }
+        }),
+      );
+    }
+}
+
+// From compact to one lane for each chain: each step takes at least as much ground as the one before, and nothing is in the way of anything.
+{
+  const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }]));
+  for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
+  for (const start of ["Motor Assembler", "Computer", "Heavy Modular Frame", "Aluminum Ingot"])
+    for (const stack of [undefined, { rows: 2, floors: 2 }]) {
+      const s = [...all.values()].find((q) => q.name.startsWith(start)),
+        item = Object.keys(s.piece.net).find((i) => s.piece.net[i] > 0),
+        end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate: 2 * s.piece.net[item] } },
+        plan = { places: [end], links: [] };
+      fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
+      if (stack) for (const p of plan.places) p.stack = stack;
+      const r = work(plan, all),
+        areas = [];
+      for (let spread = SPREAD.least; spread <= SPREAD.most; spread++) {
+        const name = `${s.name}${stack ? " in stacks" : ""}, step ${spread}`;
+        plan.spread = spread;
+        arrange(plan, all, r.copies);
+        const boxes = plan.places.filter((p) => !mineOf(p.source)).map((p) => space(p, all.get(p.source), r.copies[p.id].copies)),
+          size = (k) => Math.max(...boxes.map((b) => b.max[k])) - Math.min(...boxes.map((b) => b.min[k]));
+        areas.push(size(0) * size(2));
+        check(!work(plan, all).problems.some((q) => /same space/.test(q.text)), `${name}: two are in the same space`);
+        check(!tangled(plan, all, r, waysOf(plan, all, r).ways), `${name}: the belts are in the way of each other`);
+        const again = JSON.stringify(plan);
+        arrange(plan, all, r.copies);
+        check(JSON.stringify(plan) === again, `${name}: another layout the second time`);
+      }
+      check(
+        areas.every((a, i) => !i || a >= areas[i - 1]),
+        `${s.name}: the areas ${areas}`,
+      );
+      check(areas[0] < 0.75 * areas[SPREAD.usual], `${s.name}${stack ? " in stacks" : ""}: compact takes ${areas[0]} of ${areas[SPREAD.usual]} m²`);
+    }
 }
 if (problems.length) {
   console.log(problems.join("\n"));

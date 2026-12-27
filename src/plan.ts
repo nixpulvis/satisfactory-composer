@@ -1,9 +1,9 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
 import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import { BELTS, RECIPES, copiesOf, isFluid, itemName, markFor, piecePower, sinkPoints, solve, type Piece, type Port, type Solution } from "satisfactory-blueprint-viewer/plan";
-import { mineOf } from "./mines.ts";
 import { isSink, sunkAt, whyNotSunk } from "./sinks.ts";
-import { bundlesAt, placesIn, shownAs, tradeOf, type Level } from "./outposts.ts";
+import { shares, sizeOf, space } from "./stack.ts";
+import { bundlesAt, shownAs, tradeOf, type Level } from "./outposts.ts";
 
 /** A blueprint that a person can use in a plan. */
 export interface Source {
@@ -24,6 +24,8 @@ export interface Place {
   turn: number;
   /** Only for a mine: the row sends its items out at its other end. The page finds which end is better. */
   back?: boolean;
+  /** How its copies stand. The columns follow from the number of copies. Without it, all are in one row on the ground. */
+  stack?: { rows: number; floors: number };
   limit?: number;
   /** What it must make. auto is a goal of the page itself, for a blueprint that feeds nothing. It goes away when the person connects it. */
   goal?: { item: string; rate: number; auto?: boolean };
@@ -58,11 +60,12 @@ export interface Plan {
   manual?: boolean;
   /** The same for the cards of the graph. */
   drawn?: boolean;
+  /** How far apart the page puts the blueprints: a step of SPREAD in arrange.ts. Without it, the middle one. */
+  spread?: number;
 }
 export type Sources = Map<string, Source>;
-type Vec3 = [number, number, number];
 
-const GRID = 8,
+export const GRID = 8,
   /** The free space between two columns, and between two rows. */
   AISLE = 16,
   GAP = 8;
@@ -72,7 +75,6 @@ export const newId = (used: { id: string }[]) => {
   while (used.some((u) => u.id === "p" + n)) n++;
   return "p" + n;
 };
-export const sizeOf = ({ piece: { min, max } }: Source) => ({ w: max[0] - min[0], l: max[2] - min[2], h: max[1] - min[1] });
 
 export interface Result extends Solution {
   /** The copies of each place, and their speed. */
@@ -155,11 +157,20 @@ export function work(plan: Plan, sources: Sources): Result {
       belts.set(key, q);
     }
   }
-  for (const { place, port, rate, item } of belts.values()) {
+  for (const { place, port, rate: sum, item } of belts.values()) {
+    // Each row of a stack takes its part. The belt to the rows can be a faster one.
+    const part =
+        sum *
+        shares(
+          plan.places.find((p) => p.id === place)!,
+          of(place),
+          copies[place].copies,
+        ),
+      rate = markFor(sum, port.pipe) ? part : sum;
     if (rate <= port.most + 0.01) continue;
     const mark = markFor(rate, port.pipe),
       what = port.pipe ? "pipe" : "belt",
-      now = `The ${what} of ${of(place).name} carries ${number(port.most)}/min, and ${number(rate)} ${itemName(item)}/min go ${port.out ? "out" : "in"} there.`;
+      now = `The ${what} of ${part < sum ? "each row of " : ""}${of(place).name} carries ${number(port.most)}/min, and ${number(rate)} ${itemName(item)}/min go ${port.out ? "out" : "in"} there.`;
     problems.push({ place, text: `${now} ${mark ? `It needs a Mk.${mark} ${what}` : `No ${what} is fast enough, so use more than one`}.` });
   }
   const boxes = places.map((p) => ({ p, ...space(p, sources.get(p.source)!, copies[p.id].copies) }));
@@ -174,42 +185,6 @@ export function work(plan: Plan, sources: Sources): Result {
 
 export const number = (v: number) => (Math.abs(v) >= 1000 ? Math.round(v) : +v.toFixed(v < 10 ? 2 : 1)).toLocaleString("en-US");
 export const unit = (item: string) => (isFluid(item) ? " m³/min" : "/min");
-
-const turned = (x: number, z: number, turn: number): [number, number] =>
-  [
-    [x, z],
-    [z, -x],
-    [-x, -z],
-    [-z, x],
-  ][((turn % 4) + 4) % 4] as [number, number];
-/** The place of a point of a blueprint in the plan. copy is the number of the copy, from 0. The copies stand in a row, along x of the blueprint. */
-export function toWorld(p: Place, s: Source, [x, y, z]: Vec3, copy = 0): Vec3 {
-  const { min, max } = s.piece,
-    [a, b] = turned(x - (min[0] + max[0]) / 2 + copy * sizeOf(s).w, z - (min[2] + max[2]) / 2, p.turn);
-  return [p.x + a, p.y + y - min[1], p.z + b];
-}
-/** The space that all copies take. */
-export function space(p: Place, s: Source, copies: number): { min: Vec3; max: Vec3 } {
-  const a = toWorld(p, s, s.piece.min, 0),
-    b = toWorld(p, s, s.piece.max, Math.max(1, copies) - 1);
-  return { min: a.map((v, i) => Math.min(v, b[i])) as Vec3, max: a.map((v, i) => Math.max(v, b[i])) as Vec3 };
-}
-/** The place of an opening. A row takes its items at the end where the opening is. out is the direction away from the blueprint. */
-export function portAt(p: Place, s: Source, port: Port, copies: number): { at: Vec3; out: [number, number] } {
-  const { min, max } = s.piece,
-    [, y, z] = port.at,
-    x = p.back ? min[0] + max[0] - port.at[0] : port.at[0],
-    far = x > (min[0] + max[0]) / 2,
-    // The nearest side of the blueprint. The sides at the ends of the row come first.
-    sides: [number, [number, number]][] = [
-      [x - min[0], [-1, 0]],
-      [max[0] - x, [1, 0]],
-      [z - min[2] + 0.5, [0, -1]],
-      [max[2] - z + 0.5, [0, 1]],
-    ],
-    [, [dx, dz]] = sides.reduce((a, b) => (b[0] < a[0] ? b : a));
-  return { at: toWorld(p, s, [x, y, z], far ? Math.max(1, copies) - 1 : 0), out: turned(dx, dz, p.turn) };
-}
 
 /** The place on the grid of the game: the edges of the blueprint are on the lines of the foundations. */
 export function snap(p: Place, s: Source) {
@@ -434,7 +409,7 @@ function columnsOf(ids: string[], links: { from: string; to: string }[], last: (
   return Array.from({ length: Math.max(0, ...column.values()) + 1 }, (_, c) => ids.filter((id) => column.get(id) === c));
 }
 /** Things in their columns, each one near those that it joins, in the order in which the connections cross least. */
-function inOrder(
+export function inOrder(
   ids: string[],
   links: { from: string; to: string }[],
   size: (id: string) => number,
@@ -513,62 +488,10 @@ function inOrder(
 }
 
 /** The connections at a level without those that only bring something back. */
-function forward(plan: Plan, sources: Sources) {
+export function forward(plan: Plan, sources: Sources) {
   const back = goesAround(plan, sources);
   return (level: Level) => bundlesAt(plan, level).filter((b) => !b.links.every((l) => back.has(l.id)));
 }
-/** Put all places in columns on the ground. Each row ends at the aisle in front of the next column. An outpost has its own columns, and stands apart. */
-export function arrange(plan: Plan, sources: Sources, copies: Result["copies"]) {
-  const APART = 32,
-    // The mines are far from the factory, one after the other.
-    AWAY = 120,
-    isMine = (id: string) => !!mineOf(plan.places.find((p) => p.id === id)?.source ?? ""),
-    onGrid = (v: number) => Math.round(v / GRID) * GRID,
-    ahead = forward(plan, sources);
-  /** Arrange a level. The result is the space of it. */
-  const level = (id: Level): { x0: number; z0: number; w: number; l: number } => {
-    const parts = new Map<string, { w: number; l: number; put(x: number, z: number): void }>();
-    for (const p of plan.places) {
-      const s = sources.get(p.source);
-      if (p.in !== id || !s) continue;
-      const { w, l } = sizeOf(s);
-      parts.set(p.id, {
-        w: w * Math.max(1, copies[p.id]?.copies ?? 1),
-        l,
-        put: (x, z) => snap(Object.assign(p, { turn: 0, y: 0, x: x + w / 2, z: z + l / 2 }), s),
-      });
-    }
-    for (const o of plan.outposts ?? []) {
-      const inside = placesIn(plan, o.id);
-      if (o.in !== id || !inside.length) continue;
-      const box = level(o.id);
-      parts.set(o.id, {
-        w: box.w + 2 * APART,
-        l: box.l + 2 * APART,
-        put(x, z) {
-          const [dx, dz] = [onGrid(x + APART - box.x0), onGrid(z + APART - box.z0)];
-          for (const p of inside) ((p.x += dx), (p.z += dz));
-        },
-      });
-    }
-    const rows: { id: string; c: number; z: number }[] = [];
-    inOrder([...parts.keys()], ahead(id), (q) => parts.get(q)!.l, GAP, (q, c, z) => rows.push({ id: q, c, z: onGrid(z) }), isMine); // prettier-ignore
-    let right = 0,
-      left = 0,
-      column = 0;
-    for (const { id: q, c, z } of rows) {
-      if (c > column) [right, column] = [left - (isMine(q) ? AWAY : AISLE), c];
-      const part = parts.get(q)!;
-      part.put(right - part.w, z);
-      left = Math.min(left, right - part.w);
-    }
-    const z0 = Math.min(0, ...rows.map((q) => q.z)),
-      z1 = Math.max(0, ...rows.map((q) => q.z + parts.get(q.id)!.l));
-    return { x0: left, z0, w: -left, l: z1 - z0 };
-  };
-  level(undefined);
-}
-
 /** The size of a card in the graph. */
 export const CARD = { w: 280, head: 40, row: 42, foot: 48, gap: 110 };
 export const rowsHeight = (ins: number, outs: number) => CARD.head + CARD.row * Math.max(1, ins, outs) + CARD.foot;

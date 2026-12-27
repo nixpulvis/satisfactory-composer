@@ -318,6 +318,40 @@ await Promise.all([
     check("app: moves a blueprint on the grid", (await at()) !== before);
     check("app: a drag in the 3D view opens no details", !(await page.locator("#chosen").isVisible()));
   }),
+  visit("layout", "", {}, async (page) => {
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      width = (p) => Math.max(...p.places.map((q) => q.x)) - Math.min(...p.places.map((q) => q.x)),
+      put = async (id, v) => {
+        await page.fill(id, String(v));
+        await page.press(id, "Tab");
+      },
+      values = () => Promise.all(["#rows", "#columns", "#floors"].map((id) => page.inputValue(id)));
+    check("layout: no slider without a factory", !(await page.locator("#spread").isVisible()));
+    await page.click("#example");
+    await page.waitForTimeout(400);
+    await page.locator(".card .name", { hasText: "Rotor Assembler" }).click();
+    check("layout: nine copies are one row at first", (await values()).join() === "1,9,1");
+    await put("#rows", 3);
+    check("layout: three rows", (await values()).join() === "3,3,1");
+    await put("#floors", 3);
+    check("layout: three floors", (await values()).join() === "3,1,3");
+    await put("#rows", 1);
+    await put("#columns", 5);
+    check("layout: long rows need fewer floors", (await values()).join() === "1,5,2");
+    await put("#floors", 1);
+    await put("#columns", 5);
+    check("layout: five columns are two rows", (await values()).join() === "2,5,1");
+    const usual = await saved();
+    await page.locator("#spread").fill("0");
+    const small = await saved();
+    await page.locator("#spread").fill("4");
+    const large = await saved();
+    check("layout: the slider moves the blueprints", small.spread === 0 && large.spread === 4 && width(small) < width(usual) && JSON.stringify(large) !== JSON.stringify(usual));
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 11);
+    check("layout: a reload keeps it", JSON.stringify((await saved()).places) === JSON.stringify(large.places) && (await page.inputValue("#spread")) === "4");
+    check("layout: draws it", (await colors(page, "#view canvas")) > 20);
+  }),
   visit("phone", "", { width: 390, height: 844 }, async (page) => {
     await page.click("#example");
     await page.waitForTimeout(400);
