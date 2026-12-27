@@ -318,6 +318,12 @@ await Promise.all([
     check("app: moves a blueprint on the grid", (await at()) !== before);
     check("app: a drag in the 3D view opens no details", !(await page.locator("#chosen").isVisible()));
   }),
+  visit("preview", "pr/7/", { before: () => (localStorage["satisfactory-composer"] ??= JSON.stringify({ planner: 1, places: [], links: [], live: true })) }, async (page) => {
+    await page.click("#example");
+    await page.waitForTimeout(300);
+    const [live, own] = await page.evaluate(() => ["", "/pr/7/"].map((k) => JSON.parse(localStorage["satisfactory-composer" + k])));
+    check("preview: does not change the plan of the live app", live.live && !live.places.length && own.places.length === 11);
+  }),
   visit("phone", "", { width: 390, height: 844 }, async (page) => {
     await page.click("#example");
     await page.waitForTimeout(400);

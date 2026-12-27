@@ -158,7 +158,9 @@ function entries(q: string): [title: string, list: { name: string; sub: string; 
   ];
 }
 // ---- The plan ----
-const KEY = "satisfactory-composer";
+const LIVE = "satisfactory-composer",
+  /** The preview of a pull request has its own plan, because the browser gives it the same storage as the live app. */
+  KEY = LIVE + (/\/pr\/\d+\//.exec(location.pathname)?.[0] ?? "");
 let plan: Plan = { places: [], links: [] },
   result: Result,
   ways = new Map<string, Way>(),
@@ -1787,7 +1789,7 @@ addEventListener("drop", async (e) => {
 // Read the last plan first, because each change writes the storage.
 let saved: string | null = null;
 try {
-  saved = localStorage.getItem(KEY) ?? localStorage.getItem("satisfactory-planner");
+  saved = localStorage.getItem(KEY) ?? localStorage.getItem(LIVE) ?? localStorage.getItem("satisfactory-planner");
 } catch {
   // Without storage, the page starts empty.
 }
