@@ -41,4 +41,4 @@ export async function open(browser, files, { address = "http://site.test/", widt
 
 /** The files of a built site. The preview of a pull request has the same ones in its own folder. */
 export const folder = (dir) => (url) =>
-  url.hostname === "site.test" ? path.join(dir, decodeURIComponent(url.pathname.replace(/^\/pr\/\d+/, "")).replace(/\/$/, "/index.html")) : null;
+  url.hostname === "site.test" ? path.join(dir, decodeURIComponent(url.pathname.replace(/^\/pr-preview\/pr-\d+/, "")).replace(/\/$/, "/index.html")) : null;
