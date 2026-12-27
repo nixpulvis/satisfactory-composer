@@ -3,11 +3,14 @@ on:
   push:
     branches: [master]
   pull_request:
+    # When one closes, no test runs, but site.yml takes its preview away.
+    types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
