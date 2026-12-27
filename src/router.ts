@@ -1,4 +1,5 @@
 // Finds the way of a belt, a pipe or a deck between two points: along x and z, around the blueprints, and beside, over or under the other belts.
+import { cornersOf } from "satisfactory-blueprint-viewer/model";
 export type Vec2 = [x: number, z: number];
 export type Vec3 = [x: number, y: number, z: number];
 export interface Area {
@@ -46,7 +47,7 @@ const MEETS = 12,
   DIRS: Vec2[] = [[1, 0], [0, 1], [-1, 0], [0, -1]]; // prettier-ignore
 
 /** How much of a level part of a way is in a box, in metres. */
-function within(p: Vec2, q: Vec2, min: Vec2, max: Vec2, clear: number) {
+export function within(p: Vec2, q: Vec2, min: Vec2, max: Vec2, clear: number) {
   const k = p[0] === q[0] ? 1 : 0,
     side = p[1 - k];
   if (side <= min[1 - k] - clear || side >= max[1 - k] + clear) return 0;
@@ -82,7 +83,7 @@ function search({ from, to, before, after, price, clear, beside, corner, others 
   const [xs, zs] = [0, 1].map((k) => {
       const l = [from[k], to[k], (from[k] + to[k]) / 2];
       for (const a of areas) for (const d of beside) l.push(grid(a.min[k] - d, -1), grid(a.max[k] + d, 1));
-      if (others.length) for (const v of [from[k], to[k]]) for (const d of beside) l.push(v - d, v + d);
+      if (others.length) for (const v of [from[k], to[k]]) for (const d of beside) l.push(grid(v - d, -1), grid(v + d, 1));
       return [...new Set(l)].sort((a, b) => a - b);
     }),
     point = (n: number): Vec2 => [xs[n % xs.length], zs[Math.floor(n / xs.length)]],
@@ -91,7 +92,8 @@ function search({ from, to, before, after, price, clear, beside, corner, others 
     left = (n: number) => ((p) => Math.abs(p[0] - to[0]) + Math.abs(p[1] - to[1]))(point(n)),
     dirOf = (d?: Vec2) => (d ? DIRS.findIndex((e) => e[0] === d[0] && e[1] === d[1]) : -1),
     [first, last] = [dirOf(before), dirOf(after)],
-    prices = new Map<number, number>(),
+    size = xs.length * zs.length * levels.length,
+    prices = new Float64Array(size * 2),
     lowest = Math.min(...levels),
     corner2 = others.map(corners),
     // What is near to each line of the grid. A part of a way then looks only at that.
@@ -111,35 +113,44 @@ function search({ from, to, before, after, price, clear, beside, corner, others 
       const y = levels[h],
         // Each part goes to the next point along x or along z.
         key = (Math.min(a, b) * 2 + (Math.abs(a - b) === 1 ? 0 : 1)) * levels.length + h;
-      let v = prices.get(key);
-      if (v === undefined) {
+      let v = prices[key];
+      if (!v) {
         const [p, q] = [point(a), point(b)];
         v = (Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1])) * (1 + HIGH * (y - lowest));
         const line = lineOf(p, q);
         for (const o of line.areas) v += price(o) * inside(p, q, y, o, clear);
         line.others.forEach((i) => near(y, y, others[i]) && (v! += apart * within(p, q, ...corner2[i], others[i].room - 0.01)));
-        prices.set(key, v);
+        prices[key] = v;
       }
       return v;
     },
-    /** The price of a lift at a point. It can't stand in another belt. */
-    lift = (n: number, y0: number, y1: number) => {
-      const p = point(n);
-      let v = LIFT + Math.abs(y1 - y0);
-      others.forEach((o, i) => {
-        const [min, max] = corner2[i];
-        if (near(y0, y1, o) && [0, 1].every((k) => p[k] > min[k] - o.room && p[k] < max[k] + o.room)) v += apart * 4;
-      });
-      for (const o of areas)
-        if (Math.max(y0, y1) > (o.low ?? -Infinity) && Math.min(y0, y1) < (o.high ?? Infinity) && [0, 1].every((k) => p[k] > o.min[k] - clear && p[k] < o.max[k] + clear))
-          v += price(o) * 4;
+    lifts = new Map<number, number>(),
+    /** The price of a lift at a point, between two of the levels. It can't stand in another belt. */
+    lift = (n: number, h: number, k: number) => {
+      const key = (n * levels.length + Math.min(h, k)) * levels.length + Math.max(h, k);
+      let v = lifts.get(key);
+      if (v === undefined) {
+        const p = point(n),
+          [y0, y1] = [levels[h], levels[k]],
+          line = lineOf(p, p);
+        v = LIFT + Math.abs(y1 - y0);
+        for (const i of line.others) {
+          const [min, max] = corner2[i],
+            { room } = others[i];
+          if (p[1] > min[1] - room && p[1] < max[1] + room && near(y0, y1, others[i])) v += apart * 4;
+        }
+        for (const o of line.areas)
+          if (Math.max(y0, y1) > (o.low ?? -Infinity) && Math.min(y0, y1) < (o.high ?? Infinity) && p[1] > o.min[1] - clear && p[1] < o.max[1] + clear) v += price(o) * 4;
+        lifts.set(key, v);
+      }
       return v;
     };
   // The shortest way first. A state is a crossing of two lines, a height, and the direction in which the way came there. 4 is no direction.
   const L = levels.length,
     end = L - 1,
-    best = new Map<number, number>(),
-    came = new Map<number, number>(),
+    // 0 is what has no price yet. The start has the smallest one.
+    best = new Float64Array(size * 5),
+    came = new Int32Array(size * 5).fill(-1),
     heap: [number, number][] = [],
     push = (v: [number, number]) => {
       let i = heap.push(v) - 1;
@@ -160,34 +171,34 @@ function search({ from, to, before, after, price, clear, beside, corner, others 
       }
       return top;
     },
-    done = new Set<number>(),
+    done = new Uint8Array(size * 5),
     state = (n: number, h: number, d: number) => (n * L + h) * 5 + d,
     begin = state(start, 0, first < 0 ? 4 : first);
-  best.set(begin, 0);
+  best[begin] = Number.MIN_VALUE;
   push([left(start), begin]);
   while (heap.length) {
     const [, s] = pop();
-    if (done.has(s)) continue;
-    done.add(s);
+    if (done[s]) continue;
+    done[s] = 1;
     const d = s % 5,
       h = Math.floor(s / 5) % L,
       n = Math.floor(s / 5 / L),
       reach = (t: number, price: number, m: number) => {
-        const v = best.get(s)! + price;
-        if (v >= (best.get(t) ?? Infinity)) return;
-        best.set(t, v);
-        came.set(t, s);
+        const v = best[s] + price;
+        if (best[t] && v >= best[t]) return;
+        best[t] = v;
+        came[t] = s;
         push([v + left(m), t]);
       };
     if (n === goal && h === end) {
       const way: Vec3[] = [];
-      for (let t: number | undefined = s; t !== undefined; t = came.get(t)) {
+      for (let t = s; t >= 0; t = came[t]) {
         const [x, z] = point(Math.floor(t / 5 / L));
         way.unshift([x, levels[Math.floor(t / 5) % L], z]);
       }
-      return straight(way);
+      return cornersOf(way);
     }
-    for (let k = 0; k < L; k++) if (k !== h) reach(state(n, k, 4), lift(n, levels[h], levels[k]), n);
+    for (let k = 0; k < L; k++) if (k !== h) reach(state(n, k, 4), lift(n, h, k), n);
     const [i, j] = [n % xs.length, Math.floor(n / xs.length)];
     DIRS.forEach(([dx, dz], e) => {
       const [x, z] = [i + dx, j + dz];
@@ -203,9 +214,4 @@ function search({ from, to, before, after, price, clear, beside, corner, others 
     [from[0], levels[0], from[1]],
     [to[0], levels[end], to[1]],
   ];
-}
-/** Only the ends, the corners and the lifts of a way. */
-export function straight(way: Vec3[]): Vec3[] {
-  const l = way.filter((p, i) => !i || p.some((v, k) => Math.abs(v - way[i - 1][k]) > 0.05));
-  return l.filter((p, i) => !i || i === l.length - 1 || [0, 1, 2].filter((k) => Math.abs(l[i - 1][k] - p[k]) < 0.01 && Math.abs(l[i + 1][k] - p[k]) < 0.01).length < 2);
 }

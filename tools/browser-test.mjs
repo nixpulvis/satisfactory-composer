@@ -318,12 +318,63 @@ await Promise.all([
     check("app: moves a blueprint on the grid", (await at()) !== before);
     check("app: a drag in the 3D view opens no details", !(await page.locator("#chosen").isVisible()));
   }),
-  visit("preview", "pr-preview/pr-7/", { before: () => (localStorage["satisfactory-composer"] ??= JSON.stringify({ planner: 1, places: [], links: [], live: true })) }, async (page) => {
+  visit("layout", "", {}, async (page) => {
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      width = (p) => Math.max(...p.places.map((q) => q.x)) - Math.min(...p.places.map((q) => q.x)),
+      put = async (id, v) => {
+        await page.fill(id, String(v));
+        await page.press(id, "Tab");
+      },
+      values = () => Promise.all(["#rows", "#columns", "#floors"].map((id) => page.inputValue(id)));
+    check("layout: no slider without a factory", !(await page.locator("#spread").isVisible()));
     await page.click("#example");
-    await page.waitForTimeout(300);
-    const [live, own] = await page.evaluate(() => ["", "/pr-preview/pr-7/"].map((k) => JSON.parse(localStorage["satisfactory-composer" + k])));
-    check("preview: does not change the plan of the live app", live.live && !live.places.length && own.places.length === 11);
+    await page.waitForTimeout(400);
+    await page.locator(".card .name", { hasText: "Rotor Assembler" }).click();
+    check(`layout: Reflow puts nine copies in rows: ${await values()}`, (await values()).join() === "3,3,1");
+    await put("#rows", 3);
+    check("layout: three rows", (await values()).join() === "3,3,1");
+    await put("#floors", 3);
+    check("layout: three floors", (await values()).join() === "3,1,3");
+    await put("#rows", 1);
+    await put("#columns", 5);
+    check("layout: long rows need fewer floors", (await values()).join() === "1,5,2");
+    await put("#floors", 1);
+    await put("#columns", 5);
+    check("layout: five columns are two rows", (await values()).join() === "2,5,1");
+    const usual = await saved();
+    await page.locator("#spread").fill("0");
+    const small = await saved();
+    await page.locator("#spread").fill("4");
+    const large = await saved();
+    check("layout: the slider moves the blueprints", small.spread === 0 && large.spread === 4 && width(small) < width(usual) && JSON.stringify(large) !== JSON.stringify(usual));
+    const rotor = (p) => p.places.find((q) => q.stack && !q.stack.auto);
+    check("layout: the slider keeps the rows of the person", rotor(small)?.stack.rows === 2 && rotor(large)?.stack.rows === 2);
+    await page.locator("#spread").fill("0");
+    await page.getByText("Let Reflow choose").click();
+    const [rows, , floors] = await values();
+    check(`layout: compact uses rows and floors: ${rows} and ${floors}`, floors > 1 && !rotor(await saved()) && !(await page.getByText("Let Reflow choose").isVisible()));
+    await page.locator("#spread").fill("4");
+    check("layout: one row in chains", (await values()).join() === "1,9,1");
+    large.places = (await saved()).places;
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 11);
+    check("layout: a reload keeps it", JSON.stringify((await saved()).places) === JSON.stringify(large.places) && (await page.inputValue("#spread")) === "4");
+    await page.evaluate(() => (document.querySelector("#arrange").hidden = false));
+    const [slider, reflow, top] = await Promise.all(["#spread-field", "#arrange", "[data-a=top]"].map((q) => page.locator(q).boundingBox()));
+    check("layout: Reflow is next to the slider", reflow.y === slider.y && reflow.x - slider.x - slider.width < 20 && top.x - reflow.x - reflow.width > 100);
+    check("layout: draws it", (await colors(page, "#view canvas")) > 20);
   }),
+  visit(
+    "preview",
+    "pr-preview/pr-7/",
+    { before: () => (localStorage["satisfactory-composer"] ??= JSON.stringify({ planner: 1, places: [], links: [], live: true })) },
+    async (page) => {
+      await page.click("#example");
+      await page.waitForTimeout(300);
+      const [live, own] = await page.evaluate(() => ["", "/pr-preview/pr-7/"].map((k) => JSON.parse(localStorage["satisfactory-composer" + k])));
+      check("preview: does not change the plan of the live app", live.live && !live.places.length && own.places.length === 11);
+    },
+  ),
   visit("phone", "", { width: 390, height: 844 }, async (page) => {
     await page.click("#example");
     await page.waitForTimeout(400);

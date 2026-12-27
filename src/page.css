@@ -243,6 +243,7 @@ button.icon {
   min-height: 0;
 }
 .pane .tools {
+  flex-wrap: wrap;
   position: absolute;
   inset: auto 0 0;
   pointer-events: none;
@@ -257,6 +258,32 @@ button.icon {
   font-size: 14px;
   background: #26272d;
   pointer-events: auto;
+}
+/* The layout is on the left, the camera on the right. */
+#controls [data-a="top"] {
+  margin-inline-start: auto;
+}
+#spread-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+  border: 1px solid #4d505c;
+  border-radius: 6px;
+  background: #26272d;
+  pointer-events: auto;
+}
+#spread-field[hidden] {
+  display: none;
+}
+#spread {
+  width: 96px;
+  min-height: 0;
+  padding: 0;
+  accent-color: var(--or);
 }
 .graph-pane {
   flex-grow: 1.35;
@@ -644,6 +671,9 @@ button.open {
 }
 .fields .all {
   grid-column: 1 / -1;
+}
+.fields.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .warn {
   padding: 8px 12px;

@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
 import { BlueprintError, drawBlueprint, readBlueprint, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
-import { MAT, Model, box, createViewer, frame, merge, pipelineJunction, smooth, splitter, turned, type Vec3 } from "satisfactory-blueprint-viewer/model";
+import { MAT, Model, beltLine, box, branches, createViewer, frame, merge, pipelineJunction, splitter, turned, type Vec3 } from "satisfactory-blueprint-viewer/model";
 import { isFluid, itemName, pieceOf, sinkPoints, type Port } from "satisfactory-blueprint-viewer/plan";
 import { fromDrop, fromInput, type Added } from "./files";
 import { openChooser, type Choice } from "./chooser";
@@ -11,10 +11,11 @@ import { createGraph, type Card, type End, type Side, type Wire } from "./graph"
 import { GATE, addOutpost, bundlesAt, copyOutpost, dissolve, endsFor, moveInto, outpostOf, outpostsIn, pathTo, placesIn, shownAs, tradeOf, type Bundle } from "./outposts";
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
+import { SPREAD, arrange, spreadOf } from "./arrange";
+import { canHaveRows, canStack, portAt, sizeOf, space, stackOf, toWorld } from "./stack";
 import { ABOVE, DECK, chooseEnds, waysOf, type Join, type Overflow, type Skyway, type Way } from "./ways";
 import {
   CARD,
-  arrange,
   beside,
   beltMark,
   cardHeight,
@@ -30,16 +31,12 @@ import {
   newId,
   number,
   onlyFor,
-  portAt,
   putCard,
   remove,
   rowsHeight,
-  sizeOf,
   snap,
-  space,
   takes,
   toSink,
-  toWorld,
   unit,
   work,
   type Outpost,
@@ -279,6 +276,7 @@ async function fromFile(text: string) {
         places,
         links: data.links.filter((l) => has.has(l.from) && has.has(l.to)),
         manual: !!data.manual,
+        ...(Number.isFinite(data.spread) && { spread: data.spread }),
         drawn: !!data.drawn,
         outposts: Array.isArray(data.outposts) ? data.outposts : [],
       }),
@@ -660,9 +658,11 @@ function build(model: Model) {
   for (const p of placesIn(plan, open)) {
     const s = sourceOf(p),
       { min, max } = s.piece,
-      { w, l, h } = sizeOf(s),
+      { w, l } = sizeOf(s),
       { copies, speed } = result.copies[p.id],
       n = Math.max(1, copies),
+      stack = stackOf(p, s, copies),
+      far: [number, number, number] = [stack.columns - 1, stack.rows - 1, stack.floors - 1],
       g = turned(model.root, { at: [p.x, p.y, p.z], turns: p.turn }),
       mine = mineOf(s.key),
       belt = mine ? beltMark(n * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)) : s.key === SINK ? beltMark(sunk(p.id), false) : undefined,
@@ -677,7 +677,8 @@ function build(model: Model) {
       c.add(...shape.g.clone().children);
       // The items on lifts do not move, thus they are in the shape. A blueprint that makes nothing has none.
       if (!copies) c.traverse((o) => (o.visible &&= (o as THREE.Mesh).material !== MAT.item));
-      c.position.set(-(min[0] + max[0]) / 2 + i * w, -min[1], -(min[2] + max[2]) / 2);
+      const [cx, cy, cz] = toWorld({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, [0, 0, 0], stack.spot(i));
+      c.position.set(cx, cy, cz);
       g.add(c);
       if (!copies) continue;
       for (const path of shape.belts) {
@@ -687,10 +688,11 @@ function build(model: Model) {
       }
     }
     model.flow(g, items);
-    const f = frame(g, { size: [w * n, h, l], at: [(w * (n - 1)) / 2, h / 2, 0] });
+    const { min: low, max: high } = stackOf({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, copies).solid,
+      f = frame(g, { size: [w * stack.columns, high[1], l * stack.rows], at: [(low[0] + high[0]) / 2, high[1] / 2, (low[2] + high[2]) / 2] });
     model.addFrame(f);
     if (p.id === chosen || many.includes(p.id)) f.material = PICKED;
-    const top = toWorld(p, s, [(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2], (n - 1) / 2);
+    const top = toWorld(p, s, [(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2], [far[0] / 2, far[1] / 2, far[2]]);
     model.label(s.name, top, { sub: isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "", color: p.id === chosen ? "#fa9549" : undefined });
     for (const port of s.piece.ports) {
       const { at } = portAt(p, s, port, copies),
@@ -707,29 +709,28 @@ function build(model: Model) {
       balls.push({ place: p.id, port, at: o.position.clone(), r });
     }
   }
+  // The lines in the stacks.
+  for (const p of placesIn(plan, open)) {
+    const s = sourceOf(p),
+      { copies, speed } = result.copies[p.id];
+    for (const { port, ...feed } of stackOf(p, s, copies).feeds) {
+      const item = plan.links.find((l) => (port.out ? l.from === p.id && l.fromPort === port.id : l.to === p.id && l.toPort === port.id))?.item ?? port.items[0],
+        rate = Math.abs(s.piece.net[item] ?? 0) * copies * speed;
+      branches(model, model.root, { ...feed, pipe: port.pipe, style: (share) => ({ mark: beltMark(rate * share, false), moving: rate * share > 0.001 }) });
+    }
+  }
   // The belts and the pipes between the blueprints.
   for (const l of plan.links) {
     const way = ways.get(l.id);
     if (!groups.has(l.from) || !groups.has(l.to) || !way) continue;
     const flow = result.flows[l.id] ?? 0,
       pipe = isFluid(l.item),
-      style = { mark: beltMark(flow, pipe), moving: flow > 0.001 };
-    if (pipe) model.pipe(model.root, way.path);
-    else {
-      for (const part of way.flat)
-        model.belt(
-          model.root,
-          smooth(part.map(([x, , z]) => [x, z])).map(([x, z]) => [x, part[0][1], z]),
-          style,
-        );
-      for (const { x, z, from, to, along } of way.lifts)
-        model.lift(turned(model.root, { at: [x, 0, z], turns: along === "x" ? 1 : 0 }), { at: [0, 0], bottom: Math.min(from, to) - 0.5, top: Math.max(from, to) + 0.5, ...style });
-    }
+      mark = drawLine(model, way, pipe, flow);
     // The label is at the middle of the longest part.
     const long = way.main,
       [p, q] = [long[Math.floor((long.length - 1) / 2)], long[Math.ceil((long.length - 1) / 2)]];
     model.label(itemName(l.item), [(p[0] + q[0]) / 2, p[1] + 1, (p[2] + q[2]) / 2], {
-      sub: number(flow) + unit(l.item) + (pipe ? "" : `, Mk.${style.mark}`) + `, ${Math.round(way.length)} m`,
+      sub: number(flow) + unit(l.item) + (pipe ? "" : `, Mk.${mark}`) + `, ${Math.round(way.length)} m`,
       lane: true,
     });
   }
@@ -759,6 +760,13 @@ function build(model: Model) {
       s.links.some((id) => chosenLinks.has(id)),
     );
   }
+}
+/** A belt with its lifts, or a pipe. The result is the mark that it needs. */
+function drawLine(model: Model, way: Way, pipe: boolean, rate: number) {
+  const mark = beltMark(rate, pipe);
+  if (pipe) model.pipe(model.root, way.path);
+  else beltLine(model, model.root, way.path, { mark, moving: rate > 0.001 });
+  return mark;
 }
 function drawSkyway(root: THREE.Object3D, s: Skyway, on: boolean) {
   const g = new THREE.Group(),
@@ -822,6 +830,8 @@ function show() {
   $("redo").hidden = !next.length;
   // Only what the person moved can go back in order.
   $("arrange").hidden = !plan.manual || plan.places.length < 2;
+  $("spread-field").hidden = plan.places.length < 2;
+  $<HTMLInputElement>("spread").value = String(spreadOf(plan));
   $("tidy").hidden = !(outpostOf(plan, open) ?? plan).drawn || cards.length < 2;
   $("hint").hidden = !joining;
   if (joining) $("hint").textContent = `A white opening connects to ${sourceOf(byId(joining.place)).name}. Drag to an empty place to add a blueprint there.`;
@@ -1498,6 +1508,39 @@ function sinkDetails(p: Place): Node[] {
     fold("More", placeFields(p)),
   ];
 }
+/** The rows, the columns and the floors of the copies. The number of copies is known, thus the columns follow from the other two, or the rows from the columns. */
+function stackFields(p: Place, s: Source, copies: number) {
+  const { rows, columns, floors } = stackOf(p, s, copies),
+    // What the person chooses stays, also if it is one row.
+    put = (stack: { rows: number; floors: number }) => (p.stack = stack),
+    input = (id: string, label: string, value: number, f: (v: number) => void, off = false) => {
+      const i = numberInput(id, value, (v) => f(Math.max(1, Math.round(v ?? 1))), { min: "1", max: String(copies), step: "1" });
+      if (off) Object.assign(i, { disabled: true, title: "An opening is at the side where the next row would be." });
+      return field(label, i);
+    },
+    fixed = !canHaveRows(s);
+  return el(
+    "div",
+    { className: "fields three" },
+    input("rows", "Rows", rows, (v) => put({ rows: v, floors }), fixed),
+    input("columns", "Columns", columns, (v) => {
+      // Fewer floors if the rows are so long that the copies do not fill them.
+      const most = Math.min(floors, Math.ceil(copies / v));
+      put(fixed ? { rows: 1, floors: Math.ceil(copies / v) } : { rows: Math.ceil(copies / v / most), floors: most });
+    }),
+    input("floors", "Floors", floors, (v) => put({ rows, floors: v })),
+    // Back to the choice of the page.
+    ...(p.stack && !p.stack.auto
+      ? [
+          el(
+            "div",
+            { className: "all files" },
+            button("Let Reflow choose", () => change(() => (p.stack = { ...p.stack!, auto: true }))),
+          ),
+        ]
+      : []),
+  );
+}
 function placeDetails(p: Place): Node[] {
   const s = sourceOf(p),
     m = mineOf(p.source),
@@ -1544,6 +1587,7 @@ function placeDetails(p: Place): Node[] {
     );
   fields.append(...(goal ? [goal] : []), limit);
   parts.push(fields);
+  if (copies > 1 && canStack(s)) parts.push(stackFields(p, s, copies));
 
   const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)),
     rows = (title: string, l: string[], out: boolean) => (l.length ? [el("h3", {}, title), el("ul", {}, ...l.map((i) => row(i, out)))] : []);
@@ -1724,11 +1768,27 @@ $("redo").onclick = () => {
   past.push(JSON.stringify(plan));
   change(() => (plan = JSON.parse(last)), false);
 };
-$("arrange").onclick = () =>
-  change(() => {
-    delete plan.manual;
-    for (const p of plan.places) p.y = p.turn = 0;
-  });
+const inOrder = () => {
+  delete plan.manual;
+};
+$("arrange").onclick = () => change(inOrder);
+{
+  const input = $<HTMLInputElement>("spread");
+  Object.assign(input, { min: SPREAD.least, max: SPREAD.most, step: 1 });
+  // One drag over some steps is one change to undo.
+  let going = false;
+  input.oninput = () => {
+    change(() => {
+      inOrder();
+      plan.spread = +input.value;
+    }, !going);
+    going = true;
+  };
+  input.onchange = () => {
+    going = false;
+    $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
+  };
+}
 $("clear").onclick = () => change(() => (plan = { places: [], links: [] }));
 $("save").onclick = () => {
   const a = el("a", { href: URL.createObjectURL(new Blob([toFile()], { type: "application/json" })), download: "factory-plan.json" });

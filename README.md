@@ -6,6 +6,8 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Drag from an input or an output to add the next blueprint, or to connect two.
 - Set a rate or a limit, and the rest of the factory follows.
 - Add mines, pumps and outposts, and join them with belts, pipes and skyways.
+- Stack the copies of a blueprint in rows, columns and floors.
+- Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own.
 - Send what is left over to an AWESOME Sink, if the game lets you sink it.
 
 ## Work on it
@@ -25,6 +27,8 @@ Each open pull request from a branch of this repository has a live preview at `/
 | Place | What it has |
 | --- | --- |
 | `src/plan.ts` | The plan: what works, what is missing, and the order of the columns |
+| `src/arrange.ts` | Where the blueprints stand, from compact to one lane for each chain, and how many rows and floors their copies have |
+| `src/stack.ts` | The rows, columns and floors of the copies, with the lines between them |
 | `src/ways.ts`, `src/router.ts` | The belts, pipes and skyways between the blueprints |
 | `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts` | What is not a blueprint of the game |
 | `src/graph.ts`, `src/wires.ts` | The graph |
