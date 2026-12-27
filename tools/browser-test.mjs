@@ -352,12 +352,17 @@ await Promise.all([
     check("layout: a reload keeps it", JSON.stringify((await saved()).places) === JSON.stringify(large.places) && (await page.inputValue("#spread")) === "4");
     check("layout: draws it", (await colors(page, "#view canvas")) > 20);
   }),
-  visit("preview", "pr-preview/pr-7/", { before: () => (localStorage["satisfactory-composer"] ??= JSON.stringify({ planner: 1, places: [], links: [], live: true })) }, async (page) => {
-    await page.click("#example");
-    await page.waitForTimeout(300);
-    const [live, own] = await page.evaluate(() => ["", "/pr-preview/pr-7/"].map((k) => JSON.parse(localStorage["satisfactory-composer" + k])));
-    check("preview: does not change the plan of the live app", live.live && !live.places.length && own.places.length === 11);
-  }),
+  visit(
+    "preview",
+    "pr-preview/pr-7/",
+    { before: () => (localStorage["satisfactory-composer"] ??= JSON.stringify({ planner: 1, places: [], links: [], live: true })) },
+    async (page) => {
+      await page.click("#example");
+      await page.waitForTimeout(300);
+      const [live, own] = await page.evaluate(() => ["", "/pr-preview/pr-7/"].map((k) => JSON.parse(localStorage["satisfactory-composer" + k])));
+      check("preview: does not change the plan of the live app", live.live && !live.places.length && own.places.length === 11);
+    },
+  ),
   visit("phone", "", { width: 390, height: 844 }, async (page) => {
     await page.click("#example");
     await page.waitForTimeout(400);
