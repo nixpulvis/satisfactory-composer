@@ -2,11 +2,12 @@
 // The app only follows the belts, thus the two must agree.
 import fs from "node:fs";
 import path from "node:path";
-import { isFluid, itemName, pieceOf } from "satisfactory-blueprint-viewer/plan";
+import { isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { arrange, connect, fill, giveWork, layout, makersOf, space, work } from "../src/plan.ts";
 import { meets } from "../src/router.ts";
+import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
 import { chooseEnds, waysOf } from "../src/ways.ts";
 
 const GUIDE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "guide.json"), "utf8")),
@@ -206,6 +207,45 @@ function looks(plan, sources, r, name) {
         check(x(pump) < x(alumina) && x(alumina) < x(scrap) && (!keys.includes(ingot) || x(scrap) < x(ingot)), `water, ${name}: the cards are not in the order of the flow`);
       }
   }
+}
+
+// Each product goes to a blueprint that uses it and to a sink. The sink gets only what is left, and nothing else changes.
+{
+  const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }]));
+  all.set(SINK, sinkSource());
+  let scenes = 0;
+  for (const s of [...all.values()])
+    for (const [item, made] of Object.entries(s.piece.net)) {
+      if (made <= 0) continue;
+      const user = [...all.values()].find((u) => u.piece.net[item] < 0 && u !== s),
+        place = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
+        // More than the other one uses.
+        plan = { places: [place("a", s.key, { goal: { item, rate: made } }), place("s", SINK)], links: [] };
+      if (user) {
+        plan.places.push(place("b", user.key, { limit: 1 }));
+        connect(plan, all, plan.places[0], plan.places[2], item);
+      }
+      giveWork(plan, all);
+      const before = work(plan, all),
+        bad = connect(plan, all, plan.places[0], plan.places[1], item);
+      check(!bad === sinkPoints(item) > 0, `${s.name}: ${itemName(item)} to a sink: ${bad}`);
+      if (bad) continue;
+      const r = work(plan, all),
+        flow = r.flows[plan.links.find((l) => l.to === "s").id];
+      check(near(r.runs.a, before.runs.a) && (!user || near(r.runs.b, before.runs.b)), `${s.name}: the sink changes what works`);
+      check(flow > 0 && near(flow, before.spare.a[item]) && !(r.spare.a[item] > 0.01), `${s.name}: the sink gets ${flow} of ${before.spare.a[item]}`);
+      check(near(r.power, before.power + 30), `${s.name}: the sink needs ${r.power - before.power} MW`);
+      check(
+        sinkWithRoom(plan, all, r.flows, undefined, 1200 - flow + 1) === undefined && sinkWithRoom(plan, all, r.flows, undefined, 1200 - flow - 1)?.id === "s",
+        `${s.name}: a full sink`,
+      );
+      arrange(plan, all, r.copies);
+      const { overflows } = waysOf(plan, all, r);
+      check(overflows.length === (user ? 1 : 0), `${s.name}: ${overflows.length} Smart Splitters`);
+      looks(plan, all, r, `${itemName(item)} of ${s.name} to a sink`);
+      scenes++;
+    }
+  check(scenes > 60, `only ${scenes} products go to a sink`);
 }
 
 // The ratios of each factory design. The app gets only the last blueprint, the rate, and the blueprints that the design uses.

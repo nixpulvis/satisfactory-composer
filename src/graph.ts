@@ -15,7 +15,7 @@ export interface Side {
 export interface Card {
   id: string;
   /** A gate stands for what is outside the open outpost. It stays where it is. */
-  kind: "blueprint" | "outpost" | "gate";
+  kind: "blueprint" | "outpost" | "gate" | "sink";
   title: string;
   x: number;
   y: number;
@@ -25,6 +25,8 @@ export interface Card {
   warn?: string;
   inputs: Side[];
   outputs: Side[];
+  /** A sink also takes items that it does not have yet. */
+  accepts?(item: string): boolean;
 }
 export interface Wire {
   id: string;
@@ -182,7 +184,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   }
 
   /** The cards that can take the other end of a connection. */
-  const takes = (end: End, c: Card) => c.id !== end.id && (end.out ? c.inputs : c.outputs).some((s) => s.item === end.item);
+  const takes = (end: End, c: Card) => c.id !== end.id && ((end.out ? c.inputs : c.outputs).some((s) => s.item === end.item) || (end.out && !!c.accepts?.(end.item)));
   function pull(e: PointerEvent, end: End) {
     if (e.button) return;
     e.stopPropagation();
@@ -328,7 +330,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
                 el("b", {}, c.count),
                 c.kind === "outpost"
                   ? el("button", { type: "button", className: "open", onclick: () => act.open(c.id) }, "Open")
-                  : el("label", { title: "The most copies that you build. The whole factory keeps to it." }, "Max", limit),
+                  : c.kind === "sink"
+                    ? ""
+                    : el("label", { title: "The most copies that you build. The whole factory keeps to it." }, "Max", limit),
               ),
             ]),
       );

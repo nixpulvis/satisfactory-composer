@@ -1,7 +1,8 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
 import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
-import { BELTS, RECIPES, copiesOf, isFluid, itemName, markFor, piecePower, solve, type Piece, type Port, type Solution } from "satisfactory-blueprint-viewer/plan";
+import { BELTS, RECIPES, copiesOf, isFluid, itemName, markFor, piecePower, sinkPoints, solve, type Piece, type Port, type Solution } from "satisfactory-blueprint-viewer/plan";
 import { mineOf } from "./mines.ts";
+import { isSink, sunkAt, whyNotSunk } from "./sinks.ts";
 import { bundlesAt, placesIn, shownAs, tradeOf, type Level } from "./outposts.ts";
 
 /** A blueprint that a person can use in a plan. */
@@ -80,7 +81,8 @@ export interface Result extends Solution {
   machines: number;
   /** The power and the machines of each place. */
   load: Record<string, { power: number; machines: number }>;
-  problems: { place?: string; text: string }[];
+  /** sink is an item that can go to a sink, and then the problem is gone. */
+  problems: { place?: string; text: string; sink?: string }[];
 }
 
 export function work(plan: Plan, sources: Sources): Result {
@@ -130,8 +132,10 @@ export function work(plan: Plan, sources: Sources): Result {
       problems.push({
         place: p.id,
         text:
-          `${name} has ${number(left[i])}${unit(i)} of ${itemName(i)} left over. It stops when that ${isFluid(i) ? "pipe" : "belt"} is full, so use the rest` +
-          (other ? `, or get some of the ${itemName(other)} from another blueprint.` : "."),
+          `${name} has ${number(left[i])}${unit(i)} of ${itemName(i)} left over. It stops when that ${isFluid(i) ? "pipe" : "belt"} is full, so ${sinkPoints(i) ? "sink" : "use"} the rest` +
+          (other ? `, or get some of the ${itemName(other)} from another blueprint.` : ".") +
+          (sinkPoints(i) ? "" : " " + whyNotSunk(i)),
+        ...(sinkPoints(i) && { sink: i }),
       });
     }
   }
@@ -224,15 +228,18 @@ export function portFor(plan: Plan, place: Place, s: Source, item: string, out: 
     at = (q: Port) => plan.links.filter((l) => (out ? l.from === place.id && l.fromPort === q.id : l.to === place.id && l.toPort === q.id));
   return ports.find((q) => at(q).some((l) => l.item === item)) ?? ports.find((q) => !at(q).length) ?? ports[0];
 }
+/** If something can come in: the blueprint needs it, or a sink takes it. */
+export const takes = (s: Source, item: string) => s.piece.net[item] < 0 || (isSink(s) && sinkPoints(item) > 0);
 /** The items that can go from one opening to the other. */
 export function common(a: Source, from: Port, b: Source, to: Port): string[] {
-  return Object.keys(a.piece.net).filter((i) => a.piece.net[i] > 0 && b.piece.net[i] < 0 && canCarry(from, i) && canCarry(to, i));
+  return Object.keys(a.piece.net).filter((i) => a.piece.net[i] > 0 && takes(b, i) && canCarry(from, i) && canCarry(to, i));
 }
 /** Join two places. The result is what is wrong, or nothing. */
 export function connect(plan: Plan, sources: Sources, from: Place, to: Place, item: string, ports: { from?: Port; to?: Port } = {}): string | undefined {
   const [a, b] = [from, to].map((p) => sources.get(p.source)!),
     out = ports.from ?? portFor(plan, from, a, item, true),
     into = ports.to ?? portFor(plan, to, b, item, false);
+  if (isSink(b) && !sinkPoints(item)) return whyNotSunk(item);
   if (!out) return `${a.name} has no opening where ${itemName(item)} comes out.`;
   if (!into) return `${b.name} has no opening that takes ${itemName(item)}.`;
   plan.links = plan.links.filter((l) => !(l.from === from.id && l.to === to.id && l.item === item));
@@ -272,7 +279,8 @@ export function giveWork(plan: Plan, sources: Sources) {
     const s = sources.get(p.source),
       item = s && mainItem(s),
       // What only comes back, such as water, is not what the blueprint is for.
-      feeds = plan.links.some((l) => l.from === p.id && !comesBack(plan, sources, l));
+      // A sink takes only what is left, thus it gives no work.
+      feeds = plan.links.some((l) => l.from === p.id && !comesBack(plan, sources, l) && !toSink(plan, sources, l));
     if (p.goal && !p.goal.auto) continue;
     delete p.goal;
     if (item && !feeds) p.goal = { item, rate: s.piece.net[item] * finite(most(plan, sources, p)), auto: true };
@@ -291,7 +299,7 @@ export function onlyFor(plan: Plan, sources: Sources, id: string): Place[] {
   for (let more = true; more;) {
     more = false;
     for (const p of plan.places) {
-      const to = plan.links.filter((l) => l.from === p.id && !comesBack(plan, sources, l));
+      const to = plan.links.filter((l) => l.from === p.id && !comesBack(plan, sources, l) && !toSink(plan, sources, l));
       if (gone.has(p.id) || !to.length || (p.goal && !p.goal.auto) || !to.every((l) => gone.has(l.to))) continue;
       gone.add(p.id);
       more = true;
@@ -357,12 +365,14 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
     if (!done.has(p.id)) continue;
     const s = sources.get(p.source)!;
     for (const [item, v] of Object.entries(s.piece.net)) {
-      if (v <= 0 || item === mainItem(s) || plan.links.some((l) => l.from === p.id && l.item === item)) continue;
+      if (v <= 0 || item === mainItem(s) || plan.links.some((l) => l.from === p.id && l.item === item && !toSink(plan, sources, l))) continue;
       const to = plan.places.find((q) => q !== p && done.has(q.id) && (sources.get(q.source)!.piece.net[item] ?? 0) < 0);
       if (to) connect(plan, sources, p, to, item);
     }
   }
 }
+/** A connection that takes what is left over. */
+export const toSink = (plan: Plan, sources: Sources, l: Joint) => isSink(sources.get(plan.places.find((p) => p.id === l.to)?.source ?? ""));
 /** A connection that brings back what a machine only has left, such as the water of aluminum scrap. */
 function comesBack(plan: Plan, sources: Sources, l: Joint) {
   const { machines } = sources.get(plan.places.find((p) => p.id === l.from)!.source)!.piece,
@@ -374,7 +384,10 @@ function comesBack(plan: Plan, sources: Sources, l: Joint) {
 export function goesFirst(plan: Plan, sources: Sources): Set<string> {
   const back = goesAround(plan, sources),
     main = (l: Joint) => mainItem(sources.get(plan.places.find((p) => p.id === l.from)!.source)!) === l.item;
-  return new Set([...back, ...plan.links.filter((l) => !main(l) && plan.links.some((q) => q.to === l.to && q.item === l.item && !back.has(q.id) && main(q))).map((l) => l.id)]);
+  return new Set([
+    ...back,
+    ...plan.links.filter((l) => !main(l) && !toSink(plan, sources, l) && plan.links.some((q) => q.to === l.to && q.item === l.item && !back.has(q.id) && main(q))).map((l) => l.id),
+  ]);
 }
 /** The connections that close a loop, where another one brings the same item from outside the loop, or where they bring back what is left. */
 export function goesAround(plan: Plan, sources: Sources): Set<string> {
@@ -566,6 +579,7 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
     const t = tradeOf(plan, sources, result, id);
     return rowsHeight(t.in.size, t.out.size);
   }
+  if (isSink(sources.get(p.source))) return rowsHeight(sunkAt(plan, id).length, 0);
   const v = Object.values(sources.get(p.source)!.piece.net),
     out = v.filter((n) => n > 0).length;
   return rowsHeight(v.length - out, out);

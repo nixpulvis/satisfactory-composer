@@ -64,7 +64,7 @@ select {
 .stage {
   display: grid;
   grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) auto;
-  height: calc(100dvh - 44px);
+  height: 100dvh;
   background: var(--deep);
   color: #fff;
 }
@@ -706,9 +706,5 @@ button.open {
   }
   #views [value="both"] {
     display: none;
-  }
-  .site-bar a {
-    font-size: 14px;
-    padding: 0 5px;
   }
 }

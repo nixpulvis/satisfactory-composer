@@ -4,7 +4,7 @@ import { isFluid, type Port } from "satisfactory-blueprint-viewer/plan";
 import { mineOf } from "./mines.ts";
 import { pathTo, placesIn, shownAs } from "./outposts.ts";
 import { findWay, straight, type Area, type Other, type Vec2, type Vec3 } from "./router.ts";
-import { goesFirst, portAt, space, type Joint, type Place, type Plan, type Result, type Sources } from "./plan.ts";
+import { goesFirst, portAt, space, toSink, type Joint, type Place, type Plan, type Result, type Sources } from "./plan.ts";
 
 export interface Way {
   /** The parts of the belt that are level. */
@@ -49,6 +49,26 @@ export interface Join {
   /** The connections that go in first, and the others. */
   first: string[];
   rest: string[];
+}
+/** Where a Smart Splitter sends only what is left over to a sink. */
+export interface Overflow {
+  at: Vec3;
+  item: string;
+  /** The connection to the sink. */
+  link: string;
+}
+/** The last point that two ways share, from their start. All parts go along x, y or z. */
+function parting(a: Vec3[], b: Vec3[]): Vec3 {
+  for (let i = 1; ; i++) {
+    const [s, p, q] = [a[i - 1], a[i], b[i]];
+    if (!p || !q) return s;
+    if (p.every((v, k) => Math.abs(v - q[k]) < 0.05)) continue;
+    // The same direction: the shorter part is the one that ends first.
+    const [d, e] = [p, q].map((o) => o.map((v, k) => v - s[k])),
+      along = d.reduce((sum, v, k) => sum + v * e[k], 0),
+      [m, n] = [Math.hypot(...d), Math.hypot(...e)];
+    return along > 0.99 * m * n ? (m < n ? p : q) : s;
+  }
 }
 /** How much higher the other pipes come in. The lowest one goes first in the game. */
 export const ABOVE = 3;
@@ -106,7 +126,7 @@ export function chooseEnds(plan: Plan, sources: Sources, result: Result) {
   }
 }
 
-export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Map<string, Way>; skyways: Skyway[]; joins: Join[] } {
+export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Map<string, Way>; skyways: Skyway[]; joins: Join[]; overflows: Overflow[] } {
   const ways = new Map<string, Way>(),
     skyways: Skyway[] = [],
     joins: Join[] = [],
@@ -229,7 +249,16 @@ export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Ma
   }
   // The lifts of a skyway have their place, and the belts on the ground go around them.
   low.forEach(ground);
-  return { ways, skyways, joins };
+  // The belts of an opening part where its Smart Splitter is.
+  const overflows = plan.links.flatMap((l): Overflow[] => {
+    const own = ways.get(l.id)?.path,
+      others = plan.links.filter((o) => o.from === l.from && o.fromPort === l.fromPort && !toSink(plan, sources, o) && ways.has(o.id));
+    if (!own || !others.length || !toSink(plan, sources, l)) return [];
+    const far = (p: Vec3) => p.reduce((sum, v, k) => sum + Math.abs(v - own[0][k]), 0),
+      points = others.map((o) => parting(own, ways.get(o.id)!.path)).sort((a, b) => far(b) - far(a));
+    return [{ at: points[0], item: l.item, link: l.id }];
+  });
+  return { ways, skyways, joins, overflows };
 
   function skyway(from: string, to: string, links: Joint[]): Skyway | undefined {
     const area = (id: string) => {

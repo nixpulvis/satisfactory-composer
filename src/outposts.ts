@@ -1,5 +1,6 @@
 // Outposts: a part of the factory with a name, such as a mine or a steel works. An outpost is like a folder: it holds blueprints and
 // other outposts. The connections always join two blueprints, thus an outpost changes no number.
+import { isSink } from "./sinks.ts";
 import type { Joint, Outpost, Place, Plan, Result, Sources } from "./plan";
 
 /** The outpost that is open. Without one, it is the whole factory. */
@@ -32,6 +33,9 @@ export function tradeOf(plan: Plan, sources: Sources, result: Result, level: Lev
     all = { in: new Map<string, number>(), out: new Map<string, number>() };
   for (const p of plan.places) {
     if (!inside.has(p.id)) continue;
+    // What comes to a sink from another part of the factory.
+    if (isSink(sources.get(p.source)))
+      for (const l of plan.links) if (l.to === p.id && !inside.has(l.from)) all.in.set(l.item, (all.in.get(l.item) ?? 0) + (result.flows[l.id] ?? 0));
     for (const [item, v] of Object.entries(sources.get(p.source)!.piece.net)) {
       const out = v > 0,
         links = plan.links.filter((l) => l.item === item && (out ? l.from : l.to) === p.id),

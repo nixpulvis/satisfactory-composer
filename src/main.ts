@@ -3,14 +3,15 @@ import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
 import { BlueprintError, drawBlueprint, readBlueprint, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import { MAT, Model, box, createViewer, frame, merge, pipelineJunction, smooth, splitter, turned, type Vec3 } from "satisfactory-blueprint-viewer/model";
-import { isFluid, itemName, pieceOf, type Port } from "satisfactory-blueprint-viewer/plan";
+import { isFluid, itemName, pieceOf, sinkPoints, type Port } from "satisfactory-blueprint-viewer/plan";
 import { fromDrop, fromInput, type Added } from "./files";
 import { openChooser, type Choice } from "./chooser";
 import { $, el, follow, pullLine, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import { GATE, addOutpost, bundlesAt, copyOutpost, dissolve, endsFor, moveInto, outpostOf, outpostsIn, pathTo, placesIn, shownAs, tradeOf, type Bundle } from "./outposts";
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
-import { ABOVE, DECK, chooseEnds, waysOf, type Join, type Skyway, type Way } from "./ways";
+import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
+import { ABOVE, DECK, chooseEnds, waysOf, type Join, type Overflow, type Skyway, type Way } from "./ways";
 import {
   CARD,
   arrange,
@@ -24,6 +25,7 @@ import {
   fill,
   giveWork,
   layout,
+  mainItem,
   makersOf,
   newId,
   number,
@@ -35,6 +37,8 @@ import {
   sizeOf,
   snap,
   space,
+  takes,
+  toSink,
   toWorld,
   unit,
   work,
@@ -93,6 +97,12 @@ function mine(key: string) {
   return sources.get(key);
 }
 
+/** The sink of the app. All sinks in the plan share it. */
+function sink() {
+  if (!sources.has(SINK)) sources.set(SINK, sinkSource());
+  return sources.get(SINK)!;
+}
+
 async function addFiles(added: Added[]) {
   const problems: string[] = [],
     stem = (p: string) => p.replace(/\.sbp(cfg)?$/i, ""),
@@ -122,6 +132,7 @@ function fail(message = "") {
   $("error").hidden = !message;
 }
 
+const points = (item: string, n = 1) => `${number(sinkPoints(item) * n)} points`;
 const makes = (s: Source) =>
   Object.entries(s.piece.net)
     .filter(([, v]) => v > 0)
@@ -153,6 +164,7 @@ let plan: Plan = { places: [], links: [] },
   ways = new Map<string, Way>(),
   skyways: Skyway[] = [],
   joins: Join[] = [],
+  overflows: Overflow[] = [],
   /** A blueprint or an outpost. */
   chosen: string | undefined,
   /** Two or more of them, or none. */
@@ -191,7 +203,7 @@ function change(f: () => void, undo = true) {
     result = work(plan, sources);
   }
   chooseEnds(plan, sources, result);
-  ({ ways, skyways, joins } = waysOf(plan, sources, result));
+  ({ ways, skyways, joins, overflows } = waysOf(plan, sources, result));
   for (const o of [undefined, ...(plan.outposts ?? [])]) {
     const cards = cardsAt(plan, o?.id);
     if (!(o ?? plan).drawn || !cards.some((c) => c.node)) layout(plan, sources, result, o?.id);
@@ -203,6 +215,27 @@ function change(f: () => void, undo = true) {
     // The storage is full or not permitted. The person can save a file.
   }
   show();
+}
+/** What a sink gets in a minute: of one item, or of all. */
+const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + (l.to === id && (!item || l.item === item) ? (result.flows[l.id] ?? 0) : 0), 0),
+  pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
+  sinkText = (id: string) => (sunk(id) > 0.001 ? `${number(pointsAt(id))} points/min` : "Nothing to sink");
+/** Send what is left of an item to a sink near its blueprint: one that has room, or a new one. */
+function sinkRest(p: Place, item: string) {
+  let bad: string | undefined;
+  change(() => {
+    const old = idsNow(),
+      rate = result.spare[p.id]?.[item] ?? 0;
+    let to = sinkWithRoom(plan, sources, result.flows, p.in, rate);
+    if (!to) {
+      to = { id: newId(plan.places), source: sink().key, x: p.x, y: 0, z: p.z, turn: 0, ...(p.in && { in: p.in }) };
+      plan.places.push(to);
+    }
+    bad = connect(plan, sources, p, to, item);
+    giveWork(plan, sources);
+    settle(old, p, 1);
+  });
+  fail(bad);
 }
 /** Put a new card beside one that it joins, or in the middle of the view. */
 function newCard(c: Place | Outpost) {
@@ -234,6 +267,7 @@ async function fromFile(text: string) {
   }
   for (const p of data.places)
     if (p.source.startsWith("example:")) fromExample(p.source.slice(8));
+    else if (p.source === SINK) sink();
     else mine(p.source);
   const places = data.places.filter((p) => sources.has(p.source)),
     has = new Set(places.map((p) => p.id));
@@ -413,8 +447,10 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         ground: Choice[] = [],
         samples: Choice[] = [],
         other: Choice[] = [],
-        here: Choice[] = [];
+        here: Choice[] = [],
+        rest: Choice[] = [];
       for (const e of ends) {
+        const last = out && sinkPoints(e.item) && { name: SINK_NAME, sub: `Takes what is left over, ${points(e.item)} each` };
         const rate = (s: Source) => `${out ? "Needs" : "Makes"} ${number(Math.abs(s.piece.net[e.item]))}${unit(e.item)}${many ? " " + itemName(e.item) : ""}`,
           fit = (c: Choice) => (c.name + (c.words ?? "")).toLowerCase().includes(text) && c;
         for (const s of out ? users(e.item, true) : candidates(e.item)) {
@@ -422,9 +458,11 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
             alt = example?.EXAMPLES.find((g) => "example:" + g.id === s.key)?.alt;
           if (c) (s.key.startsWith("file:") ? own : mineOf(s.key) ? ground : alt ? other : samples).push(c);
         }
+        const awesome = last && fit({ ...last, run: () => addAt(sink(), e, drop) });
+        if (awesome) rest.push(awesome);
         const self = shownAs(plan, e.id, open) ?? e.id;
         for (const card of cards) {
-          if (card.id === self || !(out ? card.inputs : card.outputs).some((q) => q.item === e.item)) continue;
+          if (card.id === self || !((out ? card.inputs : card.outputs).some((q) => q.item === e.item) || (out && card.accepts?.(e.item)))) continue;
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
           const c = fit({ name: card.title, sub: many ? itemName(e.item) : undefined, run: () => joinCards(e, card.id) });
           if (c) here.push(c);
@@ -432,6 +470,7 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
       }
       return groupsOf([
         ["Connect to", here],
+        ["Get rid of the rest", rest],
         ["Your blueprints", own],
         ["From the ground", ground],
         ["From the example", samples],
@@ -456,6 +495,7 @@ function askAny(at: [number, number], node?: [number, number]) {
           folded: !text && (i > 0 || !own),
           choices: l.map(({ name, sub, source }) => ({ name, sub, run: () => place(source(), corner(65)) })),
         })),
+        { title: "", choices: "awesome sink".includes(text) ? [{ name: SINK_NAME, sub: "Takes what is left over", run: () => place(sink(), corner(65)) }] : [] },
         {
           title: "",
           choices: "new outpost".includes(text)
@@ -623,9 +663,9 @@ function build(model: Model) {
       n = Math.max(1, copies),
       g = turned(model.root, { at: [p.x, p.y, p.z], turns: p.turn }),
       mine = mineOf(s.key),
-      belt = mine && beltMark(n * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)),
+      belt = mine ? beltMark(n * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)) : s.key === SINK ? beltMark(sunk(p.id), false) : undefined,
       proto = shapeOf(s, belt),
-      start = belt ? shapeOf(s, belt, p.back ? "right" : "left") : proto;
+      start = mine ? shapeOf(s, belt, p.back ? "right" : "left") : proto;
     groups.set(p.id, g);
     const items: Vec3[][] = [];
     for (let i = 0; i < Math.min(n, MOST); i++) {
@@ -649,7 +689,7 @@ function build(model: Model) {
     model.addFrame(f);
     if (p.id === chosen || many.includes(p.id)) f.material = PICKED;
     const top = toWorld(p, s, [(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2], (n - 1) / 2);
-    model.label(s.name, top, { sub: copies ? `${copies} × at ${percent(speed)}` : "", color: p.id === chosen ? "#fa9549" : undefined });
+    model.label(s.name, top, { sub: isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "", color: p.id === chosen ? "#fa9549" : undefined });
     for (const port of s.piece.ports) {
       const { at } = portAt(p, s, port, copies),
         used = plan.links.some((q) => (port.out ? q.from === p.id && q.fromPort === port.id : q.to === p.id && q.toPort === port.id)),
@@ -697,6 +737,12 @@ function build(model: Model) {
     if (j.pipe) pipelineJunction(model.root, { at: j.at });
     else splitter(model.root, { at: [j.at[0], j.at[1] - 1.1, j.at[2]] });
     model.label(j.pipe ? "Priority junction" : "Priority Merger", [j.at[0], j.at[1] + 2, j.at[2]], { sub: `${itemName(to.item)} from ${sourceOf(byId(to.from)).name} goes first` });
+  }
+  for (const { at, item, link } of overflows) {
+    const l = plan.links.find((q) => q.id === link)!;
+    if (!groups.has(l.from) || !groups.has(l.to)) continue;
+    splitter(model.root, { at: [at[0], at[1] - 1.1, at[2]] });
+    model.label("Smart Splitter", [at[0], at[1] + 2, at[2]], { sub: `Overflow of ${itemName(item)} to the ${sourceOf(byId(l.to)).name}` });
   }
   const chosenLinks = new Set(
     bundlesAt(plan, open)
@@ -880,6 +926,22 @@ function showGraph() {
             .filter(([, v]) => v > 0 === out)
             .map(([item, v]) => [item, Math.abs(v) * (result.runs[c.id] ?? 0)]),
         );
+    if (isSink(s))
+      return {
+        ...at,
+        kind: "sink",
+        title: s.name,
+        h: cardHeight(plan, sources, result, c.id),
+        count: sinkText(c.id),
+        warn: problems([c.id]),
+        inputs: side(
+          c.id,
+          false,
+          sunkAt(plan, c.id).map((item) => [item, sunk(c.id, item)]),
+        ),
+        outputs: [],
+        accepts: (item) => sinkPoints(item) > 0,
+      };
     return {
       ...at,
       kind: "blueprint",
@@ -1086,8 +1148,10 @@ function dropPort(id: string, port: Port, q: PointerEvent) {
   if (it && "ball" in it && it.ball!.place !== id) return fits(byId(it.ball!.place), it.ball!.port).length ? pressPort(it.ball!.place, it.ball!.port) : stopJoining();
   const other = it && "place" in it && it.place !== p ? it.place : undefined;
   if (other) {
-    const has = sourceOf(other).piece.net,
-      fit = items.filter((i) => (port.out ? has[i] < 0 : has[i] > 0)),
+    const s = sourceOf(other),
+      has = s.piece.net,
+      // A sink takes what the other one makes.
+      fit = port.out ? items.filter((i) => takes(s, i)) : Object.keys(has).filter((i) => has[i] > 0 && takes(sourceOf(p), i)),
       item = fit.find((i) => !plan.links.some((l) => l.to === (port.out ? other.id : id) && l.item === i)) ?? fit[0];
     joining = undefined;
     if (!item) return show();
@@ -1212,6 +1276,11 @@ function wayDetails(): Node[] {
       ),
     );
   }
+  if (overflows.some((o) => b.links.some((l) => l.id === o.link)))
+    parts.push(
+      el("h3", {}, "Only what is left over"),
+      el("p", { className: "soft" }, "Put a Smart Splitter where the two belts part. Set its output to the sink to Overflow, and the other one to Any."),
+    );
   for (const s of skies) parts.push(fold("Skyway parts", ul(skywayParts(s))));
   if (now === "skyway" && all.some((w) => !w.sky)) parts.push(el("p", { className: "warn" }, "The two are too near for a skyway. Drag one of them away in the 3D view."));
   parts.push(
@@ -1242,7 +1311,16 @@ function fold(title: string, ...parts: Node[]) {
   );
   return e;
 }
-const warnings = (l: Result["problems"]) => l.map(({ text }) => el("p", { className: "warn" }, text));
+const warnings = (l: Result["problems"]) =>
+  l.map(({ place, text, sink: item }) => {
+    const w = el("p", { className: "warn" }, text);
+    if (place && item)
+      w.append(
+        " ",
+        button("Sink the rest", () => sinkRest(byId(place), item)),
+      );
+    return w;
+  });
 /** The node and the miner of a mine. */
 function mineFields(p: Place, m: Mine): Node[] {
   const pickOne = (id: string, list: [value: string, text: string][], now: string, set: (v: string) => string) => {
@@ -1330,8 +1408,93 @@ function outpostDetails(o: Outpost): Node[] {
 function details(): Node[] {
   const o = outpostOf(plan, chosen);
   if (o) return outpostDetails(o);
-  if (chosen) return placeDetails(byId(chosen));
+  if (chosen) return (isSink(sourceOf(byId(chosen))) ? sinkDetails : placeDetails)(byId(chosen));
   return wire ? wayDetails() : many.length ? severalDetails() : [];
+}
+/** An item of a blueprint, with the blueprints at the other end. */
+function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string) {
+  const links = plan.links.filter((l) => (out ? l.from : l.to) === p.id && l.item === i),
+    one = (l: Plan["links"][number]) => {
+      const name = sourceOf(byId(out ? l.to : l.from)).name;
+      return el(
+        "div",
+        { className: "pair joint" },
+        el(
+          "span",
+          {},
+          out ? "to " : "from ",
+          button(name, () => goTo(out ? l.to : l.from)),
+          ...(links.length > 1 ? [` ${number(result.flows[l.id] ?? 0)}${unit(i)}`] : []),
+        ),
+        button("×", () => change(() => (plan.links = plan.links.filter((q) => q !== l))), { ariaLabel: `Disconnect ${name}`, title: "Disconnect", className: "off" }),
+      );
+    },
+    connect = button("Connect", () => {
+      const { left, top } = connect.getBoundingClientRect();
+      askFor([{ id: p.id, item: i, out }], [left, top], {});
+    });
+  connect.id = `connect-${i}`;
+  connect.ariaLabel = `Connect ${itemName(i)}`;
+  // Something is left, and it is not what the blueprint is for.
+  const left = out ? (result.spare[p.id]?.[i] ?? 0) : 0,
+    rest =
+      left > 0.01 &&
+      sinkPoints(i) &&
+      (links.length || i !== mainItem(sourceOf(p))) &&
+      button(`Sink the ${links.length ? `other ${number(left)}${unit(i)}` : "rest"}`, () => sinkRest(p, i));
+  return el(
+    "li",
+    {},
+    pair(itemName(i), number(rate) + unit(i) + (more ? `, ${more}` : "")),
+    ...links.map(one),
+    ...(links.length ? [] : [el("div", { className: "joint" }, connect)]),
+    ...(rest ? [el("div", { className: "joint" }, rest)] : []),
+  );
+}
+const placeButtons = (p: Place) => [
+  el(
+    "div",
+    { className: "files" },
+    button("Turn", () => change(() => ((p.turn = (p.turn + 1) % 4), (plan.manual = true), snap(p, sourceOf(p))))),
+    button("Copy", () =>
+      change(() => {
+        const c: Place = { ...structuredClone(p), id: newId(plan.places), z: p.z + sizeOf(sourceOf(p)).l + 8 };
+        plan.places.push(snap(c, sourceOf(p)));
+        pick(c.id);
+      }),
+    ),
+    button("Remove", () => removePlace(p.id, false), { id: "remove", title: "Delete key" }),
+  ),
+];
+const placeFields = (p: Place) =>
+  el(
+    "div",
+    { className: "fields" },
+    field(
+      "Height in m",
+      numberInput("height", p.y, (v) => ((p.y = v ?? 0), (plan.manual = true)), { step: "4" }),
+      true,
+    ),
+    whereSelect([p.id], p.in),
+  );
+/** What a sink takes, and from where. */
+function sinkDetails(p: Place): Node[] {
+  const s = sourceOf(p),
+    items = sunkAt(plan, p.id),
+    working = result.copies[p.id].copies > 0;
+  return [
+    el("h2", {}, s.name),
+    el("p", { className: "big" }, sinkText(p.id)),
+    el(
+      "p",
+      { className: "soft" },
+      items.length ? `${number(sunk(p.id))}/min, ${number(result.load[p.id].power)} MW` : "Drag an output here. The sink takes only what the other connections leave over.",
+    ),
+    ...warnings(result.problems.filter((q) => q.place === p.id)),
+    ...(items.length ? [el("h3", {}, "Takes"), el("ul", {}, ...items.map((i) => itemRow(p, i, false, sunk(p.id, i), working ? points(i, sunk(p.id, i)) : undefined)))] : []),
+    ...placeButtons(p),
+    fold("More", placeFields(p)),
+  ];
 }
 function placeDetails(p: Place): Node[] {
   const s = sourceOf(p),
@@ -1380,38 +1543,7 @@ function placeDetails(p: Place): Node[] {
   fields.append(...(goal ? [goal] : []), limit);
   parts.push(fields);
 
-  // Each item, with the blueprints at the other end.
-  const row = (i: string, out: boolean) => {
-      const links = plan.links.filter((l) => (out ? l.from : l.to) === p.id && l.item === i),
-        one = (l: Plan["links"][number]) => {
-          const name = sourceOf(byId(out ? l.to : l.from)).name;
-          return el(
-            "div",
-            { className: "pair joint" },
-            el(
-              "span",
-              {},
-              out ? "to " : "from ",
-              button(name, () => goTo(out ? l.to : l.from)),
-              ...(links.length > 1 ? [` ${number(result.flows[l.id] ?? 0)}${unit(i)}`] : []),
-            ),
-            button("×", () => change(() => (plan.links = plan.links.filter((q) => q !== l))), { ariaLabel: `Disconnect ${name}`, title: "Disconnect", className: "off" }),
-          );
-        },
-        connect = button("Connect", () => {
-          const { left, top } = connect.getBoundingClientRect();
-          askFor([{ id: p.id, item: i, out }], [left, top], {});
-        });
-      connect.id = `connect-${i}`;
-      connect.ariaLabel = `Connect ${itemName(i)}`;
-      return el(
-        "li",
-        {},
-        pair(itemName(i), number(Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)) + unit(i)),
-        ...links.map(one),
-        ...(links.length ? [] : [el("div", { className: "joint" }, connect)]),
-      );
-    },
+  const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)),
     rows = (title: string, l: string[], out: boolean) => (l.length ? [el("h3", {}, title), el("ul", {}, ...l.map((i) => row(i, out)))] : []);
   parts.push(...rows("Needs", needed, false));
   if (needed.some((i) => !plan.links.some((l) => l.to === p.id && l.item === i) && standard(i)))
@@ -1424,31 +1556,10 @@ function placeDetails(p: Place): Node[] {
     );
   parts.push(
     ...rows("Makes", made, true),
-    el(
-      "div",
-      { className: "files" },
-      button("Turn", () => change(() => ((p.turn = (p.turn + 1) % 4), (plan.manual = true), snap(p, s)))),
-      button("Copy", () =>
-        change(() => {
-          const c: Place = { ...structuredClone(p), id: newId(plan.places), z: p.z + sizeOf(s).l + 8 };
-          plan.places.push(snap(c, s));
-          pick(c.id);
-        }),
-      ),
-      button("Remove", () => removePlace(p.id, false), { id: "remove", title: "Delete key" }),
-    ),
+    ...placeButtons(p),
     fold(
       "More",
-      el(
-        "div",
-        { className: "fields" },
-        field(
-          "Height in m",
-          numberInput("height", p.y, (v) => ((p.y = v ?? 0), (plan.manual = true)), { step: "4" }),
-          true,
-        ),
-        whereSelect([p.id], p.in),
-      ),
+      placeFields(p),
       ...(feeders
         ? [
             el(
@@ -1499,7 +1610,8 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
   sizeText = (places: Place[]) => {
     const sum = (f: (p: Place) => number) => places.reduce((a, p) => a + f(p), 0),
       nodes = sum((p) => (mineOf(p.source) ? result.copies[p.id].copies : 0)),
-      copies = sum((p) => result.copies[p.id].copies) - nodes,
+      sinks = sum((p) => (isSink(sourceOf(p)) ? result.copies[p.id].copies : 0)),
+      copies = sum((p) => result.copies[p.id].copies) - nodes - sinks,
       machines = sum((p) => result.load[p.id].machines) - nodes,
       many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
     return el(
@@ -1508,6 +1620,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
       [
         many(copies, "blueprint"),
         ...(nodes ? [many(nodes, "miner or pump").replace("miner or pumps", "miners and pumps")] : []),
+        ...(sinks ? [many(sinks, SINK_NAME)] : []),
         many(machines, "machine"),
         `${number(sum((p) => result.load[p.id].power))} MW`,
       ].join(", "),
@@ -1538,11 +1651,13 @@ function summaryText(): Node[] {
   ];
 }
 function total(): Node[] {
-  const mined = new Map<string, number>(),
+  const gone = new Map<string, number>(),
+    mined = new Map<string, number>(),
     n = result.problems.length;
+  for (const l of plan.links) if (toSink(plan, sources, l) && result.flows[l.id] > 0.001) gone.set(l.item, (gone.get(l.item) ?? 0) + result.flows[l.id]);
   for (const p of plan.places) for (const [i, v] of mineOf(p.source) ? Object.entries(sourceOf(p).piece.net) : []) mined.set(i, (mined.get(i) ?? 0) + v * (result.runs[p.id] ?? 0));
-  const problems = result.problems.map(({ place, text }) => {
-    const w = el("p", { className: "warn" }, text);
+  const problems = warnings(result.problems).map((w, i) => {
+    const { place } = result.problems[i];
     if (place)
       w.append(
         " ",
@@ -1556,6 +1671,7 @@ function total(): Node[] {
     ...(n ? [fold(`${n} thing${n === 1 ? "" : "s"} to look at`, ...problems)] : []),
     ...tradeLists(tradeOf(plan, sources, result, undefined), "Needs from outside"),
     ...(missing().length ? [el("div", { className: "files" }, button("Add mines for these", addMines, { id: "add-mines", className: "primary" }))] : []),
+    ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
     ...(mined.size ? [el("h3", {}, "From the ground"), ul(rates(Object.fromEntries(mined)))] : []),
     fold(
       "Blueprints to build",

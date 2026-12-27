@@ -6,6 +6,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Drag from an input or an output to add the next blueprint, or to connect two.
 - Set a rate or a limit, and the rest of the factory follows.
 - Add mines, pumps and outposts, and join them with belts, pipes and skyways.
+- Send what is left over to an AWESOME Sink, if the game lets you sink it.
 
 ## Work on it
 
@@ -23,7 +24,7 @@ npm test        # the checks, a build, and the tests in a browser
 | --- | --- |
 | `src/plan.ts` | The plan: what works, what is missing, and the order of the columns |
 | `src/ways.ts`, `src/router.ts` | The belts, pipes and skyways between the blueprints |
-| `src/mines.ts`, `src/outposts.ts` | What is not a blueprint of the game |
+| `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts` | What is not a blueprint of the game |
 | `src/graph.ts`, `src/wires.ts` | The graph |
 | `src/main.ts` | The page and the 3D view |
 | `src/example` | The example blueprints |

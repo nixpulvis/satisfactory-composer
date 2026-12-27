@@ -374,6 +374,56 @@ await Promise.all([
     });
     check("loop: no two connections cross", !meet);
   }),
+  visit("sinks", "", { width: 1600, height: 900 }, async (page) => {
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      card = (name) => page.locator(".card", { hasText: name }),
+      add = async (name) => {
+        await page.click("#add");
+        await page.keyboard.type(name);
+        await page
+          .locator(".choices button", { hasText: new RegExp(`^${name}`) })
+          .first()
+          .click();
+      },
+      offers = async (name, item) => {
+        await card(name).locator(".end.out", { hasText: item }).click();
+        const all = await page.locator(".choices button").allInnerTexts();
+        await page.keyboard.press("Escape");
+        return all.some((t) => t.startsWith("AWESOME Sink"));
+      };
+    await add("Iron Ingot Smelter");
+    await page.fill("#goal", "60");
+    await page.press("#goal", "Tab");
+    await page.locator("[id='connect-Desc_IronIngot']").click();
+    await page.keyboard.type("iron plate constructor x4");
+    await page.keyboard.press("Enter");
+    await page.fill("#limit", "1");
+    await page.press("#limit", "Tab");
+    await card("Iron Ingot Smelter").locator(".name").click();
+    await page.locator("#chosen button", { hasText: "Sink the other 60/min" }).click();
+    const sink = page.locator(".card.sink");
+    check("sinks: a button sinks what is left over", /Iron Ingot\s+60\/min\s+120 points\/min/.test(await sink.innerText()));
+    // The same sink takes more, with a pull to its card.
+    const plates = await card("Iron Plate Constructor x4").locator(".end.out i").boundingBox(),
+      to = await sink.locator(".name").boundingBox();
+    await page.mouse.move(plates.x + plates.width / 2, plates.y + plates.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 40, to.y + 10, { steps: 5 });
+    await page.mouse.up();
+    check("sinks: a pull to the card adds an item", (await saved()).links.length === 3 && /600 points\/min/.test(await sink.innerText()));
+    await sink.locator(".name").click();
+    check("sinks: tell their power and their points", /140\/min, 30 MW[^]*Iron Plate\s+80\/min, 480 points/.test(await page.locator("#chosen").innerText()));
+    await page.keyboard.press("Delete");
+    check("sinks: the Delete key removes one", (await saved()).places.length === 2 && (await saved()).links.length === 1);
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
+    await add("AWESOME Sink");
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+    check("sinks: an empty one stays in the plan", /Nothing to sink/.test(await sink.innerText()));
+    await add("Alumina Solution");
+    check("sinks: take no fluids", (await offers("Alumina Solution", "Silica")) && !(await offers("Alumina Solution", "Alumina Solution")));
+  }),
 ]);
 await browser.close();
 console.log(problems.length ? `FAILED: ${problems.length} problems` : "OK");
