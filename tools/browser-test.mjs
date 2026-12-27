@@ -359,6 +359,9 @@ await Promise.all([
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 11);
     check("layout: a reload keeps it", JSON.stringify((await saved()).places) === JSON.stringify(large.places) && (await page.inputValue("#spread")) === "4");
+    await page.evaluate(() => (document.querySelector("#arrange").hidden = false));
+    const [slider, reflow, top] = await Promise.all(["#spread-field", "#arrange", "[data-a=top]"].map((q) => page.locator(q).boundingBox()));
+    check("layout: Reflow is next to the slider", reflow.y === slider.y && reflow.x - slider.x - slider.width < 20 && top.x - reflow.x - reflow.width > 100);
     check("layout: draws it", (await colors(page, "#view canvas")) > 20);
   }),
   visit(

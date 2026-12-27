@@ -259,13 +259,16 @@ button.icon {
   background: #26272d;
   pointer-events: auto;
 }
+/* The layout is on the left, the camera on the right. */
+#controls [data-a="top"] {
+  margin-inline-start: auto;
+}
 #spread-field {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 36px;
   padding: 0 10px;
-  margin-inline-end: auto;
   font-size: 14px;
   font-weight: 600;
   border: 1px solid #4d505c;
