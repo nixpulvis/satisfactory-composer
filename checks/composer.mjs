@@ -321,6 +321,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
 {
   const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }]));
   for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
+  const small = [];
   for (const start of ["Motor Assembler", "Computer", "Heavy Modular Frame", "Aluminum Ingot"])
     for (const stack of [undefined, { rows: 2, floors: 2 }]) {
       const s = [...all.values()].find((q) => q.name.startsWith(start)),
@@ -340,6 +341,19 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
         areas.push(size(0) * size(2));
         check(!work(plan, all).problems.some((q) => /same space/.test(q.text)), `${name}: two are in the same space`);
         check(!tangled(plan, all, r, waysOf(plan, all, r).ways), `${name}: the belts are in the way of each other`);
+        for (const p of plan.places) {
+          const { floors, rows } = stackOf(p, all.get(p.source), r.copies[p.id].copies);
+          if (stack) check(p.stack === undefined || !p.stack.auto, `${name}: changes the rows that the person chose`);
+          else {
+            check(spread < 3 || rows * floors === 1, `${name}: a chain that is not in one row`);
+            check(floors === 1 || (spread < 2 && !all.get(p.source).piece.ports.some((o) => o.pipe)), `${name}: ${floors} floors of ${p.source}`);
+          }
+        }
+        if (!stack && s.name.startsWith("Motor") && spread < SPREAD.most - 1)
+          check(
+            plan.places.some((p) => p.stack?.auto),
+            `${name}: no stacks`,
+          );
         const again = JSON.stringify(plan);
         arrange(plan, all, r.copies);
         check(JSON.stringify(plan) === again, `${name}: another layout the second time`);
@@ -348,8 +362,11 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
         areas.every((a, i) => !i || a >= areas[i - 1]),
         `${s.name}: the areas ${areas}`,
       );
+      small.push(areas[0]);
       check(areas[0] < 0.75 * areas[SPREAD.usual], `${s.name}${stack ? " in stacks" : ""}: compact takes ${areas[0]} of ${areas[SPREAD.usual]} m²`);
     }
+  // Each second one has the rows and floors of the person.
+  check(small[0] < 0.75 * small[1], `Reflow takes ${small[0]} m² with its own stacks, and ${small[1]} m² with those of the person`);
 }
 if (problems.length) {
   console.log(problems.join("\n"));

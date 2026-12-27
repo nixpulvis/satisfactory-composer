@@ -27,7 +27,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | Place | What it has |
 | --- | --- |
 | `src/plan.ts` | The plan: what works, what is missing, and the order of the columns |
-| `src/arrange.ts` | Where the blueprints stand, from compact to one lane for each chain |
+| `src/arrange.ts` | Where the blueprints stand, from compact to one lane for each chain, and how many rows and floors their copies have |
 | `src/stack.ts` | The rows, columns and floors of the copies, with the lines between them |
 | `src/ways.ts`, `src/router.ts` | The belts, pipes and skyways between the blueprints |
 | `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts` | What is not a blueprint of the game |

@@ -24,8 +24,11 @@ export interface Place {
   turn: number;
   /** Only for a mine: the row sends its items out at its other end. The page finds which end is better. */
   back?: boolean;
-  /** How its copies stand. The columns follow from the number of copies. Without it, all are in one row on the ground. */
-  stack?: { rows: number; floors: number };
+  /**
+   * How its copies stand. The columns follow from the number of copies. Without it, all are in one row on the ground. auto is a choice of the
+   * page, which a new layout can change.
+   */
+  stack?: { rows: number; floors: number; auto?: boolean };
   limit?: number;
   /** What it must make. auto is a goal of the page itself, for a blueprint that feeds nothing. It goes away when the person connects it. */
   goal?: { item: string; rate: number; auto?: boolean };

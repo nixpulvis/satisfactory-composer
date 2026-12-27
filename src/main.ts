@@ -1511,10 +1511,8 @@ function sinkDetails(p: Place): Node[] {
 /** The rows, the columns and the floors of the copies. The number of copies is known, thus the columns follow from the other two, or the rows from the columns. */
 function stackFields(p: Place, s: Source, copies: number) {
   const { rows, columns, floors } = stackOf(p, s, copies),
-    put = (stack: { rows: number; floors: number }) => {
-      if (stack.rows > 1 || stack.floors > 1) p.stack = stack;
-      else delete p.stack;
-    },
+    // What the person chooses stays, also if it is one row.
+    put = (stack: { rows: number; floors: number }) => (p.stack = stack),
     input = (id: string, label: string, value: number, f: (v: number) => void, off = false) => {
       const i = numberInput(id, value, (v) => f(Math.max(1, Math.round(v ?? 1))), { min: "1", max: String(copies), step: "1" });
       if (off) Object.assign(i, { disabled: true, title: "An opening is at the side where the next row would be." });
@@ -1531,6 +1529,16 @@ function stackFields(p: Place, s: Source, copies: number) {
       put(fixed ? { rows: 1, floors: Math.ceil(copies / v) } : { rows: Math.ceil(copies / v / most), floors: most });
     }),
     input("floors", "Floors", floors, (v) => put({ rows, floors: v })),
+    // Back to the choice of the page.
+    ...(p.stack && !p.stack.auto
+      ? [
+          el(
+            "div",
+            { className: "all files" },
+            button("Let Reflow choose", () => change(() => (p.stack = { ...p.stack!, auto: true }))),
+          ),
+        ]
+      : []),
   );
 }
 function placeDetails(p: Place): Node[] {

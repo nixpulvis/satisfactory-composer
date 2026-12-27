@@ -78,7 +78,7 @@ export const ABOVE = 3;
 const ASIDE = 4;
 
 const far = (p: Vec2[]) => p.slice(1).reduce((sum, q, i) => sum + Math.abs(q[0] - p[i][0]) + Math.abs(q[1] - p[i][1]), 0);
-const long3 = (l: Vec3[]) => l.slice(1).reduce((sum, q, i) => sum + q.reduce((a, v, k) => a + Math.abs(v - l[i][k]), 0), 0);
+export const long3 = (l: Vec3[]) => l.slice(1).reduce((sum, q, i) => sum + q.reduce((a, v, k) => a + Math.abs(v - l[i][k]), 0), 0);
 /** A way from all its points: the level parts, and the lifts between them. */
 function wayOf(points: Vec3[], sky?: Skyway): Way {
   const path = cornersOf(points),

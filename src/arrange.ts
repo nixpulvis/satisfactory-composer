@@ -2,10 +2,10 @@
 // area with short belts. In the middle, the blueprints stand in columns.
 import { mineOf } from "./mines.ts";
 import { placesIn, shownAs, type Level } from "./outposts.ts";
-import { AISLE, GAP, GRID, forward, inOrder, type Place, type Plan, type Result, type Sources } from "./plan.ts";
-import { portAt, space } from "./stack.ts";
+import { AISLE, GAP, GRID, forward, inOrder, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
+import { canStack, portAt, space, stackOf } from "./stack.ts";
 import { within, type Vec2 } from "./router.ts";
-import { tangled, waysOf } from "./ways.ts";
+import { long3, tangled, waysOf } from "./ways.ts";
 
 /** The steps from the least area to the most space. */
 export const SPREAD = { least: 0, usual: 2, most: 4 };
@@ -21,6 +21,11 @@ const AWAY = 120,
    * How to pack. flush: sides without an opening can touch. metre: how many square metres of ground a metre of belt is worth.
    */
   PACKS: Record<number, { flush: boolean; metre: number }> = { 0: { flush: true, metre: 8 }, 1: { flush: false, metre: 20 } },
+  /**
+   * How the copies of a blueprint can stand: the most floors, and how many square metres of ground a metre of belt in front of the rows is
+   * worth. Where each chain has a lane of its own, they are always in one row, because it shows best how the items go.
+   */
+  STACKS: Record<number, { floors: number; metre: number }> = { 0: { floors: 4, metre: 8 }, 1: { floors: 2, metre: 20 }, 2: { floors: 1, metre: 20 } },
   /** What a belt costs that goes through something. A layout without one always wins. */
   TANGLE = 1e9,
   /** The free space in front of an opening. If the belts have no room, the wider one. */
@@ -32,6 +37,7 @@ const up = (v: number) => Math.ceil(v / GRID - 0.01) * GRID,
 /** A blueprint with its copies, or an outpost, at one of its turns. All is measured from its corner. */
 interface Shape {
   turn: number;
+  stack?: Place["stack"];
   w: number;
   l: number;
   /** Where the connections start and end, and the direction away from it. */
@@ -44,7 +50,9 @@ interface Part {
   mine: boolean;
   /** The first one is without a turn. */
   shapes: Shape[];
-  put(x: number, z: number, turn: number): void;
+  /** The same part with the stack that is best for a step to less space. */
+  at(spread: number): Part;
+  put(x: number, z: number, shape: Shape): void;
 }
 interface Spot {
   x: number;
@@ -73,14 +81,38 @@ function boxOf(spots: Iterable<Spot>): Box {
 /** The price of the ground. Half of it is for the square with the same outline, because a long strip is not a small factory. */
 const groundOf = ({ w, l }: Box) => (w * l + ((w + l) / 2) ** 2) / 2;
 
-const found = new Map<string, Pick<Place, "id" | "x" | "y" | "z" | "turn">[]>();
+/** The stack with the least ground and short belts in front of its rows. The choice of the person stays. */
+function stackFor(p: Place, s: Source, copies: number, spread: number): Place["stack"] {
+  if (p.stack && !p.stack.auto) return p.stack;
+  const rule = STACKS[spread];
+  if (!rule || copies < 2 || !canStack(s)) return;
+  // A fluid needs a pump to reach a higher floor, thus it stays on the ground.
+  const most = s.piece.ports.some((o) => o.pipe) ? 1 : rule.floors,
+    known = new Set<string>();
+  let best: { v: number; stack: Place["stack"] } | undefined;
+  for (let floors = 1; floors <= Math.min(most, copies); floors++)
+    for (let rows = 1; rows * floors <= copies; rows++) {
+      const q = { ...p, x: 0, y: 0, z: 0, turn: 0, stack: { rows, floors, auto: true } },
+        stack = stackOf(q, s, copies),
+        name = [stack.rows, stack.columns, stack.floors].join();
+      if (known.has(name)) continue;
+      known.add(name);
+      const { min, max } = stack.space,
+        belts = stack.feeds.flatMap((f) => f.parts).reduce((sum, { path }) => sum + long3(path), 0),
+        v = groundOf({ x0: 0, z0: 0, w: max[0] - min[0] + GAP, l: max[2] - min[2] + GAP }) + rule.metre * belts;
+      if (!best || v < best.v - 1) best = { v, stack: stack.lines > 1 ? { rows: stack.rows, floors: stack.floors, auto: true } : undefined };
+    }
+  return best?.stack;
+}
+
+const found = new Map<string, Pick<Place, "id" | "x" | "y" | "z" | "turn" | "stack">[]>();
 /** Put all places on the ground. An outpost is arranged by itself, and stands apart. */
 export function arrange(plan: Plan, sources: Sources, copies: Result["copies"]) {
   const spread = Math.min(SPREAD.most, Math.max(SPREAD.least, Math.round(spreadOf(plan)))),
     // The search takes a moment, and most changes, such as another name, need no new one.
     key = JSON.stringify([
       spread,
-      plan.places.map((p) => [p.id, p.source, p.in, copies[p.id]?.copies, p.stack, sources.get(p.source)?.piece.min, sources.get(p.source)?.piece.max]),
+      plan.places.map((p) => [p.id, p.source, p.in, copies[p.id]?.copies, p.stack?.auto ? 0 : p.stack, sources.get(p.source)?.piece.min, sources.get(p.source)?.piece.max]),
       plan.links.map((l) => [l.id, l.from, l.fromPort, l.to, l.toPort, l.way]),
       plan.outposts?.map((o) => [o.id, o.in]),
     ]),
@@ -89,7 +121,7 @@ export function arrange(plan: Plan, sources: Sources, copies: Result["copies"]) 
   for (const p of plan.places) delete p.back;
   level(plan, sources, copies, spread, undefined);
   if (found.size > 20) found.delete(found.keys().next().value!);
-  found.set(key, plan.places.map(({ id, x, y, z, turn }) => ({ id, x, y, z, turn }))); // prettier-ignore
+  found.set(key, plan.places.map(({ id, x, y, z, turn, stack }) => ({ id, x, y, z, turn, stack }))); // prettier-ignore
 }
 
 /** Arrange a level. The result is the space of it. */
@@ -116,27 +148,32 @@ function level(plan: Plan, sources: Sources, copies: Result["copies"], spread: n
     const s = sources.get(p.source);
     if (p.in !== id || !s) continue;
     const mine = !!mineOf(p.source),
-      shapes = (mine ? [0] : [0, 1, 2, 3]).map((turn): Shape => {
-        const q = { ...p, x: 0, y: 0, z: 0, turn },
-          { min, max } = space(q, s, copiesAt(p)),
-          outs = s.piece.ports.map((o) => portAt(q, s, o, copiesAt(p)).out);
-        return {
-          turn,
-          w: max[0] - min[0],
-          l: max[2] - min[2],
-          ends: endsOf([q], min[0], min[2]),
-          open: [outs.some(([x]) => x < 0), outs.some(([x]) => x > 0), outs.some(([, z]) => z < 0), outs.some(([, z]) => z > 0)],
-        };
-      });
-    parts.set(p.id, {
+      own = { ...p },
+      shapesOf = (stack: Place["stack"]) =>
+        (mine ? [0] : [0, 1, 2, 3]).map((turn): Shape => {
+          const q = { ...p, x: 0, y: 0, z: 0, turn, stack },
+            { min, max } = space(q, s, copiesAt(p)),
+            outs = s.piece.ports.map((o) => portAt(q, s, o, copiesAt(p)).out);
+          return {
+            turn,
+            stack,
+            w: max[0] - min[0],
+            l: max[2] - min[2],
+            ends: endsOf([q], min[0], min[2]),
+            open: [outs.some(([x]) => x < 0), outs.some(([x]) => x > 0), outs.some(([, z]) => z < 0), outs.some(([, z]) => z > 0)],
+          };
+        });
+    const at = (step: number): Part => ({
       id: p.id,
       mine,
-      shapes,
-      put(x, z, turn) {
-        const { min } = space(Object.assign(p, { x: 0, y: 0, z: 0, turn }), s, copiesAt(p));
+      shapes: shapesOf(stackFor(own, s, copiesAt(p), step)),
+      at,
+      put(x, z, { turn, stack }) {
+        const { min } = space(Object.assign(p, { x: 0, y: 0, z: 0, turn, stack }), s, copiesAt(p));
         ((p.x = x - min[0]), (p.z = z - min[2]));
       },
     });
+    parts.set(p.id, at(Math.max(spread, SPREAD.usual)));
   }
   for (const o of plan.outposts ?? []) {
     const inside = placesIn(plan, o.id);
@@ -145,14 +182,16 @@ function level(plan: Plan, sources: Sources, copies: Result["copies"], spread: n
       by = APART[spread],
       [x0, z0] = [box.x0 - by, box.z0 - by],
       at = inside.map((p): Vec2 => [p.x, p.z]);
-    parts.set(o.id, {
+    const part: Part = {
       id: o.id,
       mine: false,
       shapes: [{ turn: 0, w: box.w + 2 * by, l: box.l + 2 * by, ends: endsOf(inside.filter((p) => sources.has(p.source)), x0, z0), open: [false, false, false, false] }], // prettier-ignore
+      at: () => part,
       put(x, z) {
         inside.forEach((p, i) => ((p.x = at[i][0] + onGrid(x - x0)), (p.z = at[i][1] + onGrid(z - z0))));
       },
-    });
+    };
+    parts.set(o.id, part);
   }
   const links = plan.links.flatMap((l) => {
       const [from, to] = [l.from, l.to].map((q) => shownAs(plan, q, id));
@@ -161,24 +200,26 @@ function level(plan: Plan, sources: Sources, copies: Result["copies"], spread: n
     ahead = forward(plan, sources)(id).filter((b) => parts.has(b.from) && parts.has(b.to)),
     task = { parts, links },
     put = (spots: Spots) => {
-      for (const [q, { x, z, shape }] of spots) parts.get(q)!.put(x, z, shape.turn);
+      for (const [q, { x, z, shape }] of spots) parts.get(q)!.put(x, z, shape);
       return boxOf(spots.values());
     };
   if (LANES[spread]) return put(inLanes(task, ahead, LANES[spread], mines));
-  const columns = inColumns(task, ahead, mines);
+  const steps = (step: number): Task => ({ parts: new Map([...parts].map(([q, p]) => [q, p.at(step)])), links }),
+    /** The factory without its mines. */
+    factory = (spots: Spots) => boxOf([...spots].flatMap(([q, s]) => (mines(q) ? [] : [s]))),
+    // The columns with one row of each blueprint, or with more rows if that takes less ground.
+    columns = [steps(SPREAD.most), task].map((t) => inColumns(t, ahead, mines)).reduce((a, b) => (groundOf(factory(b)) < groundOf(factory(a)) ? b : a));
   if (!PACKS[spread]) return put(columns);
 
   // The least area. The real belts decide in the end, because they have to go around the blueprints and around each other.
   const between = new Set(links.map((l) => l.id)),
     part: Plan = { ...plan, places: placesIn(plan, id).filter((p) => sources.has(p.source)), links: plan.links.filter((l) => between.has(l.id)) },
     result = { copies: Object.fromEntries(part.places.map((p) => [p.id, { copies: copiesAt(p), speed: 1 }])) } as Result,
-    /** The factory without its mines. */
-    factory = (spots: Spots) => boxOf([...spots].flatMap(([q, s]) => (mines(q) ? [] : [s]))),
     area = (spots: Spots) => ((b) => b.w * b.l)(factory(spots)),
     known = new Map<string, { length: number; bad: number }>(),
     /** What a layout costs, in square metres. */
     price = (spots: Spots, metre: number) => {
-      const name = [...spots].map(([q, s]) => [q, s.x, s.z, s.shape.turn].join(" ")).sort().join("\n"); // prettier-ignore
+      const name = [...spots].map(([q, s]) => [q, s.x, s.z, s.shape.turn, s.shape.stack?.rows, s.shape.stack?.floors].join(" ")).sort().join("\n"); // prettier-ignore
       let v = known.get(name);
       if (!v) {
         put(spots);
@@ -192,11 +233,12 @@ function level(plan: Plan, sources: Sources, copies: Result["copies"], spread: n
   // The step before is a choice too, so that a step to less space never makes the factory larger.
   for (let step = SPREAD.usual - 1; step >= spread; step--) {
     const most = area(best),
-      { metre } = PACKS[step];
+      { metre } = PACKS[step],
+      at = steps(step);
     for (const front of FRONTS) {
       let clean = 0;
       // The best guesses come first, thus one or two good ones are enough.
-      for (const s of packed(task, { ...PACKS[step], front })) {
+      for (const s of packed(at, { ...PACKS[step], front })) {
         if (area(s) > most || clean === (parts.size > 15 ? 1 : 2)) continue;
         if (price(s, metre) < TANGLE) clean++;
         if (price(s, metre) < price(best, metre)) best = s;
