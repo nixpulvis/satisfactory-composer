@@ -18,22 +18,15 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm test
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
   # Puts the site on GitHub Pages, if the tests pass.
   publish:
     if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && !github.event.repository.private
     needs: test
-    runs-on: ubuntu-latest
     permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: write
       pages: write
       id-token: write
-    concurrency:
-      group: pages
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - id: deploy
-        uses: actions/deploy-pages@v4
+    uses: ./.github/workflows/site.yml

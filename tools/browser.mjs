@@ -39,5 +39,6 @@ export async function open(browser, files, { address = "http://site.test/", widt
   return { page, errors, blocked, close: () => ctx.close() };
 }
 
-/** The files of a built site. */
-export const folder = (dir) => (url) => (url.hostname === "site.test" ? path.join(dir, url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname)) : null);
+/** The files of a built site. The preview of a pull request has the same ones in its own folder. */
+export const folder = (dir) => (url) =>
+  url.hostname === "site.test" ? path.join(dir, decodeURIComponent(url.pathname.replace(/^\/pr\/\d+/, "")).replace(/\/$/, "/index.html")) : null;
