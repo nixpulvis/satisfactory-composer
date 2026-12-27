@@ -1,0 +1,35 @@
+{
+  "name": "satisfactory-composer",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Compose Satisfactory factories from your own blueprints, with the right ratios, in 3D.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "check": "node checks/composer.mjs",
+    "test": "npm run check && npm run build && node tools/browser-test.mjs",
+    "example": "node tools/example.mjs",
+    "library": "node tools/library.mjs",
+    "one-file": "node tools/one-file.mjs",
+    "format": "prettier --write src tools checks vite.config.js"
+  },
+  "dependencies": {
+    "@fontsource/barlow": "^5.0.0",
+    "@fontsource/barlow-semi-condensed": "^5.0.0",
+    "satisfactory-blueprint-viewer": "git+https://github.com/nixpulvis/satisfactory-blueprint-viewer.git#c2a7b16090d4f13d5daacf0f2d28d040f8c89d8b",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "playwright": "1.63.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "prettier": {
+    "printWidth": 180
+  }
+}

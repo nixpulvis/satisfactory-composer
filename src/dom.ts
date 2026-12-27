@@ -1,0 +1,64 @@
+// Small helpers for the elements of the page.
+export type Child = Node | string;
+export const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
+/** An element. The texts of a file never become markup. */
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
+}
+export function svg<K extends keyof SVGElementTagNameMap>(tag: K, props: Record<string, string> = {}): SVGElementTagNameMap[K] {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(props)) e.setAttribute(k, v);
+  return e;
+}
+
+/** Follow a pointer until the person lets go. move gets only a real move, not the small one of a press. */
+export function follow(e: PointerEvent, move: (q: PointerEvent) => void, done: (q: PointerEvent, moved: boolean, stopped: boolean) => void) {
+  let moved = false;
+  const go = (q: PointerEvent) => {
+      if (q.pointerId !== e.pointerId || !(moved ||= Math.hypot(q.clientX - e.clientX, q.clientY - e.clientY) > 5)) return;
+      move(q);
+    },
+    end = (q: PointerEvent) => {
+      if (q.pointerId !== e.pointerId) return;
+      removeEventListener("pointermove", go);
+      removeEventListener("pointerup", end);
+      removeEventListener("pointercancel", end);
+      done(q, moved, q.type === "pointercancel");
+    };
+  addEventListener("pointermove", go);
+  addEventListener("pointerup", end);
+  addEventListener("pointercancel", end);
+}
+
+/** A line through points, with round corners. All its parts go along x or y. */
+export function bent(points: [number, number][], r = 12) {
+  let d = `M${points[0]}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const [p, [x, y], q] = points.slice(i - 1, i + 2),
+      toward = ([a, b]: [number, number]) => {
+        const n = Math.hypot(a - x, b - y) || 1,
+          k = Math.min(r, n / 2) / n;
+        return `${x + (a - x) * k} ${y + (b - y) * k}`;
+      };
+    d += `L${toward(p)}Q${x} ${y} ${toward(q)}`;
+  }
+  return d + `L${points.at(-1)}`;
+}
+/** A connection that has no way yet, from an output to an input. */
+function elbow(x0: number, y0: number, x1: number, y1: number) {
+  const [x, y] = [(x0 + x1) / 2, (y0 + y1) / 2];
+  return bent(x1 > x0 + 28 ? [[x0, y0], [x, y0], [x, y1], [x1, y1]] : [[x0, y0], [x0 + 14, y0], [x0 + 14, y], [x1 - 14, y], [x1 - 14, y1], [x1, y1]]); // prettier-ignore
+}
+/** The line that follows the pointer while a person pulls a new connection. It covers the page, and out says which end stays. */
+export function pullLine(x: number, y: number, out: boolean) {
+  const path = svg("path"),
+    s = svg("svg", { class: "pull" });
+  s.append(path);
+  document.body.append(s);
+  return {
+    to: (a: number, b: number) => path.setAttribute("d", out ? elbow(x, y, a, b) : elbow(a, b, x, y)),
+    end: () => s.remove(),
+  };
+}

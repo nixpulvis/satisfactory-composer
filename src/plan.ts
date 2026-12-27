@@ -1,0 +1,594 @@
+// A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
+import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import { BELTS, RECIPES, copiesOf, isFluid, itemName, markFor, piecePower, solve, type Piece, type Port, type Solution } from "satisfactory-blueprint-viewer/plan";
+import { mineOf } from "./mines.ts";
+import { bundlesAt, placesIn, shownAs, tradeOf, type Level } from "./outposts.ts";
+
+/** A blueprint that a person can use in a plan. */
+export interface Source {
+  key: string;
+  name: string;
+  blueprint: Blueprint;
+  piece: Piece;
+}
+export interface Place {
+  id: string;
+  /** The key of its source. */
+  source: string;
+  /** The middle of its first copy on the ground, and its height. */
+  x: number;
+  y: number;
+  z: number;
+  /** Quarter turns. */
+  turn: number;
+  /** Only for a mine: the row sends its items out at its other end. The page finds which end is better. */
+  back?: boolean;
+  limit?: number;
+  /** What it must make. auto is a goal of the page itself, for a blueprint that feeds nothing. It goes away when the person connects it. */
+  goal?: { item: string; rate: number; auto?: boolean };
+  /** The corner of its card in the graph. */
+  node?: [x: number, y: number];
+  /** The outpost that it is in. */
+  in?: string;
+}
+export interface Outpost {
+  id: string;
+  name: string;
+  in?: string;
+  node?: [x: number, y: number];
+  /** The person moved a card in it. */
+  drawn?: boolean;
+}
+export interface Joint {
+  id: string;
+  from: string;
+  fromPort: string;
+  to: string;
+  toPort: string;
+  item: string;
+  /** How it goes. Without this, the page takes a skyway for a mine or an outpost that is far away. */
+  way?: "belt" | "skyway";
+}
+export interface Plan {
+  places: Place[];
+  links: Joint[];
+  outposts?: Outpost[];
+  /** The person moved something. Then the page does not move it back. */
+  manual?: boolean;
+  /** The same for the cards of the graph. */
+  drawn?: boolean;
+}
+export type Sources = Map<string, Source>;
+type Vec3 = [number, number, number];
+
+const GRID = 8,
+  /** The free space between two columns, and between two rows. */
+  AISLE = 16,
+  GAP = 8;
+
+export const newId = (used: { id: string }[]) => {
+  let n = used.length + 1;
+  while (used.some((u) => u.id === "p" + n)) n++;
+  return "p" + n;
+};
+export const sizeOf = ({ piece: { min, max } }: Source) => ({ w: max[0] - min[0], l: max[2] - min[2], h: max[1] - min[1] });
+
+export interface Result extends Solution {
+  /** The copies of each place, and their speed. */
+  copies: Record<string, { copies: number; speed: number }>;
+  power: number;
+  machines: number;
+  /** The power and the machines of each place. */
+  load: Record<string, { power: number; machines: number }>;
+  problems: { place?: string; text: string }[];
+}
+
+export function work(plan: Plan, sources: Sources): Result {
+  const places = plan.places.filter((p) => sources.has(p.source)),
+    of = (id: string) => sources.get(plan.places.find((p) => p.id === id)!.source)!,
+    back = goesAround(plan, sources),
+    early = goesFirst(plan, sources),
+    fresh = (l: Joint) => plan.links.some((q) => q.to === l.to && q.item === l.item && !back.has(q.id)),
+    s = solve(
+      places.map((p) => ({
+        id: p.id,
+        piece: sources.get(p.source)!.piece,
+        limit: p.limit,
+        goal: p.goal,
+        // What comes back is not enough. If nothing else brings the item, the rest comes from outside the plan.
+        open: plan.links.filter((l) => l.to === p.id && comesBack(plan, sources, l) && !fresh(l)).map((l) => l.item),
+      })),
+      plan.links.map((l) => ({ ...l, first: early.has(l.id) })),
+    ),
+    copies = Object.fromEntries(places.map((p) => [p.id, copiesOf(s.runs[p.id])])),
+    load: Result["load"] = {},
+    problems: Result["problems"] = [];
+  let power = 0,
+    machines = 0;
+  for (const p of places) {
+    const { copies: n, speed } = copies[p.id],
+      { piece, name } = of(p.id);
+    load[p.id] = { power: n * piecePower(piece, speed), machines: n * piece.machines.reduce((a, g) => a + g.count, 0) };
+    power += load[p.id].power;
+    machines += load[p.id].machines;
+    if (p.goal && !p.goal.auto && s.reached[p.id] < 0.999) {
+      const can = s.reached[p.id] * p.goal.rate;
+      problems.push({ place: p.id, text: `${name} makes only ${number(can)} of ${number(p.goal.rate)} ${itemName(p.goal.item)}/min, because of a limit.` });
+    }
+  }
+  for (const p of places) {
+    const { piece, name } = of(p.id),
+      left = s.spare[p.id],
+      made = Object.keys(piece.net).filter((i) => piece.net[i] > 0),
+      inLoop = plan.links.some((l) => l.to === p.id && comesAfter(plan, p.id, l.from));
+    if (p.goal?.auto && inLoop && s.reached[p.id] < 0.001 && !places.some((q) => q.limit === 0))
+      problems.push({ place: p.id, text: `${name} is in a loop that uses more than it makes, so it can't run. Connect another source for one of its inputs.` });
+    // A machine with two products stops when one of them has no place to go.
+    for (const i of made) {
+      if (made.length < 2 || i === p.goal?.item || !(left[i] > 0.01) || !plan.links.some((l) => l.from === p.id && l.item === i)) continue;
+      const other = made.find((q) => q !== i && !(left[q] > 0.01));
+      problems.push({
+        place: p.id,
+        text:
+          `${name} has ${number(left[i])}${unit(i)} of ${itemName(i)} left over. It stops when that ${isFluid(i) ? "pipe" : "belt"} is full, so use the rest` +
+          (other ? `, or get some of the ${itemName(other)} from another blueprint.` : "."),
+      });
+    }
+  }
+  // All connections at one opening share its belt.
+  const belts = new Map<string, { place: string; port: Port; rate: number; item: string }>();
+  for (const l of plan.links) {
+    const v = s.flows[l.id] ?? 0;
+    for (const [place, id] of [
+      [l.from, l.fromPort],
+      [l.to, l.toPort],
+    ]) {
+      const port = of(place).piece.ports.find((q) => q.id === id);
+      if (!port) continue;
+      const key = place + "\n" + id,
+        q = belts.get(key) ?? { place, port, rate: 0, item: l.item };
+      q.rate += v;
+      belts.set(key, q);
+    }
+  }
+  for (const { place, port, rate, item } of belts.values()) {
+    if (rate <= port.most + 0.01) continue;
+    const mark = markFor(rate, port.pipe),
+      what = port.pipe ? "pipe" : "belt",
+      now = `The ${what} of ${of(place).name} carries ${number(port.most)}/min, and ${number(rate)} ${itemName(item)}/min go ${port.out ? "out" : "in"} there.`;
+    problems.push({ place, text: `${now} ${mark ? `It needs a Mk.${mark} ${what}` : `No ${what} is fast enough, so use more than one`}.` });
+  }
+  const boxes = places.map((p) => ({ p, ...space(p, sources.get(p.source)!, copies[p.id].copies) }));
+  boxes.forEach((a, i) =>
+    boxes.slice(i + 1).forEach((b) => {
+      if ([0, 1, 2].every((k) => a.min[k] < b.max[k] - 0.1 && b.min[k] < a.max[k] - 0.1))
+        problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} are in the same space.` });
+    }),
+  );
+  return { ...s, copies, power, machines, load, problems };
+}
+
+export const number = (v: number) => (Math.abs(v) >= 1000 ? Math.round(v) : +v.toFixed(v < 10 ? 2 : 1)).toLocaleString("en-US");
+export const unit = (item: string) => (isFluid(item) ? " m³/min" : "/min");
+
+const turned = (x: number, z: number, turn: number): [number, number] =>
+  [
+    [x, z],
+    [z, -x],
+    [-x, -z],
+    [-z, x],
+  ][((turn % 4) + 4) % 4] as [number, number];
+/** The place of a point of a blueprint in the plan. copy is the number of the copy, from 0. The copies stand in a row, along x of the blueprint. */
+export function toWorld(p: Place, s: Source, [x, y, z]: Vec3, copy = 0): Vec3 {
+  const { min, max } = s.piece,
+    [a, b] = turned(x - (min[0] + max[0]) / 2 + copy * sizeOf(s).w, z - (min[2] + max[2]) / 2, p.turn);
+  return [p.x + a, p.y + y - min[1], p.z + b];
+}
+/** The space that all copies take. */
+export function space(p: Place, s: Source, copies: number): { min: Vec3; max: Vec3 } {
+  const a = toWorld(p, s, s.piece.min, 0),
+    b = toWorld(p, s, s.piece.max, Math.max(1, copies) - 1);
+  return { min: a.map((v, i) => Math.min(v, b[i])) as Vec3, max: a.map((v, i) => Math.max(v, b[i])) as Vec3 };
+}
+/** The place of an opening. A row takes its items at the end where the opening is. out is the direction away from the blueprint. */
+export function portAt(p: Place, s: Source, port: Port, copies: number): { at: Vec3; out: [number, number] } {
+  const { min, max } = s.piece,
+    [, y, z] = port.at,
+    x = p.back ? min[0] + max[0] - port.at[0] : port.at[0],
+    far = x > (min[0] + max[0]) / 2,
+    // The nearest side of the blueprint. The sides at the ends of the row come first.
+    sides: [number, [number, number]][] = [
+      [x - min[0], [-1, 0]],
+      [max[0] - x, [1, 0]],
+      [z - min[2] + 0.5, [0, -1]],
+      [max[2] - z + 0.5, [0, 1]],
+    ],
+    [, [dx, dz]] = sides.reduce((a, b) => (b[0] < a[0] ? b : a));
+  return { at: toWorld(p, s, [x, y, z], far ? Math.max(1, copies) - 1 : 0), out: turned(dx, dz, p.turn) };
+}
+
+/** The place on the grid of the game: the edges of the blueprint are on the lines of the foundations. */
+export function snap(p: Place, s: Source) {
+  const { w, l } = sizeOf(s),
+    [a, b] = p.turn % 2 ? [l, w] : [w, l],
+    to = (v: number, size: number) => Math.round((v - size / 2) / GRID) * GRID + size / 2;
+  p.x = to(p.x, a);
+  p.z = to(p.z, b);
+  return p;
+}
+
+const canCarry = (port: Port, item: string) => port.pipe === isFluid(item) && (!port.items.length || port.items.includes(item));
+/** The opening for an item. An opening that has the same item comes first, then a free one. */
+export function portFor(plan: Plan, place: Place, s: Source, item: string, out: boolean): Port | undefined {
+  const ports = s.piece.ports.filter((q) => q.out === out && canCarry(q, item)),
+    at = (q: Port) => plan.links.filter((l) => (out ? l.from === place.id && l.fromPort === q.id : l.to === place.id && l.toPort === q.id));
+  return ports.find((q) => at(q).some((l) => l.item === item)) ?? ports.find((q) => !at(q).length) ?? ports[0];
+}
+/** The items that can go from one opening to the other. */
+export function common(a: Source, from: Port, b: Source, to: Port): string[] {
+  return Object.keys(a.piece.net).filter((i) => a.piece.net[i] > 0 && b.piece.net[i] < 0 && canCarry(from, i) && canCarry(to, i));
+}
+/** Join two places. The result is what is wrong, or nothing. */
+export function connect(plan: Plan, sources: Sources, from: Place, to: Place, item: string, ports: { from?: Port; to?: Port } = {}): string | undefined {
+  const [a, b] = [from, to].map((p) => sources.get(p.source)!),
+    out = ports.from ?? portFor(plan, from, a, item, true),
+    into = ports.to ?? portFor(plan, to, b, item, false);
+  if (!out) return `${a.name} has no opening where ${itemName(item)} comes out.`;
+  if (!into) return `${b.name} has no opening that takes ${itemName(item)}.`;
+  plan.links = plan.links.filter((l) => !(l.from === from.id && l.to === to.id && l.item === item));
+  plan.links.push({ id: newId(plan.links), from: from.id, fromPort: out.id, to: to.id, toPort: into.id, item });
+}
+
+/** What a blueprint is for: the first product of one of its machines that it does not use itself. */
+export function mainItem({ piece: { machines, net } }: Source): string | undefined {
+  return machines.map((g) => RECIPES[g.recipe].out[0][0]).find((i) => net[i] > 0) ?? Object.keys(net).find((i) => net[i] > 0);
+}
+const finite = (n: number) => (Number.isFinite(n) ? n : 1);
+/** The most copies that can work, because of the limits of this place and of those that feed it. Without such a limit it is Infinity. */
+function most(plan: Plan, sources: Sources, p: Place, known = new Map<string, number>()): number {
+  let n = p.limit ?? Infinity;
+  if (known.has(p.id)) return known.get(p.id)!;
+  // For items that go around: the way back comes here again.
+  known.set(p.id, n);
+  for (const [item, rate] of Object.entries(sources.get(p.source)?.piece.net ?? {})) {
+    const links = rate < 0 ? plan.links.filter((l) => l.to === p.id && l.item === item) : [];
+    // What goes around is not all that there is: the rest comes from outside.
+    if (!links.length || links.some((l) => comesBack(plan, sources, l))) continue;
+    const comes = links.reduce((sum, l) => {
+      const q = plan.places.find((o) => o.id === l.from)!;
+      return sum + most(plan, sources, q, known) * (sources.get(q.source)?.piece.net[item] ?? 0);
+    }, 0);
+    n = Math.min(n, comes / -rate);
+  }
+  known.set(p.id, n);
+  return n;
+}
+/**
+ * Each blueprint that feeds nothing has work of its own, until the person says how much it should make: as much as the limits in the plan
+ * permit, or one copy if there is no limit.
+ */
+export function giveWork(plan: Plan, sources: Sources) {
+  for (const p of plan.places) {
+    const s = sources.get(p.source),
+      item = s && mainItem(s),
+      // What only comes back, such as water, is not what the blueprint is for.
+      feeds = plan.links.some((l) => l.from === p.id && !comesBack(plan, sources, l));
+    if (p.goal && !p.goal.auto) continue;
+    delete p.goal;
+    if (item && !feeds) p.goal = { item, rate: s.piece.net[item] * finite(most(plan, sources, p)), auto: true };
+  }
+  // In a loop, each blueprint feeds another one. The first one that has no goal behind it is then the end.
+  for (const p of plan.places) {
+    const s = sources.get(p.source),
+      item = s && mainItem(s);
+    if (item && !plan.places.some((q) => q.goal && comesAfter(plan, p.id, q.id))) p.goal = { item, rate: s.piece.net[item] * finite(most(plan, sources, p)), auto: true };
+  }
+}
+
+/** The places that only feed this one, directly or through others. A place with a goal of the person has a use of its own. */
+export function onlyFor(plan: Plan, sources: Sources, id: string): Place[] {
+  const gone = new Set([id]);
+  for (let more = true; more;) {
+    more = false;
+    for (const p of plan.places) {
+      const to = plan.links.filter((l) => l.from === p.id && !comesBack(plan, sources, l));
+      if (gone.has(p.id) || !to.length || (p.goal && !p.goal.auto) || !to.every((l) => gone.has(l.to))) continue;
+      gone.add(p.id);
+      more = true;
+    }
+  }
+  return plan.places.filter((p) => p.id !== id && gone.has(p.id));
+}
+export function remove(plan: Plan, ids: string[]) {
+  plan.places = plan.places.filter((p) => !ids.includes(p.id));
+  plan.links = plan.links.filter((l) => !ids.includes(l.from) && !ids.includes(l.to));
+}
+
+/** Put a new place beside another one, where nothing else is. side is -1 for before it, and 1 for after it. */
+export function beside(plan: Plan, sources: Sources, copies: Result["copies"], p: Place, near: Place, side: -1 | 1) {
+  const s = sources.get(p.source)!,
+    n = (q: Place) => copies[q.id]?.copies ?? 1,
+    b = space(near, sources.get(near.source)!, n(near)),
+    { w, l } = sizeOf(s);
+  Object.assign(p, { turn: 0, y: near.y, x: side < 0 ? b.min[0] - AISLE - w * Math.max(1, n(p)) + w / 2 : b.max[0] + AISLE + w / 2, z: b.min[2] + l / 2 });
+  snap(p, s);
+  const others = plan.places.filter((q) => q !== p).map((q) => space(q, sources.get(q.source)!, n(q)));
+  for (let i = 0; i < 500; i++) {
+    const a = space(p, s, n(p));
+    if (!others.some((o) => [0, 1, 2].every((k) => a.min[k] < o.max[k] - 0.1 && o.min[k] < a.max[k] - 0.1))) return;
+    p.z += GRID;
+  }
+}
+
+/** The blueprints that make an item, with the best one first: it makes that item and little else, and it is the largest. */
+export function makersOf(item: string, sources: Iterable<Source>): Source[] {
+  return [...sources]
+    .filter((s) => s.piece.net[item] > 0)
+    .sort((a, b) => {
+      const extra = (s: Source) => Object.values(s.piece.net).filter((v) => v > 0).length;
+      return extra(a) - extra(b) || b.piece.net[item] - a.piece.net[item];
+    });
+}
+
+/** Add blueprints for all that a place needs, and for what those need, if there is one. A blueprint that is in the plan already is used again. */
+export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: string) => Source | undefined) {
+  const todo = [start],
+    done = new Set<string>();
+  while (todo.length) {
+    const p = todo.shift()!;
+    if (done.has(p.id)) continue;
+    done.add(p.id);
+    for (const [item, v] of Object.entries(sources.get(p.source)!.piece.net)) {
+      if (v >= 0 || plan.links.some((l) => l.to === p.id && l.item === item)) continue;
+      // One that comes after this place gives something back, such as water. It is the last choice, and the rest then comes from outside.
+      const makers = plan.places.filter((q) => q.id !== p.id && (sources.get(q.source)?.piece.net[item] ?? 0) > 0);
+      let from = makers.find((q) => !comesAfter(plan, p.id, q.id)) ?? makers[0];
+      if (!from) {
+        const s = choose(item);
+        if (!s) continue;
+        from = { id: newId(plan.places), source: s.key, x: p.x, y: p.y, z: p.z, turn: p.turn, ...(p.in && { in: p.in }) };
+        plan.places.push(from);
+      }
+      if (!connect(plan, sources, from, p, item)) todo.push(from);
+    }
+  }
+  // What a machine makes beside its product stops it when nothing takes it. Thus it goes to a place that needs it, and there it goes in first.
+  for (const p of plan.places) {
+    if (!done.has(p.id)) continue;
+    const s = sources.get(p.source)!;
+    for (const [item, v] of Object.entries(s.piece.net)) {
+      if (v <= 0 || item === mainItem(s) || plan.links.some((l) => l.from === p.id && l.item === item)) continue;
+      const to = plan.places.find((q) => q !== p && done.has(q.id) && (sources.get(q.source)!.piece.net[item] ?? 0) < 0);
+      if (to) connect(plan, sources, p, to, item);
+    }
+  }
+}
+/** A connection that brings back what a machine only has left, such as the water of aluminum scrap. */
+function comesBack(plan: Plan, sources: Sources, l: Joint) {
+  const { machines } = sources.get(plan.places.find((p) => p.id === l.from)!.source)!.piece,
+    // The first product of a recipe is what it is for.
+    main = machines.some((g) => RECIPES[g.recipe].out[0][0] === l.item);
+  return !main && comesAfter(plan, l.to, l.from);
+}
+/** The connections that go in before others with the same item: what comes back, and what a machine only has left beside its product. */
+export function goesFirst(plan: Plan, sources: Sources): Set<string> {
+  const back = goesAround(plan, sources),
+    main = (l: Joint) => mainItem(sources.get(plan.places.find((p) => p.id === l.from)!.source)!) === l.item;
+  return new Set([...back, ...plan.links.filter((l) => !main(l) && plan.links.some((q) => q.to === l.to && q.item === l.item && !back.has(q.id) && main(q))).map((l) => l.id)]);
+}
+/** The connections that close a loop, where another one brings the same item from outside the loop, or where they bring back what is left. */
+export function goesAround(plan: Plan, sources: Sources): Set<string> {
+  const loop = plan.links.filter((l) => comesAfter(plan, l.to, l.from));
+  return new Set(loop.filter((l) => comesBack(plan, sources, l) || plan.links.some((q) => q.to === l.to && q.item === l.item && !loop.includes(q))).map((l) => l.id));
+}
+function comesAfter(plan: Plan, from: string, id: string, seen = new Set<string>()): boolean {
+  if (from === id) return true;
+  if (seen.has(from)) return false;
+  seen.add(from);
+  return plan.links.some((l) => l.from === from && comesAfter(plan, l.to, id, seen));
+}
+
+/** What shows at a level, in columns: from the last part to the ore. */
+function columnsOf(ids: string[], links: { from: string; to: string }[], last: (id: string) => boolean = () => false): string[][] {
+  const column = new Map<string, number>(),
+    to = new Map(ids.map((id) => [id, [...new Set(links.filter((l) => l.from === id && l.to !== id && ids.includes(l.to)).map((l) => l.to))]])),
+    // The way that goes to where it came from is the one that closes a loop. It does not count for the columns.
+    way = new Set<string>(),
+    done = new Set<string>(),
+    open = (id: string) => {
+      if (done.has(id)) return;
+      way.add(id);
+      to.set(
+        id,
+        to.get(id)!.filter((q) => {
+          if (!way.has(q)) open(q);
+          return !way.has(q);
+        }),
+      );
+      way.delete(id);
+      done.add(id);
+    },
+    steps = (id: string): number => {
+      if (!column.has(id)) column.set(id, Math.max(0, ...to.get(id)!.map((q) => 1 + steps(q))));
+      return column.get(id)!;
+    };
+  // From the start of the factory, so that the loop breaks where it comes back.
+  for (const id of ids) if (!links.some((l) => l.to === id && ids.includes(l.from))) open(id);
+  ids.forEach(open);
+  ids.forEach(steps);
+  const end = Math.max(0, ...ids.filter((id) => !last(id)).map((id) => column.get(id)! + 1));
+  for (const id of ids) if (last(id)) column.set(id, end);
+  return Array.from({ length: Math.max(0, ...column.values()) + 1 }, (_, c) => ids.filter((id) => column.get(id) === c));
+}
+/** Things in their columns, each one near those that it joins, in the order in which the connections cross least. */
+function inOrder(
+  ids: string[],
+  links: { from: string; to: string }[],
+  size: (id: string) => number,
+  gap: number,
+  put: (id: string, column: number, start: number) => void,
+  last?: (id: string) => boolean,
+  /** The space for a connection that goes past a column. Without it, there is none. */
+  pass?: number,
+) {
+  const columns = columnsOf(ids, links, last),
+    at = new Map(columns.flatMap((l, c) => l.map((id): [string, number] => [id, c]))),
+    // Each connection between two columns that are side by side.
+    steps: [left: string, right: string][] = [];
+  for (const { from, to } of links) {
+    const [a, b] = [at.get(from), at.get(to)];
+    if (a === undefined || b === undefined || a <= b) continue;
+    let left = from;
+    for (let c = a - 1; c > b && pass !== undefined; c--) {
+      const id = ["past", from, to, c].join(" ");
+      if (!at.has(id)) (at.set(id, c), columns[c].push(id));
+      steps.push([left, id]);
+      left = id;
+    }
+    steps.push([left, to]);
+  }
+  const place = () => new Map(columns.flatMap((l) => l.map((id, i): [string, number] => [id, (i + 0.5) / l.length]))),
+    beside = (id: string, k: 0 | 1) => steps.filter((s) => s[1 - k] === id).map((s) => s[k]),
+    crossings = () => {
+      const p = place();
+      let n = 0;
+      steps.forEach(([a, b], i) => {
+        for (const [c, d] of steps.slice(i + 1)) if (at.get(a) === at.get(c) && at.get(b) === at.get(d) && (p.get(a)! - p.get(c)!) * (p.get(b)! - p.get(d)!) < 0) n++;
+      });
+      return n;
+    },
+    /** Put each column in the order of what it joins at one side. */
+    sweep = (k: 0 | 1) => {
+      for (const list of k ? columns : [...columns].reverse()) {
+        const p = place(),
+          wish = new Map(
+            list.map((id) => {
+              const l = beside(id, k);
+              return [id, l.length ? l.reduce((sum, q) => sum + p.get(q)!, 0) / l.length : p.get(id)!];
+            }),
+          );
+        list.sort((a, b) => wish.get(a)! - wish.get(b)!);
+      }
+    };
+  let best = { n: Infinity, columns: [] as string[][] };
+  for (let i = 0; i < 8 && best.n; i++) {
+    sweep(i % 2 ? 0 : 1);
+    const n = crossings();
+    if (n < best.n) best = { n, columns: columns.map((l) => [...l]) };
+  }
+  const middle = new Map<string, number>();
+  best.columns.forEach((list, c) => {
+    const parts = list.map((id) => {
+      const to = beside(id, 1).filter((q) => middle.has(q));
+      return { id, h: at.has(id) && ids.includes(id) ? size(id) : pass!, wish: to.length ? to.reduce((sum, q) => sum + middle.get(q)!, 0) / to.length : undefined };
+    });
+    // Each one as near as possible to where its connection is straight, and then the column as a whole.
+    let y = -Infinity;
+    const starts = parts.map(({ h, wish }) => {
+        const s = Math.max(y, wish === undefined ? (y > -Infinity ? y : 0) : wish - h / 2);
+        y = s + h + gap;
+        return s;
+      }),
+      off = parts.flatMap(({ h, wish }, i) => (wish === undefined ? [] : [wish - h / 2 - starts[i]])),
+      by = off.length ? off.reduce((a, b) => a + b) / off.length : -(y - gap) / 2;
+    parts.forEach(({ id, h }, i) => {
+      const s = starts[i] + by;
+      middle.set(id, s + h / 2);
+      if (ids.includes(id)) put(id, c, s);
+    });
+  });
+}
+
+/** The connections at a level without those that only bring something back. */
+function forward(plan: Plan, sources: Sources) {
+  const back = goesAround(plan, sources);
+  return (level: Level) => bundlesAt(plan, level).filter((b) => !b.links.every((l) => back.has(l.id)));
+}
+/** Put all places in columns on the ground. Each row ends at the aisle in front of the next column. An outpost has its own columns, and stands apart. */
+export function arrange(plan: Plan, sources: Sources, copies: Result["copies"]) {
+  const APART = 32,
+    // The mines are far from the factory, one after the other.
+    AWAY = 120,
+    isMine = (id: string) => !!mineOf(plan.places.find((p) => p.id === id)?.source ?? ""),
+    onGrid = (v: number) => Math.round(v / GRID) * GRID,
+    ahead = forward(plan, sources);
+  /** Arrange a level. The result is the space of it. */
+  const level = (id: Level): { x0: number; z0: number; w: number; l: number } => {
+    const parts = new Map<string, { w: number; l: number; put(x: number, z: number): void }>();
+    for (const p of plan.places) {
+      const s = sources.get(p.source);
+      if (p.in !== id || !s) continue;
+      const { w, l } = sizeOf(s);
+      parts.set(p.id, {
+        w: w * Math.max(1, copies[p.id]?.copies ?? 1),
+        l,
+        put: (x, z) => snap(Object.assign(p, { turn: 0, y: 0, x: x + w / 2, z: z + l / 2 }), s),
+      });
+    }
+    for (const o of plan.outposts ?? []) {
+      const inside = placesIn(plan, o.id);
+      if (o.in !== id || !inside.length) continue;
+      const box = level(o.id);
+      parts.set(o.id, {
+        w: box.w + 2 * APART,
+        l: box.l + 2 * APART,
+        put(x, z) {
+          const [dx, dz] = [onGrid(x + APART - box.x0), onGrid(z + APART - box.z0)];
+          for (const p of inside) ((p.x += dx), (p.z += dz));
+        },
+      });
+    }
+    const rows: { id: string; c: number; z: number }[] = [];
+    inOrder([...parts.keys()], ahead(id), (q) => parts.get(q)!.l, GAP, (q, c, z) => rows.push({ id: q, c, z: onGrid(z) }), isMine); // prettier-ignore
+    let right = 0,
+      left = 0,
+      column = 0;
+    for (const { id: q, c, z } of rows) {
+      if (c > column) [right, column] = [left - (isMine(q) ? AWAY : AISLE), c];
+      const part = parts.get(q)!;
+      part.put(right - part.w, z);
+      left = Math.min(left, right - part.w);
+    }
+    const z0 = Math.min(0, ...rows.map((q) => q.z)),
+      z1 = Math.max(0, ...rows.map((q) => q.z + parts.get(q.id)!.l));
+    return { x0: left, z0, w: -left, l: z1 - z0 };
+  };
+  level(undefined);
+}
+
+/** The size of a card in the graph. */
+export const CARD = { w: 280, head: 40, row: 42, foot: 48, gap: 110 };
+export const rowsHeight = (ins: number, outs: number) => CARD.head + CARD.row * Math.max(1, ins, outs) + CARD.foot;
+/** The height of the card of a place or an outpost. */
+export function cardHeight(plan: Plan, sources: Sources, result: Result, id: string) {
+  const p = plan.places.find((q) => q.id === id);
+  if (!p) {
+    const t = tradeOf(plan, sources, result, id);
+    return rowsHeight(t.in.size, t.out.size);
+  }
+  const v = Object.values(sources.get(p.source)!.piece.net),
+    out = v.filter((n) => n > 0).length;
+  return rowsHeight(v.length - out, out);
+}
+export const cardsAt = (plan: Plan, level: Level) => [...plan.places, ...(plan.outposts ?? [])].filter((q) => q.in === level);
+/** Put all cards of a level in columns, the ore on the left. */
+export function layout(plan: Plan, sources: Sources, result: Result, level: Level) {
+  const back = goesAround(plan, sources),
+    // What comes back arrives over the top, thus what brings the rest of it is above the others.
+    beside = (id: string) =>
+      plan.links.some((l) => !back.has(l.id) && shownAs(plan, l.from, level) === id && plan.links.some((q) => back.has(q.id) && q.to === l.to && q.item === l.item)),
+    cards = cardsAt(plan, level).sort((a, b) => +beside(b.id) - +beside(a.id));
+  inOrder(cards.map((q) => q.id), forward(plan, sources)(level), (id) => cardHeight(plan, sources, result, id), 24, (id, c, y) => (cards.find((q) => q.id === id)!.node = [-c * (CARD.w + CARD.gap), Math.round(y)]), undefined, 24); // prettier-ignore
+}
+/** Put a card at a point, or below it if another card is there. */
+export function putCard(plan: Plan, sources: Sources, result: Result, card: Place | Outpost, x: number, y: number) {
+  const height = (id: string) => cardHeight(plan, sources, result, id),
+    h = height(card.id),
+    others = cardsAt(plan, card.in)
+      .filter((q) => q !== card && q.node)
+      .map((q) => ({ x: q.node![0], y: q.node![1], h: height(q.id) }));
+  for (let hit; (hit = others.find((o) => Math.abs(o.x - x) < CARD.w + 10 && y < o.y + o.h + 10 && o.y < y + h + 10));) y = hit.y + hit.h + 16;
+  card.node = [Math.round(x), Math.round(y)];
+}
+
+export const beltMark = (rate: number, fluid: boolean) => markFor(rate, fluid) || (fluid ? 2 : BELTS.length);

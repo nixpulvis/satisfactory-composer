@@ -1,0 +1,380 @@
+// Opens the built app in a real browser. With words after the command, only the visits with one of them in their name run.
+//
+//   npm run build && node tools/browser-test.mjs phone
+import path from "node:path";
+import { folder, launch, open } from "./browser.mjs";
+
+const ROOT = path.resolve(import.meta.dirname, ".."),
+  files = folder(path.join(ROOT, "dist")),
+  fixture = (f) => path.join(ROOT, "test/fixtures", f),
+  problems = [];
+const check = (what, ok) => {
+  console.log(ok ? "ok:" : "PROBLEM:", what);
+  if (!ok) problems.push(what);
+};
+/** The number of colors in the picture of a model. An empty one has one or two. */
+const colors = (page, q) =>
+  page.evaluate((q) => {
+    const c = document.querySelector(q),
+      { data } = c.getContext("2d").getImageData(0, 0, c.width, c.height);
+    return new Set(new Uint32Array(data.buffer)).size;
+  }, q);
+const browser = await launch();
+const only = process.argv.slice(2);
+const visit = async (what, address, options, f) => {
+  if (only.length && !only.some((w) => what.includes(w))) return;
+  const s = await open(browser, files, { address: "http://site.test/" + address, ...options });
+  try {
+    await f(s.page);
+  } catch (e) {
+    check(`${what}: ${String(e).split("\n")[0]}`, false);
+  }
+  check(`${what}: no errors ${s.errors.join(" ")}`, !s.errors.length);
+  check(`${what}: asks no other site for anything ${s.blocked.join(" ")}`, !s.blocked.length);
+  await s.close();
+};
+const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+await Promise.all([
+  visit("app", "", {}, async (page) => {
+    const text = (id) => page.locator(id).innerText(),
+      // The numbers show on a press, and only if nothing is chosen. This reads all of them, and closes them again.
+      total = async () => {
+        await shut();
+        await page.click("#summary");
+        await page.evaluate(() => document.querySelectorAll("#total details").forEach((d) => (d.open = true)));
+        const t = await text("#total");
+        await shut();
+        return t;
+      },
+      shut = async () => {
+        while (await page.locator("#close").isVisible()) await page.click("#close");
+        await page.waitForTimeout(100);
+      },
+      // Add a blueprint with the button.
+      add = async (name) => {
+        await page.click("#add");
+        await page.keyboard.type(name);
+        await page.locator(".choices button", { hasText: new RegExp(`^${name}$`) }).click();
+      },
+      clear = async () => {
+        await page.click("#menu-button");
+        await page.click("#clear");
+      },
+      press = (name) => page.locator(".card .name", { hasText: name }).click(),
+      more = () => page.evaluate(() => document.querySelectorAll("#chosen details").forEach((d) => (d.open = true)));
+    await page.click("#add");
+    await page.waitForFunction(() => document.querySelectorAll(".choices details button").length > 50);
+    check("app: the list starts short", (await page.locator(".choices button:visible").count()) < 3);
+    await page.keyboard.press("Escape");
+    await page.click("#example");
+    await page.waitForTimeout(500);
+    check("app: draws the example", (await colors(page, "#view canvas")) > 20);
+    const far = () => page.locator("#view canvas").evaluate((c) => +c.dataset.cam.split(",")[2]),
+      d = await far();
+    await page.locator("#view canvas").hover();
+    await page.mouse.wheel(0, -300);
+    await page.waitForTimeout(200);
+    check("app: the wheel zooms", (await far()) < d);
+    await page.click("[data-a=reset]");
+    check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /Motor 10\/min\s+401\.7 MW/.test(await text("#summary")));
+    const sum = await total();
+    // The details take a part of the page, and all cards are still in sight.
+    await press("Motor Assembler");
+    await page.waitForTimeout(200);
+    const side = await page.locator("#details").boundingBox(),
+      last = await page.locator(".card.on").boundingBox();
+    check("app: the details cover nothing", last.x + last.width <= side.x && (await page.locator(".panes").boundingBox()).width <= side.x + 1);
+    check(
+      "app: the example has the right numbers",
+      [/19 blueprints/, /Motor\s+10\/min/, /Iron Ore\s+315\/min/, /Copper Ore\s+80\/min/, /Coal\s+90\/min/, /Rotor Assembler\s+9 at 92\.6%/].every((r) => r.test(sum)),
+    );
+    // A limit makes less, and the page says so.
+    await press("Rotor Assembler");
+    await page.fill("#limit", "3");
+    await page.press("#limit", "Tab");
+    check("app: a limit makes less", /makes only 3\.6 of 10 Motor/.test(await total()));
+    await page.click("#undo");
+    check("app: undo", (await total()).includes("Iron Ore\n315/min"));
+    // Remove with the keyboard, but not while the person types. And remove what only feeds a blueprint.
+    const count = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.length);
+    await press("Stator Assembler");
+    await page.focus("#limit");
+    await page.keyboard.press("Delete");
+    check("app: the Delete key in a field removes nothing", (await count()) === 11);
+    await page.locator("#limit").blur();
+    await page.keyboard.press("Delete");
+    check("app: the Delete key removes one", (await count()) === 10);
+    check("app: what is left has work", !/Steel Pipe Constructor x4\s+0/.test(await total()));
+    await page.click("#undo");
+    await press("Stator Assembler");
+    await more();
+    await page.click("#remove-all");
+    check("app: removes what only feeds it", (await count()) === 4);
+    await page.click("#undo");
+    // Disconnect, and send an item to a new blueprint.
+    await press("Motor Assembler");
+    await page.locator("#chosen .off").first().click();
+    check("app: disconnects", /Rotor\s+20\/min/.test((await total()).split("Needs from outside")[1]));
+    await page.click("#undo");
+    await press("Motor Assembler");
+    await page.locator("[id='connect-Desc_Motor']").click();
+    await page.locator(".choices button", { hasText: /^Modular Engine Manufacturer/ }).click();
+    check("app: adds the next step", (await count()) === 12 && /Modular Engine/.test(await page.locator("#chosen h2").innerText()));
+    await page.click("#undo");
+    check("app: undo after all that", (await total()).includes("19 blueprints"));
+    await page.keyboard.press("Escape");
+
+    // The plan is still there after a reload.
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 11);
+    check("app: keeps the plan", /Iron Ore\s+315\/min/.test(await total()));
+
+    // A file of the game, two blueprints from the list, and a connection in the 3D view.
+    await clear();
+    await page.setInputFiles("#file", fixture("container-and-belts.sbp"));
+    await page.locator(".choices button", { hasText: "container-and-belts" }).click();
+    check("app: places a blueprint of the game", (await text("#chosen")).includes("container-and-belts"));
+    await clear();
+    await add("Iron Ingot Smelter");
+    await add("Iron Plate Constructor x4");
+    await page.fill("#goal", "160");
+    await page.press("#goal", "Tab");
+    await page.locator("[id='connect-Desc_IronIngot']").click();
+    await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).first().click();
+    check("app: a connection feeds the plates", /Iron Ore\s+240\/min/.test(await total()) && /Iron Ingot Smelter\s+2 at 100%/.test(await total()));
+    // The graph: pull an input to an empty place, choose a blueprint, and give it a limit.
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      card = (name) => page.locator(".card", { hasText: name }),
+      pull = async (from, x, y) => {
+        // The views get another size when the details open.
+        await page.waitForTimeout(100);
+        const q = await from.boundingBox();
+        await page.mouse.move(q.x + q.width / 2, q.y + q.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x, y, { steps: 5 });
+        await page.mouse.up();
+      },
+      graph = await page.locator("#graph").boundingBox();
+    await clear();
+    await page.locator("#empty h1").dblclick();
+    await page.keyboard.type("iron plate constructor x4");
+    await page.keyboard.press("Enter");
+    check("graph: a double click adds a blueprint", (await card("Iron Plate Constructor x4").count()) === 1);
+    await pull(page.locator(".card .end.in i"), graph.x + 60, graph.y + 60);
+    check(
+      "graph: offers only what fits",
+      (await page.locator(".choices button").allInnerTexts()).every((t) => /Ingot/.test(t)),
+    );
+    await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).click();
+    let p = await saved();
+    check(
+      "graph: a pull to an empty place adds and connects",
+      p.places.length === 2 && p.links.length === 1 && p.links[0].from === "p2" && p.places[1].node[0] < p.places[0].node[0],
+    );
+    const smelter = card("Iron Ingot Smelter");
+    await pull(smelter.locator(".end.out i"), graph.x + graph.width / 2, graph.y + graph.height - 70);
+    await page.keyboard.type("iron rod constructor x4");
+    await page.keyboard.press("Enter");
+    // A limit on the first blueprint sets the size of all that comes after it, and the two share its ingots.
+    await smelter.locator("input").fill("3");
+    await smelter.locator("input").press("Tab");
+    check(
+      "graph: a limit sets the size of the factory",
+      /3 × at 100%/.test(await smelter.innerText()) && /Iron Rod\s+180\/min/.test(await total()) && /Iron Plate\s+120\/min/.test(await total()),
+    );
+    // Connect and disconnect two cards that are there.
+    const plates = await card("Iron Plate Constructor x4").locator(".name").boundingBox();
+    await pull(smelter.locator(".end.out i"), plates.x + 60, plates.y + 10);
+    check("graph: a second pull disconnects", (await saved()).links.length === 1);
+    await pull(smelter.locator(".end.out i"), plates.x + 60, plates.y + 10);
+    check("graph: a pull to a card connects", (await saved()).links.length === 2);
+    await page.locator(".hit").first().dispatchEvent("pointerdown", { button: 0 });
+    await page.keyboard.press("Delete");
+    check("graph: the Delete key removes a connection", (await saved()).links.length === 1);
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+y");
+    check("graph: undo and redo with the keyboard", (await saved()).links.length === 1);
+    const old = (await saved()).places[0].node;
+    await pull(card("Iron Plate Constructor x4").locator(".name"), plates.x + 40, plates.y + 60);
+    p = await saved();
+    check("graph: moves a card", p.places[0].node.join() !== old.join() && p.drawn);
+    check("graph: a drag opens no details", !(await page.locator("#chosen").isVisible()));
+    await card("Iron Plate Constructor x4").locator(".name").click();
+    check("graph: a click opens the details", await page.locator("#chosen").isVisible());
+
+    // Outposts: group two blueprints, look inside, put one more in, and connect the outpost.
+    await clear();
+    await page.click("#example");
+    await page.waitForTimeout(300);
+    const sums = async () => (await total()).split("Blueprints to build")[0].split(/^Makes$/m)[1],
+      numbers = await sums(),
+      drop = async (from, to) => {
+        await page.waitForTimeout(100);
+        const q = await to.boundingBox();
+        await pull(from, q.x + 60, q.y + 10);
+      },
+      inside = async () => (await saved()).places.filter((q) => q.in === "o1").length;
+    await card("Steel Ingot Foundry").locator(".name").click();
+    await card("Steel Pipe Constructor")
+      .locator(".name")
+      .click({ modifiers: ["Shift"] });
+    await page.click("#group");
+    await page.keyboard.type("Steel works");
+    await page.keyboard.press("Enter");
+    const works = page.locator(".card.outpost");
+    check(
+      "outposts: groups two blueprints",
+      (await inside()) === 2 && (await page.locator(".card").count()) === 10 && /Steel works[^]*Coal\s+90[^]*Steel Pipe\s+60/.test(await works.innerText()),
+    );
+    check("outposts: change no number", (await sums()) === numbers);
+    await works.locator(".name").dblclick();
+    check("outposts: show what goes out", (await page.locator(".card").count()) === 4 && /Steel Pipe\s+60/.test(await page.locator(".card.gate").last().innerText()));
+    await page.locator("#way button").first().click();
+    await drop(card("Iron Ingot Smelter").locator(".name"), works);
+    check("outposts: a drag puts a blueprint in", (await inside()) === 3 && (await sums()) === numbers);
+    // The Iron Ingot connection of the outpost goes away, and comes back.
+    const ingots = works.locator(".end.out", { hasText: "Iron Ingot" }).locator("i");
+    await drop(ingots, card("Rotor Assembler"));
+    check("outposts: a pull disconnects", (await saved()).links.length === 10);
+    await drop(works.locator(".end.out", { hasText: "Iron Ingot" }).locator("i"), card("Rotor Assembler"));
+    check("outposts: a pull connects", (await saved()).links.length === 11 && (await sums()) === numbers);
+    await works.locator(".name").click();
+    await more();
+    await page.locator("#chosen button", { hasText: "Copy" }).click();
+    check("outposts: copy", (await works.count()) === 2 && (await saved()).places.length === 14);
+    await page.keyboard.press("Delete");
+    check("outposts: the Delete key removes one with its content", (await works.count()) === 1 && (await saved()).places.length === 11 && (await sums()) === numbers);
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 9);
+    await works.locator(".name").click();
+    await more();
+    await page.locator("#chosen button", { hasText: "Take apart" }).click();
+    check("outposts: take one apart", (await works.count()) === 0 && (await page.locator(".card").count()) === 11 && (await sums()) === numbers);
+
+    // Mines and skyways: the example has both. A mine changes with its node, and a connection can go on the ground.
+    await clear();
+    await page.click("#example");
+    await page.waitForTimeout(300);
+    const sky = async () => [...(await total()).matchAll(/ m, (\d+) lines?/g)].reduce((sum, m) => sum + +m[1], 0);
+    check("mines: the example has three", (await page.locator(".name", { hasText: / Mine$/ }).count()) === 3 && !(await sums()).includes("Needs from outside"));
+    check("skyways: join the mines", (await sky()) === 4 && /Skyways to build[^]*Coal Mine to Steel Ingot Foundry\s+\d+ m/.test(await total()));
+    await card("Iron Ore Mine").locator(".name").click();
+    check("mines: count their nodes", /3 nodes at 87\.5%/.test(await text("#chosen")));
+    await page.selectOption("#node", "pure");
+    check("mines: a pure node makes the double", /2 nodes at 65\.6%/.test(await text("#chosen")) && (await sky()) === 4);
+    await page.locator('.hit[data-wire$="Desc_Coal"]').dispatchEvent("pointerdown", { button: 0 });
+    await more();
+    check("skyways: say what to build", /Foundations\s+\d+/.test(await text("#chosen")));
+    await page.selectOption("#way-type", "belt");
+    check("skyways: a belt on the ground instead", !/Foundations/.test(await text("#chosen")) && (await sky()) === 3);
+    await clear();
+    await add("Iron Ingot Smelter");
+    await shut();
+    await page.click("#summary");
+    await page.click("#add-mines");
+    check("mines: a button adds them for the raw items", (await saved()).places[1].source === "mine:Desc_OreIron normal MinerMk2" && (await saved()).links.length === 1);
+
+    // The same in the 3D view: pull the blue ball of an input to an empty place.
+    await clear();
+    await add("Iron Plate Constructor x4");
+    await page.click("#views [value=model]");
+    await page.click("[data-a=reset]");
+    await page.waitForTimeout(400);
+    const ball = await page.evaluate(() => {
+      const c = document.querySelector("#view canvas"),
+        { data, width, height } = c.getContext("2d").getImageData(0, 0, c.width, c.height),
+        q = c.getBoundingClientRect(),
+        l = [];
+      for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - 111) + Math.abs(data[i + 1] - 177) + Math.abs(data[i + 2] - 255) < 30) l.push(i / 4);
+      const at = l[l.length >> 1];
+      return at && { x: q.left + ((at % width) / width) * q.width, y: q.top + (Math.floor(at / width) / height) * q.height };
+    });
+    await pull({ boundingBox: async () => ({ ...ball, width: 0, height: 0 }) }, graph.x + 30, graph.y + 400);
+    await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).click();
+    p = await saved();
+    check("app: a pull in the 3D view adds and connects", p.places.length === 2 && p.links.length === 1 && p.links[0].from === "p2");
+
+    // Move the plates with the mouse. The middle of the view is on the model after Reset view.
+    const at = () =>
+      page.evaluate(() =>
+        JSON.parse(localStorage["satisfactory-composer"])
+          .places.map((p) => [p.x, p.z])
+          .join(" "),
+      );
+    const before = await at(),
+      box = await page.locator("#view canvas").boundingBox();
+    await page.click("[data-a=reset]");
+    await page.click("[data-a=top]");
+    if (await page.locator("#close").isVisible()) await page.click("#close");
+    await page.waitForTimeout(300);
+    for (const dy of [90, -90, 60, -60, 120, -120]) {
+      if ((await at()) !== before) break;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + dy);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + dy, { steps: 4 });
+      await page.mouse.up();
+    }
+    check("app: moves a blueprint on the grid", (await at()) !== before);
+    check("app: a drag in the 3D view opens no details", !(await page.locator("#chosen").isVisible()));
+  }),
+  visit("phone", "", { width: 390, height: 844 }, async (page) => {
+    await page.click("#example");
+    await page.waitForTimeout(400);
+    check("phone: fits", await fits(page));
+    await page.locator(".card .name", { hasText: "Stator" }).click();
+    const [d, c] = [await page.locator("#details").boundingBox(), await page.locator(".card.on").boundingBox()];
+    check("phone: the details do not cover the blueprint", c.y > 0 && c.y + c.height <= d.y);
+    const views = await page.locator(".panes").boundingBox();
+    check("phone: the details are below the views", Math.abs(views.y + views.height - d.y) < 2 && views.height > 300);
+    await page.click("#close");
+    check("phone: shows the graph", (await page.locator(".card").count()) === 11 && (await page.locator("#graph").isVisible()));
+  }),
+  visit("loop", "", { width: 1600, height: 900 }, async (page) => {
+    await page.click("#add");
+    await page.keyboard.type("Aluminum Ingot");
+    await page.waitForTimeout(100);
+    await page.keyboard.press("Enter");
+    await page.locator("#chosen .primary", { hasText: "Add all" }).click();
+    await page.waitForTimeout(200);
+    await page.locator("#close").click();
+    await page.click("#summary");
+    await page.locator("#add-mines").click();
+    await page.click("#close");
+    await page.waitForTimeout(200);
+    const card = (name) => page.locator(".card", { hasText: name }).first().innerText();
+    check("loop: the pump brings what does not come back", /180 m³\/min/.test(await card("Water Pump")));
+    check("loop: no blueprint has a problem", !(await page.locator(".card.warned").count()));
+    const behind = await page.evaluate(() =>
+      [...document.querySelectorAll(".wires .hit")].some((w) => {
+        const n = w.getTotalLength(),
+          m = w.getScreenCTM();
+        return [...Array(60)].some((_, i) => {
+          const p = w.getPointAtLength((n * (i + 1)) / 61).matrixTransform(m);
+          return [...document.querySelectorAll(".card")].some((c) =>
+            ((q) => p.x > q.left + 20 && p.x < q.right - 20 && p.y > q.top + 4 && p.y < q.bottom - 4)(c.getBoundingClientRect()),
+          );
+        });
+      }),
+    );
+    check("loop: no connection is behind a card", !behind);
+    // Two connections of the same output or input can share their way.
+    const meet = await page.evaluate(() => {
+      const all = [...document.querySelectorAll(".wires .hit")].map((w) => ({
+        ends: w.dataset.wire.split(" "),
+        points: [...Array(200)].map((_, i) => w.getPointAtLength((w.getTotalLength() * i) / 199)),
+      }));
+      return all.some((a, i) =>
+        all.slice(i + 1).some((b) => {
+          const [f, t, item] = a.ends;
+          if (item === b.ends[2] && (f === b.ends[0] || t === b.ends[1])) return false;
+          return a.points.some((p) => b.points.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 4));
+        }),
+      );
+    });
+    check("loop: no two connections cross", !meet);
+  }),
+]);
+await browser.close();
+console.log(problems.length ? `FAILED: ${problems.length} problems` : "OK");
+process.exit(problems.length ? 1 : 0);

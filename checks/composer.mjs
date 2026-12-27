@@ -1,0 +1,235 @@
+// Checks what the app works out, with the blueprints of the example. checks/guide.json has the numbers of the guide where they come from.
+// The app only follows the belts, thus the two must agree.
+import fs from "node:fs";
+import path from "node:path";
+import { isFluid, itemName, pieceOf } from "satisfactory-blueprint-viewer/plan";
+import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
+import { RAW, mineKey, mineSource } from "../src/mines.ts";
+import { arrange, connect, fill, giveWork, layout, makersOf, space, work } from "../src/plan.ts";
+import { meets } from "../src/router.ts";
+import { chooseEnds, waysOf } from "../src/ways.ts";
+
+const GUIDE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "guide.json"), "utf8")),
+  problems = [],
+  check = (ok, what) => ok || problems.push(what);
+const near = (a, b) => Math.abs(a - b) < 0.02 * Math.max(1, Math.abs(b)) ** 0.5;
+check(GUIDE.blueprints.length === EXAMPLES.length, "guide.json and the example are not of the same time");
+for (const g of GUIDE.blueprints) {
+  const { name } = EXAMPLES.find((e) => e.id === g.id),
+    p = pieceOf(exampleBlueprint(g.id));
+  for (const way of ["in", "out"])
+    for (const pipe of [false, true]) {
+      const found = p.ports.filter((q) => q.out === (way === "out") && q.pipe === pipe),
+        want = g[way][+pipe];
+      check(
+        g.more && way === "in" ? found.length >= want : found.length === want,
+        `${name}: ${want} ${pipe ? "pipes" : "belts"} ${way}, but the app finds ${found.length}: ${found.map((q) => q.id + " " + q.items.map(itemName)).join(" / ")}`,
+      );
+    }
+  const needs = Object.values(p.net)
+    .filter((v) => v < 0)
+    .map((v) => -v)
+    .sort((x, y) => x - y);
+  check(needs.length === g.needs.length && needs.every((v, k) => near(v, g.needs[k])), `${name}: needs ${needs}, and the guide says ${g.needs}`);
+  check(
+    Object.values(p.net).some((v) => near(v, g.makes)),
+    `${name}: does not make ${g.makes}`,
+  );
+  // Each item has a port.
+  for (const [q, v] of Object.entries(p.net))
+    check(
+      p.ports.some((o) => o.out === v > 0 && o.items.includes(q)),
+      `${name}: ${itemName(q)} has no port`,
+    );
+  check(!p.notes.some((n) => !/also needs it/.test(n)), `${name}: ${p.notes}`);
+  check(
+    p.min.every((v, k) => k === 1 || Math.abs(v) < 0.01),
+    `${name}: does not start at 0`,
+  );
+}
+
+/** A belt on the ground never turns back on itself, and it goes around the blueprints. Only its two ends can be in one. */
+function looks(plan, sources, r, name) {
+  const boxes = plan.places.map((p) => space(p, sources.get(p.source), r.copies[p.id].copies));
+  const { ways } = waysOf(plan, sources, r),
+    // All straight parts of a belt or a pipe, with its lifts.
+    partsOf = (id) => ways.get(id).path.slice(1).map((q, i) => [ways.get(id).path[i], q]), // prettier-ignore
+    room = (l) => (isFluid(l.item) ? 0.65 : 1);
+  // Two of them never share a place, except where they use the same opening.
+  plan.links.forEach((a, i) =>
+    plan.links.slice(i + 1).forEach((b) => {
+      if (!ways.has(a.id) || !ways.has(b.id) || (a.from === b.from && a.fromPort === b.fromPort) || (a.to === b.to && a.toPort === b.toPort)) return;
+      for (const [p, q] of partsOf(a.id))
+        for (const [s, t] of partsOf(b.id)) {
+          const o = { from: s, to: t, room: room(a) + room(b), over: 1.5 },
+            level = p[1] === q[1];
+          const m = level ? meets(p, q, o) : s[1] === t[1] ? meets(s, t, { ...o, from: p, to: q }) : 0;
+          check(m < 0.2, `${name}: ${itemName(a.item)} and ${itemName(b.item)} meet: ${JSON.stringify([p, q, s, t])}`);
+        }
+    }),
+  );
+  for (const [id, w] of ways) {
+    const all = w.sky ? [] : w.flat;
+    for (const l of all)
+      for (let i = 1; i < l.length - 1; i++) {
+        const [a, b] = [0, 2].map((k) => (l[i][k] - l[i - 1][k]) * (l[i + 1][k] - l[i][k]));
+        check(a >= -1e-6 && b >= -1e-6, `${name}: the belt ${id} turns back: ${JSON.stringify(l)}`);
+      }
+    const parts = all.flatMap((l) => l.slice(1).map((q, i) => [l[i], q])).slice(1, -1);
+    for (const [p, q] of parts)
+      check(
+        !boxes.some((b) => [0, 1, 2].every((k) => Math.min(p[k], q[k]) < b.max[k] - 0.1 && Math.max(p[k], q[k]) > b.min[k] + 0.1)),
+        `${name}: the belt ${id} goes through a blueprint: ${JSON.stringify([p, q])}`,
+      );
+  }
+}
+// A mine at many places around a smelter, turned to each side.
+{
+  const id = EXAMPLES.find((g) => g.name === "Iron Ingot Smelter").id,
+    mine = mineKey("Desc_OreIron"),
+    sources = new Map([
+      [id, { key: id, name: id, piece: pieceOf(exampleBlueprint(id)) }],
+      [mine, mineSource(mine)],
+    ]),
+    [from, to] = [sources.get(mine), sources.get(id)].map((s) => s.piece.ports.find((p) => p.items.includes("Desc_OreIron")).id);
+  let others = 0;
+  for (let turn = 0; turn < 4; turn++)
+    for (let x = -80; x <= 80; x += 8)
+      for (let z = -80; z <= 80; z += 8) {
+        const plan = {
+          places: [
+            { id: "a", source: mine, x, y: 0, z, turn },
+            { id: "b", source: id, x: 0, y: 0, z: 0, turn: 0, goal: { item: "Desc_IronIngot", rate: 120 } },
+          ],
+          links: [{ id: "l", from: "a", fromPort: from, to: "b", toPort: to, item: "Desc_OreIron", way: "belt" }],
+        };
+        const r = work(plan, sources),
+          [p, q] = plan.places.map((o) => space(o, sources.get(o.source), 1));
+        // With less than 8 m between the two, there is no room for a belt.
+        if ([0, 2].every((k) => p.min[k] < q.max[k] + 7.9 && q.min[k] < p.max[k] + 7.9)) continue;
+        looks(plan, sources, r, `mine at ${x}, ${z}, turn ${turn}`);
+        // The other end of the mine, where the belt is shorter.
+        const before = waysOf(plan, sources, r).ways.get("l").length;
+        chooseEnds(plan, sources, r);
+        if (!plan.places[0].back) continue;
+        looks(plan, sources, r, `mine at ${x}, ${z}, turn ${turn}, the other end`);
+        check(waysOf(plan, sources, r).ways.get("l").length <= before - 4, `mine at ${x}, ${z}, turn ${turn}: the other end is not better`);
+        others++;
+      }
+  check(others > 100, `only ${others} mines use their other end`);
+}
+
+// Each blueprint that takes more than one thing, with what brings them.
+{
+  const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }]));
+  for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
+  let scenes = 0;
+  for (const s of [...all.values()]) {
+    const needed = Object.entries(s.piece.net).filter(([, v]) => v < 0);
+    if (needed.length < 2) continue;
+    const plan = { places: [{ id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, limit: 1 }], links: [] };
+    for (const [item] of needed) {
+      const from = RAW.includes(item) ? all.get(mineKey(item)) : makersOf(item, all.values())[0];
+      if (!from) continue;
+      const q = { id: "p" + plan.places.length, source: from.key, x: 0, y: 0, z: 0, turn: 0 };
+      plan.places.push(q);
+      connect(plan, all, q, plan.places[0], item);
+    }
+    for (const way of ["belt", undefined]) {
+      for (const l of plan.links) l.way = way;
+      const r = work(plan, all);
+      arrange(plan, all, r.copies);
+      looks(plan, all, work(plan, all), `what brings the items of ${s.name}${way ? ", on the ground" : ""}`);
+      scenes++;
+    }
+  }
+  check(scenes > 60, `only ${scenes} blueprints with more than one input`);
+}
+
+// Water that goes around: the refinery of the scrap gives it back, and a pump brings the rest.
+{
+  const id = (n) => EXAMPLES.find((g) => g.id === n).id,
+    all = new Map([id("alumina-solution"), id("aluminum-scrap"), id("aluminum-ingot")].map((k) => [k, { key: k, name: k, piece: pieceOf(exampleBlueprint(k)) }]));
+  for (const i of ["Desc_Water", "Desc_OreBauxite", "Desc_Coal"]) all.set(mineKey(i), mineSource(mineKey(i)));
+  const place = (key) => ({ id: key, source: key, x: 0, y: 0, z: 0, turn: 0 }),
+    make = (keys, joints) => {
+      const plan = { places: keys.map(place), links: [] };
+      for (const [a, b, item] of joints)
+        connect(
+          plan,
+          all,
+          plan.places.find((p) => p.id === a),
+          plan.places.find((p) => p.id === b),
+          item,
+        );
+      giveWork(plan, all);
+      return plan;
+    },
+    pump = mineKey("Desc_Water"),
+    [alumina, scrap, ingot] = ["alumina-solution", "aluminum-scrap", "aluminum-ingot"],
+    loop = [
+      [alumina, scrap, "Desc_AluminaSolution"],
+      [scrap, alumina, "Desc_Water"],
+      [pump, alumina, "Desc_Water"],
+    ],
+    rest = [
+      [mineKey("Desc_OreBauxite"), alumina, "Desc_OreBauxite"],
+      [mineKey("Desc_Coal"), scrap, "Desc_Coal"],
+    ],
+    end = [
+      [scrap, ingot, "Desc_AluminumScrap"],
+      [alumina, ingot, "Desc_Silica"],
+    ];
+  for (const [name, joints] of Object.entries({
+    "with the ingots": [...loop, ...rest, ...end],
+    "without the ingots": [...loop, ...rest],
+    "the pump last": [...rest, ...end, ...loop],
+  })) {
+    const keys = [...new Set(joints.flatMap(([a, b]) => [a, b]))];
+    for (const order of [keys, [...keys].reverse()])
+      for (const way of ["belt", undefined]) {
+        const plan = make(order, joints);
+        for (const l of plan.links) l.way = way;
+        const r = work(plan, all),
+          runs = (k) => r.runs[k] * Math.abs(all.get(k).piece.net.Desc_Water),
+          from = (k) => r.flows[plan.links.find((l) => l.from === k && l.item === "Desc_Water").id];
+        check(runs(alumina) > 1, `water, ${name}: nothing runs`);
+        check(near(from(scrap), runs(scrap)), `water, ${name}: ${from(scrap)} of ${runs(scrap)} comes back`);
+        check(near(from(pump), runs(alumina) - runs(scrap)), `water, ${name}: the pump brings ${from(pump)}, and not ${runs(alumina) - runs(scrap)}`);
+        check(!Object.keys(r.needs[alumina]).length, `water, ${name}: something is missing`);
+        arrange(plan, all, r.copies);
+        looks(plan, all, work(plan, all), `water, ${name}`);
+        const { joins } = waysOf(plan, all, r);
+        check(joins.length === 1 && joins[0].pipe && joins[0].first.length === 1 && joins[0].rest.length === 1, `water, ${name}: no priority for what comes back`);
+        layout(plan, all, r, undefined);
+        const x = (k) => plan.places.find((p) => p.id === k).node[0];
+        check(x(pump) < x(alumina) && x(alumina) < x(scrap) && (!keys.includes(ingot) || x(scrap) < x(ingot)), `water, ${name}: the cards are not in the order of the flow`);
+      }
+  }
+}
+
+// The ratios of each factory design. The app gets only the last blueprint, the rate, and the blueprints that the design uses.
+for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
+  const ids = Object.keys(makes),
+    sources = new Map(ids.map((k) => [k, { key: k, name: k, piece: pieceOf(exampleBlueprint(k)) }])),
+    end = { id: "end", source: id, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate } },
+    plan = { places: [end], links: [] };
+  fill(plan, sources, end, (i) => makersOf(i, sources.values())[0]);
+  const r = work(plan, sources);
+  arrange(plan, sources, r.copies);
+  for (const p of plan.places) {
+    const net = sources.get(p.source).piece.net,
+      made = Math.max(...Object.values(net).filter((v) => v > 0)) * r.runs[p.id];
+    check(near(made, makes[p.source]), `${name}: ${p.source} makes ${made}, and the guide says ${makes[p.source]}`);
+  }
+  check(plan.places.length === ids.length, `${name}: ${plan.places.length} blueprints, not ${ids.length}`);
+  const same = work(plan, sources).problems.filter((q) => /same space/.test(q.text));
+  check(!same.length, `${name}: ${same.map((q) => q.text)}`);
+  looks(plan, sources, work(plan, sources), name);
+}
+if (problems.length) {
+  console.log(problems.join("\n"));
+  console.log(problems.length + " problems");
+  process.exit(1);
+}
+console.log(`${EXAMPLES.length} blueprints and ${GUIDE.designs.length} designs agree with the guide`);

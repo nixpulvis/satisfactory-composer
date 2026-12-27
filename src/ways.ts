@@ -1,0 +1,326 @@
+// The belts and the pipes between the blueprints: on the ground, or on a skyway. A skyway is a deck on legs, for places that are far apart.
+// The connections between the same two places share one, three on each deck.
+import { isFluid, type Port } from "satisfactory-blueprint-viewer/plan";
+import { mineOf } from "./mines.ts";
+import { pathTo, placesIn, shownAs } from "./outposts.ts";
+import { findWay, straight, type Area, type Other, type Vec2, type Vec3 } from "./router.ts";
+import { goesFirst, portAt, space, type Joint, type Place, type Plan, type Result, type Sources } from "./plan.ts";
+
+export interface Way {
+  /** The parts of the belt that are level. */
+  flat: Vec3[][];
+  lifts: { x: number; z: number; from: number; to: number; along: "x" | "z" }[];
+  /** The part that says best where the belt is. */
+  main: Vec3[];
+  /** All its points, from one opening to the other. */
+  path: Vec3[];
+  length: number;
+  sky?: Skyway;
+}
+export interface Skyway {
+  /** The two places that it joins: a blueprint or an outpost. */
+  from: string;
+  to: string;
+  links: string[];
+  /** The middle of the deck on the ground. */
+  path: Vec2[];
+  decks: number;
+  /** The height of the lowest deck. */
+  y: number;
+  legs: { at: Vec2; along: "x" | "z" }[];
+  length: number;
+}
+
+export const DECK = { y: 16, up: 4, wide: 8, lanes: [-2, 0, 2] };
+const LEG = 64,
+  /** The space between two places that gets a skyway by itself, and the shortest skyway. */
+  FAR = 64,
+  LEAST = 24,
+  ROOM = 12,
+  /** How far a belt goes straight out of a blueprint, and the lines where it can go along one. */
+  OUT = 3,
+  BESIDE = [OUT, OUT + 2.5, OUT + 5];
+type End = ReturnType<typeof portAt>;
+
+/** Where something with priority goes in before the rest: a Priority Merger, or a pipe that comes in below the others. */
+export interface Join {
+  at: Vec3;
+  pipe: boolean;
+  /** The connections that go in first, and the others. */
+  first: string[];
+  rest: string[];
+}
+/** How much higher the other pipes come in. The lowest one goes first in the game. */
+export const ABOVE = 3;
+/** How far to the side of a Priority Merger a belt comes in. */
+const ASIDE = 4;
+
+const far = (p: Vec2[]) => p.slice(1).reduce((sum, q, i) => sum + Math.abs(q[0] - p[i][0]) + Math.abs(q[1] - p[i][1]), 0);
+const long3 = (l: Vec3[]) => l.slice(1).reduce((sum, q, i) => sum + q.reduce((a, v, k) => a + Math.abs(v - l[i][k]), 0), 0);
+/** A way from all its points: the level parts, and the lifts between them. */
+function wayOf(points: Vec3[], sky?: Skyway): Way {
+  const path = straight(points),
+    flat: Vec3[][] = [[path[0]]],
+    lifts: Way["lifts"] = [];
+  path.slice(1).forEach((q, i) => {
+    const p = path[i];
+    if (q[0] === p[0] && q[2] === p[2] && Math.abs(q[1] - p[1]) > 0.3) {
+      // The sides of a lift stand beside the belt that comes to it, or the one that leaves it.
+      const [a, b] = i ? [path[i - 1], p] : [q, path[i + 2] ?? q];
+      lifts.push({ x: p[0], z: p[2], from: p[1], to: q[1], along: Math.abs(b[0] - a[0]) > Math.abs(b[2] - a[2]) ? "x" : "z" });
+      flat.push([q]);
+    } else flat.at(-1)!.push(q);
+  });
+  const parts = flat.filter((l) => l.length > 1),
+    main = parts.reduce((a, b) => ((sky ? b[0][1] > a[0][1] : long3(b) > long3(a)) ? b : a), parts[0] ?? path);
+  return { flat: parts, lifts, main, path, length: long3(path), ...(sky && { sky }) };
+}
+/** If a lift at a point comes too near to another belt. */
+const lifted = (o: Other, p: Vec2, y0: number, y1: number) =>
+  y1 > Math.min(o.from[1], o.to[1]) - o.over &&
+  y0 < Math.max(o.from[1], o.to[1]) + o.over &&
+  [0, 1].every((k) => p[k] > Math.min(o.from[k * 2], o.to[k * 2]) - o.room && p[k] < Math.max(o.from[k * 2], o.to[k * 2]) + o.room);
+/** A path beside another one, for the belts next to each other. All parts go along x or z. */
+function beside(path: Vec2[], by: number): Vec2[] {
+  const dir = path.slice(1).map((q, i): Vec2 => [Math.sign(q[0] - path[i][0]), Math.sign(q[1] - path[i][1])]);
+  return path.map(([x, z], i) => {
+    const a = dir[i - 1],
+      b = dir[i];
+    // The side of a direction is a quarter turn from it. A corner moves to both sides.
+    let [dx, dz] = [0, 0];
+    for (const d of a && b && a.join() !== b.join() ? [a, b] : [(a ?? b)!]) ((dx -= d[1] * by), (dz += d[0] * by));
+    return [x + dx, z + dz];
+  });
+}
+
+/** Each mine sends its items out at the end of the row that gives the shorter belts. The usual end stays if there is almost no difference. */
+export function chooseEnds(plan: Plan, sources: Sources, result: Result) {
+  for (const p of plan.places) {
+    delete p.back;
+    const links = plan.links.filter((l) => l.from === p.id);
+    if (!links.length || !mineOf(p.source)) continue;
+    const length = () => [...waysOf({ ...plan, links }, sources, result).ways.values()].reduce((sum, w) => sum + w.length, 0),
+      usual = length();
+    p.back = true;
+    if (length() > usual - 4) delete p.back;
+  }
+}
+
+export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Map<string, Way>; skyways: Skyway[]; joins: Join[] } {
+  const ways = new Map<string, Way>(),
+    skyways: Skyway[] = [],
+    joins: Join[] = [],
+    early = goesFirst(plan, sources),
+    shares = (l: Joint, o: Joint) => l.to === o.to && l.toPort === o.toPort,
+    /** The connection shares its opening with one that comes back, or it is that one. */
+    special = (l: Joint) => {
+      const all = plan.links.filter((o) => shares(l, o));
+      return all.some((o) => early.has(o.id)) && all.some((o) => !early.has(o.id));
+    },
+    /** A pipe that comes in from above, because another one goes first. */
+    raised = (l: Joint) => isFluid(l.item) && !early.has(l.id) && special(l),
+    /** A belt that comes back goes in at the side of the merger. */
+    sideways = (l: Joint) => !isFluid(l.item) && early.has(l.id) && special(l),
+    place = new Map(plan.places.map((p) => [p.id, p])),
+    copies = (p: Place) => result.copies[p.id].copies,
+    boxes = plan.places.map((p) => space(p, sources.get(p.source)!, copies(p))),
+    ends = (l: Joint) => {
+      const [a, b] = [place.get(l.from)!, place.get(l.to)!],
+        [s, t] = [sources.get(a.source)!, sources.get(b.source)!],
+        [p, q] = [s.piece.ports.find((o) => o.id === l.fromPort), t.piece.ports.find((o) => o.id === l.toPort)];
+      return p && q && { from: portAt(a, s, p as Port, copies(a)), to: portAt(b, t, q as Port, copies(b)) };
+    },
+    // The belts that have a way already, and the first metres of all others. They stay apart, except where they use the same opening.
+    laid: { link: Joint; from: Vec3; to: Vec3 }[] = [],
+    lay = (link: Joint, way: Vec3[]) => way.slice(1).forEach((q, i) => laid.push({ link, from: way[i], to: q })),
+    wide = (l: Joint) => (isFluid(l.item) ? 0.65 : 1),
+    /** What a new belt has to stay away from. A pipe is not as wide as a belt. */
+    others = (l: Joint): Other[] =>
+      laid
+        .filter(({ link: o }) => o !== l && !(o.from === l.from && o.fromPort === l.fromPort) && !(shares(l, o) && raised(l) === raised(o)))
+        .map(({ link: o, from, to }) => ({ from, to, room: wide(o) + wide(l), over: isFluid(o.item) || isFluid(l.item) ? 1.6 : 2 })),
+    walk = (l: Joint, from: Vec2, to: Vec2, [ya, yb]: [number, number], before?: Vec2, after?: Vec2) => {
+      const same = Math.abs(ya - yb) <= 0.3;
+      const way = findWay({
+        from,
+        to,
+        before,
+        after,
+        // Over or under what is in the way, if it can't go beside it.
+        levels: [ya, Math.max(ya, yb) + 3, ...(same ? [ya] : [yb])],
+        areas: boxes.map((b) => ({ min: [b.min[0], b.min[2]], max: [b.max[0], b.max[2]], low: b.min[1] - 1, high: b.max[1] + 1 })),
+        price: () => 20,
+        clear: 2,
+        beside: BESIDE,
+        corner: 4,
+        others: others(l),
+      });
+      lay(l, way);
+      return way;
+    },
+    /** The point in front of an opening, out of its own blueprint. */
+    front = (id: string, { at, out }: End, most = Infinity): Vec2 => {
+      const b = boxes[plan.places.findIndex((p) => p.id === id)],
+        k = out[0] ? 0 : 1,
+        rest = out[k] > 0 ? b.max[k * 2] - at[k * 2] : at[k * 2] - b.min[k * 2],
+        by = Math.min(most, OUT + Math.max(0, rest));
+      return [at[0] + out[0] * by, at[2] + out[1] * by];
+    },
+    /** The points in front of the two openings of a connection. */
+    fronts = (l: Joint, { from: a, to: b }: { from: End; to: End }): [Vec2, Vec2] => {
+      const k = a.out[0] ? 0 : 1,
+        [s, t]: Vec2[] = [[a.at[0], a.at[2]], [b.at[0], b.at[2]]], // prettier-ignore
+        gap = (t[k] - s[k]) * a.out[k],
+        facing = a.out[0] === -b.out[0] && a.out[1] === -b.out[1] && gap > 0,
+        // Two openings that look at each other share the space between them.
+        most = facing ? gap / 2 : Infinity,
+        [p, q] = [front(l.from, a, most), front(l.to, b, most)];
+      if (facing) {
+        // The same line, without the small errors of the numbers.
+        if (Math.abs(p[k] - q[k]) < 0.05) q[k] = p[k];
+        if (Math.abs(p[1 - k] - q[1 - k]) < 0.05) q[1 - k] = p[1 - k];
+      }
+      return [p, q];
+    },
+    /** The way to the point in front of an opening. What shares it with something with priority arrives from above or from the side. */
+    arrive = (l: Joint, from: Vec2, front: Vec2, y: number, { at, out }: End, before?: Vec2): Vec3[] => {
+      const into: Vec2 = [-out[0], -out[1]],
+        end: Vec3 = [front[0], at[1], front[1]];
+      if (raised(l)) return [...walk(l, from, front, [y, at[1] + ABOVE], before), end];
+      if (!sideways(l)) return walk(l, from, front, [y, at[1]], before, into);
+      const k = out[0] ? 1 : 0,
+        side: Vec2 = [0, 0];
+      side[k] = from[k] < front[k] ? -1 : 1;
+      return [...walk(l, from, [front[0] + side[0] * ASIDE, front[1] + side[1] * ASIDE], [y, at[1]], before, [-side[0], -side[1]]), end];
+    },
+    ground = (l: Joint) => {
+      const e = ends(l);
+      if (!e) return;
+      const { from: a, to: b } = e,
+        [p, q] = fronts(l, e);
+      ways.set(l.id, wayOf([a.at, ...arrive(l, p, q, a.at[1], b, a.out), b.at]));
+    };
+  for (const l of plan.links) {
+    const e = ends(l);
+    if (!e) continue;
+    const [p, q] = fronts(l, e);
+    lay(l, [e.from.at, [p[0], e.from.at[1], p[1]]]);
+    if (!raised(l)) lay(l, [e.to.at, [q[0], e.to.at[1], q[1]]]);
+    if (!early.has(l.id) || !special(l) || joins.some((j) => j.first.includes(l.id))) continue;
+    const all = plan.links.filter((o) => shares(l, o)),
+      ids = (first: boolean) => all.filter((o) => early.has(o.id) === first).map((o) => o.id);
+    joins.push({ at: [q[0], e.to.at[1], q[1]], pipe: isFluid(l.item), first: ids(true), rest: ids(false) });
+  }
+  // What the two ends belong to where their ways part: a blueprint, or the outpost that has it.
+  const groups = new Map<string, Joint[]>();
+  for (const l of plan.links) {
+    const [a, b] = [place.get(l.from)!, place.get(l.to)!],
+      up = pathTo(plan, a.in).filter((o) => pathTo(plan, b.in).includes(o)).at(-1)?.id, // prettier-ignore
+      key = [shownAs(plan, a.id, up), shownAs(plan, b.id, up)].join("\n");
+    groups.set(key, [...(groups.get(key) ?? []), l]);
+  }
+  const low: Joint[] = [];
+  for (const [key, all] of groups) {
+    const [from, to] = key.split("\n"),
+      apart = !!mineOf(place.get(from)?.source ?? "") || !place.has(from) || !place.has(to),
+      links = all.filter((l) => l.way !== "belt" && (l.way === "skyway" || apart) && ends(l)),
+      sky = links.length ? skyway(from, to, links) : undefined;
+    low.push(...all.filter((l) => !sky || !links.includes(l)));
+  }
+  // The lifts of a skyway have their place, and the belts on the ground go around them.
+  low.forEach(ground);
+  return { ways, skyways, joins };
+
+  function skyway(from: string, to: string, links: Joint[]): Skyway | undefined {
+    const area = (id: string) => {
+        const l = place.has(id) ? [place.get(id)!] : placesIn(plan, id),
+          b = l.map((p) => space(p, sources.get(p.source)!, copies(p)));
+        return [0, 2].map((k) => [Math.min(...b.map((q) => q.min[k])), Math.max(...b.map((q) => q.max[k]))]);
+      },
+      // The deck starts in front of the side where the first belt comes out. It is on the grid.
+      gate = (id: string, { at, out: [dx, dz] }: End): Vec2 => {
+        const [x, z] = area(id),
+          grid = (v: number) => Math.round((v - 4) / 8) * 8 + 4;
+        return [dx ? (dx > 0 ? x[1] + ROOM : x[0] - ROOM) : grid(at[0]), dz ? (dz > 0 ? z[1] + ROOM : z[0] - ROOM) : grid(at[2])];
+      },
+      first = ends(links[0])!,
+      p = gate(from, first.from),
+      q = gate(to, first.to);
+    // A step that is smaller than the deck is not a corner.
+    for (const k of [0, 1] as const) if (Math.abs(p[k] - q[k]) <= DECK.wide) q[k] = p[k];
+    // The space between the two places.
+    const [a, b] = [area(from), area(to)],
+      space2 = [0, 1].reduce((sum, k) => sum + Math.max(0, a[k][0] - b[k][1], b[k][0] - a[k][1]), 0);
+    if (far([p, q]) < LEAST || (space2 < FAR && !links.some((l) => l.way === "skyway"))) return;
+    const base = Math.max(0, ...links.flatMap((l) => [ends(l)!.from.at[1], ends(l)!.to.at[1]])),
+      low0 = Math.max(DECK.y, Math.ceil((base + 8) / 4) * 4),
+      // Around the blueprints if that is not much longer. A high one can't be below the deck.
+      area2 = (b: (typeof boxes)[number]): Area => ({ min: [b.min[0], b.min[2]], max: [b.max[0], b.max[2]] }),
+      high = boxes.filter((o) => o.max[1] > low0 - 2).map(area2),
+      path = findWay({
+        from: p,
+        to: q,
+        areas: [...high, ...boxes.filter((o) => o.max[1] <= low0 - 2).map(area2)],
+        price: (o) => (high.includes(o) ? 20 : 1),
+        clear: DECK.wide / 2,
+        beside: [ROOM],
+        corner: 16,
+        grid: (v, away) => (away > 0 ? Math.ceil((v - 4) / 8) : Math.floor((v - 4) / 8)) * 8 + 4,
+      }).map(([x, , z]): Vec2 => [x, z]),
+      long = far(path),
+      legs: Skyway["legs"] = [];
+    path.slice(1).forEach((e, i) => {
+      const s = path[i],
+        along = e[0] === s[0] ? "z" : "x",
+        k = along === "x" ? 0 : 1,
+        n = Math.max(1, Math.ceil(Math.abs(e[k] - s[k]) / LEG));
+      for (let j = i ? 1 : 0; j <= n; j++) {
+        const at: Vec2 = [s[0] + ((e[0] - s[0]) * j) / n, s[1] + ((e[1] - s[1]) * j) / n];
+        // A leg can't stand in a blueprint.
+        if (!boxes.some((b) => at[0] + 4 > b.min[0] && at[0] - 4 < b.max[0] && at[1] + 4 > b.min[2] && at[1] - 4 < b.max[2])) legs.push({ at, along });
+      }
+    });
+    // Two skyways that cross or share their way are one above the other.
+    const decks = Math.ceil(links.length / 3),
+      parts = (l: Vec2[]) => l.slice(1).map((e, i) => [0, 1].map((k) => [Math.min(e[k], l[i][k]) - 4, Math.max(e[k], l[i][k]) + 4])),
+      mine = parts(path);
+    const cross = (list: number[][][]) => list.some((a) => mine.some((b) => [0, 1].every((k) => a[k][0] < b[k][1] && b[k][0] < a[k][1]))),
+      // The lifts of another skyway go from the ground to its deck, thus a deck can't be lower there.
+      lifts = (o: Skyway) => o.links.flatMap((id) => ways.get(id)!.lifts.map(({ x, z }) => [[x - 1, x + 1], [z - 1, z + 1]])), // prettier-ignore
+      above = (o: Skyway) => o.y + o.decks * DECK.up;
+    let y = low0;
+    for (let hit; (hit = skyways.find((o) => y < above(o) && ((o.y < y + decks * DECK.up && cross(parts(o.path))) || cross(lifts(o)))));) y = above(hit);
+    const sky: Skyway = { from, to, links: links.map((l) => l.id), path, decks, y, legs, length: long };
+    skyways.push(sky);
+    links.forEach((l, i) => {
+      const e = ends(l)!,
+        deck = Math.floor(i / 3),
+        top = y + deck * DECK.up + 1.1,
+        lane = beside(path, DECK.lanes[i % 3]),
+        n = lane.length,
+        toward = (a: Vec2, b: Vec2, by: number): Vec2 => [a[0] + Math.sign(b[0] - a[0]) * by, a[1] + Math.sign(b[1] - a[1]) * by];
+      /** Where the lift stands at an end of the deck: as near to it as the decks and the lifts of the others permit. */
+      const stand = (a: Vec2, b: Vec2, bottom: number) => {
+        const near = others(l);
+        // A little beyond the end comes first, because the belts of a lower deck are on the other side.
+        const all = [0, -3, -6, 3, 6, 9, 12, 15, 18, -9].filter((by) => by < far([a, b]) / 2);
+        return toward(a, b, all.find((by) => !near.some((o) => lifted(o, toward(a, b, by), bottom, top))) ?? 0);
+      };
+      lane[0] = stand(lane[0], lane[1], e.from.at[1]);
+      lane[n - 1] = stand(lane[n - 1], lane[n - 2], e.to.at[1]);
+      const [s, t] = [lane[0], lane[n - 1]],
+        low = (id: string, a: End, b: Vec2): Vec3[] => [a.at, ...walk(l, front(id, a), b, [a.at[1], a.at[1]], a.out)],
+        up = low(l.from, e.from, s),
+        // The way down goes from the opening to the deck, thus the last part turns around.
+        down = raised(l)
+          ? [e.to.at, [front(l.to, e.to)[0], e.to.at[1], front(l.to, e.to)[1]] as Vec3, ...walk(l, front(l.to, e.to), t, [e.to.at[1] + ABOVE, e.to.at[1]])].reverse()
+          : low(l.to, e.to, t).reverse(),
+        deckWay = lane.map(([x, z]): Vec3 => [x, top, z]);
+      lay(l, deckWay);
+      lay(l, [up.at(-1)!, deckWay[0]]);
+      lay(l, [down[0], deckWay.at(-1)!]);
+      ways.set(l.id, wayOf([...up, ...deckWay, ...down], sky));
+    });
+    return sky;
+  }
+}

@@ -1,0 +1,428 @@
+// The factory as a graph: a card for each blueprint, with its inputs on the left and its outputs on the right.
+// It knows only what it draws. The page says what a drop or a press does.
+import { bent, el, follow, pullLine, svg } from "./dom";
+import { CARD } from "./plan";
+import { labelsOf, wiresOf } from "./wires";
+
+export interface Side {
+  item: string;
+  name: string;
+  /** The text of the rate. */
+  rate: string;
+  fluid: boolean;
+  joined: boolean;
+}
+export interface Card {
+  id: string;
+  /** A gate stands for what is outside the open outpost. It stays where it is. */
+  kind: "blueprint" | "outpost" | "gate";
+  title: string;
+  x: number;
+  y: number;
+  h: number;
+  count: string;
+  limit?: number;
+  warn?: string;
+  inputs: Side[];
+  outputs: Side[];
+}
+export interface Wire {
+  id: string;
+  from: string;
+  to: string;
+  item: string;
+  /** What it carries. It shows only if the card does not say the same. */
+  text: string;
+  idle: boolean;
+}
+export interface End {
+  id: string;
+  item: string;
+  out: boolean;
+}
+export interface Spot {
+  /** On the window. */
+  at: [number, number];
+  /** On the graph. */
+  to: [number, number];
+}
+export interface GraphActions {
+  choose(ids: string[]): void;
+  chooseWire(id: string): void;
+  cut(id: string): void;
+  move(cards: { id: string; x: number; y: number }[]): void;
+  /** The person let go of cards on an outpost. */
+  into(ids: string[], outpost: string): void;
+  open(id: string): void;
+  limit(id: string, value: number | undefined): void;
+  /** The person let go of a connection on a card. */
+  join(end: End, id: string): void;
+  /** The person let go of a connection where nothing is, or pressed an input or an output. */
+  pull(end: End, spot: Spot): void;
+  /** Add a blueprint here. */
+  add(spot: Spot): void;
+}
+
+const inputY = (i: number) => CARD.head + CARD.row * (i + 0.5);
+
+export function createGraph(box: HTMLElement, act: GraphActions) {
+  const wires = svg("svg", { class: "wires" }),
+    layer = el("div", { className: "layer" });
+  layer.append(wires);
+  box.append(layer);
+  let cards: Card[] = [],
+    links: Wire[] = [],
+    X = 0,
+    Y = 0,
+    K = 1,
+    /** The person has not moved the view, thus it shows all cards. */
+    whole = true,
+    chosen: string[] = [];
+  const nodes = new Map<string, HTMLElement>(),
+    card = (id: string) => cards.find((c) => c.id === id)!;
+
+  const look = () => {
+      layer.style.transform = `translate(${X}px,${Y}px) scale(${K})`;
+      box.style.backgroundSize = `${28 * K}px ${28 * K}px`;
+      box.style.backgroundPosition = `${X}px ${Y}px`;
+      box.dataset.whole = String(whole);
+      box.dataset.look = [X, Y, K].map((v) => v.toFixed(3)).join();
+    },
+    spot = (x: number, y: number): Spot => {
+      const q = box.getBoundingClientRect();
+      return { at: [x, y], to: [(x - q.left - X) / K, (y - q.top - Y) / K] };
+    },
+    zoom = (f: number, x: number, y: number) => {
+      const q = box.getBoundingClientRect(),
+        k = Math.max(0.15, Math.min(2, K * f));
+      X = x - q.left - ((x - q.left - X) * k) / K;
+      Y = y - q.top - ((y - q.top - Y) * k) / K;
+      K = k;
+      whole = false;
+      look();
+    },
+    fit = () => {
+      whole = true;
+      if (!cards.length || !box.clientWidth) return;
+      const x0 = Math.min(...cards.map((c) => c.x)),
+        y0 = Math.min(...cards.map((c) => c.y)),
+        w = Math.max(...cards.map((c) => c.x + CARD.w)) - x0,
+        h = Math.max(...cards.map((c) => c.y + c.h)) - y0,
+        // Room for the buttons above and below the cards.
+        [W, H] = [box.clientWidth, box.clientHeight - 104];
+      K = Math.max(0.15, Math.min(1, (W - 48) / w, H / h));
+      X = (W - w * K) / 2 - x0 * K;
+      Y = 52 + (H - h * K) / 2 - y0 * K;
+      look();
+    };
+  /** Move the view if the chosen card is not in sight, because the details take a part of the page. */
+  const reveal = () => {
+    const c = chosen.length === 1 && cards.find((q) => q.id === chosen[0]);
+    if (!c || !box.clientWidth) return;
+    const into = (at: number, size: number, from: number, to: number) => Math.max(from - at, Math.min(0, to - at - size));
+    X += into(X + c.x * K, CARD.w * K, 16, box.clientWidth - 16);
+    Y += into(Y + c.y * K, c.h * K, 52, box.clientHeight - 52);
+    look();
+  };
+  new ResizeObserver(() => (whole ? fit() : reveal())).observe(box);
+
+  /** The point of an input or an output on the graph. */
+  function point({ id, item, out }: End): [number, number] {
+    const c = card(id),
+      i = (out ? c.outputs : c.inputs).findIndex((s) => s.item === item);
+    return [c.x + (out ? CARD.w : 0), c.y + inputY(Math.max(0, i))];
+  }
+  let chosenWire: string | undefined;
+  let paths = new Map<string, [number, number][]>(),
+    /** What the paths are for. */
+    drawn = "";
+  function drawWires(moving?: string[]) {
+    wires.replaceChildren();
+    layer.querySelectorAll(".flow").forEach((e) => e.remove());
+    const runs = links.map((l) => ({
+        id: l.id,
+        out: l.from + " " + l.item,
+        into: l.to + " " + l.item,
+        from: point({ id: l.from, item: l.item, out: true }),
+        to: point({ id: l.to, item: l.item, out: false }),
+      })),
+      boxes = cards.map(({ x, y, h }) => ({ x, y, w: CARD.w, h })),
+      key = JSON.stringify([runs, boxes]);
+    // While cards move, only their own connections find a new way. At the end, all of them do.
+    if (moving) paths = wiresOf(runs, boxes, new Map(links.filter((l) => !moving.includes(l.from) && !moving.includes(l.to)).map((l) => [l.id, paths.get(l.id)!])));
+    else if (key !== drawn) paths = wiresOf(runs, boxes);
+    drawn = moving ? "" : key;
+    const labels = labelsOf(
+      paths,
+      links.filter((l) => l.text).map((l) => l.id),
+    );
+    for (const l of links) {
+      const d = bent(paths.get(l.id)!),
+        on = l.id === chosenWire,
+        hit = svg("path", { d, class: "hit" });
+      hit.onpointerdown = (e) => {
+        if (e.button) return;
+        e.stopPropagation();
+        act.chooseWire(l.id);
+      };
+      hit.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        act.cut(l.id);
+      };
+      hit.dataset.wire = l.id;
+      wires.append(svg("path", { d, class: ["wire", on ? "on" : "", l.idle ? "idle" : ""].join(" ") }), hit);
+      if (l.text) {
+        const t = el("span", { className: "flow" }, l.text);
+        const [x, y] = labels.get(l.id)!;
+        t.style.cssText = `left:${x}px;top:${y}px`;
+        layer.append(t);
+      }
+    }
+  }
+
+  /** The cards that can take the other end of a connection. */
+  const takes = (end: End, c: Card) => c.id !== end.id && (end.out ? c.inputs : c.outputs).some((s) => s.item === end.item);
+  function pull(e: PointerEvent, end: End) {
+    if (e.button) return;
+    e.stopPropagation();
+    const q = box.getBoundingClientRect(),
+      [x, y] = point(end);
+    let line: ReturnType<typeof pullLine> | undefined, over: string | undefined;
+    const under = (p: PointerEvent) => (document.elementFromPoint(p.clientX, p.clientY)?.closest(".card") as HTMLElement | null)?.dataset.id;
+    follow(
+      e,
+      (p) => {
+        if (!line) {
+          line = pullLine(q.left + X + x * K, q.top + Y + y * K, end.out);
+          for (const c of cards) {
+            nodes.get(c.id)!.classList.toggle("no", c.id !== end.id && !takes(end, c));
+            for (const h of nodes.get(c.id)!.querySelectorAll<HTMLElement>(".end"))
+              h.classList.toggle("fits", takes(end, c) && h.dataset.item === end.item && (h.dataset.out === "1") !== end.out);
+          }
+        }
+        line.to(p.clientX, p.clientY);
+        const id = under(p);
+        if (id === over) return;
+        if (over) nodes.get(over)?.classList.remove("over");
+        over = id && takes(end, card(id)) ? id : undefined;
+        if (over) nodes.get(over)!.classList.add("over");
+      },
+      (p, moved, stopped) => {
+        line?.end();
+        for (const n of nodes.values()) n.classList.remove("no", "over");
+        for (const h of box.querySelectorAll(".fits")) h.classList.remove("fits");
+        if (!moved || stopped) return;
+        const id = under(p),
+          r = box.getBoundingClientRect();
+        if (id) return id !== end.id && takes(end, card(id)) ? act.join(end, id) : undefined;
+        if (p.clientX > r.left && p.clientX < r.right && p.clientY > r.top && p.clientY < r.bottom) act.pull(end, spot(p.clientX, p.clientY));
+      },
+    );
+  }
+  /** Choose one card, or with Shift or Ctrl one more or one less. */
+  const pick = (id: string, e: MouseEvent) => act.choose(e.shiftKey || e.ctrlKey || e.metaKey ? (chosen.includes(id) ? chosen.filter((q) => q !== id) : [...chosen, id]) : [id]);
+  function drag(e: PointerEvent, c: Card) {
+    if (e.button || (e.target as Element).closest("input, .end, .open")) return;
+    e.stopPropagation();
+    if (c.kind === "gate") return;
+    pressed = { id: c.id, time: e.timeStamp, x: e.clientX, y: e.clientY };
+    // All chosen cards move together.
+    const all = (chosen.includes(c.id) ? cards.filter((q) => chosen.includes(q.id)) : [c]).map((q) => ({ q, x: q.x, y: q.y }));
+    let over: string | undefined;
+    follow(
+      e,
+      (p) => {
+        for (const { q, x, y } of all) {
+          q.x = x + (p.clientX - e.clientX) / K;
+          q.y = y + (p.clientY - e.clientY) / K;
+          nodes.get(q.id)!.style.translate = `${q.x}px ${q.y}px`;
+          nodes.get(q.id)!.classList.add("moves");
+        }
+        whole = false;
+        drawWires(all.map(({ q }) => q.id));
+        const [x, y] = spot(p.clientX, p.clientY).to;
+        if (over) nodes.get(over)!.classList.remove("over");
+        over = cards.find((o) => o.kind === "outpost" && !all.some(({ q }) => q === o) && x > o.x && x < o.x + CARD.w && y > o.y && y < o.y + o.h)?.id;
+        if (over) nodes.get(over)!.classList.add("over");
+      },
+      (p, moved) => {
+        const ids = all.map(({ q }) => q.id);
+        if (!moved) pick(c.id, p);
+        else if (over) act.into(ids, over);
+        else act.move(all.map(({ q }) => ({ id: q.id, x: Math.round(q.x), y: Math.round(q.y) })));
+      },
+    );
+  }
+  /** Pull a box around the cards to choose. */
+  function lasso(e: PointerEvent) {
+    const box = el("div", { className: "lasso" }),
+      a = spot(e.clientX, e.clientY).to,
+      sides = (p: PointerEvent) => {
+        const b = spot(p.clientX, p.clientY).to;
+        return { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) };
+      };
+    follow(
+      e,
+      (p) => {
+        const { x0, y0, x1, y1 } = sides(p);
+        layer.append(box);
+        box.style.cssText = `left:${x0}px;top:${y0}px;width:${x1 - x0}px;height:${y1 - y0}px`;
+      },
+      (p, moved, stopped) => {
+        box.remove();
+        if (stopped) return;
+        if (!moved) return e.button ? act.add(spot(p.clientX, p.clientY)) : act.choose([]);
+        const { x0, y0, x1, y1 } = sides(p);
+        act.choose(cards.filter((c) => c.kind !== "gate" && c.x < x1 && c.x + CARD.w > x0 && c.y < y1 && c.y + c.h > y0).map((c) => c.id));
+      },
+    );
+  }
+
+  function draw(c: Card, on: boolean) {
+    const end = (s: Side, out: boolean) => {
+        const e: End = { id: c.id, item: s.item, out },
+          b = el(
+            "button",
+            {
+              type: "button",
+              className: ["end", out ? "out" : "in", s.fluid ? "fluid" : "", s.joined ? "joined" : ""].join(" "),
+              title: out ? `Drag to send the ${s.name} to a blueprint` : `Drag to get the ${s.name} from a blueprint`,
+              onclick() {
+                const q = box.getBoundingClientRect(),
+                  [x, y] = point(e),
+                  to: [number, number] = [x + (out ? 1 : -1) * CARD.gap, y];
+                act.pull(e, { at: [q.left + X + x * K + 16, q.top + Y + y * K], to });
+              },
+            },
+            el("i"),
+            el("span", {}, s.name),
+            el("small", {}, s.rate),
+          );
+        b.dataset.item = s.item;
+        b.dataset.out = out ? "1" : "0";
+        b.onpointerdown = (p) => pull(p, e);
+        return b;
+      },
+      limit = el("input", {
+        id: "max-" + c.id,
+        type: "number",
+        min: "0",
+        step: "any",
+        inputMode: "decimal",
+        placeholder: "∞",
+        value: c.limit === undefined ? "" : String(c.limit),
+        onchange: () => act.limit(c.id, limit.value === "" || !(+limit.value >= 0) ? undefined : +limit.value),
+      }),
+      n = el(
+        "div",
+        { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : "") + (c.limit === undefined ? "" : " limited"), title: c.warn ?? "" },
+        el("button", { type: "button", className: "name", title: c.title, onclick: (e: MouseEvent) => e.detail || pick(c.id, e) }, c.title),
+        el("div", { className: "ends" }, el("div", {}, ...c.inputs.map((s) => end(s, false))), el("div", {}, ...c.outputs.map((s) => end(s, true)))),
+        ...(c.kind === "gate"
+          ? []
+          : [
+              el(
+                "div",
+                { className: "foot" },
+                el("b", {}, c.count),
+                c.kind === "outpost"
+                  ? el("button", { type: "button", className: "open", onclick: () => act.open(c.id) }, "Open")
+                  : el("label", { title: "The most copies that you build. The whole factory keeps to it." }, "Max", limit),
+              ),
+            ]),
+      );
+    n.dataset.id = c.id;
+    n.style.cssText = `width:${CARD.w}px;height:${c.h}px;translate:${c.x}px ${c.y}px`;
+    n.onpointerdown = (e) => drag(e, c);
+    return n;
+  }
+
+  // The first press of a double click opens the details, and the cards move. The second one still means the same outpost.
+  let pressed: { id: string; time: number; x: number; y: number } | undefined;
+  box.addEventListener(
+    "pointerdown",
+    (e) => {
+      const p = pressed;
+      pressed = undefined;
+      if (!p || e.button || e.timeStamp - p.time > 400 || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8 || card(p.id)?.kind !== "outpost") return;
+      e.stopPropagation();
+      // The press must not reach what is there now.
+      e.preventDefault();
+      act.open(p.id);
+    },
+    true,
+  );
+
+  // The background: one pointer moves the view, two change its size.
+  const down = new Map<number, [number, number]>();
+  box.addEventListener("pointerdown", (e) => {
+    if (e.button === 1 || !(e.target === box || e.target === wires || e.target === layer)) return;
+    (document.activeElement as HTMLElement | null)?.blur();
+    if (e.button === 2 || e.shiftKey) return lasso(e);
+    down.set(e.pointerId, [e.clientX, e.clientY]);
+    follow(
+      e,
+      (q) => {
+        const old = down.get(q.pointerId)!,
+          other = [...down].find(([id]) => id !== q.pointerId)?.[1];
+        if (other) {
+          const far = (a: [number, number]) => Math.hypot(a[0] - other[0], a[1] - other[1]);
+          zoom(far([q.clientX, q.clientY]) / Math.max(1, far(old)), other[0], other[1]);
+        } else {
+          X += q.clientX - old[0];
+          Y += q.clientY - old[1];
+          whole = false;
+          look();
+        }
+        down.set(q.pointerId, [q.clientX, q.clientY]);
+      },
+      (_, moved) => {
+        down.delete(e.pointerId);
+        if (!moved) act.choose([]);
+      },
+    );
+  });
+  const free = (e: Event) => !(e.target as Element).closest(".card, .hit");
+  box.addEventListener("dblclick", (e) => free(e) && act.add(spot(e.clientX, e.clientY)));
+  box.addEventListener("contextmenu", (e) => {
+    // The press itself did the work: a right click adds, and a pull chooses.
+    if (free(e)) e.preventDefault();
+  });
+  box.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      const steps = (e.deltaY * [1, 33, 400][e.deltaMode]) / 100;
+      zoom(Math.exp(-Math.max(-1, Math.min(1, steps * (e.ctrlKey && Math.abs(steps) < 0.5 ? 1 : 0.16)))), e.clientX, e.clientY);
+    },
+    { passive: false },
+  );
+
+  return {
+    show(c: Card[], l: Wire[], on: string[], wire?: string) {
+      const focus = box.contains(document.activeElement) ? document.activeElement!.id : "",
+        more = c.some((q) => !cards.some((o) => o.id === q.id));
+      [cards, links, chosen, chosenWire] = [c, l, on, wire];
+      for (const n of nodes.values()) n.remove();
+      nodes.clear();
+      for (const q of cards) {
+        const n = draw(q, chosen.includes(q.id));
+        nodes.set(q.id, n);
+        layer.append(n);
+      }
+      drawWires();
+      if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
+      if (whole && box.clientWidth) fit();
+      else if (more && box.clientWidth) {
+        // A new card must be in sight.
+        const c = cards.findLast((q) => q.kind !== "gate")!,
+          [x, y] = [X + c.x * K, Y + c.y * K];
+        if (x < 0 || y < 0 || x + CARD.w * K > box.clientWidth || y + c.h * K > box.clientHeight) fit();
+      }
+    },
+    fit,
+    /** The point of the graph in the middle of the view. */
+    middle: () => spot(box.getBoundingClientRect().left + box.clientWidth / 2, box.getBoundingClientRect().top + box.clientHeight / 2).to,
+  };
+}

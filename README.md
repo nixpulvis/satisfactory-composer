@@ -1,0 +1,51 @@
+# Satisfactory Composer
+
+Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your own blueprints. The app works out how many copies you need, the belts, the power and the raw items, and shows the factory in 3D. All of it runs in the browser, and your files stay on your computer.
+
+- Add blueprint files of the game (`.sbp`), or use the example blueprints.
+- Drag from an input or an output to add the next blueprint, or to connect two.
+- Set a rate or a limit, and the rest of the factory follows.
+- Add mines, pumps and outposts, and join them with belts, pipes and skyways.
+
+## Work on it
+
+It needs Node 22.18 or newer.
+
+```sh
+npm install
+npm run dev     # the app, with changes as you save them
+npm test        # the checks, a build, and the tests in a browser
+```
+
+`npm run build` puts the app in `dist`. It is a folder of static files that works on any host. Each push to `master` that passes the tests goes to GitHub Pages: https://nixpulvis.com/satisfactory-composer/
+
+| Place | What it has |
+| --- | --- |
+| `src/plan.ts` | The plan: what works, what is missing, and the order of the columns |
+| `src/ways.ts`, `src/router.ts` | The belts, pipes and skyways between the blueprints |
+| `src/mines.ts`, `src/outposts.ts` | What is not a blueprint of the game |
+| `src/graph.ts`, `src/wires.ts` | The graph |
+| `src/main.ts` | The page and the 3D view |
+| `src/example` | The example blueprints |
+| `checks`, `tools/browser-test.mjs` | The tests |
+
+## The viewer library
+
+Reading blueprints, drawing them, the recipes and the solver come from [satisfactory-blueprint-viewer](https://github.com/nixpulvis/satisfactory-blueprint-viewer). `package.json` names the exact commit that the app uses. To move to the newest one, or to one that you choose:
+
+```sh
+npm run library
+npm run library -- <full commit hash>
+```
+
+To change both at the same time, run `npm link ../satisfactory-blueprint-viewer` here, and `npm run build` in the library after each change.
+
+## The example
+
+The example blueprints come from the [blueprint guide](https://github.com/nixpulvis/satisfactory-guide). After a change in the guide, make them again:
+
+```sh
+npm run example -- ../satisfactory-guide
+```
+
+This also writes the numbers of the guide to `checks/guide.json`, and `npm run check` compares what the app finds with them.

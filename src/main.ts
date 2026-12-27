@@ -1,0 +1,1683 @@
+// The page: the list of blueprints, the factory in 3D, and the numbers.
+import * as THREE from "three";
+import "satisfactory-blueprint-viewer/viewer.css";
+import { BlueprintError, drawBlueprint, readBlueprint, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import { MAT, Model, box, createViewer, frame, merge, pipelineJunction, smooth, splitter, turned, type Vec3 } from "satisfactory-blueprint-viewer/model";
+import { isFluid, itemName, pieceOf, type Port } from "satisfactory-blueprint-viewer/plan";
+import { fromDrop, fromInput, type Added } from "./files";
+import { openChooser, type Choice } from "./chooser";
+import { $, el, follow, pullLine, type Child } from "./dom";
+import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
+import { GATE, addOutpost, bundlesAt, copyOutpost, dissolve, endsFor, moveInto, outpostOf, outpostsIn, pathTo, placesIn, shownAs, tradeOf, type Bundle } from "./outposts";
+import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
+import { ABOVE, DECK, chooseEnds, waysOf, type Join, type Skyway, type Way } from "./ways";
+import {
+  CARD,
+  arrange,
+  beside,
+  beltMark,
+  cardHeight,
+  cardsAt,
+  goesAround,
+  common,
+  connect,
+  fill,
+  giveWork,
+  layout,
+  makersOf,
+  newId,
+  number,
+  onlyFor,
+  portAt,
+  putCard,
+  remove,
+  rowsHeight,
+  sizeOf,
+  snap,
+  space,
+  toWorld,
+  unit,
+  work,
+  type Outpost,
+  type Place,
+  type Plan,
+  type Result,
+  type Source,
+} from "./plan";
+
+const field = (label: string, input: HTMLElement, all = false) => el("label", { className: all ? "all" : "" }, el("span", {}, label), input);
+const pair = (a: Child, b: string) => el("div", { className: "pair" }, el("span", {}, a), el("span", {}, b));
+const rates = (o: Record<string, number>) => Object.entries(o).map(([i, v]): [string, string] => [itemName(i), number(v) + unit(i)]);
+
+// ---- The blueprints ----
+const sources = new Map<string, Source>(),
+  /** The files that a person added, to save them with the plan. */
+  files = new Map<string, { name: string; main: string; config?: string }>();
+function addSource(key: string, name: string, blueprint: Blueprint) {
+  const s = { key, name, blueprint, piece: pieceOf(blueprint) };
+  sources.set(key, s);
+  shapes.delete(key);
+  return s;
+}
+const toText = (b: ArrayBuffer) => {
+    let s = "";
+    for (const c of new Uint8Array(b)) s += String.fromCharCode(c);
+    return btoa(s);
+  },
+  toBuffer = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
+
+// The page gets the example only when it needs it.
+let example: typeof import("./example") | undefined;
+async function loadExample() {
+  example ??= await import("./example");
+}
+function fromExample(id: string) {
+  const key = "example:" + id;
+  if (!sources.has(key)) {
+    const e = example!.EXAMPLES.find((g) => g.id === id),
+      b = example!.exampleBlueprint(id);
+    if (e && b) addSource(key, e.name, b);
+  }
+  return sources.get(key);
+}
+
+/** A mine for an item. The key has the node and the miner. */
+function mine(key: string) {
+  if (!sources.has(key)) {
+    const s = mineSource(key);
+    if (s) {
+      sources.set(key, s);
+      shapes.delete(key);
+    }
+  }
+  return sources.get(key);
+}
+
+async function addFiles(added: Added[]) {
+  const problems: string[] = [],
+    stem = (p: string) => p.replace(/\.sbp(cfg)?$/i, ""),
+    configs = new Map(added.filter((a) => /\.sbpcfg$/i.test(a.path)).map((a) => [stem(a.path), a.file]));
+  let n = 0;
+  for (const { path, file } of added.filter((a) => /\.sbp$/i.test(a.path))) {
+    const name = stem(path).split("/").at(-1)!,
+      main = await file.arrayBuffer(),
+      config = await configs.get(stem(path))?.arrayBuffer();
+    try {
+      addSource("file:" + name, name, readBlueprint(name, main, config));
+      files.set("file:" + name, { name, main: toText(main), ...(config && { config: toText(config) }) });
+      n++;
+    } catch (e) {
+      if (!(e instanceof BlueprintError)) throw e;
+      problems.push(`${name}: ${e.message}`);
+    }
+  }
+  if (!n && !problems.length) problems.push("Choose files that end in .sbp. The game makes one for each blueprint.");
+  fail(problems.join(" "));
+  if (!n) return;
+  change(() => {}, false);
+  addFromList();
+}
+function fail(message = "") {
+  $("error").textContent = message;
+  $("error").hidden = !message;
+}
+
+const makes = (s: Source) =>
+  Object.entries(s.piece.net)
+    .filter(([, v]) => v > 0)
+    .map(([i, v]) => `${number(v)} ${itemName(i)}${unit(i)}`)
+    .join(", ");
+/** The blueprints that a person can add, with a text in their name or their products. */
+function entries(q: string): [title: string, list: { name: string; sub: string; source: () => Source }[]][] {
+  return [
+    [
+      "Your blueprints",
+      [...sources.values()]
+        .filter((s) => s.key.startsWith("file:") && (s.name + makes(s)).toLowerCase().includes(q))
+        .map((s) => ({ name: s.name, sub: [makes(s) || "Makes nothing", ...s.piece.notes].join(". "), source: () => s })),
+    ],
+    ["Mines and pumps", RAW.filter((i) => mineName(i).toLowerCase().includes(q)).map((i) => ({ name: mineName(i), sub: "", source: () => mine(mineKey(i))! }))],
+    [
+      "Example: the blueprint guide",
+      (example?.EXAMPLES ?? [])
+        .filter((g) => (q ? g.name.toLowerCase().includes(q) : g.full && !g.alt))
+        .sort((a, b) => +!!b.full - +!!a.full)
+        .map((g) => ({ name: g.name, sub: "", source: () => fromExample(g.id)! })),
+    ],
+  ];
+}
+// ---- The plan ----
+const KEY = "satisfactory-composer";
+let plan: Plan = { places: [], links: [] },
+  result: Result,
+  ways = new Map<string, Way>(),
+  skyways: Skyway[] = [],
+  joins: Join[] = [],
+  /** A blueprint or an outpost. */
+  chosen: string | undefined,
+  /** Two or more of them, or none. */
+  many: string[] = [],
+  /** The outpost that is open. Without one, the views show the whole factory. */
+  open: string | undefined,
+  /** A connection that the person pressed in the graph. */
+  wire: string | undefined,
+  /** The numbers of the whole factory show. */
+  summary = false,
+  /** The opening that waits for its other end. */
+  joining: { place: string; port: Port } | undefined;
+const past: string[] = [],
+  /** What Undo took back. */
+  next: string[] = [];
+const byId = (id: string) => plan.places.find((p) => p.id === id)!,
+  sourceOf = (p: Place) => sources.get(p.source)!;
+
+/** Do something to the plan, and show the result. */
+function change(f: () => void, undo = true) {
+  const before = JSON.stringify(plan);
+  f();
+  giveWork(plan, sources);
+  if (undo && JSON.stringify(plan) !== before) {
+    past.push(before);
+    next.length = 0;
+  }
+  const there = (id?: string) => !!id && (!!byId(id) || !!outpostOf(plan, id));
+  if (!there(open)) open = undefined;
+  if (!there(chosen)) chosen = undefined;
+  if (!many.every(there)) many = [];
+  result = work(plan, sources);
+  // The page keeps the plan in order, until the person moves something.
+  if (!plan.manual) {
+    arrange(plan, sources, result.copies);
+    result = work(plan, sources);
+  }
+  chooseEnds(plan, sources, result);
+  ({ ways, skyways, joins } = waysOf(plan, sources, result));
+  for (const o of [undefined, ...(plan.outposts ?? [])]) {
+    const cards = cardsAt(plan, o?.id);
+    if (!(o ?? plan).drawn || !cards.some((c) => c.node)) layout(plan, sources, result, o?.id);
+    else for (const c of cards) if (!c.node) newCard(c);
+  }
+  try {
+    localStorage.setItem(KEY, toFile());
+  } catch {
+    // The storage is full or not permitted. The person can save a file.
+  }
+  show();
+}
+/** Put a new card beside one that it joins, or in the middle of the view. */
+function newCard(c: Place | Outpost) {
+  const node = (id: string) => (byId(id) ?? outpostOf(plan, id))?.node,
+    l = bundlesAt(plan, c.in).find((q) => (q.from === c.id && node(q.to)) || (q.to === c.id && node(q.from))),
+    put = (x: number, y: number) => putCard(plan, sources, result, c, x, y);
+  if (l) {
+    const before = l.from === c.id,
+      [x, y] = node(before ? l.to : l.from)!;
+    return put(x + (before ? -1 : 1) * (CARD.w + CARD.gap), y);
+  }
+  const [x, y] = c.in === open ? graph.middle() : (cardsAt(plan, c.in).find((q) => q.node)?.node ?? [0, 0]);
+  put(x - CARD.w / 2, y - 65);
+}
+/** The person put a card of the open level somewhere. Then the page does not move the cards there. */
+const drawn = () => ((outpostOf(plan, open) ?? plan).drawn = true);
+const toFile = () => {
+  const used = new Set(plan.places.map((p) => p.source));
+  return JSON.stringify({ planner: 1, ...plan, files: [...files].filter(([k]) => used.has(k)).map(([, f]) => f) });
+};
+async function fromFile(text: string) {
+  // Older plans have another name for the example.
+  const data = JSON.parse(text.replaceAll('"guide:', '"example:')) as Plan & { planner: number; files: { name: string; main: string; config?: string }[] };
+  if (data.planner !== 1 || !Array.isArray(data.places) || !Array.isArray(data.links)) throw new Error("not a plan");
+  await loadExample();
+  for (const f of data.files ?? []) {
+    addSource("file:" + f.name, f.name, readBlueprint(f.name, toBuffer(f.main), f.config ? toBuffer(f.config) : undefined));
+    files.set("file:" + f.name, f);
+  }
+  for (const p of data.places)
+    if (p.source.startsWith("example:")) fromExample(p.source.slice(8));
+    else mine(p.source);
+  const places = data.places.filter((p) => sources.has(p.source)),
+    has = new Set(places.map((p) => p.id));
+  change(
+    () =>
+      (plan = {
+        places,
+        links: data.links.filter((l) => has.has(l.from) && has.has(l.to)),
+        manual: !!data.manual,
+        drawn: !!data.drawn,
+        outposts: Array.isArray(data.outposts) ? data.outposts : [],
+      }),
+  );
+}
+
+/** Put a blueprint beside all others. node is the place of its card, if the person chose one. */
+function place(s: Source, node?: [number, number]) {
+  change(() => {
+    const boxes = plan.places.map((p) => space(p, sourceOf(p), result.copies[p.id].copies)),
+      { w, l } = sizeOf(s),
+      p: Place = {
+        id: newId(plan.places),
+        source: s.key,
+        x: boxes.length ? Math.min(...boxes.map((b) => b.min[0])) + w / 2 : w / 2,
+        y: 0,
+        z: boxes.length ? Math.max(...boxes.map((b) => b.max[2])) + 8 + l / 2 : l / 2,
+        turn: 0,
+        ...(open && { in: open }),
+      };
+    plan.places.push(snap(p, s));
+    if (node) {
+      putCard(plan, sources, result, p, ...node);
+      drawn();
+    }
+    pick(p.id);
+  });
+}
+/** Put new places near one that was there. If the page keeps the plan in order, it does this for all of them. */
+function settle(old: Set<string>, near: Place, side: -1 | 1) {
+  if (!plan.manual) return;
+  const { copies } = work(plan, sources);
+  for (const p of plan.places) {
+    if (old.has(p.id)) continue;
+    const next = plan.links.find((l) => l.from === p.id);
+    beside(plan, sources, copies, p, side < 0 && next ? byId(next.to) : near, side);
+  }
+}
+const idsNow = () => new Set(plan.places.map((p) => p.id));
+/** Where a person let go of a connection. */
+interface Drop {
+  /** On the graph, or on the ground of the 3D view. */
+  node?: [number, number];
+  ground?: [number, number];
+  /** The opening in the 3D view where the connection started. */
+  port?: Port;
+}
+/** The blueprints that an end in the graph means. */
+function meant({ id, item, out }: End): Place[] {
+  if (id !== GATE.in && id !== GATE.out) return endsFor(plan, sources, result, id, item, out);
+  const links = bundlesAt(plan, open)
+    .filter((b) => b.item === item && (id === GATE.in ? b.from : b.to) === id)
+    .flatMap((b) => b.links);
+  return [...new Set(links.map((l) => byId(id === GATE.in ? l.from : l.to)))];
+}
+/** Add a blueprint at the end of a connection that the person pulled. */
+function addAt(s: Source, end: End, drop: Drop) {
+  const { item, out } = end;
+  let bad: string | undefined;
+  change(() => {
+    const old = idsNow(),
+      ends = meant(end),
+      p = ends[0],
+      level = drop.port ? p.in : open,
+      q: Place = { id: newId(plan.places), source: s.key, x: p.x, y: p.y, z: p.z, turn: 0, ...(level && { in: level }) };
+    plan.places.push(q);
+    for (const e of ends) bad = out ? connect(plan, sources, e, q, item, { from: drop.port }) : connect(plan, sources, q, e, item, { to: drop.port });
+    if (drop.node) {
+      // The input or the output of the new card comes to the pointer.
+      const [x, y] = drop.node,
+        i = Object.keys(s.piece.net)
+          .filter((k) => s.piece.net[k] > 0 !== out)
+          .indexOf(item);
+      putCard(plan, sources, result, q, out ? x : x - CARD.w, y - CARD.head - CARD.row * (i + 0.5));
+      drawn();
+    }
+    giveWork(plan, sources);
+    // While the page keeps the 3D view in order, it knows a better place there.
+    if (drop.ground && plan.manual) snap(Object.assign(q, { x: drop.ground[0], z: drop.ground[1] }), s);
+    else settle(old, p, out ? 1 : -1);
+    pick(q.id);
+  });
+  fail(bad);
+}
+/** Join two cards. If they are joined already, this takes the connection away. */
+function joinCards(end: End, other: string) {
+  const { id, item, out } = end,
+    [from, to] = out ? [id, other] : [other, id],
+    old = bundlesAt(plan, open).find((b) => b.from === from && b.to === to && b.item === item);
+  let bad: string | undefined;
+  if (old) return cut(old.id);
+  change(() => {
+    const [a, b] = [meant({ id: from, item, out: true }), meant({ id: to, item, out: false })];
+    for (const p of a) for (const q of b) bad ??= connect(plan, sources, p, q, item);
+  });
+  fail(bad);
+}
+/** Take a connection of the graph away. It can stand for more than one between two outposts. */
+function cut(id: string) {
+  const links = bundlesAt(plan, open).find((b) => b.id === id)?.links ?? [];
+  wire = undefined;
+  change(() => (plan.links = plan.links.filter((l) => !links.includes(l))));
+}
+/** Choose blueprints and outposts. If the one does not show, this opens the outpost that has it. */
+function pick(...ids: string[]) {
+  chosen = ids.length === 1 ? ids[0] : undefined;
+  many = ids.length > 1 ? ids : [];
+  wire = joining = undefined;
+}
+/** The person pressed something in a view. A press on nothing closes the details, and then the numbers. */
+function pressOn(ids: string[], way?: string) {
+  if (!ids.length && !way && !chosen && !many.length && !wire) summary = false;
+  pick(...ids);
+  wire = way;
+  show();
+}
+function goTo(id: string) {
+  pick(id);
+  if (!shownAs(plan, id, open)) enter((byId(id) ?? outpostOf(plan, id))?.in);
+  else show();
+}
+/** Open an outpost, or the whole factory. */
+function enter(id: string | undefined) {
+  open = id;
+  if (chosen && !shownAs(plan, chosen, open)) chosen = undefined;
+  many = [];
+  wire = joining = undefined;
+  show();
+  graph.fit();
+}
+function removeAll(ids: string[]) {
+  change(() => {
+    const outposts = ids.filter((id) => outpostOf(plan, id));
+    remove(plan, [...ids, ...outposts.flatMap((id) => placesIn(plan, id).map((p) => p.id))]);
+    const gone = new Set(outposts.flatMap((id) => [id, ...outpostsIn(plan, id).map((o) => o.id)]));
+    if (plan.outposts) plan.outposts = plan.outposts.filter((o) => !gone.has(o.id));
+  });
+}
+/** Put things of the open level in an outpost, or in a new one. */
+function moveTo(ids: string[], where: string, choose = true) {
+  change(() => {
+    let to: string | undefined = where || undefined;
+    if (where === "new") {
+      const nodes = ids.map((id) => (byId(id) ?? outpostOf(plan, id))!.node!),
+        mean = (k: 0 | 1) => Math.round(nodes.reduce((a, n) => a + n[k], 0) / nodes.length),
+        at: [number, number] = [mean(0), mean(1)],
+        level = (byId(ids[0]) ?? outpostOf(plan, ids[0]))!.in;
+      to = addOutpost(plan, level, at).id;
+    }
+    moveInto(plan, ids, to);
+    if (where && choose) pick(to!);
+  });
+  if (where === "new") $("outpost-name").focus();
+}
+const nodeText = (m?: Mine) =>
+  m ? `, ${m.item === "Desc_Water" ? "" : `${m.purity} node`}${MINERS.includes(m.machine) ? `, Miner Mk.${m.machine.at(-1)}` : ""}`.replace(/^, $/, "") : "";
+const groupsOf = (l: [string, Choice[]][]) => l.map(([title, choices]) => ({ title, choices }));
+/** Ask which blueprint goes at the end of a connection. */
+function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
+  const { out } = ends[0],
+    many = ends.length > 1,
+    names = ends.map((e) => itemName(e.item)).join(" or ");
+  openChooser(
+    out ? `Send ${names} to` : `Get ${names} from`,
+    ...at,
+    (text) => {
+      const own: Choice[] = [],
+        ground: Choice[] = [],
+        samples: Choice[] = [],
+        other: Choice[] = [],
+        here: Choice[] = [];
+      for (const e of ends) {
+        const rate = (s: Source) => `${out ? "Needs" : "Makes"} ${number(Math.abs(s.piece.net[e.item]))}${unit(e.item)}${many ? " " + itemName(e.item) : ""}`,
+          fit = (c: Choice) => (c.name + (c.words ?? "")).toLowerCase().includes(text) && c;
+        for (const s of out ? users(e.item, true) : candidates(e.item)) {
+          const c = fit({ name: s.name, sub: rate(s) + nodeText(mineOf(s.key)), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) }),
+            alt = example?.EXAMPLES.find((g) => "example:" + g.id === s.key)?.alt;
+          if (c) (s.key.startsWith("file:") ? own : mineOf(s.key) ? ground : alt ? other : samples).push(c);
+        }
+        const self = shownAs(plan, e.id, open) ?? e.id;
+        for (const card of cards) {
+          if (card.id === self || !(out ? card.inputs : card.outputs).some((q) => q.item === e.item)) continue;
+          if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
+          const c = fit({ name: card.title, sub: many ? itemName(e.item) : undefined, run: () => joinCards(e, card.id) });
+          if (c) here.push(c);
+        }
+      }
+      return groupsOf([
+        ["Connect to", here],
+        ["Your blueprints", own],
+        ["From the ground", ground],
+        ["From the example", samples],
+        ["From the example, with alternate recipes", other],
+      ]);
+    },
+    closed,
+  );
+}
+/** Ask which blueprint to add where the person pressed, or with no place for its card. */
+function askAny(at: [number, number], node?: [number, number]) {
+  openChooser(
+    "Add a blueprint",
+    ...at,
+    (text) => {
+      const own = [...sources.keys()].some((k) => k.startsWith("file:")),
+        corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)];
+      return [
+        ...entries(text).map(([title, l], i) => ({
+          title,
+          // The blueprints of the person come first. The rest opens on a press.
+          folded: !text && (i > 0 || !own),
+          choices: l.map(({ name, sub, source }) => ({ name, sub, run: () => place(source(), corner(65)) })),
+        })),
+        {
+          title: "",
+          choices: "new outpost".includes(text)
+            ? [
+                {
+                  name: "New outpost",
+                  sub: "A group with a name, for a part of the factory",
+                  run() {
+                    change(() => {
+                      pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
+                      if (node) drawn();
+                    });
+                    $("outpost-name").focus();
+                  },
+                },
+              ]
+            : [],
+        },
+      ];
+    },
+    undefined,
+    $("load"),
+  );
+}
+function addFromList() {
+  const { left, top } = $("add").getBoundingClientRect();
+  askAny([left, top]);
+}
+function removePlace(id: string, feeders: boolean) {
+  change(() => remove(plan, [id, ...(feeders ? onlyFor(plan, sources, id).map((p) => p.id) : [])]));
+}
+/** All blueprints that the plan can add for an item. */
+function candidates(item: string): Source[] {
+  const ground = RAW.includes(item) ? purities(item).map((p) => mine(mineKey(item, p))!) : [];
+  const own = makersOf(
+    item,
+    [...sources.values()].filter((s) => s.key.startsWith("file:")),
+  );
+  const examples = (example?.EXAMPLES ?? []).filter((g) => g.full).map((g) => ({ g, s: fromExample(g.id)! }));
+  return [
+    ...own,
+    ...ground.sort((a, b) => +b.key.includes("normal") - +a.key.includes("normal")),
+    ...makersOf(
+      item,
+      examples.filter(({ g }) => !g.alt).map(({ s }) => s),
+    ),
+    ...makersOf(
+      item,
+      examples.filter(({ g }) => g.alt).map(({ s }) => s),
+    ),
+  ];
+}
+/** The blueprints that need an item: those of the person, and then the example. */
+function users(item: string, alternates = false) {
+  const needs = (l: Source[]) => l.filter((s) => s.piece.net[item] < 0).sort((a, b) => a.name.localeCompare(b.name));
+  return [
+    ...needs([...sources.values()].filter((s) => s.key.startsWith("file:"))),
+    ...needs((example?.EXAMPLES ?? []).filter((g) => g.full && (alternates || !g.alt)).map((g) => fromExample(g.id)!)),
+  ];
+}
+/** The best one that is not an alternate, because a person has to find those first. */
+const standard = (item: string) => {
+  const s = candidates(item)[0];
+  return s && example?.EXAMPLES.find((g) => "example:" + g.id === s.key)?.alt ? undefined : s;
+};
+
+// ---- The 3D view ----
+const shapes = new Map<string, THREE.Object3D>(),
+  /** The belts in each shape, for the items on them. */
+  belts = new Map<string, Vec3[][]>();
+/** The model of a blueprint. All copies share it. */
+/** A mine has the belt that its row needs, and nothing comes from before its first node. */
+function shapeOf(s: Source, belt?: number, open?: "left" | "right") {
+  const key = belt ? [s.key, belt, open].join(" ") : s.key;
+  let g = shapes.get(key)!;
+  if (!g) {
+    const m = new Model(document.createElement("div"));
+    drawBlueprint(m, belt ? mineShape(s.blueprint, belt, open) : s.blueprint);
+    // The items of all copies are one part, thus they are not in the shape of one.
+    m.items.forEach((i) => i.o.removeFromParent());
+    belts.set(
+      key,
+      m.items.flatMap((i) => i.paths),
+    );
+    g = m.root;
+    shapes.set(key, g);
+  }
+  return { g, belts: belts.get(key)! };
+}
+const GROUND = new THREE.LineBasicMaterial({ color: 0x3a3c45 }),
+  PICKED = new THREE.LineBasicMaterial({ color: 0xfa9549 }),
+  mark = (color: number) => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }),
+  MARK = { in: mark(0x6fb1ff), out: mark(0xfa9549), fits: mark(0xffffff) },
+  BALL = new THREE.SphereGeometry(1, 16, 12),
+  /** The most copies that the view draws for one place. */
+  MOST = 60;
+let balls: { place: string; port: Port; at: THREE.Vector3; r: number }[] = [],
+  groups = new Map<string, THREE.Object3D>(),
+  areas: { id: string; box: THREE.Box3; parts: THREE.Object3D[] }[] = [];
+const FLOOR = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+  EDGE = new THREE.LineBasicMaterial({ color: 0x8d919e }),
+  AREA = {
+    off: new THREE.MeshBasicMaterial({ color: 0x2b2e37 }),
+    on: new THREE.MeshBasicMaterial({ color: 0x3d3327 }),
+  };
+
+function ground(root: THREE.Object3D, x0: number, x1: number, z0: number, z1: number) {
+  const p: number[] = [],
+    step = Math.max(x1 - x0, z1 - z0) > 800 ? 32 : 8;
+  for (let x = x0; x <= x1; x += step) p.push(x, 0, z0, x, 0, z1);
+  for (let z = z0; z <= z1; z += step) p.push(x0, 0, z, x1, 0, z);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
+  root.add(new THREE.LineSegments(g, GROUND));
+}
+/** The space of blueprints in the 3D view. */
+const all = (places = placesIn(plan, open)) => {
+  const b = new THREE.Box3();
+  for (const p of places) {
+    const s = space(p, sourceOf(p), result.copies[p.id].copies);
+    b.expandByPoint(new THREE.Vector3(...s.min)).expandByPoint(new THREE.Vector3(...s.max));
+  }
+  return b.isEmpty() ? new THREE.Box3(new THREE.Vector3(-32, 0, -32), new THREE.Vector3(32, 16, 32)) : b;
+};
+/** The other opening can join the one that waits. */
+function fits(p: Place, port: Port) {
+  if (!joining || joining.place === p.id || joining.port.out === port.out) return [];
+  const o = byId(joining.place);
+  return joining.port.out ? common(sourceOf(o), joining.port, sourceOf(p), port) : common(sourceOf(p), port, sourceOf(o), joining.port);
+}
+
+function build(model: Model) {
+  const b = all(),
+    edge = (v: number, up: boolean) => (up ? Math.ceil(v / 32) : Math.floor(v / 32)) * 32 + (up ? 32 : -32);
+  ground(model.root, edge(b.min.x, false), edge(b.max.x, true), edge(b.min.z, false), edge(b.max.z, true));
+  balls = [];
+  groups = new Map();
+  areas = [];
+  for (const o of outpostsIn(plan, open)) {
+    const places = placesIn(plan, o.id);
+    if (!places.length) continue;
+    const { min, max } = all(places).expandByScalar(12),
+      [w, l] = [max.x - min.x, max.z - min.z],
+      on = o.id === chosen,
+      floor = new THREE.Mesh(FLOOR, on ? AREA.on : AREA.off),
+      points = [
+        [min.x, min.z],
+        [max.x, min.z],
+        [max.x, max.z],
+        [min.x, max.z],
+      ].map(([x, z]) => new THREE.Vector3(x, 0.1, z)),
+      line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), on ? PICKED : EDGE);
+    floor.scale.set(w, 1, l);
+    // The floor of an inner outpost is above the one of the outer outpost.
+    floor.position.set(min.x + w / 2, 0.02 * pathTo(plan, o.id).length, min.z + l / 2);
+    model.root.add(floor, line);
+    areas.push({ id: o.id, box: new THREE.Box3(new THREE.Vector3(min.x, -1, min.z), new THREE.Vector3(max.x, 0, max.z)), parts: [floor, line] });
+    model.label(o.name, [min.x + w / 2, 0, max.z], { sub: "Outpost", color: on ? "#fa9549" : undefined });
+  }
+  for (const p of placesIn(plan, open)) {
+    const s = sourceOf(p),
+      { min, max } = s.piece,
+      { w, l, h } = sizeOf(s),
+      { copies, speed } = result.copies[p.id],
+      n = Math.max(1, copies),
+      g = turned(model.root, { at: [p.x, p.y, p.z], turns: p.turn }),
+      mine = mineOf(s.key),
+      belt = mine && beltMark(n * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)),
+      proto = shapeOf(s, belt),
+      start = belt ? shapeOf(s, belt, p.back ? "right" : "left") : proto;
+    groups.set(p.id, g);
+    const items: Vec3[][] = [];
+    for (let i = 0; i < Math.min(n, MOST); i++) {
+      const c = new THREE.Group(),
+        shape = i === (p.back ? n - 1 : 0) ? start : proto;
+      // A clone uses the same shapes.
+      c.add(...shape.g.clone().children);
+      // The items on lifts do not move, thus they are in the shape. A blueprint that makes nothing has none.
+      if (!copies) c.traverse((o) => (o.visible &&= (o as THREE.Mesh).material !== MAT.item));
+      c.position.set(-(min[0] + max[0]) / 2 + i * w, -min[1], -(min[2] + max[2]) / 2);
+      g.add(c);
+      if (!copies) continue;
+      for (const path of shape.belts) {
+        const l = path.map(([x, y, z]): Vec3 => [x + c.position.x, y + c.position.y, z + c.position.z]);
+        // A mine that uses its other end moves the items along the row the other way.
+        items.push(p.back && l[0][2] === l.at(-1)![2] ? l.reverse() : l);
+      }
+    }
+    model.flow(g, items);
+    const f = frame(g, { size: [w * n, h, l], at: [(w * (n - 1)) / 2, h / 2, 0] });
+    model.addFrame(f);
+    if (p.id === chosen || many.includes(p.id)) f.material = PICKED;
+    const top = toWorld(p, s, [(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2], (n - 1) / 2);
+    model.label(s.name, top, { sub: copies ? `${copies} × at ${percent(speed)}` : "", color: p.id === chosen ? "#fa9549" : undefined });
+    for (const port of s.piece.ports) {
+      const { at } = portAt(p, s, port, copies),
+        used = plan.links.some((q) => (port.out ? q.from === p.id && q.fromPort === port.id : q.to === p.id && q.toPort === port.id)),
+        wait = joining?.place === p.id && joining.port.id === port.id,
+        fit = wait || fits(p, port).length > 0;
+      if (joining && !fit) continue;
+      const o = new THREE.Mesh(BALL, fit ? MARK.fits : port.out ? MARK.out : MARK.in),
+        r = fit ? 2.4 : used ? 0.8 : 1.5;
+      o.position.set(...at);
+      o.scale.setScalar(r);
+      o.renderOrder = 10;
+      model.root.add(o);
+      balls.push({ place: p.id, port, at: o.position.clone(), r });
+    }
+  }
+  // The belts and the pipes between the blueprints.
+  for (const l of plan.links) {
+    const way = ways.get(l.id);
+    if (!groups.has(l.from) || !groups.has(l.to) || !way) continue;
+    const flow = result.flows[l.id] ?? 0,
+      pipe = isFluid(l.item),
+      style = { mark: beltMark(flow, pipe), moving: flow > 0.001 };
+    if (pipe) model.pipe(model.root, way.path);
+    else {
+      for (const part of way.flat)
+        model.belt(
+          model.root,
+          smooth(part.map(([x, , z]) => [x, z])).map(([x, z]) => [x, part[0][1], z]),
+          style,
+        );
+      for (const { x, z, from, to, along } of way.lifts)
+        model.lift(turned(model.root, { at: [x, 0, z], turns: along === "x" ? 1 : 0 }), { at: [0, 0], bottom: Math.min(from, to) - 0.5, top: Math.max(from, to) + 0.5, ...style });
+    }
+    // The label is at the middle of the longest part.
+    const long = way.main,
+      [p, q] = [long[Math.floor((long.length - 1) / 2)], long[Math.ceil((long.length - 1) / 2)]];
+    model.label(itemName(l.item), [(p[0] + q[0]) / 2, p[1] + 1, (p[2] + q[2]) / 2], {
+      sub: number(flow) + unit(l.item) + (pipe ? "" : `, Mk.${style.mark}`) + `, ${Math.round(way.length)} m`,
+      lane: true,
+    });
+  }
+  for (const j of joins) {
+    const [to] = plan.links.filter((l) => l.id === j.first[0]);
+    if (!groups.has(to.to)) continue;
+    if (j.pipe) pipelineJunction(model.root, { at: j.at });
+    else splitter(model.root, { at: [j.at[0], j.at[1] - 1.1, j.at[2]] });
+    model.label(j.pipe ? "Priority junction" : "Priority Merger", [j.at[0], j.at[1] + 2, j.at[2]], { sub: `${itemName(to.item)} from ${sourceOf(byId(to.from)).name} goes first` });
+  }
+  const chosenLinks = new Set(
+    bundlesAt(plan, open)
+      .find((b) => b.id === wire)
+      ?.links.map((l) => l.id),
+  );
+  for (const s of skyways) {
+    if (!s.links.every((id) => ((l) => groups.has(l.from) && groups.has(l.to))(plan.links.find((l) => l.id === id)!))) continue;
+    drawSkyway(
+      model.root,
+      s,
+      s.links.some((id) => chosenLinks.has(id)),
+    );
+  }
+}
+function drawSkyway(root: THREE.Object3D, s: Skyway, on: boolean) {
+  const g = new THREE.Group(),
+    top = s.y + (s.decks - 1) * DECK.up,
+    half = DECK.wide / 2;
+  s.path.slice(1).forEach(([x1, z1], i) => {
+    const [x0, z0] = s.path[i],
+      along = z0 === z1,
+      // A corner belongs to the first part, and the second one starts behind it.
+      sign = Math.sign(along ? x1 - x0 : z1 - z0),
+      from = (along ? x0 : z0) + (i ? sign * half : -sign * 2),
+      to = (along ? x1 : z1) + (i === s.path.length - 2 ? sign * 2 : sign * half),
+      [mid, long] = [(from + to) / 2, Math.abs(to - from)],
+      part = (h: number, y: number, side: number, w: number, m: THREE.Material) =>
+        along
+          ? box(g, { size: [long, h, w], at: [mid, y, z0 + side], material: m, edges: true })
+          : box(g, { size: [w, h, long], at: [x0 + side, y, mid], material: m, edges: true });
+    for (let d = 0; d < s.decks; d++) {
+      part(1, s.y + d * DECK.up, 0, DECK.wide, MAT.slab);
+      for (const side of [0.5 - half, half - 0.5]) part(0.6, s.y + d * DECK.up + 1.2, side, 0.6, on ? MAT.light : MAT.orange);
+    }
+  });
+  for (const {
+    at: [x, z],
+    along,
+  } of s.legs) {
+    for (const side of [-3, 3]) box(g, { size: [1, top, 1], at: [x + (along === "z" ? side : 0), top / 2, z + (along === "x" ? side : 0)], material: MAT.slate, edges: true });
+    box(g, { size: [along === "z" ? 8 : 1.2, 0.8, along === "x" ? 8 : 1.2], at: [x, s.y - 0.9, z], material: MAT.slate, edges: true });
+  }
+  merge(g);
+  root.add(g);
+}
+const percent = (v: number) => (v > 0.9995 ? "100%" : `${+(v * 100).toFixed(1)}%`);
+
+const viewer = createViewer($("view"), { controls: $("controls"), onPress: press, wheel: "always" });
+// The graph beside the model has the names. In a small view, they would cover the model.
+$("view").classList.add("bare");
+$("controls").querySelector("[data-a=labels]")!.textContent = "Show labels";
+
+function show() {
+  viewer.show({
+    key: "plan " + (open ?? ""),
+    label: `3D model of ${outpostOf(plan, open)?.name ?? "the factory"}, ${placesIn(plan, open).length} blueprints`,
+    build,
+    camera() {
+      const b = all(),
+        size = b.getSize(new THREE.Vector3());
+      return { az: -2.85, el: 0.8, dist: Math.max(70, Math.hypot(size.x, size.z) * 1.5), cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2 };
+    },
+    height: () => 6,
+  });
+  showGraph();
+  $("empty").hidden = plan.places.length + (plan.outposts?.length ?? 0) > 0;
+  $("way").hidden = !open;
+  $("way").replaceChildren(
+    ...[undefined, ...pathTo(plan, open)].map((o) =>
+      el("button", { type: "button", ariaCurrent: o?.id === open ? "true" : null, onclick: () => enter(o?.id) }, o?.name ?? "Factory"),
+    ),
+  );
+  $("undo").hidden = !past.length;
+  $("redo").hidden = !next.length;
+  // Only what the person moved can go back in order.
+  $("arrange").hidden = !plan.manual || plan.places.length < 2;
+  $("tidy").hidden = !(outpostOf(plan, open) ?? plan).drawn || cards.length < 2;
+  $("hint").hidden = !joining;
+  if (joining) $("hint").textContent = `A white opening connects to ${sourceOf(byId(joining.place)).name}. Drag to an empty place to add a blueprint there.`;
+  showDetails();
+}
+/** The details of what the person chose, or the numbers of the factory if they opened those. Without both, nothing covers the views. */
+function showDetails() {
+  const { activeElement: at } = document,
+    focus = at?.id,
+    parts = details(),
+    empty = !plan.places.length && !plan.outposts?.length;
+  if (empty) summary = false;
+  $("chosen").replaceChildren(...parts);
+  $("total").replaceChildren(...(parts.length || !summary ? [] : total()));
+  $("details").hidden = !parts.length && !summary;
+  $("summary").hidden = empty || !$("details").hidden;
+  $("summary").replaceChildren(...summaryText());
+  if (focus && !at!.isConnected) document.getElementById(focus)?.focus();
+}
+
+// ---- The graph ----
+const graph = createGraph($("graph"), {
+  choose(ids) {
+    pressOn(ids);
+  },
+  chooseWire(id) {
+    pick();
+    wire = id;
+    show();
+  },
+  cut,
+  // Only a click opens the details, thus a drag chooses nothing.
+  move(moved) {
+    change(() => {
+      for (const { id, x, y } of moved) (byId(id) ?? outpostOf(plan, id))!.node = [x, y];
+      drawn();
+    });
+  },
+  into: (ids, outpost) => moveTo(ids, outpost, false),
+  open: enter,
+  limit: (id, v) => change(() => (v === undefined ? delete byId(id).limit : (byId(id).limit = v))),
+  join: joinCards,
+  pull: (end, { at, to }) => askFor([end], at, { node: to }),
+  add: ({ at, to }) => askAny(at, to),
+});
+/** What the graph shows now. */
+let cards: Card[] = [],
+  bundles: Bundle[] = [];
+function showGraph() {
+  bundles = bundlesAt(plan, open);
+  const middle = (id: string) => (byId(id) ?? outpostOf(plan, id))?.node,
+    // The inputs and outputs of a card are in the order of what is at their other ends. Thus the connections cross less.
+    order = (id: string, out: boolean, item: string) => {
+      const [from, to]: ["from" | "to", "from" | "to"] = out ? ["from", "to"] : ["to", "from"],
+        here = middle(id),
+        there = bundles.filter((b) => b[from] === id && b.item === item).flatMap((b) => ((n) => (n ? [n] : []))(middle(b[to])));
+      if (!here || !there.length) return Infinity;
+      // What goes back goes around the cards, over the top.
+      if (there.every((n) => (out ? n[0] <= here[0] : n[0] >= here[0]))) return -1e6;
+      return there.reduce((sum, n) => sum + n[1], 0) / there.length;
+    },
+    side = (id: string, out: boolean, all: Iterable<[item: string, rate: number]>): Side[] =>
+      [...all]
+        .map((q) => ({ q, at: order(id, out, q[0]) }))
+        .sort((a, b) => (a.at === b.at ? 0 : a.at - b.at))
+        .map(({ q }) => q)
+        .map(([item, v]) => ({
+          item,
+          name: itemName(item),
+          rate: number(v) + unit(item),
+          fluid: isFluid(item),
+          joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
+        })),
+    problems = (ids: string[]) =>
+      result.problems
+        .filter((q) => q.place && ids.includes(q.place))
+        .map((q) => q.text)
+        .join("\n"),
+    flow = (b: Bundle) => b.links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0);
+  cards = cardsAt(plan, open).map((c): Card => {
+    const at = { id: c.id, x: c.node![0], y: c.node![1] };
+    if (!("source" in c)) {
+      const t = tradeOf(plan, sources, result, c.id),
+        places = placesIn(plan, c.id),
+        n = places.reduce((sum, p) => sum + result.copies[p.id].copies, 0);
+      return {
+        ...at,
+        kind: "outpost",
+        title: c.name,
+        h: rowsHeight(t.in.size, t.out.size),
+        count: places.length ? `${n} blueprint${n === 1 ? "" : "s"}` : "Empty",
+        warn: problems(places.map((p) => p.id)),
+        inputs: side(c.id, false, t.in),
+        outputs: side(c.id, true, t.out),
+      };
+    }
+    const s = sourceOf(c),
+      { copies, speed } = result.copies[c.id],
+      net = (out: boolean) =>
+        side(
+          c.id,
+          out,
+          Object.entries(s.piece.net)
+            .filter(([, v]) => v > 0 === out)
+            .map(([item, v]) => [item, Math.abs(v) * (result.runs[c.id] ?? 0)]),
+        );
+    return {
+      ...at,
+      kind: "blueprint",
+      title: s.name,
+      h: cardHeight(plan, sources, result, c.id),
+      count: copies ? `${copies} × at ${percent(speed)}` : "Not used",
+      limit: c.limit,
+      warn: problems([c.id]),
+      inputs: net(false),
+      outputs: net(true),
+    };
+  });
+  // Inside an outpost: what comes from the rest of the factory, and what goes there.
+  const xs = cards.map((c) => c.x),
+    top = Math.min(...cards.map((c) => c.y));
+  for (const [id, title, out] of [
+    [GATE.in, "Comes in", true],
+    [GATE.out, "Goes out", false],
+  ] as const) {
+    const rates = new Map<string, number>();
+    for (const b of bundles) if ((out ? b.from : b.to) === id) rates.set(b.item, (rates.get(b.item) ?? 0) + flow(b));
+    if (!rates.size) continue;
+    cards.push({
+      id,
+      kind: "gate",
+      title,
+      x: out ? Math.min(...xs) - CARD.w - CARD.gap : Math.max(...xs) + CARD.w + CARD.gap,
+      y: top,
+      h: rowsHeight(rates.size, 0) - CARD.foot,
+      count: "",
+      inputs: out ? [] : side(id, false, rates),
+      outputs: out ? side(id, true, rates) : [],
+    });
+  }
+  const around = goesAround(plan, sources);
+  const wires = bundles.map((b): Wire => {
+    const v = flow(b),
+      // The cards say the rate, unless more than one connection shares it.
+      shared = bundles.some((q) => q !== b && q.item === b.item && (q.from === b.from || q.to === b.to));
+    return { id: b.id, from: b.from, to: b.to, item: b.item, text: shared || b.links.some((l) => around.has(l.id)) ? number(v) : "", idle: v < 0.001 };
+  });
+  // A blueprint can be in an outpost that does not show its content here.
+  const on = [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []);
+  graph.show(cards, wires, on, wire);
+  $("bare-outpost").hidden = !open || cards.length > 0;
+}
+for (const type of ["dblclick", "contextmenu"] as const)
+  $("empty").addEventListener(type, (e) => {
+    e.preventDefault();
+    askAny([e.clientX, e.clientY], graph.middle());
+  });
+$("tidy").onclick = () => {
+  change(() => delete (outpostOf(plan, open) ?? plan).drawn);
+  graph.fit();
+};
+$("fit").onclick = graph.fit;
+
+/** Which views show: the graph, the 3D model, or both. */
+function views(what: string) {
+  $("stage").dataset.views = what;
+  for (const b of $("views").querySelectorAll("button")) b.ariaPressed = String(b.value === what);
+}
+$("views").onclick = (e) => {
+  const b = (e.target as Element).closest("button");
+  if (b) views(b.value);
+};
+views(innerWidth > 1050 && innerHeight > 650 ? "both" : "graph");
+
+/** What is below the pointer: an opening, or a blueprint and the point on it. */
+function below(ray: THREE.Ray) {
+  const hit = new THREE.Vector3(),
+    ball = balls.filter((b) => ray.distanceToPoint(b.at) < Math.max(b.r, 1.5) * 1.3).sort((a, b) => a.at.distanceTo(ray.origin) - b.at.distanceTo(ray.origin))[0];
+  if (ball) return { ball };
+  let best: { place: Place; at: THREE.Vector3 } | undefined;
+  for (const p of placesIn(plan, open)) {
+    const s = space(p, sourceOf(p), result.copies[p.id].copies),
+      at = ray.intersectBox(new THREE.Box3(new THREE.Vector3(...s.min), new THREE.Vector3(...s.max)), hit);
+    if (at && (!best || at.distanceTo(ray.origin) < best.at.distanceTo(ray.origin))) best = { place: p, at: at.clone() };
+  }
+  return best;
+}
+/** The connection below the pointer, if the graph shows it too. */
+function wayBelow(ray: THREE.Ray) {
+  let best: { id: string; far: number } | undefined;
+  const [a, b, hit] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  for (const bundle of bundles)
+    for (const l of bundle.links) {
+      if (!groups.has(l.from) || !groups.has(l.to)) continue;
+      for (const part of ways.get(l.id)?.flat ?? [])
+        part.slice(1).forEach((q, i) => {
+          const room = ray.distanceSqToSegment(a.set(...part[i]), b.set(...q), hit),
+            far = hit.distanceTo(ray.origin);
+          // From far away, a belt is thin.
+          if (room < Math.max(1.5, far * 0.01) ** 2 && (!best || far < best.far)) best = { id: bundle.id, far };
+        });
+    }
+  return best?.id;
+}
+function press(e: PointerEvent, ray: THREE.Ray): boolean {
+  const it = below(ray);
+  if (it && "ball" in it) {
+    const { place: id, port } = it.ball!;
+    let line: ReturnType<typeof pullLine> | undefined;
+    follow(
+      e,
+      (q) => {
+        if (!line) {
+          // The openings that fit become white.
+          joining = { place: id, port };
+          show();
+          line = pullLine(e.clientX, e.clientY, port.out);
+        }
+        line.to(q.clientX, q.clientY);
+      },
+      (q, moved, stopped) => {
+        line?.end();
+        if (!moved) pressPort(id, port);
+        else if (stopped) stopJoining();
+        else dropPort(id, port, q);
+      },
+    );
+    return true;
+  }
+  const p = it?.place,
+    line = p ? undefined : wayBelow(ray),
+    ground = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()),
+    // The innermost outpost on this point of the ground.
+    area = p || line || !ground ? undefined : areas.findLast((a) => a.box.containsPoint(ground.clone().setY(-0.5)));
+  // The first press chooses an outpost, and the next one can move it.
+  if (area && area.id === chosen) {
+    let [dx, dz] = [0, 0];
+    const inside = new Set([...outpostsIn(plan, area.id).map((o) => o.id), area.id]),
+      all = placesIn(plan, area.id),
+      parts = [...areas.filter((a) => inside.has(a.id)).flatMap((a) => a.parts), ...all.map((q) => groups.get(q.id)!)],
+      from = parts.map((o) => o.position.clone()),
+      to = new THREE.Vector3();
+    follow(
+      e,
+      (q) => {
+        if (!viewer.ray(q.clientX, q.clientY).intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), to)) return;
+        [dx, dz] = [to.x - ground!.x, to.z - ground!.z].map((v) => Math.round(v / 8) * 8);
+        parts.forEach((o, i) => o.position.set(from[i].x + dx, from[i].y, from[i].z + dz));
+        viewer.refresh();
+      },
+      (_, moved) => {
+        if (!moved || !(dx || dz)) return;
+        change(() => {
+          for (const q of all) ((q.x += dx), (q.z += dz));
+          plan.manual = true;
+        });
+      },
+    );
+    return true;
+  }
+  // A finger first chooses a blueprint, and then moves it. Thus a finger can always turn the view. The mouse moves it at once.
+  if (!p || (e.pointerType === "touch" && p.id !== chosen)) {
+    follow(
+      e,
+      () => {},
+      (_, moved) => {
+        if (moved) return;
+        const id = p?.id ?? area?.id;
+        pressOn(id ? [id] : [], line);
+      },
+    );
+    return false;
+  }
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -it!.at!.y),
+    to = new THREE.Vector3(),
+    was = { x: p.x, z: p.z },
+    next = { ...p };
+  follow(
+    e,
+    (q) => {
+      if (!viewer.ray(q.clientX, q.clientY).intersectPlane(plane, to)) return;
+      Object.assign(next, { x: was.x + to.x - it!.at!.x, z: was.z + to.z - it!.at!.z });
+      snap(next, sourceOf(p));
+      groups.get(p.id)!.position.set(next.x, p.y, next.z);
+      viewer.refresh();
+    },
+    (_, moved) => {
+      if (!moved) return pressOn([p.id]);
+      change(() => {
+        Object.assign(p, { x: next.x, z: next.z });
+        plan.manual = true;
+      });
+    },
+  );
+  return true;
+}
+function stopJoining() {
+  joining = undefined;
+  show();
+}
+/** The person pulled a connection from an opening of the 3D view, and let go. */
+function dropPort(id: string, port: Port, q: PointerEvent) {
+  const box = $("view").getBoundingClientRect();
+  if (q.clientX < box.left || q.clientX > box.right || q.clientY < box.top || q.clientY > box.bottom) return stopJoining();
+  const ray = viewer.ray(q.clientX, q.clientY),
+    it = below(ray),
+    p = byId(id),
+    net = sourceOf(p).piece.net,
+    items = Object.keys(net).filter((i) => net[i] > 0 === port.out && port.pipe === isFluid(i) && (!port.items.length || port.items.includes(i)));
+  if (it && "ball" in it && it.ball!.place !== id) return fits(byId(it.ball!.place), it.ball!.port).length ? pressPort(it.ball!.place, it.ball!.port) : stopJoining();
+  const other = it && "place" in it && it.place !== p ? it.place : undefined;
+  if (other) {
+    const has = sourceOf(other).piece.net,
+      fit = items.filter((i) => (port.out ? has[i] < 0 : has[i] > 0)),
+      item = fit.find((i) => !plan.links.some((l) => l.to === (port.out ? other.id : id) && l.item === i)) ?? fit[0];
+    joining = undefined;
+    if (!item) return show();
+    return change(() => void (port.out ? connect(plan, sources, p, other, item, { from: port }) : connect(plan, sources, other, p, item, { to: port })));
+  }
+  if (it || !items.length) return stopJoining();
+  const at = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -p.y), new THREE.Vector3());
+  askFor(
+    items.map((item) => ({ id, item, out: port.out })),
+    [q.clientX, q.clientY],
+    { port, ground: at ? [at.x, at.z] : undefined },
+    stopJoining,
+  );
+}
+function pressPort(id: string, port: Port) {
+  const p = byId(id);
+  if (joining && (joining.place !== id || joining.port !== port)) {
+    const items = fits(p, port),
+      o = byId(joining.place),
+      other = joining.port;
+    joining = undefined;
+    if (items.length) {
+      // An item without a connection comes first, because a belt can take each part of a machine.
+      const [from, to] = other.out ? [o, p] : [p, o],
+        item = items.find((i) => !plan.links.some((l) => l.to === to.id && l.item === i)) ?? items[0];
+      return change(() => void connect(plan, sources, from, to, item, other.out ? { from: other, to: port } : { from: port, to: other }));
+    }
+  } else joining = joining ? undefined : { place: id, port };
+  const wait = joining;
+  pick(id);
+  joining = wait;
+  show();
+}
+
+// ---- The numbers ----
+function numberInput(id: string, value: number | undefined, set: (v: number | undefined) => void, props: Record<string, unknown> = {}) {
+  return el("input", {
+    id,
+    type: "number",
+    min: "0",
+    step: "any",
+    inputMode: "decimal",
+    value: value === undefined ? "" : String(value),
+    ...props,
+    onchange(e: Event) {
+      const v = (e.target as HTMLInputElement).value.trim();
+      change(() => set(v === "" || !(+v >= 0) ? undefined : +v));
+    },
+  });
+}
+/** Where something is: in the factory, or in an outpost. */
+function whereSelect(ids: string[], now: string | undefined) {
+  const own = new Set(ids.flatMap((id) => (outpostOf(plan, id) ? [id, ...outpostsIn(plan, id).map((o) => o.id)] : []))),
+    select = el(
+      "select",
+      { id: "where", onchange: () => moveTo(ids, select.value) },
+      el("option", { value: "", selected: !now }, "The factory"),
+      ...(plan.outposts ?? [])
+        .filter((o) => !own.has(o.id))
+        .map((o) =>
+          el(
+            "option",
+            { value: o.id, selected: o.id === now },
+            pathTo(plan, o.id)
+              .map((q) => q.name)
+              .join(" / "),
+          ),
+        ),
+      el("option", { value: "new" }, "A new outpost"),
+    );
+  return field("Is in", select, true);
+}
+/** A connection: what it carries, how it goes, and what to build. */
+function wayDetails(): Node[] {
+  const b = bundles.find((q) => q.id === wire);
+  if (!b) return [];
+  const flow = b.links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0),
+    pipe = isFluid(b.item),
+    now = b.links[0].way ?? "",
+    title = (id: string) => cards.find((c) => c.id === id)?.title ?? "",
+    select = el(
+      "select",
+      {
+        id: "way-type",
+        onchange: () =>
+          change(() => {
+            for (const l of b.links)
+              if (select.value) l.way = select.value as "belt" | "skyway";
+              else delete l.way;
+          }),
+      },
+      el("option", { value: "", selected: !now }, "Automatic: a skyway if it is far"),
+      el("option", { value: "belt", selected: now === "belt" }, pipe ? "Pipe on the ground" : "Belt on the ground"),
+      el("option", { value: "skyway", selected: now === "skyway" }, "Skyway"),
+    ),
+    all = b.links.flatMap((l) => ways.get(l.id) ?? []),
+    skies = [...new Set(all.flatMap((w) => w.sky ?? []))],
+    parts: Node[] = [
+      el("h2", {}, itemName(b.item)),
+      el("p", { className: "big" }, number(flow) + unit(b.item)),
+      el("p", { className: "soft" }, `${title(b.from)} to ${title(b.to)}`),
+      el("div", { className: "fields" }, field("Goes on", select, true)),
+      ul(
+        b.links.flatMap((l): [Child, string][] => {
+          const w = ways.get(l.id),
+            v = result.flows[l.id] ?? 0;
+          return w ? [[pipe ? `Pipe Mk.${beltMark(v, true)}` : `Belt Mk.${beltMark(v, false)}`, `${Math.round(w.length)} m`]] : [];
+        }),
+      ),
+    ];
+  const meet = joins.find((j) => b.links.some((l) => j.first.includes(l.id) || j.rest.includes(l.id)));
+  if (meet) {
+    const first = b.links.some((l) => meet.first.includes(l.id));
+    parts.push(
+      el("h3", {}, first ? "Goes in first" : "Fills up the rest"),
+      el(
+        "p",
+        { className: "soft" },
+        meet.pipe
+          ? `Join the pipes with Pipeline Junctions. The ${itemName(b.item)} that goes first comes in at the bottom, and the other pipe comes in from ${ABOVE} m above. The game fills from the lowest pipe first. The upper pipe needs enough head lift for that height.`
+          : `Join the belts with a Priority Merger. Set the input of the ${itemName(b.item)} that goes first to high, and the others to low.`,
+      ),
+    );
+  }
+  for (const s of skies) parts.push(fold("Skyway parts", ul(skywayParts(s))));
+  if (now === "skyway" && all.some((w) => !w.sky)) parts.push(el("p", { className: "warn" }, "The two are too near for a skyway. Drag one of them away in the 3D view."));
+  parts.push(
+    el(
+      "div",
+      { className: "files" },
+      button("Disconnect", () => cut(b.id), { title: "Delete key" }),
+    ),
+  );
+  return parts;
+}
+const skywayParts = (s: Skyway): [Child, string][] => [
+  ["Length", `${Math.round(s.length)} m`],
+  ["Belts and pipes on it", String(s.links.length)],
+  ...(s.decks > 1 ? [["Decks, one above the other", String(s.decks)] as [Child, string]] : []),
+  ["Foundations", String(Math.ceil(s.length / 8) * s.decks)],
+  ["Pairs of legs", String(s.legs.length)],
+];
+/** What the person opened. It stays open for the next blueprint too. */
+const unfolded = new Set<string>();
+/** Details that show only when a person wants them. */
+function fold(title: string, ...parts: Node[]) {
+  const e = el(
+    "details",
+    { className: "fold", open: unfolded.has(title), ontoggle: () => void (e.open ? unfolded.add(title) : unfolded.delete(title)) },
+    el("summary", {}, title),
+    ...parts,
+  );
+  return e;
+}
+const warnings = (l: Result["problems"]) => l.map(({ text }) => el("p", { className: "warn" }, text));
+/** The node and the miner of a mine. */
+function mineFields(p: Place, m: Mine): Node[] {
+  const pickOne = (id: string, list: [value: string, text: string][], now: string, set: (v: string) => string) => {
+      const select = el(
+        "select",
+        { id, onchange: () => change(() => remake(p, set(select.value))) },
+        ...list.map(([value, text]) => el("option", { value, selected: value === now }, text)),
+      );
+      return select;
+    },
+    out: Node[] = [];
+  if (purities(m.item).length > 1)
+    out.push(
+      field(
+        "Node",
+        pickOne("node", purities(m.item).map((q) => [q, q[0].toUpperCase() + q.slice(1)]), m.purity, (v) => mineKey(m.item, v as Mine["purity"], m.machine)), // prettier-ignore
+      ),
+    );
+  if (MINERS.includes(m.machine))
+    out.push(
+      field(
+        "Miner",
+        pickOne("miner", MINERS.map((q) => [q, `Mk.${q.at(-1)}`]), m.machine, (v) => mineKey(m.item, m.purity, v)), // prettier-ignore
+      ),
+    );
+  return out;
+}
+/** Change what a mine is. All of them have the same opening, thus the connections stay. */
+function remake(p: Place, key: string) {
+  if (mine(key)) p.source = key;
+}
+const button = (text: string, onclick: () => void, props: Record<string, unknown> = {}) => el("button", { type: "button", onclick, ...props }, text);
+function severalDetails(): Node[] {
+  return [
+    el("h2", {}, `${many.length} chosen`),
+    el(
+      "div",
+      { className: "files" },
+      button("Make an outpost", () => moveTo(many, "new"), { className: "primary", id: "group" }),
+      button("Remove", () => removeAll(many)),
+    ),
+  ];
+}
+function outpostDetails(o: Outpost): Node[] {
+  const name = el("input", {
+    id: "outpost-name",
+    value: o.name,
+    autocomplete: "off",
+    onchange: () => change(() => (o.name = name.value.trim() || o.name)),
+    onfocus: () => name.select(),
+    onkeydown(e: KeyboardEvent) {
+      if (e.key === "Enter") name.blur();
+    },
+  });
+  return [
+    el("h2", {}, o.name),
+    el("div", { className: "fields" }, field("Name", name, true)),
+    ...numbers(o.id),
+    el(
+      "div",
+      { className: "files" },
+      ...(o.id === open ? [] : [button("Open", () => enter(o.id), { className: "primary" })]),
+      button("Remove", () => removeAll([o.id]), { title: "Delete key. This removes the blueprints in it too." }),
+    ),
+    fold(
+      "More",
+      el("div", { className: "fields" }, whereSelect([o.id], o.in)),
+      el(
+        "div",
+        { className: "files" },
+        button("Copy", () => {
+          change(() => {
+            const free = Math.ceil((all(plan.places).max.z - all(placesIn(plan, o.id)).min.z) / 8 + 5) * 8,
+              copy = copyOutpost(plan, o.id, newId);
+            for (const p of placesIn(plan, copy.id)) p.z += free;
+            pick(copy.id);
+          });
+        }),
+        button("Take apart", () => change(() => dissolve(plan, o.id)), { title: "Remove the outpost, but keep the blueprints" }),
+      ),
+    ),
+  ];
+}
+/** The details of what the person chose, or nothing. */
+function details(): Node[] {
+  const o = outpostOf(plan, chosen);
+  if (o) return outpostDetails(o);
+  if (chosen) return placeDetails(byId(chosen));
+  return wire ? wayDetails() : many.length ? severalDetails() : [];
+}
+function placeDetails(p: Place): Node[] {
+  const s = sourceOf(p),
+    m = mineOf(p.source),
+    { copies, speed } = result.copies[p.id],
+    feeders = onlyFor(plan, sources, p.id).length,
+    made = Object.keys(s.piece.net).filter((i) => s.piece.net[i] > 0),
+    needed = Object.keys(s.piece.net).filter((i) => s.piece.net[i] < 0),
+    parts: Node[] = [
+      el("h2", {}, s.name),
+      el(
+        "p",
+        { className: "big" },
+        copies
+          ? `${copies} ${m ? (m.item === "Desc_Water" ? "pump" : "node") + (copies === 1 ? "" : "s") : copies === 1 ? "copy" : "copies"} at ${percent(speed)}`
+          : made.length
+            ? "Not used"
+            : "Makes nothing",
+      ),
+      ...warnings(result.problems.filter((q) => q.place === p.id)),
+    ];
+  if (!copies && !made.length) parts.push(el("p", { className: "soft" }, "It has no machine with a recipe, thus it does not count in the numbers."));
+
+  // What it must make, and how many there can be.
+  const item = p.goal?.item ?? made[0],
+    fields = el("div", { className: "fields" }, ...(m ? mineFields(p, m) : []));
+  let which: HTMLSelectElement | undefined;
+  if (made.length > 1) {
+    which = el(
+      "select",
+      { id: "goal-item", onchange: () => p.goal && change(() => (p.goal!.item = which!.value)) },
+      ...made.map((i) => el("option", { value: i, selected: i === item }, itemName(i))),
+    );
+    fields.append(field("Make", which, true));
+  }
+  const goal =
+      made.length &&
+      field(
+        isFluid(item) ? "Make (m³/min)" : "Make (items/min)",
+        numberInput("goal", p.goal?.rate, (v) => (v ? (p.goal = { item: which?.value ?? item, rate: v }) : delete p.goal), { placeholder: "As needed" }),
+      ),
+    limit = field(
+      m ? (m.item === "Desc_Water" ? "Most pumps" : "Nodes you have") : "Most copies",
+      numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), { placeholder: "No limit" }),
+    );
+  fields.append(...(goal ? [goal] : []), limit);
+  parts.push(fields);
+
+  // Each item, with the blueprints at the other end.
+  const row = (i: string, out: boolean) => {
+      const links = plan.links.filter((l) => (out ? l.from : l.to) === p.id && l.item === i),
+        one = (l: Plan["links"][number]) => {
+          const name = sourceOf(byId(out ? l.to : l.from)).name;
+          return el(
+            "div",
+            { className: "pair joint" },
+            el(
+              "span",
+              {},
+              out ? "to " : "from ",
+              button(name, () => goTo(out ? l.to : l.from)),
+              ...(links.length > 1 ? [` ${number(result.flows[l.id] ?? 0)}${unit(i)}`] : []),
+            ),
+            button("×", () => change(() => (plan.links = plan.links.filter((q) => q !== l))), { ariaLabel: `Disconnect ${name}`, title: "Disconnect", className: "off" }),
+          );
+        },
+        connect = button("Connect", () => {
+          const { left, top } = connect.getBoundingClientRect();
+          askFor([{ id: p.id, item: i, out }], [left, top], {});
+        });
+      connect.id = `connect-${i}`;
+      connect.ariaLabel = `Connect ${itemName(i)}`;
+      return el(
+        "li",
+        {},
+        pair(itemName(i), number(Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)) + unit(i)),
+        ...links.map(one),
+        ...(links.length ? [] : [el("div", { className: "joint" }, connect)]),
+      );
+    },
+    rows = (title: string, l: string[], out: boolean) => (l.length ? [el("h3", {}, title), el("ul", {}, ...l.map((i) => row(i, out)))] : []);
+  parts.push(...rows("Needs", needed, false));
+  if (needed.some((i) => !plan.links.some((l) => l.to === p.id && l.item === i) && standard(i)))
+    parts.push(
+      el(
+        "div",
+        { className: "files" },
+        button("Add all that it needs", () => buildChain(p), { className: "primary" }),
+      ),
+    );
+  parts.push(
+    ...rows("Makes", made, true),
+    el(
+      "div",
+      { className: "files" },
+      button("Turn", () => change(() => ((p.turn = (p.turn + 1) % 4), (plan.manual = true), snap(p, s)))),
+      button("Copy", () =>
+        change(() => {
+          const c: Place = { ...structuredClone(p), id: newId(plan.places), z: p.z + sizeOf(s).l + 8 };
+          plan.places.push(snap(c, s));
+          pick(c.id);
+        }),
+      ),
+      button("Remove", () => removePlace(p.id, false), { id: "remove", title: "Delete key" }),
+    ),
+    fold(
+      "More",
+      el(
+        "div",
+        { className: "fields" },
+        field(
+          "Height in m",
+          numberInput("height", p.y, (v) => ((p.y = v ?? 0), (plan.manual = true)), { step: "4" }),
+          true,
+        ),
+        whereSelect([p.id], p.in),
+      ),
+      ...(feeders
+        ? [
+            el(
+              "div",
+              { className: "files" },
+              button(`Remove, with the ${feeders} that only ${feeders === 1 ? "feeds" : "feed"} it`, () => removePlace(p.id, true), { id: "remove-all" }),
+            ),
+          ]
+        : []),
+      ...s.piece.notes.map((n) => el("p", { className: "soft" }, n)),
+    ),
+  );
+  return parts;
+}
+/** The raw items that come from outside the plan. */
+const missing = () =>
+  plan.places.flatMap((p) => Object.keys(result.needs[p.id] ?? {}).flatMap((item) => (RAW.includes(item) && result.needs[p.id][item] > 1e-6 ? [{ p, item }] : [])));
+/** Bring all raw items from mines: one for each item, with as many nodes as it needs. */
+function addMines() {
+  change(() => {
+    const old = idsNow();
+    for (const { p, item } of missing()) {
+      let from = plan.places.find((q) => mineOf(q.source)?.item === item);
+      if (!from) {
+        from = { id: newId(plan.places), source: mine(mineKey(item))!.key, x: p.x, y: 0, z: p.z, turn: 0 };
+        plan.places.push(from);
+      }
+      connect(plan, sources, from, p, item);
+    }
+    giveWork(plan, sources);
+    for (const q of plan.places)
+      if (!old.has(q.id) && plan.manual) settle(new Set([...idsNow()].filter((id) => id !== q.id)), byId(plan.links.find((l) => l.from === q.id)!.to), -1);
+  });
+}
+function buildChain(p: Place) {
+  change(() => {
+    const old = idsNow();
+    fill(plan, sources, p, standard);
+    giveWork(plan, sources);
+    settle(old, p, -1);
+  });
+  $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
+}
+
+const nameOf = (id: string) => (byId(id) ? sourceOf(byId(id)).name : outpostOf(plan, id)?.name) ?? "";
+const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", {}, pair(a, b)))),
+  /** How large a part of the plan is. A miner or a pump is not a blueprint. */
+  sizeText = (places: Place[]) => {
+    const sum = (f: (p: Place) => number) => places.reduce((a, p) => a + f(p), 0),
+      nodes = sum((p) => (mineOf(p.source) ? result.copies[p.id].copies : 0)),
+      copies = sum((p) => result.copies[p.id].copies) - nodes,
+      machines = sum((p) => result.load[p.id].machines) - nodes,
+      many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+    return el(
+      "p",
+      { className: "soft" },
+      [
+        many(copies, "blueprint"),
+        ...(nodes ? [many(nodes, "miner or pump").replace("miner or pumps", "miners and pumps")] : []),
+        many(machines, "machine"),
+        `${number(sum((p) => result.load[p.id].power))} MW`,
+      ].join(", "),
+    );
+  };
+function tradeLists(t: ReturnType<typeof tradeOf>, needs: string): Node[] {
+  const list = (title: string, m: Map<string, number>) => {
+    const some = [...m].filter(([, v]) => v > 1e-6);
+    return some.length ? [el("h3", {}, title), ul(rates(Object.fromEntries(some)))] : [];
+  };
+  return [...list("Makes", t.out), ...list(needs, t.in)];
+}
+/** What an outpost makes and needs, and its size. */
+function numbers(id: string): Node[] {
+  const places = placesIn(plan, id);
+  if (!places.length) return [el("p", { className: "soft" }, "It is empty. Drag blueprints onto it, or open it and add some.")];
+  return [sizeText(places), ...tradeLists(tradeOf(plan, sources, result, id), "Needs")];
+}
+/** The numbers of the factory in a few words: what it makes, its power, and how many things need a look. */
+function summaryText(): Node[] {
+  const made = [...tradeOf(plan, sources, result, undefined).out].filter(([, v]) => v > 1e-6),
+    [first] = made,
+    n = result.problems.length;
+  return [
+    el("b", {}, first ? `${itemName(first[0])} ${number(first[1])}${unit(first[0])}` + (made.length > 1 ? ` +${made.length - 1}` : "") : "Factory"),
+    el("span", {}, `${number(plan.places.reduce((a, p) => a + result.load[p.id].power, 0))} MW`),
+    ...(n ? [el("i", { title: `${n} thing${n === 1 ? "" : "s"} to look at` }, String(n))] : []),
+  ];
+}
+function total(): Node[] {
+  const mined = new Map<string, number>(),
+    n = result.problems.length;
+  for (const p of plan.places) for (const [i, v] of mineOf(p.source) ? Object.entries(sourceOf(p).piece.net) : []) mined.set(i, (mined.get(i) ?? 0) + v * (result.runs[p.id] ?? 0));
+  const problems = result.problems.map(({ place, text }) => {
+    const w = el("p", { className: "warn" }, text);
+    if (place)
+      w.append(
+        " ",
+        button("Show it", () => goTo(place)),
+      );
+    return w;
+  });
+  return [
+    el("h2", {}, "Factory"),
+    sizeText(plan.places),
+    ...(n ? [fold(`${n} thing${n === 1 ? "" : "s"} to look at`, ...problems)] : []),
+    ...tradeLists(tradeOf(plan, sources, result, undefined), "Needs from outside"),
+    ...(missing().length ? [el("div", { className: "files" }, button("Add mines for these", addMines, { id: "add-mines", className: "primary" }))] : []),
+    ...(mined.size ? [el("h3", {}, "From the ground"), ul(rates(Object.fromEntries(mined)))] : []),
+    fold(
+      "Blueprints to build",
+      ul(
+        plan.places.map((p) => {
+          const { copies: n, speed } = result.copies[p.id];
+          return [button(sourceOf(p).name, () => goTo(p.id)), n ? `${n} at ${percent(speed)}` : "0"];
+        }),
+      ),
+    ),
+    ...(skyways.length
+      ? [
+          fold(
+            "Skyways to build",
+            ul(skyways.map((s) => [`${nameOf(s.from)} to ${nameOf(s.to)}`, `${Math.round(s.length)} m, ${s.links.length === 1 ? "1 line" : s.links.length + " lines"}`])),
+          ),
+        ]
+      : []),
+  ];
+}
+
+// ---- The buttons ----
+for (const id of ["file", "folder"])
+  $<HTMLInputElement>(id).onchange = (e) => {
+    const input = e.target as HTMLInputElement;
+    addFiles(fromInput(input.files!));
+    input.value = "";
+  };
+$("add").onclick = $("first").onclick = addFromList;
+$("error").onclick = () => fail();
+$("summary").onclick = () => {
+  summary = true;
+  show();
+};
+$("close").onclick = () => pressOn([]);
+$("menu").onclick = () => $("menu").hidePopover();
+$("undo").onclick = () => {
+  const last = past.pop();
+  joining = undefined;
+  if (!last) return;
+  next.push(JSON.stringify(plan));
+  change(() => (plan = JSON.parse(last)), false);
+};
+$("redo").onclick = () => {
+  const last = next.pop();
+  joining = undefined;
+  if (!last) return;
+  past.push(JSON.stringify(plan));
+  change(() => (plan = JSON.parse(last)), false);
+};
+$("arrange").onclick = () =>
+  change(() => {
+    delete plan.manual;
+    for (const p of plan.places) p.y = p.turn = 0;
+  });
+$("clear").onclick = () => change(() => (plan = { places: [], links: [] }));
+$("save").onclick = () => {
+  const a = el("a", { href: URL.createObjectURL(new Blob([toFile()], { type: "application/json" })), download: "factory-plan.json" });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$<HTMLInputElement>("open").onchange = async (e) => {
+  const input = e.target as HTMLInputElement,
+    file = input.files![0];
+  input.value = "";
+  try {
+    await fromFile(await file.text());
+    fail();
+  } catch {
+    fail(`${file.name} is not a plan of this page.`);
+  }
+};
+$("example").onclick = async () => {
+  await loadExample();
+  const s = fromExample("motor:2")!;
+  change(() => {
+    const p: Place = { id: "p1", source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item: "Desc_Motor", rate: 10 } };
+    plan = { places: [snap(p, s)], links: [] };
+    fill(plan, sources, p, standard);
+  });
+  $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
+};
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (joining) stopJoining();
+    else pressOn([]);
+  }
+  if ((e.target as Element).closest?.("input, select")) return;
+  if ((e.key === "Delete" || e.key === "Backspace") && (chosen || many.length || wire)) {
+    e.preventDefault();
+    if (chosen) removeAll([chosen]);
+    else if (many.length) removeAll(many);
+    else cut(wire!);
+  }
+  const key = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
+    e.preventDefault();
+    $(key === "y" || e.shiftKey ? "redo" : "undo").click();
+  }
+});
+const over = (on: boolean) => document.body.classList.toggle("over", on);
+addEventListener("dragover", (e) => {
+  e.preventDefault();
+  over(true);
+});
+addEventListener("dragleave", (e) => e.relatedTarget || over(false));
+addEventListener("drop", async (e) => {
+  e.preventDefault();
+  over(false);
+  addFiles(await fromDrop(e.dataTransfer!));
+});
+
+// Read the last plan first, because each change writes the storage.
+let saved: string | null = null;
+try {
+  saved = localStorage.getItem(KEY) ?? localStorage.getItem("satisfactory-planner");
+} catch {
+  // Without storage, the page starts empty.
+}
+change(() => {}, false);
+loadExample().then(async () => {
+  if (saved && JSON.parse(saved).places?.length) await fromFile(saved).catch(() => {});
+  past.length = 0;
+  show();
+});
