@@ -160,7 +160,7 @@ function entries(q: string): [title: string, list: { name: string; sub: string; 
 // ---- The plan ----
 const LIVE = "satisfactory-composer",
   /** The preview of a pull request has its own plan, because the browser gives it the same storage as the live app. */
-  KEY = LIVE + (/\/pr\/\d+\//.exec(location.pathname)?.[0] ?? "");
+  KEY = LIVE + (/\/pr-preview\/pr-\d+\//.exec(location.pathname)?.[0] ?? "");
 let plan: Plan = { places: [], links: [] },
   result: Result,
   ways = new Map<string, Way>(),
