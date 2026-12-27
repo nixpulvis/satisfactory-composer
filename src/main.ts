@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
 import { BlueprintError, drawBlueprint, readBlueprint, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
-import { MAT, Model, box, createViewer, frame, merge, pipelineJunction, smooth, splitter, turned, type Vec3 } from "satisfactory-blueprint-viewer/model";
+import { MAT, Model, beltLine, box, branches, createViewer, frame, merge, pipelineJunction, splitter, turned, type Vec3 } from "satisfactory-blueprint-viewer/model";
 import { isFluid, itemName, pieceOf, sinkPoints, type Port } from "satisfactory-blueprint-viewer/plan";
 import { fromDrop, fromInput, type Added } from "./files";
 import { openChooser, type Choice } from "./chooser";
@@ -12,8 +12,8 @@ import { GATE, addOutpost, bundlesAt, copyOutpost, dissolve, endsFor, moveInto, 
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, arrange, spreadOf } from "./arrange";
-import { canHaveRows, canStack, feedsOf, portAt, sizeOf, solid, space, stackOf, toWorld, type Spot } from "./stack";
-import { ABOVE, DECK, chooseEnds, wayOf, waysOf, type Join, type Overflow, type Skyway, type Way } from "./ways";
+import { canHaveRows, canStack, portAt, sizeOf, space, stackOf, toWorld } from "./stack";
+import { ABOVE, DECK, chooseEnds, waysOf, type Join, type Overflow, type Skyway, type Way } from "./ways";
 import {
   CARD,
   beside,
@@ -662,7 +662,7 @@ function build(model: Model) {
       { copies, speed } = result.copies[p.id],
       n = Math.max(1, copies),
       stack = stackOf(p, s, copies),
-      far: Spot = [stack.columns - 1, stack.rows - 1, stack.floors - 1],
+      far: [number, number, number] = [stack.columns - 1, stack.rows - 1, stack.floors - 1],
       g = turned(model.root, { at: [p.x, p.y, p.z], turns: p.turn }),
       mine = mineOf(s.key),
       belt = mine ? beltMark(n * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)) : s.key === SINK ? beltMark(sunk(p.id), false) : undefined,
@@ -688,7 +688,7 @@ function build(model: Model) {
       }
     }
     model.flow(g, items);
-    const { min: low, max: high } = solid({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, copies),
+    const { min: low, max: high } = stackOf({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, copies).solid,
       f = frame(g, { size: [w * stack.columns, high[1], l * stack.rows], at: [(low[0] + high[0]) / 2, high[1] / 2, (low[2] + high[2]) / 2] });
     model.addFrame(f);
     if (p.id === chosen || many.includes(p.id)) f.material = PICKED;
@@ -713,11 +713,10 @@ function build(model: Model) {
   for (const p of placesIn(plan, open)) {
     const s = sourceOf(p),
       { copies, speed } = result.copies[p.id];
-    for (const { port, parts, joints } of feedsOf(p, s, copies)) {
+    for (const { port, ...feed } of stackOf(p, s, copies).feeds) {
       const item = plan.links.find((l) => (port.out ? l.from === p.id && l.fromPort === port.id : l.to === p.id && l.toPort === port.id))?.item ?? port.items[0],
         rate = Math.abs(s.piece.net[item] ?? 0) * copies * speed;
-      for (const { path, share } of parts) drawLine(model, wayOf(path), port.pipe, rate * share);
-      for (const at of joints) port.pipe ? pipelineJunction(model.root, { at }) : splitter(model.root, { at: [at[0], at[1] - 1.1, at[2]] });
+      branches(model, model.root, { ...feed, pipe: port.pipe, style: (share) => ({ mark: beltMark(rate * share, false), moving: rate * share > 0.001 }) });
     }
   }
   // The belts and the pipes between the blueprints.
@@ -764,19 +763,9 @@ function build(model: Model) {
 }
 /** A belt with its lifts, or a pipe. The result is the mark that it needs. */
 function drawLine(model: Model, way: Way, pipe: boolean, rate: number) {
-  const mark = beltMark(rate, pipe),
-    style = { mark, moving: rate > 0.001 };
+  const mark = beltMark(rate, pipe);
   if (pipe) model.pipe(model.root, way.path);
-  else {
-    for (const part of way.flat)
-      model.belt(
-        model.root,
-        smooth(part.map(([x, , z]) => [x, z])).map(([x, z]) => [x, part[0][1], z]),
-        style,
-      );
-    for (const { x, z, from, to, along } of way.lifts)
-      model.lift(turned(model.root, { at: [x, 0, z], turns: along === "x" ? 1 : 0 }), { at: [0, 0], bottom: Math.min(from, to) - 0.5, top: Math.max(from, to) + 0.5, ...style });
-  }
+  else beltLine(model, model.root, way.path, { mark, moving: rate > 0.001 });
   return mark;
 }
 function drawSkyway(root: THREE.Object3D, s: Skyway, on: boolean) {

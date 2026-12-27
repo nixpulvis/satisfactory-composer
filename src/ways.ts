@@ -1,9 +1,10 @@
 // The belts and the pipes between the blueprints: on the ground, or on a skyway. A skyway is a deck on legs, for places that are far apart.
 // The connections between the same two places share one, three on each deck.
+import { beltParts, cornersOf } from "satisfactory-blueprint-viewer/model";
 import { isFluid, type Port } from "satisfactory-blueprint-viewer/plan";
 import { mineOf } from "./mines.ts";
 import { pathTo, placesIn, shownAs } from "./outposts.ts";
-import { findWay, meets, straight, type Area, type Other, type Vec2, type Vec3 } from "./router.ts";
+import { findWay, meets, type Area, type Other, type Vec2, type Vec3 } from "./router.ts";
 import { portAt, space } from "./stack.ts";
 import { goesFirst, toSink, type Joint, type Place, type Plan, type Result, type Sources } from "./plan.ts";
 
@@ -79,22 +80,11 @@ const ASIDE = 4;
 const far = (p: Vec2[]) => p.slice(1).reduce((sum, q, i) => sum + Math.abs(q[0] - p[i][0]) + Math.abs(q[1] - p[i][1]), 0);
 const long3 = (l: Vec3[]) => l.slice(1).reduce((sum, q, i) => sum + q.reduce((a, v, k) => a + Math.abs(v - l[i][k]), 0), 0);
 /** A way from all its points: the level parts, and the lifts between them. */
-export function wayOf(points: Vec3[], sky?: Skyway): Way {
-  const path = straight(points),
-    flat: Vec3[][] = [[path[0]]],
-    lifts: Way["lifts"] = [];
-  path.slice(1).forEach((q, i) => {
-    const p = path[i];
-    if (q[0] === p[0] && q[2] === p[2] && Math.abs(q[1] - p[1]) > 0.3) {
-      // The sides of a lift stand beside the belt that comes to it, or the one that leaves it.
-      const [a, b] = i ? [path[i - 1], p] : [q, path[i + 2] ?? q];
-      lifts.push({ x: p[0], z: p[2], from: p[1], to: q[1], along: Math.abs(b[0] - a[0]) > Math.abs(b[2] - a[2]) ? "x" : "z" });
-      flat.push([q]);
-    } else flat.at(-1)!.push(q);
-  });
-  const parts = flat.filter((l) => l.length > 1),
-    main = parts.reduce((a, b) => ((sky ? b[0][1] > a[0][1] : long3(b) > long3(a)) ? b : a), parts[0] ?? path);
-  return { flat: parts, lifts, main, path, length: long3(path), ...(sky && { sky }) };
+function wayOf(points: Vec3[], sky?: Skyway): Way {
+  const path = cornersOf(points),
+    { level, lifts } = beltParts(path),
+    main = level.reduce((a, b) => ((sky ? b[0][1] > a[0][1] : long3(b) > long3(a)) ? b : a), level[0] ?? path);
+  return { flat: level, lifts, main, path, length: long3(path), ...(sky && { sky }) };
 }
 /** If a lift at a point comes too near to another belt. */
 const lifted = (o: Other, p: Vec2, y0: number, y1: number) =>

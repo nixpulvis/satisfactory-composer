@@ -1,4 +1,5 @@
 // Finds the way of a belt, a pipe or a deck between two points: along x and z, around the blueprints, and beside, over or under the other belts.
+import { cornersOf } from "satisfactory-blueprint-viewer/model";
 export type Vec2 = [x: number, z: number];
 export type Vec3 = [x: number, y: number, z: number];
 export interface Area {
@@ -195,7 +196,7 @@ function search({ from, to, before, after, price, clear, beside, corner, others 
         const [x, z] = point(Math.floor(t / 5 / L));
         way.unshift([x, levels[Math.floor(t / 5) % L], z]);
       }
-      return straight(way);
+      return cornersOf(way);
     }
     for (let k = 0; k < L; k++) if (k !== h) reach(state(n, k, 4), lift(n, h, k), n);
     const [i, j] = [n % xs.length, Math.floor(n / xs.length)];
@@ -213,9 +214,4 @@ function search({ from, to, before, after, price, clear, beside, corner, others 
     [from[0], levels[0], from[1]],
     [to[0], levels[end], to[1]],
   ];
-}
-/** Only the ends, the corners and the lifts of a way. */
-export function straight(way: Vec3[]): Vec3[] {
-  const l = way.filter((p, i) => !i || p.some((v, k) => Math.abs(v - way[i - 1][k]) > 0.05));
-  return l.filter((p, i) => !i || i === l.length - 1 || [0, 1, 2].filter((k) => Math.abs(l[i - 1][k] - p[k]) < 0.01 && Math.abs(l[i + 1][k] - p[k]) < 0.01).length < 2);
 }

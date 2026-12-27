@@ -7,7 +7,7 @@ import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, makersOf, work } from "../src/plan.ts";
-import { feedsOf, solid, space, stackOf } from "../src/stack.ts";
+import { space, stackOf } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
 import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
@@ -283,9 +283,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
       const p = { id: "a", source: g.id, x: 0, y: 0, z: 0, turn, stack: { rows, floors } },
         name = `${g.name}, ${copies} copies in ${rows} rows and ${floors} floors, turn ${turn}`,
         stack = stackOf(p, s, copies),
-        feeds = feedsOf(p, s, copies),
-        box = solid(p, s, copies),
-        out = space(p, s, copies);
+        { feeds, solid: box, space: out } = stack;
       check(stack.columns === columns && stack.rows === rows && stack.floors === floors, `${name}: it is ${stack.columns} × ${stack.rows} × ${stack.floors}`);
       check(new Set(Array.from({ length: copies }, (_, i) => stack.spot(i).join())).size === copies, `${name}: two copies at one place`);
       check(feeds.length === s.piece.ports.length, `${name}: an opening has no lines`);
