@@ -35,8 +35,8 @@ npm test        # the checks, a build, and the tests in a browser
 Reading blueprints, drawing them, the recipes and the solver come from [satisfactory-blueprint-viewer](https://github.com/nixpulvis/satisfactory-blueprint-viewer). `package.json` names the exact commit that the app uses. To move to the newest one, or to one that you choose:
 
 ```sh
-npm run library
-npm run library -- <full commit hash>
+npm run update-library
+npm run update-library -- <full commit hash>
 ```
 
 To change both at the same time, run `npm link ../satisfactory-blueprint-viewer` here, and `npm run build` in the library after each change.
@@ -50,3 +50,7 @@ npm run example -- ../satisfactory-guide
 ```
 
 This also writes the numbers of the guide to `checks/guide.json`, and `npm run check` compares what the app finds with them.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The works of others in the app have their own licenses: [public/licenses.txt](public/licenses.txt).

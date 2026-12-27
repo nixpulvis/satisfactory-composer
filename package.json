@@ -1,6 +1,7 @@
 {
   "name": "satisfactory-composer",
   "private": true,
+  "license": "MIT",
   "version": "0.1.0",
   "description": "Compose Satisfactory factories from your own blueprints, with the right ratios, in 3D.",
   "type": "module",
@@ -11,7 +12,7 @@
     "check": "node checks/composer.mjs",
     "test": "npm run check && npm run build && node tools/browser-test.mjs",
     "example": "node tools/example.mjs",
-    "library": "node tools/library.mjs",
+    "update-library": "node tools/update-library.mjs",
     "one-file": "node tools/one-file.mjs",
     "format": "prettier --write src tools checks vite.config.js"
   },
