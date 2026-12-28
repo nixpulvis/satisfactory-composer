@@ -3,7 +3,7 @@ import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
 import { BlueprintError, drawBlueprint, readBlueprint, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import { MAT, Model, beltLine, box, branches, createViewer, frame, merge, pipelineJunction, splitter, turned, type Vec3 } from "satisfactory-blueprint-viewer/model";
-import { isFluid, itemName, pieceOf, sinkPoints, type Port } from "satisfactory-blueprint-viewer/plan";
+import { isFluid, itemName, pieceOf, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
 import { fromDrop, fromInput, type Added } from "./files";
 import { openChooser, type Choice } from "./chooser";
 import { $, el, follow, pullLine, type Child } from "./dom";
@@ -715,7 +715,7 @@ function build(model: Model) {
     const s = sourceOf(p),
       { copies, speed } = result.copies[p.id];
     for (const { port, ...feed } of stackOf(p, s, copies).feeds) {
-      const item = plan.links.find((l) => (port.out ? l.from === p.id && l.fromPort === port.id : l.to === p.id && l.toPort === port.id))?.item ?? port.items[0],
+      const item = itemAt(p, port),
         rate = Math.abs(s.piece.net[item] ?? 0) * copies * speed;
       branches(model, model.root, { ...feed, pipe: port.pipe, style: (share) => ({ mark: beltMark(rate * share, false), moving: rate * share > 0.001 }) });
     }
@@ -1551,6 +1551,26 @@ function stackFields(p: Place, s: Source, copies: number) {
       : []),
   );
 }
+/** The belt or the pipe that an opening has in this plan. */
+const itemAt = (p: Place, port: Port) =>
+  plan.links.find((l) => (port.out ? l.from === p.id && l.fromPort === port.id : l.to === p.id && l.toPort === port.id))?.item ?? port.items[0];
+/** How to build the lines in front of the rows and the floors. */
+function wiring(p: Place, s: Source, copies: number): Node[] {
+  const stack = stackOf(p, s, copies),
+    steps = wiringSteps(stack);
+  if (!steps.length) return [];
+  return [
+    fold(
+      stack.floors > 1 ? "How to join the rows and floors" : "How to join the rows",
+      el("ol", {}, ...steps.map((t) => el("li", {}, t))),
+      el(
+        "ul",
+        {},
+        ...stack.feeds.filter((f) => f.line).map((f) => el("li", {}, el("b", {}, `${itemName(itemAt(p, f.port))} ${f.port.out ? "out" : "in"}: `), wiringOf(f, stack.floorHeight))),
+      ),
+    ),
+  ];
+}
 function placeDetails(p: Place): Node[] {
   const s = sourceOf(p),
     m = mineOf(p.source),
@@ -1613,6 +1633,7 @@ function placeDetails(p: Place): Node[] {
   parts.push(
     ...rows("Makes", made, true),
     ...placeButtons(p),
+    ...wiring(p, s, copies),
     fold(
       "More",
       placeFields(p),
