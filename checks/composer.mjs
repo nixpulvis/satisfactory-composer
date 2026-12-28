@@ -9,7 +9,7 @@ import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, makersOf, work } from "../src/plan.ts";
-import { innerMarks, lanesIn, marksIn, space, stackOf, upgradesFor } from "../src/stack.ts";
+import { fileMark, innerMarks, lanesIn, marksIn, space, stackOf, upgradesFor } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
 import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
@@ -64,6 +64,12 @@ for (const { id, name } of EXAMPLES) {
   check(!lanesIn(s).some((l) => upgradesFor(s, l, 1, rate(l.port)).parts.length), `${name}: one copy alone has belts that are too slow`);
   const inner = innerMarks(s, (port) => port.items[0], 1);
   check(!blueprint.buildings.some((b) => (inner.get(b.id) ?? 0) > markOf(b)), `${name}: the belts to its machines are too slow`);
+  // A line that leads to an opening is as fast as the belt there, however little it carries.
+  for (const { port, lines } of lanesIn(s))
+    check(
+      blueprint.buildings.every((b) => !lines.has(b.id) || markOf(b) <= fileMark(s, port)),
+      `${name}: a line to ${port.items.map(itemName)} can be slower than the belt there`,
+    );
   for (const port of s.piece.ports) {
     const own = joins.filter((j) => j.port === port);
     check(own.length === copies - 1 || touches(port), `${name}: ${port.items.map(itemName)} ${port.out ? "out" : "in"} is not joined in a row`);

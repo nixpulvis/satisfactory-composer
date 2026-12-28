@@ -411,6 +411,30 @@ await Promise.all([
     const list = (await page.locator("#chosen .lines li").allInnerTexts()).map((t) => t.split(/\n/)[0].trim());
     check(`shared: a connection lists the belts of the model, each one once: ${list}`, list.includes("Belt Mk.6") && new Set(list).size === list.length);
   }),
+  // Two blueprints share a belt of ingots. One of them needs few, but its own belts are Mk.2.
+  visit("slow", "", {}, async (page) => {
+    const at = { y: 0, turn: 0 },
+      link = (id, from, to, toPort) => ({ id, from, fromPort: "out ConveyorBeltMk2 16 2 6", to, toPort, item: "Desc_SteelIngot" });
+    await page.evaluate(
+      (text) => (localStorage["satisfactory-composer"] = text),
+      JSON.stringify({
+        planner: 1,
+        places: [
+          { id: "a", source: "example:steel-ingot", x: 0, z: 0, ...at },
+          { id: "b", source: "example:steel-pipe:4", x: 80, z: -40, ...at, goal: { item: "Desc_SteelPipe", rate: 15 } },
+          { id: "c", source: "example:steel-beam:4", x: 80, z: 40, ...at, goal: { item: "Desc_SteelPlate", rate: 60 } },
+        ],
+        links: [link("ab", "a", "b", "in ConveyorBeltMk2 -16 2 -6"), link("ac", "a", "c", "in ConveyorBeltMk3 -16 2 -6")],
+      }),
+    );
+    await page.reload();
+    await page.waitForSelector(".card");
+    await placed(page);
+    await page.locator('.hit[data-wire="a b Desc_SteelIngot"]').dispatchEvent("pointerdown", { button: 0 });
+    await page.waitForSelector("#chosen .lines li");
+    const list = (await page.locator("#chosen .lines li").allInnerTexts()).map((t) => t.split(/\n/)[0].trim());
+    check(`slow: no belt is slower than the one that it leads to: ${list}`, list.includes("Belt Mk.2") && !list.includes("Belt Mk.1"));
+  }),
   visit("room", "", {}, async (page) => {
     const plan = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       put = async (p) => {

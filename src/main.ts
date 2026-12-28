@@ -46,7 +46,7 @@ import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, spreadOf } from "./arrange";
 import { askOf, reflow, type Answer } from "./reflow";
-import { beltMark, canHaveRows, canStack, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, upgradesFor } from "./stack";
+import { beltMark, canHaveRows, canStack, fileMark, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, upgradesFor } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type UtilityLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import { sameStart, type Strand } from "./strands";
@@ -786,6 +786,10 @@ function shapesOf(p: Place) {
     return machineShapeOf(s, marks, !column, column === stack.columns - 1 || i === n - 1);
   };
 }
+/** The mark of a line between the copies of a row: at least the one in their file. */
+const joinMark = (s: Source, port: Port, rate: number) => Math.max(beltMark(rate, port.pipe), fileMark(s, port)),
+  /** The mark of a line in front of the rows. One that goes into them is at least as fast as the belt that it goes to. */
+  feedMark = (s: Source, port: Port, rate: number) => (port.out ? beltMark(rate, port.pipe) : joinMark(s, port, rate));
 /** The belts and the pipes of some places: in the copies, between them, and in front of their rows. */
 function metresIn(places: Place[]): Metres {
   const all: Metres = new Map();
@@ -797,8 +801,8 @@ function metresIn(places: Place[]): Metres {
       shapeAt = shapesOf(p),
       rate = (port: Port) => rateAt(plan, p, s, port, result);
     for (let i = 0; i < copies; i++) for (const [key, m] of shapeAt(i).metres) addMetres(all, key, m);
-    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) addMetres(all, lineKey(port.pipe, beltMark((rate(port) / copies) * behind, port.pipe)), lengthOf(path));
-    for (const { port, parts } of stack.feeds) for (const { path, share } of parts) addMetres(all, lineKey(port.pipe, beltMark(rate(port) * share, port.pipe)), lengthOf(path));
+    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) addMetres(all, lineKey(port.pipe, joinMark(s, port, (rate(port) / copies) * behind)), lengthOf(path));
+    for (const { port, parts } of stack.feeds) for (const { path, share } of parts) addMetres(all, lineKey(port.pipe, feedMark(s, port, rate(port) * share)), lengthOf(path));
   }
   return all;
 }
@@ -810,6 +814,14 @@ interface Stretch {
   pipe: boolean;
   /** What all of them carry together. */
   rate: number;
+  /** Fast enough for the rate, and not slower than the belts in the blueprints that it leads to. */
+  mark: number;
+}
+/** The mark in the file of the blueprint where a strand ends. */
+function markAt({ to, toPort }: Strand): number {
+  const s = sourceOf(byId(to)),
+    port = s?.piece.ports.find((q) => q.id === toPort);
+  return port ? fileMark(s, port) : 1;
 }
 let stretched: { ways: typeof ways; list: Stretch[] } | undefined;
 /** The parts that some strands use, with what the others carry on them too: the model and the lists need the belt that carries it all. */
@@ -821,12 +833,11 @@ function linesBetween(own: Iterable<Strand>): Stretch[] {
       list: stretches(
         ways,
         [...splits, ...joins, ...overflows].map((n) => n.at),
-      ).map(({ path, links }) => ({
-        path,
-        links,
-        pipe: isFluid(known.get(links[0])!.item),
-        rate: links.reduce((sum, id) => sum + known.get(id)!.flow, 0),
-      })),
+      ).map(({ path, links }) => {
+        const pipe = isFluid(known.get(links[0])!.item),
+          rate = links.reduce((sum, id) => sum + known.get(id)!.flow, 0);
+        return { path, links, pipe, rate, mark: Math.max(beltMark(rate, pipe), ...links.map((id) => markAt(known.get(id)!))) };
+      }),
     };
   }
   const ids = new Set([...own].map((l) => l.id));
@@ -835,7 +846,7 @@ function linesBetween(own: Iterable<Strand>): Stretch[] {
 /** The belts and the pipes that some connections use. What two of them share counts once. */
 function metresOf(own: Strand[]): Metres {
   const all: Metres = new Map();
-  for (const { path, pipe, rate } of linesBetween(own)) addMetres(all, lineKey(pipe, beltMark(rate, pipe)), lengthOf(path));
+  for (const { path, pipe, mark } of linesBetween(own)) addMetres(all, lineKey(pipe, mark), lengthOf(path));
   return all;
 }
 /** The name of a belt or a pipe, with its color in the 3D view. */
@@ -955,7 +966,7 @@ function build(model: Model) {
     for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) {
       const v = rate.get(port)! * behind;
       if (port.pipe) model.pipe(model.root, path);
-      else model.belt(model.root, path, { mark: beltMark(v, false) });
+      else model.belt(model.root, path, { mark: joinMark(s, port, v) });
       if (!port.pipe && v > 0.001) between.push(path);
     }
     model.flow(model.root, between);
@@ -986,13 +997,13 @@ function build(model: Model) {
     const s = sourceOf(p);
     for (const { port, ...feed } of stackOf(p, s, result.copies[p.id].copies).feeds) {
       const rate = rateAt(plan, p, s, port, result);
-      branches(model, model.root, { ...feed, pipe: port.pipe, style: (share) => ({ mark: beltMark(rate * share, false), moving: rate * share > 0.001 }) });
+      branches(model, model.root, { ...feed, pipe: port.pipe, style: (share) => ({ mark: feedMark(s, port, rate * share), moving: rate * share > 0.001 }) });
     }
   }
   // The belts and the pipes between the blueprints. What two connections share is one belt that carries both.
   const shown = new Map(strands.flatMap((l) => (groups.has(l.from) && groups.has(l.to) && ways.has(l.id) ? [[l.id, l] as const] : []))),
     between = linesBetween(shown.values());
-  for (const { path, pipe, rate } of between) drawLine(model, path, pipe, rate);
+  for (const line of between) drawLine(model, line);
   /** A splitter or a merger where belts meet. set gives the setting for the belt that has these connections. */
   const drawSplitter = (at: Vec3, links: string[], set?: (links: string[]) => Pick<PortLine, "rules" | "priority">) => {
     const lines = between.filter((l) => !l.pipe && l.links.some((id) => links.includes(id)));
@@ -1011,10 +1022,10 @@ function build(model: Model) {
     const long = way.main,
       [p, q] = [long[Math.floor((long.length - 1) / 2)], long[Math.ceil((long.length - 1) / 2)]],
       at = new THREE.Vector3(...p).lerp(new THREE.Vector3(...q), 0.5),
-      // The belt there can carry other connections too.
-      carried = between.find(({ path, links }) => links.includes(l.id) && isOn(path, at))?.rate ?? flow;
+      // The belt there can carry other connections too, or lead to a faster one.
+      mark = between.find(({ path, links }) => links.includes(l.id) && isOn(path, at))?.mark ?? beltMark(flow, pipe);
     model.label(itemName(l.item), [at.x, p[1] + 1, at.z], {
-      sub: rateText(l.item, flow) + (pipe ? "" : `, Mk.${beltMark(carried, false)}`) + `, ${Math.round(way.length)} m`,
+      sub: rateText(l.item, flow) + (pipe ? "" : `, Mk.${mark}`) + `, ${Math.round(way.length)} m`,
       lane: true,
     });
   }
@@ -1055,9 +1066,9 @@ function build(model: Model) {
 const isOn = (path: Vec3[], at: THREE.Vector3) =>
   path.slice(1).some((q, i) => new THREE.Line3(new THREE.Vector3(...path[i]), new THREE.Vector3(...q)).closestPointToPoint(at, true, new THREE.Vector3()).distanceTo(at) < 0.05);
 /** A belt with its lifts, or a pipe. */
-function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
+function drawLine(model: Model, { path, pipe, rate, mark }: Stretch) {
   if (pipe) model.pipe(model.root, path);
-  else beltLine(model, model.root, path, { mark: beltMark(rate, false), moving: rate > 0.001 });
+  else beltLine(model, model.root, path, { mark, moving: rate > 0.001 });
 }
 /** The utility lines of the last model. Most changes leave them as they are. */
 let drawnLines = new Map<string, THREE.Object3D>();
