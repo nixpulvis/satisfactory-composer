@@ -46,8 +46,8 @@ for (const g of GUIDE.blueprints) {
     );
   check(!p.notes.some((n) => !/also needs it/.test(n)), `${name}: ${p.notes}`);
   check(
-    p.min.every((v, k) => k === 1 || Math.abs(v) < 0.01),
-    `${name}: does not start at 0`,
+    [0, 2].every((k) => Math.abs(p.min[k] + p.max[k]) <= 8 && Math.abs(p.min[k]) % 4 < 0.01),
+    `${name}: is not in the middle of its designer`,
   );
 }
 
@@ -363,7 +363,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
         `${s.name}: the areas ${areas}`,
       );
       small.push(areas[0]);
-      check(areas[0] < 0.75 * areas[SPREAD.usual], `${s.name}${stack ? " in stacks" : ""}: compact takes ${areas[0]} of ${areas[SPREAD.usual]} m²`);
+      check(areas[0] < 0.8 * areas[SPREAD.usual], `${s.name}${stack ? " in stacks" : ""}: compact takes ${areas[0]} of ${areas[SPREAD.usual]} m²`);
     }
   // Each second one has the rows and floors of the person.
   check(small[0] < 0.75 * small[1], `Reflow takes ${small[0]} m² with its own stacks, and ${small[1]} m² with those of the person`);

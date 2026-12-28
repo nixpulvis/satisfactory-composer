@@ -80,6 +80,9 @@ export function findWay(ask: Ask): Vec3[] {
 }
 
 function search({ from, to, before, after, price, clear, beside, corner, others = [], apart = MEETS, levels = [0], grid = (v) => v }: Ask, areas: Area[]): Vec3[] {
+  // The way can end at the height where it starts. That is one level and not two, because a change between the two would hide a turn.
+  const round = levels.length > 1 && levels.at(-1) === levels[0];
+  if (round) levels = levels.slice(0, -1);
   const [xs, zs] = [0, 1].map((k) => {
       const l = [from[k], to[k], (from[k] + to[k]) / 2];
       for (const a of areas) for (const d of beside) l.push(grid(a.min[k] - d, -1), grid(a.max[k] + d, 1));
@@ -147,7 +150,7 @@ function search({ from, to, before, after, price, clear, beside, corner, others 
     };
   // The shortest way first. A state is a crossing of two lines, a height, and the direction in which the way came there. 4 is no direction.
   const L = levels.length,
-    end = L - 1,
+    end = round ? 0 : L - 1,
     // 0 is what has no price yet. The start has the smallest one.
     best = new Float64Array(size * 5),
     came = new Int32Array(size * 5).fill(-1),

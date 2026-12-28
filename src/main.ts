@@ -738,13 +738,13 @@ function build(model: Model) {
     const [to] = plan.links.filter((l) => l.id === j.first[0]);
     if (!groups.has(to.to)) continue;
     if (j.pipe) pipelineJunction(model.root, { at: j.at });
-    else splitter(model.root, { at: [j.at[0], j.at[1] - 1.1, j.at[2]] });
+    else splitter(model.root, { at: [j.at[0], j.at[1] - 1, j.at[2]] });
     model.label(j.pipe ? "Priority junction" : "Priority Merger", [j.at[0], j.at[1] + 2, j.at[2]], { sub: `${itemName(to.item)} from ${sourceOf(byId(to.from)).name} goes first` });
   }
   for (const { at, item, link } of overflows) {
     const l = plan.links.find((q) => q.id === link)!;
     if (!groups.has(l.from) || !groups.has(l.to)) continue;
-    splitter(model.root, { at: [at[0], at[1] - 1.1, at[2]] });
+    splitter(model.root, { at: [at[0], at[1] - 1, at[2]] });
     model.label("Smart Splitter", [at[0], at[1] + 2, at[2]], { sub: `Overflow of ${itemName(item)} to the ${sourceOf(byId(l.to)).name}` });
   }
   const chosenLinks = new Set(

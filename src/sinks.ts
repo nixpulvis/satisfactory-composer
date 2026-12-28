@@ -16,7 +16,7 @@ export function sinkSource(): Source {
     add = (type: string, position: Building["position"], more: Partial<Building> = {}) =>
       buildings.push({ id: String(buildings.length), type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more });
   add("ResourceSink", [9, 1, 6], { rotation: TURNED, ends: [{ name: "Input0", pipe: false, to: ["1", "ConveyorAny1"] }] });
-  add("ConveyorBeltMk" + BELTS.length, [0, 2.1, 6], {
+  add("ConveyorBeltMk" + BELTS.length, [0, 2, 6], {
     path: [
       [0, 0, 0],
       [4, 0, 0],
