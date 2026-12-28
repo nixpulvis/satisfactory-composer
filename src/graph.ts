@@ -289,7 +289,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
             {
               type: "button",
               className: ["end", out ? "out" : "in", s.fluid ? "fluid" : "", s.joined ? "joined" : ""].join(" "),
-              title: out ? `Drag to send the ${s.name} to a blueprint` : `Drag to get the ${s.name} from a blueprint`,
+              title: out ? `Drag to choose where the ${s.name} goes` : `Drag to choose where the ${s.name} comes from`,
               onclick() {
                 const q = box.getBoundingClientRect(),
                   [x, y] = point(e),

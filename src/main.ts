@@ -3,13 +3,14 @@ import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
 import { BlueprintError, drawBlueprint, markOf, readBlueprint, upgraded, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import { MAT, Model, beltLine, box, branches, createViewer, frame, merge, pipelineJunction, splitter, turned, type Vec3 } from "satisfactory-blueprint-viewer/model";
-import { isFluid, itemName, pieceOf, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
+import { RECIPES, isFluid, itemName, pieceOf, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
 import { fromDrop, fromInput, type Added } from "./files";
 import { openChooser, type Choice } from "./chooser";
 import { $, el, follow, pullLine, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import { GATE, addOutpost, bundlesAt, copyOutpost, dissolve, endsFor, moveInto, outpostOf, outpostsIn, pathTo, placesIn, shownAs, tradeOf, type Bundle } from "./outposts";
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
+import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, arrange, spreadOf } from "./arrange";
 import { beltMark, canHaveRows, canStack, innerMarks, lanesIn, marksIn, portAt, sizeOf, space, stackOf, toWorld, upgradesFor } from "./stack";
@@ -95,6 +96,15 @@ function mine(key: string) {
   return sources.get(key);
 }
 
+/** A machine with a recipe. All that have the same recipe share it. */
+function machine(key: string) {
+  if (!sources.has(key)) {
+    const s = machineSource(key);
+    if (s) sources.set(key, s);
+  }
+  return sources.get(key);
+}
+
 /** The sink of the app. All sinks in the plan share it. */
 function sink() {
   if (!sources.has(SINK)) sources.set(SINK, sinkSource());
@@ -136,24 +146,49 @@ const makes = (s: Source) =>
     .filter(([, v]) => v > 0)
     .map(([i, v]) => `${number(v)} ${itemName(i)}${unit(i)}`)
     .join(", ");
-/** The blueprints that a person can add, with a text in their name or their products. */
-function entries(q: string): [title: string, list: { name: string; sub: string; source: () => Source }[]][] {
-  return [
+/** What a recipe needs and makes in a minute. */
+function recipeText(recipe: string) {
+  const { time, in: needs, out } = RECIPES[recipe],
+    list = (l: typeof needs) => l.map(([i, n]) => `${number((n * 60) / time)} ${itemName(i)}${unit(i)}`).join(", ");
+  return [...(needs.length ? ["Needs " + list(needs)] : []), "Makes " + list(out)].join(". ");
+}
+interface Entries {
+  part: string;
+  title: string;
+  list: { name: string; sub: string; source: () => Source }[];
+}
+/** What a person can add, with a text in its name or its products: blueprints, and single machines. */
+function entries(q: string): Entries[] {
+  const blueprints = "Blueprints",
+    machines = "Machines";
+  return (
     [
-      "Your blueprints",
-      [...sources.values()]
-        .filter((s) => s.key.startsWith("file:") && (s.name + makes(s)).toLowerCase().includes(q))
-        .map((s) => ({ name: s.name, sub: [makes(s) || "Makes nothing", ...s.piece.notes].join(". "), source: () => s })),
-    ],
-    ["Mines and pumps", RAW.filter((i) => mineName(i).toLowerCase().includes(q)).map((i) => ({ name: mineName(i), sub: "", source: () => mine(mineKey(i))! }))],
-    [
-      "Example: the blueprint guide",
-      (example?.EXAMPLES ?? [])
-        .filter((g) => (q ? g.name.toLowerCase().includes(q) : g.full && !g.alt))
-        .sort((a, b) => +!!b.full - +!!a.full)
-        .map((g) => ({ name: g.name, sub: "", source: () => fromExample(g.id)! })),
-    ],
-  ];
+      [
+        blueprints,
+        "Your blueprints",
+        [...sources.values()]
+          .filter((s) => s.key.startsWith("file:") && (s.name + makes(s)).toLowerCase().includes(q))
+          .map((s) => ({ name: s.name, sub: [makes(s) || "Makes nothing", ...s.piece.notes].join(". "), source: () => s })),
+      ],
+      [
+        blueprints,
+        "Example: the blueprint guide",
+        (example?.EXAMPLES ?? [])
+          .filter((g) => (q ? g.name.toLowerCase().includes(q) : g.full && !g.alt))
+          .sort((a, b) => +!!b.full - +!!a.full)
+          .map((g) => ({ name: g.name, sub: "", source: () => fromExample(g.id)! })),
+      ],
+      ...MACHINES.map(({ name, recipes }) => [
+        machines,
+        name,
+        recipes
+          .filter((r) => [name, RECIPES[r].name, ...RECIPES[r].out.map(([i]) => itemName(i))].join("\n").toLowerCase().includes(q))
+          .map((r) => ({ name: RECIPES[r].name, sub: recipeText(r), source: () => machine(machineKey(r))! })),
+      ]),
+      [machines, "Mines and pumps", RAW.filter((i) => mineName(i).toLowerCase().includes(q)).map((i) => ({ name: mineName(i), sub: "", source: () => mine(mineKey(i))! }))],
+      [machines, "", SINK_NAME.toLowerCase().includes(q) ? [{ name: SINK_NAME, sub: "Takes what is left over", source: sink }] : []],
+    ] as [string, string, Entries["list"]][]
+  ).map(([part, title, list]) => ({ part, title, list }));
 }
 // ---- The plan ----
 const LIVE = "satisfactory-composer",
@@ -269,7 +304,7 @@ async function fromFile(text: string) {
   for (const p of data.places)
     if (p.source.startsWith("example:")) fromExample(p.source.slice(8));
     else if (p.source === SINK) sink();
-    else mine(p.source);
+    else mine(p.source) ?? machine(p.source);
   const places = data.places.filter((p) => sources.has(p.source)),
     has = new Set(places.map((p) => p.id));
   change(
@@ -436,7 +471,7 @@ function moveTo(ids: string[], where: string, choose = true) {
 const nodeText = (m?: Mine) =>
   m ? `, ${m.item === "Desc_Water" ? "" : `${m.purity} node`}${MINERS.includes(m.machine) ? `, Miner Mk.${m.machine.at(-1)}` : ""}`.replace(/^, $/, "") : "";
 const groupsOf = (l: [string, Choice[]][]) => l.map(([title, choices]) => ({ title, choices }));
-/** Ask which blueprint goes at the end of a connection. */
+/** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
   const { out } = ends[0],
     many = ends.length > 1,
@@ -449,6 +484,8 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         ground: Choice[] = [],
         samples: Choice[] = [],
         other: Choice[] = [],
+        machines: Choice[] = [],
+        alternates: Choice[] = [],
         here: Choice[] = [],
         rest: Choice[] = [];
       for (const e of ends) {
@@ -460,6 +497,12 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
             alt = example?.EXAMPLES.find((g) => "example:" + g.id === s.key)?.alt;
           if (c) (s.key.startsWith("file:") ? own : mineOf(s.key) ? ground : alt ? other : samples).push(c);
         }
+        for (const { recipe, alternate } of recipesFor(e.item, !out)) {
+          const s = machine(machineKey(recipe))!,
+            net = s.piece.net[e.item] ?? 0,
+            c = (out ? net < 0 : net > 0) && fit({ name: s.name, sub: rate(s), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) });
+          if (c) (alternate ? alternates : machines).push(c);
+        }
         const awesome = last && fit({ ...last, run: () => addAt(sink(), e, drop) });
         if (awesome) rest.push(awesome);
         const self = shownAs(plan, e.id, open) ?? e.id;
@@ -470,35 +513,44 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           if (c) here.push(c);
         }
       }
+      const single: [string, Choice[]][] = [
+          ["Machines", machines],
+          ["Machines, with alternate recipes", alternates],
+        ],
+        // Who builds with single machines gets those first.
+        first = ends.some((e) => recipeOf(byId(e.id)?.source ?? ""));
       return groupsOf([
         ["Connect to", here],
         ["Get rid of the rest", rest],
+        ...(first ? single : []),
         ["Your blueprints", own],
         ["From the ground", ground],
         ["From the example", samples],
         ["From the example, with alternate recipes", other],
+        ...(first ? [] : single),
       ]);
     },
     closed,
   );
 }
-/** Ask which blueprint to add where the person pressed, or with no place for its card. */
+/** Ask what to add where the person pressed, or with no place for its card. */
 function askAny(at: [number, number], node?: [number, number]) {
   openChooser(
-    "Add a blueprint",
+    "Add to the factory",
     ...at,
     (text) => {
       const own = [...sources.keys()].some((k) => k.startsWith("file:")),
         corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)];
       return [
-        ...entries(text).map(([title, l], i) => ({
+        ...entries(text).map(({ part, title, list }, i) => ({
+          part,
           title,
           // The blueprints of the person come first. The rest opens on a press.
-          folded: !text && (i > 0 || !own),
-          choices: l.map(({ name, sub, source }) => ({ name, sub, run: () => place(source(), corner(65)) })),
+          folded: !text && !!title && (i > 0 || !own),
+          choices: list.map(({ name, sub, source }) => ({ name, sub, run: () => place(source(), corner(65)) })),
         })),
-        { title: "", choices: "awesome sink".includes(text) ? [{ name: SINK_NAME, sub: "Takes what is left over", run: () => place(sink(), corner(65)) }] : [] },
         {
+          part: "Outposts",
           title: "",
           choices: "new outpost".includes(text)
             ? [
@@ -559,10 +611,16 @@ function users(item: string, alternates = false) {
   ];
 }
 /** The best one that is not an alternate, because a person has to find those first. */
-const standard = (item: string) => {
+const standardBlueprint = (item: string) => {
   const s = candidates(item)[0];
   return s && example?.EXAMPLES.find((g) => "example:" + g.id === s.key)?.alt ? undefined : s;
 };
+const standardMachine = (item: string) => {
+  const recipe = usualRecipe(item);
+  return RAW.includes(item) ? mine(mineKey(item)) : recipe ? machine(machineKey(recipe)) : undefined;
+};
+/** What to add for all that a place needs: machines for a machine, and blueprints for a blueprint. */
+const standardFor = (p: Place) => (recipeOf(p.source) ? standardMachine : standardBlueprint);
 
 // ---- The 3D view ----
 const shapes = new Map<string, THREE.Object3D>(),
@@ -571,12 +629,16 @@ const shapes = new Map<string, THREE.Object3D>(),
 /** The models of a blueprint, with each set of marks, are made again when its file changes. */
 const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === source || k.startsWith(source + " ")).forEach((k) => shapes.delete(k));
 /** The model of a blueprint, for all copies with the same belts. A mine has the belt that its row needs, and nothing comes from before its first node. */
-function shapeOf(s: Source, { belt, open, marks = new Map() }: { belt?: number; open?: "left" | "right"; marks?: Map<string, number> } = {}) {
-  const key = belt ? [s.key, belt, open].join(" ") : [s.key, ...marks.values()].join(" ");
+const shapeOf = (s: Source, { belt, open, marks = new Map() }: { belt?: number; open?: "left" | "right"; marks?: Map<string, number> } = {}) =>
+  belt ? shapeAs([s.key, belt, open].join(" "), () => mineShape(s.blueprint, belt, open)) : shapeAs([s.key, ...marks.values()].join(" "), () => upgraded(s.blueprint, marks));
+/** Each opening of a machine has the belt or the pipe that its row needs. */
+const machineShapeOf = (s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
+  shapeAs([s.key, ...Object.values(marks), first, last].join(" "), () => machineShape(s.blueprint, marks, first, last));
+function shapeAs(key: string, blueprint: () => Blueprint) {
   let g = shapes.get(key)!;
   if (!g) {
     const m = new Model(document.createElement("div"));
-    drawBlueprint(m, belt ? mineShape(s.blueprint, belt, open) : upgraded(s.blueprint, marks));
+    drawBlueprint(m, blueprint());
     // The items of all copies are one part, thus they are not in the shape of one.
     m.items.forEach((i) => i.o.removeFromParent());
     belts.set(
@@ -670,18 +732,22 @@ function build(model: Model) {
       mine = mineOf(s.key),
       belt = mine ? beltMark(n * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)) : s.key === SINK ? beltMark(sunk(p.id), false) : undefined,
       rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
-      inner = belt ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed),
-      first = p.back ? n - 1 : 0;
+      machine = !!recipeOf(s.key),
+      inner = belt || machine ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed),
+      first = p.back ? n - 1 : 0,
+      /** The model of one copy. Its belts are as fast as its place in the row needs. */
+      shapeAt = (i: number) => {
+        if (belt) return shapeOf(s, { belt, open: mine && i === first ? (p.back ? "right" : "left") : undefined });
+        if (!machine) return shapeOf(s, { marks: new Map([...inner!, ...marksIn(s, stack, i, (port) => rate.get(port)!)]) });
+        const column = i % stack.columns,
+          marks = Object.fromEntries(s.piece.ports.map((q) => [q.id, beltMark(rate.get(q)! * stack.carries(q, i), q.pipe)]));
+        return machineShapeOf(s, marks, !column, column === stack.columns - 1 || i === n - 1);
+      };
     groups.set(p.id, g);
     const items: Vec3[][] = [];
     for (let i = 0; i < Math.min(n, MOST); i++) {
       const c = new THREE.Group(),
-        shape = shapeOf(
-          s,
-          belt
-            ? { belt, open: mine && i === first ? (p.back ? "right" : "left") : undefined }
-            : { marks: new Map([...inner!, ...marksIn(s, stack, i, (port) => rate.get(port)!)]) },
-        );
+        shape = shapeAt(i);
       // A clone uses the same shapes.
       c.add(...shape.g.clone().children);
       // The items on lifts do not move, thus they are in the shape. A blueprint that makes nothing has none.
@@ -835,7 +901,7 @@ $("controls").querySelector("[data-a=labels]")!.textContent = "Show labels";
 function show() {
   viewer.show({
     key: "plan " + (open ?? ""),
-    label: `3D model of ${outpostOf(plan, open)?.name ?? "the factory"}, ${placesIn(plan, open).length} blueprints`,
+    label: `3D model of ${outpostOf(plan, open)?.name ?? "the factory"}, ${countText(placesIn(plan, open))}`,
     build,
     camera() {
       const b = all(),
@@ -860,7 +926,7 @@ function show() {
   $<HTMLInputElement>("spread").value = String(spreadOf(plan));
   $("tidy").hidden = !(outpostOf(plan, open) ?? plan).drawn || cards.length < 2;
   $("hint").hidden = !joining;
-  if (joining) $("hint").textContent = `A white opening connects to ${sourceOf(byId(joining.place)).name}. Drag to an empty place to add a blueprint there.`;
+  if (joining) $("hint").textContent = `A white opening connects to ${sourceOf(byId(joining.place)).name}. Drag to an empty place to add something there.`;
   showDetails();
 }
 /** The details of what the person chose, or the numbers of the factory if they opened those. Without both, nothing covers the views. */
@@ -877,6 +943,16 @@ function showDetails() {
   $("summary").replaceChildren(...summaryText());
   if (focus && !at!.isConnected) document.getElementById(focus)?.focus();
 }
+
+/** How many blueprints there are, and how many machines that are in none. */
+function countText(places: Place[]) {
+  const sum = (single: boolean) => places.reduce((a, p) => a + (isSingle(p) === single ? result.copies[p.id].copies : 0), 0),
+    [blueprints, machines] = [sum(false), sum(true)];
+  return [...(blueprints || !machines ? [counted(blueprints, "blueprint")] : []), ...(machines ? [counted(machines, "machine")] : [])].join(", ");
+}
+const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
+  /** One that is not in a blueprint: a machine, a miner, a pump or a sink. */
+  isSingle = (p: Place) => !!recipeOf(p.source) || !!mineOf(p.source) || p.source === SINK;
 
 // ---- The graph ----
 const graph = createGraph($("graph"), {
@@ -941,14 +1017,13 @@ function showGraph() {
     const at = { id: c.id, x: c.node![0], y: c.node![1] };
     if (!("source" in c)) {
       const t = tradeOf(plan, sources, result, c.id),
-        places = placesIn(plan, c.id),
-        n = places.reduce((sum, p) => sum + result.copies[p.id].copies, 0);
+        places = placesIn(plan, c.id);
       return {
         ...at,
         kind: "outpost",
         title: c.name,
         h: rowsHeight(t.in.size, t.out.size),
-        count: places.length ? `${n} blueprint${n === 1 ? "" : "s"}` : "Empty",
+        count: places.length ? countText(places) : "Empty",
         warn: problems(places.map((p) => p.id)),
         inputs: side(c.id, false, t.in),
         outputs: side(c.id, true, t.out),
@@ -1386,6 +1461,26 @@ function mineFields(p: Place, m: Mine): Node[] {
     );
   return out;
 }
+/** The recipe of a machine. The connections stay for the items that the new recipe has too. */
+function recipeField(p: Place, recipe: string) {
+  const { recipes } = MACHINES.find((m) => m.machine === RECIPES[recipe].machine)!,
+    select = el(
+      "select",
+      {
+        id: "recipe",
+        onchange: () =>
+          change(() => {
+            const s = machine(machineKey(select.value))!,
+              has = (id: string) => s.piece.ports.some((q) => q.id === id);
+            p.source = s.key;
+            plan.links = plan.links.filter((l) => (l.from !== p.id || has(l.fromPort)) && (l.to !== p.id || has(l.toPort)));
+            if (p.goal && !(s.piece.net[p.goal.item] > 0)) delete p.goal;
+          }),
+      },
+      ...recipes.map((r) => el("option", { value: r, selected: r === recipe }, RECIPES[r].name)),
+    );
+  return field("Recipe", select, true);
+}
 /** Change what a mine is. All of them have the same opening, thus the connections stay. */
 function remake(p: Place, key: string) {
   if (mine(key)) p.source = key;
@@ -1571,7 +1666,8 @@ function stackFields(p: Place, s: Source, copies: number) {
 const portName = (p: Place, port: Port) => `${itemName(itemAt(plan, p, sourceOf(p), port) ?? "")} ${port.out ? "out" : "in"}: `;
 /** The belts and the pipes that a row needs faster than they are in the file. */
 function upgrades(p: Place, s: Source, copies: number): Node[] {
-  if (!copies || !canStack(s)) return [];
+  // The belts of single machines are not in a file, thus the model has the right ones.
+  if (!copies || !canStack(s) || recipeOf(s.key)) return [];
   const { columns } = stackOf(p, s, copies),
     say = (n: number, i: number, isNew: boolean) => {
       if (n === (isNew ? columns - 1 : columns)) return isNew ? " between the copies" : "";
@@ -1605,6 +1701,7 @@ function wiring(p: Place, s: Source, copies: number): Node[] {
 function placeDetails(p: Place): Node[] {
   const s = sourceOf(p),
     m = mineOf(p.source),
+    recipe = recipeOf(p.source),
     { copies, speed } = result.copies[p.id],
     feeders = onlyFor(plan, sources, p.id).length,
     made = Object.keys(s.piece.net).filter((i) => s.piece.net[i] > 0),
@@ -1615,7 +1712,7 @@ function placeDetails(p: Place): Node[] {
         "p",
         { className: "big" },
         copies
-          ? `${copies} ${m ? (m.item === "Desc_Water" ? "pump" : "node") + (copies === 1 ? "" : "s") : copies === 1 ? "copy" : "copies"} at ${percent(speed)}`
+          ? `${copies} ${m ? (m.item === "Desc_Water" ? "pump" : "node") + (copies === 1 ? "" : "s") : recipe ? (copies === 1 ? "machine" : "machines") : copies === 1 ? "copy" : "copies"} at ${percent(speed)}`
           : made.length
             ? "Not used"
             : "Makes nothing",
@@ -1626,7 +1723,7 @@ function placeDetails(p: Place): Node[] {
 
   // What it must make, and how many there can be.
   const item = p.goal?.item ?? made[0],
-    fields = el("div", { className: "fields" }, ...(m ? mineFields(p, m) : []));
+    fields = el("div", { className: "fields" }, ...(m ? mineFields(p, m) : recipe ? [recipeField(p, recipe)] : []));
   let which: HTMLSelectElement | undefined;
   if (made.length > 1) {
     which = el(
@@ -1643,7 +1740,7 @@ function placeDetails(p: Place): Node[] {
         numberInput("goal", p.goal?.rate, (v) => (v ? (p.goal = { item: which?.value ?? item, rate: v }) : delete p.goal), { placeholder: "As needed" }),
       ),
     limit = field(
-      m ? (m.item === "Desc_Water" ? "Most pumps" : "Nodes you have") : "Most copies",
+      m ? (m.item === "Desc_Water" ? "Most pumps" : "Nodes you have") : recipe ? "Most machines" : "Most copies",
       numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), { placeholder: "No limit" }),
     );
   fields.append(...(goal ? [goal] : []), limit);
@@ -1653,7 +1750,7 @@ function placeDetails(p: Place): Node[] {
   const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)),
     rows = (title: string, l: string[], out: boolean) => (l.length ? [el("h3", {}, title), el("ul", {}, ...l.map((i) => row(i, out)))] : []);
   parts.push(...rows("Needs", needed, false));
-  if (needed.some((i) => !plan.links.some((l) => l.to === p.id && l.item === i) && standard(i)))
+  if (needed.some((i) => !plan.links.some((l) => l.to === p.id && l.item === i) && standardFor(p)(i)))
     parts.push(
       el(
         "div",
@@ -1706,7 +1803,7 @@ function addMines() {
 function buildChain(p: Place) {
   change(() => {
     const old = idsNow();
-    fill(plan, sources, p, standard);
+    fill(plan, sources, p, standardFor(p));
     giveWork(plan, sources);
     settle(old, p, -1);
   });
@@ -1715,22 +1812,21 @@ function buildChain(p: Place) {
 
 const nameOf = (id: string) => (byId(id) ? sourceOf(byId(id)).name : outpostOf(plan, id)?.name) ?? "";
 const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", {}, pair(a, b)))),
-  /** How large a part of the plan is. A miner or a pump is not a blueprint. */
+  /** How large a part of the plan is. What is not in a blueprint does not count as one. */
   sizeText = (places: Place[]) => {
     const sum = (f: (p: Place) => number) => places.reduce((a, p) => a + f(p), 0),
       nodes = sum((p) => (mineOf(p.source) ? result.copies[p.id].copies : 0)),
       sinks = sum((p) => (isSink(sourceOf(p)) ? result.copies[p.id].copies : 0)),
-      copies = sum((p) => result.copies[p.id].copies) - nodes - sinks,
-      machines = sum((p) => result.load[p.id].machines) - nodes,
-      many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+      copies = sum((p) => (isSingle(p) ? 0 : result.copies[p.id].copies)),
+      machines = sum((p) => result.load[p.id].machines) - nodes;
     return el(
       "p",
       { className: "soft" },
       [
-        many(copies, "blueprint"),
-        ...(nodes ? [many(nodes, "miner or pump").replace("miner or pumps", "miners and pumps")] : []),
-        ...(sinks ? [many(sinks, SINK_NAME)] : []),
-        many(machines, "machine"),
+        ...(copies || !places.some(isSingle) ? [counted(copies, "blueprint")] : []),
+        ...(nodes ? [counted(nodes, "miner or pump").replace("miner or pumps", "miners and pumps")] : []),
+        ...(sinks ? [counted(sinks, SINK_NAME)] : []),
+        counted(machines, "machine"),
         `${number(sum((p) => result.load[p.id].power))} MW`,
       ].join(", "),
     );
@@ -1745,7 +1841,7 @@ function tradeLists(t: ReturnType<typeof tradeOf>, needs: string): Node[] {
 /** What an outpost makes and needs, and its size. */
 function numbers(id: string): Node[] {
   const places = placesIn(plan, id);
-  if (!places.length) return [el("p", { className: "soft" }, "It is empty. Drag blueprints onto it, or open it and add some.")];
+  if (!places.length) return [el("p", { className: "soft" }, "It is empty. Drag cards onto it, or open it and add some.")];
   return [sizeText(places), ...tradeLists(tradeOf(plan, sources, result, id), "Needs")];
 }
 /** The numbers of the factory in a few words: what it makes, its power, and how many things need a look. */
@@ -1758,6 +1854,14 @@ function summaryText(): Node[] {
     el("span", {}, `${number(plan.places.reduce((a, p) => a + result.load[p.id].power, 0))} MW`),
     ...(n ? [el("i", { title: `${n} thing${n === 1 ? "" : "s"} to look at` }, String(n))] : []),
   ];
+}
+/** What the person has to build, and how many. */
+function toBuild(title: string, which: (p: Place) => boolean) {
+  const rows = plan.places.filter(which).map((p): [Child, string] => {
+    const { copies: n, speed } = result.copies[p.id];
+    return [button(sourceOf(p).name, () => goTo(p.id)), n ? `${n} at ${percent(speed)}` : "0"];
+  });
+  return rows.length ? [fold(title, ul(rows))] : [];
 }
 function total(): Node[] {
   const gone = new Map<string, number>(),
@@ -1782,15 +1886,8 @@ function total(): Node[] {
     ...(missing().length ? [el("div", { className: "files" }, button("Add mines for these", addMines, { id: "add-mines", className: "primary" }))] : []),
     ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
     ...(mined.size ? [el("h3", {}, "From the ground"), ul(rates(Object.fromEntries(mined)))] : []),
-    fold(
-      "Blueprints to build",
-      ul(
-        plan.places.map((p) => {
-          const { copies: n, speed } = result.copies[p.id];
-          return [button(sourceOf(p).name, () => goTo(p.id)), n ? `${n} at ${percent(speed)}` : "0"];
-        }),
-      ),
-    ),
+    ...toBuild("Blueprints to build", (p) => !isSingle(p)),
+    ...toBuild("Machines to build", isSingle),
     ...(skyways.length
       ? [
           fold(
@@ -1875,7 +1972,7 @@ $("example").onclick = async () => {
   change(() => {
     const p: Place = { id: "p1", source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item: "Desc_Motor", rate: 10 } };
     plan = { places: [snap(p, s)], links: [] };
-    fill(plan, sources, p, standard);
+    fill(plan, sources, p, standardBlueprint);
   });
   $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
 };

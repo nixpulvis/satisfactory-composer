@@ -3,9 +3,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { markOf, upgraded } from "satisfactory-blueprint-viewer/blueprint";
-import { clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
+import { RECIPES, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
+import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, makersOf, work } from "../src/plan.ts";
 import { innerMarks, lanesIn, marksIn, space, stackOf, upgradesFor } from "../src/stack.ts";
@@ -343,6 +344,85 @@ for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
   const same = work(plan, sources).problems.filter((q) => /same space/.test(q.text));
   check(!same.length, `${name}: ${same.map((q) => q.text)}`);
   looks(plan, sources, work(plan, sources), name);
+}
+
+// Single machines: each recipe has its own opening for each item, and nothing in a row of machines stands in something else.
+{
+  const recipes = MACHINES.flatMap((m) => m.recipes),
+    wanted = Object.keys(RECIPES).filter((r) => !r.startsWith("Extract "));
+  check(recipes.length === wanted.length && MACHINES[0].name === "Smelter", `machines: ${recipes.length} of ${wanted.length} recipes`);
+  for (const recipe of recipes) {
+    const s = machineSource(machineKey(recipe)),
+      { net, ports, min, max } = s.piece,
+      r = RECIPES[recipe];
+    check(recipeOf(s.key) === recipe, `${s.name}: the key ${s.key}`);
+    for (const [item, n, sign] of [...r.in.map((q) => [...q, -1]), ...r.out.map((q) => [...q, 1])]) {
+      if ([...r.in, ...r.out].filter(([i]) => i === item).length > 1) continue;
+      check(near(net[item], (sign * n * 60) / r.time), `${s.name}: ${net[item]} ${itemName(item)}`);
+    }
+    for (const [item, v] of Object.entries(net)) {
+      const own = ports.filter((p) => p.items.includes(item));
+      check(
+        own.length === 1 && own[0].items.length === 1 && own[0].out === v > 0 && own[0].pipe === isFluid(item) && own[0].at[0] === (v > 0 ? max[0] : 0),
+        `${s.name}: the opening of ${itemName(item)}`,
+      );
+    }
+    check(ports.length === Object.keys(net).length && min.join() === "0,0,0" && max[0] % 8 === 0 && max[2] % 8 === 0, `${s.name}: ${ports.length} openings, ${min} to ${max}`);
+    const marks = Object.fromEntries([...r.in.map(([i]) => ["in " + i, 2]), ...r.out.map(([i]) => ["out " + i, 2])]),
+      row = [0, 1, 2].flatMap((i) =>
+        machineShape(s.blueprint, marks, !i, i === 2).buildings.map((b) => ({ ...b, id: `${i} ${b.id}`, position: [b.position[0] + i * max[0], b.position[1], b.position[2]] })),
+      );
+    for (const c of clashes(linesIn(row))) check(false, `${s.name}: ${c.what} in one place, at ${c.at}`);
+    // All openings of the row are free at one end only.
+    const ends = row.filter((b) => / (before|after)$/.test(b.id));
+    check(ends.length === (r.in.length + r.out.length) * 5, `${s.name}: ${ends.length} belts along the row`);
+    check(
+      ends.every((b) => /(Belt|Lift)Mk2$|MK2$/.test(b.type)),
+      `${s.name}: a belt of another mark`,
+    );
+  }
+  check(machineSource("machine:Recipe_Nothing") === undefined && machineSource("machine:toString") === undefined, "machines: a recipe that is not there");
+  check(recipesFor("Desc_IronPlate", true)[0].recipe === usualRecipe("Desc_IronPlate"), "machines: the usual recipe is not the first one");
+
+  // Whole production lines from one machine, as the page adds them.
+  const all = new Map(),
+    get = (key) => {
+      const s = all.get(key) ?? mineSource(key) ?? machineSource(key);
+      if (s) all.set(key, s);
+      return s;
+    },
+    choose = (i) => (RAW.includes(i) ? get(mineKey(i)) : usualRecipe(i) && get(machineKey(usualRecipe(i))));
+  // In some larger lines, a few belts still have no good way when the copies stand in rows and floors.
+  for (const [item, rate, stacks] of [
+    ["Desc_Motor", 10, true],
+    ["Desc_Computer", 5, true],
+    ["Desc_ModularFrameHeavy", 4],
+    ["Desc_AluminumIngot", 120],
+  ])
+    for (const stack of stacks ? [undefined, { rows: 2, floors: 2 }] : [undefined]) {
+      const s = choose(item),
+        end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate } },
+        plan = { places: [end], links: [] };
+      fill(plan, all, end, choose);
+      giveWork(plan, all);
+      if (stack) for (const p of plan.places) if (!mineOf(p.source)) p.stack = stack;
+      const r = work(plan, all);
+      check(near(r.reached.end, 1), `${s.name}: makes ${r.reached.end} of its goal`);
+      if (item === "Desc_Motor") {
+        const count = (i) => r.copies[plan.places.find((p) => p.source === choose(i).key).id].copies;
+        check(
+          [count("Desc_Motor"), count("Desc_Rotor"), count("Desc_Stator"), count("Desc_IronScrew")].join() === "2,5,4,13",
+          `Motor: ${["Desc_Motor", "Desc_Rotor", "Desc_Stator", "Desc_IronScrew"].map(count)} machines`,
+        );
+      }
+      for (let spread = SPREAD.least; spread <= SPREAD.most; spread++) {
+        const name = `${s.name}${stack ? " in stacks" : ""}, step ${spread}`;
+        plan.spread = spread;
+        arrange(plan, all, r.copies);
+        check(!work(plan, all).problems.some((q) => /same space/.test(q.text)), `${name}: two are in the same space`);
+        looks(plan, all, r, name);
+      }
+    }
 }
 
 // Stacks: each row and each floor gets its items, and the lines of a stack never meet each other or go through its blueprints.
