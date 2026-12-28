@@ -1,18 +1,7 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
-import {
-  BlueprintError,
-  chainPower,
-  drawBlueprint,
-  fromDrop,
-  fromInput,
-  markOf,
-  readBlueprint,
-  upgraded,
-  type Added,
-  type Blueprint,
-} from "satisfactory-blueprint-viewer/blueprint";
+import { BlueprintError, chainPower, drawBlueprint, fromDrop, fromInput, markOf, readBlueprint, type Added, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import {
   MAT,
   Model,
@@ -46,7 +35,7 @@ import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, spreadOf } from "./arrange";
 import { askOf, reflow, type Answer } from "./reflow";
-import { beltMark, canHaveRows, canStack, fileMark, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, upgradesFor } from "./stack";
+import { beltMark, canHaveRows, canStack, fileMark, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, upgradesFor, withMarks } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type UtilityLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import { sameStart, type Strand } from "./strands";
@@ -726,7 +715,7 @@ const shapes = new Map<string, THREE.Object3D>(),
 const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === source || k.startsWith(source + " ")).forEach((k) => shapes.delete(k));
 /** The model of a blueprint, for all copies with the same belts. A mine has the belt that its row needs, and nothing comes from before its first node. */
 const shapeOf = (s: Source, { belt, open, marks = new Map() }: { belt?: number; open?: "left" | "right"; marks?: Map<string, number> } = {}) =>
-  belt ? shapeAs([s.key, belt, open].join(" "), () => mineShape(s.blueprint, belt, open)) : shapeAs([s.key, ...marks.values()].join(" "), () => upgraded(s.blueprint, marks));
+  belt ? shapeAs([s.key, belt, open].join(" "), () => mineShape(s.blueprint, belt, open)) : shapeAs([s.key, ...marks.values()].join(" "), () => withMarks(s, marks));
 /** Each opening of a machine has the belt or the pipe that its row needs. */
 const machineShapeOf = (s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
   shapeAs([s.key, ...Object.values(marks), first, last].join(" "), () => machineShape(s.blueprint, marks, first, last));
@@ -780,13 +769,15 @@ function shapesOf(p: Place) {
     isFirst = (i: number) => (p.back ? i === n - 1 || i % stack.columns === stack.columns - 1 : i % stack.columns === 0);
   return (i: number) => {
     if (belt) return shapeOf(s, { belt, open: mine && isFirst(i) ? (p.back ? "right" : "left") : undefined });
+    // One that makes nothing is as in its file.
+    if (!machine && !(copies && speed)) return shapeOf(s);
     if (!machine) return shapeOf(s, { marks: new Map([...inner!, ...marksIn(s, stack, i, (port) => rate.get(port)!)]) });
     const column = i % stack.columns,
       marks = Object.fromEntries(s.piece.ports.map((q) => [q.id, beltMark(rate.get(q)! * stack.carries(q, i), q.pipe)]));
     return machineShapeOf(s, marks, !column, column === stack.columns - 1 || i === n - 1);
   };
 }
-/** The mark of a line between the copies of a row: at least the one in their file. */
+/** The mark of a line between the copies of a row: at least the one in a file of the person. */
 const joinMark = (s: Source, port: Port, rate: number) => Math.max(beltMark(rate, port.pipe), fileMark(s, port)),
   /** The mark of a line in front of the rows. One that goes into them is at least as fast as the belt that it goes to. */
   feedMark = (s: Source, port: Port, rate: number) => (port.out ? beltMark(rate, port.pipe) : joinMark(s, port, rate));
@@ -814,7 +805,7 @@ interface Stretch {
   pipe: boolean;
   /** What all of them carry together. */
   rate: number;
-  /** Fast enough for the rate, and not slower than the belts in the blueprints that it leads to. */
+  /** Fast enough for the rate, and not slower than the belts in a file of the person that it leads to. */
   mark: number;
 }
 /** The mark in the file of the blueprint where a strand ends. */

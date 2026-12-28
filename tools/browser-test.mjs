@@ -411,7 +411,7 @@ await Promise.all([
     const list = (await page.locator("#chosen .lines li").allInnerTexts()).map((t) => t.split(/\n/)[0].trim());
     check(`shared: a connection lists the belts of the model, each one once: ${list}`, list.includes("Belt Mk.6") && new Set(list).size === list.length);
   }),
-  // Two blueprints share a belt of ingots. One of them needs few, but its own belts are Mk.2.
+  // Two blueprints share a belt of ingots. One of them needs few, thus its belts are slower than in its file, inside and outside.
   visit("slow", "", {}, async (page) => {
     const at = { y: 0, turn: 0 },
       link = (id, from, to, toPort) => ({ id, from, fromPort: "out ConveyorBeltMk2 16 2 6", to, toPort, item: "Desc_SteelIngot" });
@@ -430,10 +430,20 @@ await Promise.all([
     await page.reload();
     await page.waitForSelector(".card");
     await placed(page);
+    const lines = async () => {
+        await page.waitForSelector("#chosen .lines li");
+        return (await page.locator("#chosen .lines li").allInnerTexts()).map((t) => t.split(/\n/)[0].trim()).join();
+      },
+      inside = async (name) => {
+        await page.locator(".card .name", { hasText: name }).click();
+        return lines();
+      };
+    const pipe = await inside("Steel Pipe Constructor x4"),
+      beam = await inside("Steel Beam Constructor x4");
+    check(`slow: the belts in a blueprint follow its speed: ${pipe} / ${beam}`, pipe === "Belt Mk.1" && beam.includes("Belt Mk.3"));
     await page.locator('.hit[data-wire="a b Desc_SteelIngot"]').dispatchEvent("pointerdown", { button: 0 });
-    await page.waitForSelector("#chosen .lines li");
-    const list = (await page.locator("#chosen .lines li").allInnerTexts()).map((t) => t.split(/\n/)[0].trim());
-    check(`slow: no belt is slower than the one that it leads to: ${list}`, list.includes("Belt Mk.2") && !list.includes("Belt Mk.1"));
+    const outside = await lines();
+    check(`slow: the belt outside is the same: ${outside}`, outside === "Belt Mk.1,Belt Mk.3");
   }),
   visit("room", "", {}, async (page) => {
     const plan = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),

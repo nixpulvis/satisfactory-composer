@@ -1,9 +1,7 @@
 // The copies of a place, as a stack of the library. A place without rows and floors is one row on the ground.
-import { markOf, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import { markOf, upgraded, withMark, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import { BELTS, Stack, canHaveRows as fitsRows, flowsOf, lanesOf, markFor, type Lane, type Port, type Spot } from "satisfactory-blueprint-viewer/plan";
-import { recipeOf } from "./machines.ts";
 import { mineOf } from "./mines.ts";
-import { SINK } from "./sinks.ts";
 import type { Vec3 } from "./router.ts";
 import type { Place, Source } from "./plan.ts";
 
@@ -40,12 +38,16 @@ export function lanesIn({ blueprint, piece }: Source): Lane[] {
 /** The marks that the lanes need in one copy, by the id of the belt, lift or pipe. rate is what one copy takes or gives at an opening. */
 export const marksIn = (s: Source, stack: Stack, copy: number, rate: (port: Port) => number) =>
   new Map(lanesIn(s).flatMap(({ port, lines }) => [...lines].map((id): [string, number] => [id, beltMark(rate(port) * stack.carries(port, copy), port.pipe)])));
-/**
- * The mark of the belt or the pipe at an opening, as its file has it. A line that leads there must not be slower, even if it carries less, so that
- * no slow belt goes into a fast one. It is 1 if there is none, or if the app makes the model itself, because then its belts follow the rate.
- */
+/** A file of the person. It has the belts that they built, thus they never get slower. Those of the app's blueprints follow the rate. */
+const isOwn = (s: Source) => s.key.startsWith("file:");
+/** The blueprint with the belts, the lifts and the pipes that it needs. */
+export const withMarks = (s: Source, marks: Map<string, number>): Blueprint =>
+  isOwn(s)
+    ? upgraded(s.blueprint, marks)
+    : { ...s.blueprint, buildings: s.blueprint.buildings.map((b) => (marks.has(b.id) ? { ...b, type: withMark(b.type, marks.get(b.id)!) } : b)) };
+/** The least mark of a line that leads to an opening, so that no slow belt goes into a fast one: the one in the file of the person. */
 export function fileMark(s: Source, port: Port): number {
-  if (mineOf(s.key) || recipeOf(s.key) || s.key === SINK) return 1;
+  if (!isOwn(s)) return 1;
   const lines = lanesIn(s).find((l) => l.port.id === port.id)?.lines;
   return Math.max(1, ...s.blueprint.buildings.filter((b) => lines?.has(b.id)).map(markOf));
 }

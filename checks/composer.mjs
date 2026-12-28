@@ -9,7 +9,7 @@ import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, makersOf, work } from "../src/plan.ts";
-import { fileMark, innerMarks, lanesIn, marksIn, space, stackOf, upgradesFor } from "../src/stack.ts";
+import { fileMark, innerMarks, lanesIn, marksIn, space, stackOf, upgradesFor, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
 import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
@@ -64,10 +64,21 @@ for (const { id, name } of EXAMPLES) {
   check(!lanesIn(s).some((l) => upgradesFor(s, l, 1, rate(l.port)).parts.length), `${name}: one copy alone has belts that are too slow`);
   const inner = innerMarks(s, (port) => port.items[0], 1);
   check(!blueprint.buildings.some((b) => (inner.get(b.id) ?? 0) > markOf(b)), `${name}: the belts to its machines are too slow`);
-  // A line that leads to an opening is as fast as the belt there, however little it carries.
+  // At a low rate, the belts get slower. Those in a file of the person do not, and a line that leads there is not slower than them.
+  const few = innerMarks(s, (port) => port.items[0], 0.01),
+    low = new Map([...few, ...marksIn(s, stack, 0, (port) => rate(port) / 100)]),
+    own = { ...s, key: "file:" + name };
+  check(
+    withMarks(s, low).buildings.every((b) => !low.has(b.id) || markOf(b) === 1),
+    `${name}: has fast belts at a low rate`,
+  );
+  check(
+    withMarks(own, low).buildings.every((b, i) => markOf(b) === markOf(blueprint.buildings[i])),
+    `${name}: the belts in a file of the person get slower`,
+  );
   for (const { port, lines } of lanesIn(s))
     check(
-      blueprint.buildings.every((b) => !lines.has(b.id) || markOf(b) <= fileMark(s, port)),
+      blueprint.buildings.every((b) => !lines.has(b.id) || markOf(b) <= fileMark(own, port)),
       `${name}: a line to ${port.items.map(itemName)} can be slower than the belt there`,
     );
   for (const port of s.piece.ports) {
