@@ -574,9 +574,150 @@ await Promise.all([
       check("preview: does not change the plan of the live app", live.live && !live.places.length && own.places.length === 11);
     },
   ),
+  visit(
+    "tabs",
+    "",
+    {
+      // A plan from before there were tabs.
+      before: () => {
+        if (!Object.keys(localStorage).length)
+          localStorage["satisfactory-composer"] = JSON.stringify({
+            planner: 1,
+            places: [{ id: "p1", source: "example:motor:2", x: 40, y: 0, z: 80, turn: 1, node: [300, 200] }],
+            links: [],
+            manual: true,
+            drawn: true,
+          });
+      },
+    },
+    async (page) => {
+      const stored = (key = "") => page.evaluate((k) => localStorage["satisfactory-composer" + k], key),
+        list = async () => JSON.parse(await stored(" plans")),
+        second = async () => stored(" plan " + (await list()).tabs[1].id),
+        names = () => page.locator(".tab .plan-name").allInnerTexts().then(String),
+        cards = (n) => page.waitForFunction((n) => document.querySelectorAll(".card").length === n, n),
+        tab = (name) => page.locator(".tab .plan-name", { hasText: name }).click(),
+        spots = (text) => JSON.stringify(JSON.parse(text).places.map(({ x, z, turn, node }) => [x, z, turn, node]));
+      await cards(1);
+      await placed(page);
+      const first = await stored();
+      check("tabs: an old plan opens as the first one, and nothing in it moves", (await names()) === "Plan 1" && spots(first) === "[[40,80,1,[300,200]]]");
+
+      // The layout of the example is not there yet when the person goes to the other plan, and back.
+      await page.click("#new-plan");
+      check("tabs: a new plan is empty", (await names()) === "Plan 1,Plan 2" && (await page.locator("#empty").isVisible()));
+      await page.click("#example");
+      await tab("Plan 1");
+      await cards(1);
+      await placed(page);
+      await page.waitForTimeout(500);
+      check("tabs: a layout of another plan changes nothing here", (await stored()) === first);
+      await tab("Plan 2");
+      await cards(11);
+      check("tabs: draws the other plan", await drawsModel(page));
+
+      // Each plan has its own steps to undo, and its own view of the graph.
+      const view = () => page.locator(".card").first().boundingBox().then(JSON.stringify);
+      await page.locator("#graph").hover();
+      await page.mouse.wheel(0, 300);
+      await page.waitForTimeout(100);
+      const [before, at] = [await second(), await view()];
+      await tab("Plan 1");
+      await cards(1);
+      check("tabs: undo is only for the plan that shows", !(await page.locator("#undo").isVisible()));
+      await tab("Plan 2");
+      await cards(11);
+      check("tabs: the plan and its view are as before", (await second()) === before && (await view()) === at);
+      await page.click("#undo");
+      check("tabs: undo works after coming back", (await page.locator("#empty").isVisible()) && (await stored()) === first);
+      await page.click("#redo");
+
+      await page.locator(".tab .plan-name", { hasText: "Plan 2" }).dblclick();
+      await page.keyboard.type("Motors");
+      await page.keyboard.press("Enter");
+      await page.reload();
+      await cards(11);
+      check("tabs: a reload keeps the names and the open plan", (await names()) === "Plan 1,Motors" && (await page.locator(".tab [aria-current]").innerText()) === "Motors");
+
+      // Close it, and take that back at once, and after a reload.
+      const reopened = async (what) => {
+        await cards(11);
+        check(`tabs: a closed plan comes back ${what}`, (await names()) === "Plan 1,Motors" && spots(await second()) === spots(before));
+      };
+      await placed(page);
+      await page.click("[aria-label='Close Motors']");
+      await cards(1);
+      check("tabs: closes a plan", (await names()) === "Plan 1");
+      await page.click(".plans .reopen");
+      await reopened("at once");
+      await page.click("[aria-label='Close Motors']");
+      await cards(1);
+      await page.reload();
+      await cards(1);
+      await page.click("#menu-button");
+      await page.click("#reopen");
+      await reopened("after a reload");
+
+      // A file opens beside the others. One that is not a plan changes nothing.
+      const file = (name, text) => page.setInputFiles("#open", { name, mimeType: "application/json", buffer: Buffer.from(text) });
+      await file("bad.json", "{}");
+      await page.waitForSelector("#error:visible");
+      check("tabs: a bad file changes nothing", (await names()) === "Plan 1,Motors" && (await page.locator(".card").count()) === 11);
+      await file("From a file.json", first);
+      await cards(1);
+      check("tabs: a file gets its own tab", (await names()) === "Plan 1,Motors,From a file");
+
+      // Another window has the same plans.
+      const other = await page.context().newPage();
+      await other.route("**/*", (r) => r.fulfill({ body: "", contentType: "text/html" }));
+      await other.goto("http://site.test/other");
+      await other.evaluate(() => {
+        const key = "satisfactory-composer plans",
+          l = JSON.parse(localStorage[key]);
+        localStorage["satisfactory-composer plan other"] = JSON.stringify({ planner: 1, places: [], links: [] });
+        localStorage[key] = JSON.stringify({ ...l, tabs: [...l.tabs, { id: "other", name: "Other window" }] });
+      });
+      await page.waitForFunction(() => document.querySelectorAll(".tab").length === 4);
+      await other.close();
+      await tab("Plan 1");
+      await page.waitForTimeout(200);
+      check("tabs: keeps a plan of another window", (await list()).tabs.length === 4);
+
+      // The browser has a plan that the page can't read.
+      await page.evaluate(() => (localStorage["satisfactory-composer plan other"] = "broken"));
+      await tab("Other window");
+      await page.waitForSelector("#error:visible");
+      check("tabs: a plan that can't open stays in the browser", (await stored(" plan other")) === "broken" && (await stored()) === first);
+      for (let i = 4; i--;) await page.locator(".tab .close:visible").last().click();
+      check("tabs: there is always one plan", (await page.locator(".tab").count()) === 1 && (await page.locator("#empty").isVisible()));
+    },
+  ),
+  visit(
+    "tabs preview",
+    "pr-preview/pr-8/",
+    {
+      before: () => {
+        const plan = JSON.stringify({ planner: 1, places: [{ id: "p1", source: "example:motor:2", x: 0, y: 0, z: 0, turn: 0 }], links: [] });
+        localStorage["satisfactory-composer"] ??= plan;
+        localStorage["satisfactory-composer plan b"] ??= plan;
+        localStorage["satisfactory-composer plans"] ??= JSON.stringify({ open: "b", tabs: [{ id: "", name: "A" }, { id: "b", name: "B" }], closed: [] }); // prettier-ignore
+      },
+    },
+    async (page) => {
+      await page.waitForSelector(".card");
+      await page.click("#menu-button");
+      await page.click("#clear");
+      const [live, own] = await page.evaluate(() => ["", "/pr-preview/pr-8/"].map((k) => JSON.parse(localStorage[`satisfactory-composer${k} plan b`]).places.length));
+      check("tabs preview: has a copy of all plans", live === 1 && own === 0 && (await page.locator(".tab").count()) === 2);
+    },
+  ),
   visit("phone", "", { width: 390, height: 844 }, async (page) => {
     await page.click("#example");
     await page.waitForTimeout(400);
+    for (let i = 0; i < 5; i++) await page.click("#new-plan");
+    check("phone: fits with many tabs", (await fits(page)) && (await page.locator(".tab [aria-current]").innerText()) === "Plan 6");
+    for (let i = 0; i < 5; i++) await page.locator(".tab .close:visible").click();
+    await page.waitForSelector(".card");
     check("phone: fits", await fits(page));
     await page.locator(".card .name", { hasText: "Stator" }).click();
     // The graph moves the card when its own size changes.
