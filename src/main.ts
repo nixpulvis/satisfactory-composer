@@ -1,7 +1,18 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
-import { BlueprintError, chainPower, drawBlueprint, fromDrop, fromInput, markOf, readBlueprint, upgraded, type Added, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import {
+  BlueprintError,
+  chainPower,
+  drawBlueprint,
+  fromDrop,
+  fromInput,
+  markOf,
+  readBlueprint,
+  upgraded,
+  type Added,
+  type Blueprint,
+} from "satisfactory-blueprint-viewer/blueprint";
 import {
   MAT,
   Model,
