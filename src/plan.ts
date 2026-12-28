@@ -17,6 +17,7 @@ import {
 } from "satisfactory-blueprint-viewer/plan";
 import { isSink, sunkAt, whyNotSunk } from "./sinks.ts";
 import { sizeOf, space } from "./stack.ts";
+import type { Vec3 } from "./router.ts";
 import { bundlesAt, shownAs, tradeOf, type Level } from "./outposts.ts";
 
 /** A blueprint that a person can use in a plan. */
@@ -103,7 +104,7 @@ export interface Result extends Solution {
   /** The power and the machines of each place. */
   load: Record<string, { power: number; machines: number }>;
   /** sink is an item that can go to a sink, and then the problem is gone. */
-  problems: { place?: string; text: string; sink?: string }[];
+  problems: { place?: string; text: string; sink?: string; tight?: boolean }[];
 }
 
 export function work(plan: Plan, sources: Sources): Result {
@@ -178,13 +179,8 @@ export function work(plan: Plan, sources: Sources): Result {
       });
     }
   }
-  const boxes = places.map((p) => ({ p, ...space(p, sources.get(p.source)!, copies[p.id].copies) }));
-  boxes.forEach((a, i) =>
-    boxes.slice(i + 1).forEach((b) => {
-      if ([0, 1, 2].every((k) => a.min[k] < b.max[k] - 0.1 && b.min[k] < a.max[k] - 0.1))
-        problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} are in the same space.` });
-    }),
-  );
+  for (const [a, b] of overlaps(boxesOf(plan, sources, copies)))
+    problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} stand in the same space. One of them must move.`, tight: true });
   return { ...s, copies, power, machines, load, problems };
 }
 
@@ -332,6 +328,46 @@ export function beside(plan: Plan, sources: Sources, copies: Result["copies"], p
     p.z += GRID;
   }
 }
+
+interface Box {
+  min: Vec3;
+  max: Vec3;
+  p: Place;
+}
+const boxesOf = (plan: Plan, sources: Sources, copies: Result["copies"]): Box[] =>
+  plan.places.flatMap((p) => (sources.has(p.source) ? [{ p, ...space(p, sources.get(p.source)!, copies[p.id].copies) }] : []));
+/** The pairs that stand in each other. */
+const overlaps = (boxes: Box[]) =>
+  boxes.flatMap((a, i) => boxes.slice(i + 1).flatMap((b) => ([0, 1, 2].every((k) => a.min[k] < b.max[k] - 0.1 && b.min[k] < a.max[k] - 0.1) ? [[a, b] as const] : [])));
+
+/**
+ * Move blueprints away from the ones that they stand in. All that is behind a blueprint moves with it, so that the person's order stays, and
+ * nothing comes into the space of another one. If before has the old number of copies, only those that grew since then make room.
+ */
+export function makeRoom(plan: Plan, sources: Sources, copies: Result["copies"], before?: Map<string, string>) {
+  const boxes = boxesOf(plan, sources, copies),
+    grew = (b: Box) => !before || (before.has(b.p.id) && before.get(b.p.id) !== sizeText(b));
+  for (;;) {
+    const pair = overlaps(boxes).find((q) => q.some(grew));
+    if (!pair) return;
+    // To the right, or to the front: the one that needs fewer metres.
+    const [move] = [0, 2]
+      .map((k) => {
+        const [a, b] = [...pair].sort((p, q) => p.min[k] - q.min[k]);
+        return { k, a, from: b.min[k], by: Math.ceil((a.max[k] + (k ? GAP : AISLE) - b.min[k]) / GRID) * GRID };
+      })
+      .sort((p, q) => p.by - q.by);
+    for (const b of boxes) {
+      if (b === move.a || b.min[move.k] < move.from) continue;
+      b.p[move.k ? "z" : "x"] += move.by;
+      b.min[move.k] += move.by;
+      b.max[move.k] += move.by;
+    }
+  }
+}
+const sizeText = ({ min, max }: Pick<Box, "min" | "max">) => max.map((v, k) => Math.round(v - min[k])).join();
+/** How large each place is, for makeRoom. */
+export const sizesOf = (plan: Plan, sources: Sources, copies: Result["copies"]) => new Map(boxesOf(plan, sources, copies).map((b) => [b.p.id, sizeText(b)]));
 
 /** The blueprints that make an item, with the best one first: it makes that item and little else, and it is the largest. */
 export function makersOf(item: string, sources: Iterable<Source>): Source[] {

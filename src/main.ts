@@ -13,6 +13,7 @@ import {
   createViewer,
   frame,
   merge,
+  repeat,
   pipelineJunction,
   splitter,
   turned,
@@ -34,6 +35,8 @@ import type { Strand } from "./strands";
 import {
   CARD,
   beside,
+  makeRoom,
+  sizesOf,
   cardHeight,
   cardsAt,
   goesAround,
@@ -238,7 +241,8 @@ const byId = (id: string) => plan.places.find((p) => p.id === id)!,
 
 /** Do something to the plan, and show the result. */
 function change(f: () => void, undo = true) {
-  const before = JSON.stringify(plan);
+  const before = JSON.stringify(plan),
+    sizes = undo && result ? sizesOf(plan, sources, result.copies) : undefined;
   f();
   giveWork(plan, sources);
   if (undo && JSON.stringify(plan) !== before) {
@@ -253,6 +257,10 @@ function change(f: () => void, undo = true) {
   // The page keeps the plan in order, until the person moves something.
   if (!plan.manual) {
     arrange(plan, sources, result);
+    result = work(plan, sources);
+  } else if (sizes && result.problems.some((q) => q.tight)) {
+    // A blueprint that needs more copies takes more space. The others make room, and only what the person put in the same space stays there.
+    makeRoom(plan, sources, result.copies, sizes);
     result = work(plan, sources);
   }
   chooseEnds(plan, sources, result);
@@ -778,9 +786,7 @@ const GROUND = new THREE.LineBasicMaterial({ color: 0x3a3c45 }),
   PICKED = new THREE.LineBasicMaterial({ color: 0xfa9549 }),
   mark = (color: number) => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }),
   MARK = { in: mark(0x6fb1ff), out: mark(0xfa9549), fits: mark(0xffffff) },
-  BALL = new THREE.SphereGeometry(1, 16, 12),
-  /** The most copies that the view draws for one place. */
-  MOST = 60;
+  BALL = new THREE.SphereGeometry(1, 16, 12);
 let balls: { place: string; port: Port; at: THREE.Vector3; r: number }[] = [],
   groups = new Map<string, THREE.Object3D>(),
   areas: { id: string; box: THREE.Box3; parts: THREE.Object3D[] }[] = [];
@@ -856,29 +862,27 @@ function build(model: Model) {
       rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
       shapeAt = shapesOf(p);
     groups.set(p.id, g);
-    const items: Vec3[][] = [];
-    for (let i = 0; i < Math.min(n, MOST); i++) {
-      const c = new THREE.Group(),
-        shape = shapeAt(i);
-      // A clone uses the same shapes.
-      c.add(...shape.g.clone().children);
-      // The items on lifts do not move, thus they are in the shape. A blueprint that makes nothing has none.
-      if (!copies) c.traverse((o) => (o.visible &&= (o as THREE.Mesh).material !== MAT.item));
-      const [cx, cy, cz] = toWorld({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, [0, 0, 0], stack.spot(i));
-      c.position.set(cx, cy, cz);
-      g.add(c);
+    const items: Vec3[][] = [],
+      /** Where each shape stands. Many copies have the same one. */
+      spots = new Map<THREE.Object3D, Vec3[]>();
+    for (let i = 0; i < n; i++) {
+      const shape = shapeAt(i),
+        [cx, cy, cz] = toWorld({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, [0, 0, 0], stack.spot(i));
+      spots.set(shape.g, [...(spots.get(shape.g) ?? []), [cx, cy, cz]]);
       if (!copies) continue;
       for (const path of shape.belts) {
-        const l = path.map(([x, y, z]): Vec3 => [x + c.position.x, y + c.position.y, z + c.position.z]);
+        const l = path.map(([x, y, z]): Vec3 => [x + cx, y + cy, z + cz]);
         // A mine that uses its other end moves the items along the row the other way.
         items.push(p.back && l[0][2] === l.at(-1)![2] ? l.reverse() : l);
       }
     }
+    for (const [shape, at] of spots) repeat(g, shape, at);
+    // The items on lifts do not move, thus they are in the shape. A blueprint that makes nothing has none.
+    if (!copies) g.traverse((o) => (o.visible &&= (o as THREE.Mesh).material !== MAT.item));
     model.flow(g, items);
     // From each copy to the next one in its row.
     const between: Vec3[][] = [];
-    for (const { port, path, copy, copies: behind } of stack.joins(lanesIn(s))) {
-      if (copy + 1 >= MOST) continue;
+    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) {
       const v = rate.get(port)! * behind;
       if (port.pipe) model.pipe(model.root, path);
       else model.belt(model.root, path, { mark: beltMark(v, false) });
@@ -1537,12 +1541,17 @@ function fold(title: string, ...parts: Node[]) {
   return e;
 }
 const warnings = (l: Result["problems"]) =>
-  l.map(({ place, text, sink: item }) => {
+  l.map(({ place, text, sink: item, tight }) => {
     const w = el("p", { className: "warn" }, text);
     if (place && item)
       w.append(
         " ",
         button("Sink the rest", () => sinkRest(byId(place), item)),
+      );
+    if (tight)
+      w.append(
+        " ",
+        button("Make room", () => change(() => makeRoom(plan, sources, result.copies))),
       );
     return w;
   });

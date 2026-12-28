@@ -371,6 +371,34 @@ await Promise.all([
     const list = (await page.locator("#chosen .lines li").allInnerTexts()).map((t) => t.split(/\n/)[0].trim());
     check(`shared: a connection lists the belts of the model, each one once: ${list}`, list.includes("Belt Mk.6") && new Set(list).size === list.length);
   }),
+  visit("room", "", {}, async (page) => {
+    const plan = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      put = async (p) => {
+        await page.evaluate((text) => (localStorage["satisfactory-composer"] = text), JSON.stringify(p));
+        await page.reload();
+      },
+      warned = () => page.locator(".card.warned").count();
+    await page.click("#example");
+    // The person moved something, thus the page keeps all places.
+    await put({ ...(await plan()), manual: true });
+    await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
+    const old = (await plan()).places;
+    await page.locator("#chosen input").first().fill("60");
+    await page.keyboard.press("Enter");
+    const now = await plan();
+    check("room: a blueprint that grows moves the others away", now.manual && !(await warned()) && now.places.some((p, i) => p.z !== old[i].z));
+    // Two in the same space, as after a drag.
+    const [a, b] = now.places;
+    Object.assign(b, { x: a.x, z: a.z });
+    await put(now);
+    check("room: says that two are in the same space", (await warned()) > 0);
+    await page
+      .locator(".card.warned")
+      .first()
+      .click({ position: { x: 20, y: 10 } });
+    await page.getByRole("button", { name: "Make room" }).first().click();
+    check("room: one press moves them apart", !(await warned()));
+  }),
   visit("layout", "", {}, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       width = (p) => Math.max(...p.places.map((q) => q.x)) - Math.min(...p.places.map((q) => q.x)),
