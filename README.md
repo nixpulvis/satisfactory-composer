@@ -5,7 +5,8 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Add blueprint files of the game (`.sbp`), or use the example blueprints.
 - Add single machines with a recipe, to think a production line through before you make a blueprint for it.
 - Drag from an input or an output to add the next blueprint or machine, or to connect two.
-- Set a rate or a limit, and the rest of the factory follows.
+- Set a rate, and the rest of the factory follows. A limit makes nothing larger, until you press Use all of it.
+- Say how many nodes you have. If they are not enough, the miners get a higher clock speed, up to the one that you permit.
 - Add mines, pumps and outposts, and join them with belts, pipes and utility lines.
 - Stack the copies of a blueprint in rows, columns and floors. If one belt is not enough for a row, the copies stand in more rows, each with a belt of its own.
 - Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Press Reflow or Tidy up to put all in order again.

@@ -8,7 +8,7 @@ import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
-import { connect, fill, giveWork, layout, makersOf, mendLinks, work } from "../src/plan.ts";
+import { connect, fill, giveWork, layout, makersOf, restOf, useAll, mendLinks, work } from "../src/plan.ts";
 import { innerMarks, lanesIn, marksIn, space, stackOf, upgradesFor } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
@@ -501,5 +501,44 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
     }
   // Each second one has the rows and floors of the person.
   check(small[0] < 0.75 * small[1], `Reflow takes ${small[0]} m² with its own stacks, and ${small[1]} m² with those of the person`);
+}
+// Fewer or more nodes change nothing after the mine. The nodes that are left go faster, and only a press uses more of them.
+{
+  const all = new Map(["Desc_SteelPipe", "Desc_SteelPlate", "Desc_SteelIngot"].map((i) => machineSource(machineKey(usualRecipe(i)))).map((s) => [s.key, s])),
+    key = (item) => machineKey(usualRecipe(item)),
+    coal = mineSource(mineKey("Desc_Coal")),
+    at = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
+    plan = { places: [at("coal", coal.key), at("steel", key("Desc_SteelIngot")), at("pipe", key("Desc_SteelPipe"), { goal: { item: "Desc_SteelPipe", rate: 160, auto: true } }), at("beam", key("Desc_SteelPlate"))], links: [] }, // prettier-ignore
+    of = (id) => plan.places.find((p) => p.id === id),
+    size = () => {
+      giveWork(plan, all);
+      return work(plan, all);
+    },
+    after = ({ copies, runs }) => JSON.stringify(["steel", "pipe", "beam"].map((id) => [copies[id], +runs[id].toFixed(6)]));
+  all.set(coal.key, coal);
+  connect(plan, all, of("coal"), of("steel"), "Desc_Coal");
+  connect(plan, all, of("steel"), of("pipe"), "Desc_SteelIngot");
+  connect(plan, all, of("steel"), of("beam"), "Desc_SteelIngot");
+  const free = size(),
+    need = free.flows[plan.links[0].id];
+  check(free.copies.coal.copies === Math.ceil(need / 120), `mines: ${free.copies.coal.copies} nodes for ${need}`);
+  for (const limit of [1, 2, 3, 6]) {
+    of("coal").limit = limit;
+    const r = size();
+    check(after(r) === after(free), `mines: a limit of ${limit} changes ${after(free)} to ${after(r)}`);
+    check(near(r.copies.coal.copies * r.copies.coal.speed * 120, need) && r.copies.coal.copies <= limit, `mines: ${JSON.stringify(r.copies.coal)} with ${limit} nodes`);
+  }
+  const rest = restOf(plan, size(), of("coal"));
+  useAll(plan, size(), of("coal"));
+  const full = size();
+  check(rest > 1 && near(full.runs.coal, 6) && near(full.runs.pipe / full.runs.beam, free.runs.pipe / free.runs.beam), `mines: ${JSON.stringify(full.runs)} do not use all`);
+  // Without more speed, there is less, and the page says so.
+  Object.assign(of("coal"), { limit: 1, clock: 1 });
+  const less = size();
+  check(less.copies.coal.speed === 1 && less.problems.some((q) => /because of a limit/.test(q.text)), "mines: too little coal is no problem");
+  // A clock speed without a limit needs fewer nodes.
+  Object.assign(of("coal"), { limit: undefined, clock: 2.5 });
+  const fast = size();
+  check(near(fast.copies.coal.copies, Math.ceil(fast.runs.coal / 2.5)), `mines: ${JSON.stringify(fast.copies.coal)} at the highest speed`);
 }
 finish(`${EXAMPLES.length} blueprints and ${GUIDE.designs.length} designs agree with the guide`);

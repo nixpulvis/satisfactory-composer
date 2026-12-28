@@ -35,7 +35,21 @@ import {
   type PortLine,
   type Vec3,
 } from "satisfactory-blueprint-viewer/model";
-import { RECIPES, isFluid, itemName, pieceOf, rateText, ratesOf, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
+import {
+  LEAST_CLOCK,
+  MOST_CLOCK,
+  RECIPES,
+  isFluid,
+  itemName,
+  pieceOf,
+  rateText,
+  ratesOf,
+  shardsFor,
+  sinkPoints,
+  wiringOf,
+  wiringSteps,
+  type Port,
+} from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
 import { openChooser, type Choice } from "./chooser";
 import { $, el, follow, pullLine, type Child } from "./dom";
@@ -78,9 +92,11 @@ import {
   rowsHeight,
   snap,
   takes,
+  restOf,
   toFree,
   toSink,
   unit,
+  useAll,
   work,
   type Outpost,
   type Place,
@@ -419,10 +435,14 @@ async function fromFile(text: string) {
       links: data.links.filter((l) => has.has(l.from) && has.has(l.to)).map((l) => ((l.way as string) === "skyway" ? { ...l, way: "utility" as const } : l)),
       manual: !!data.manual,
       ...(Number.isFinite(data.spread) && { spread: data.spread }),
-      drawn: !!data.drawn,
+      drawn: !!data.drawn || places.some((p) => p.node),
       outposts: Array.isArray(data.outposts) ? data.outposts : [],
     };
     mendLinks(plan, sources);
+    if (plan.manual || places.length < 2) return;
+    // Older files do not say that the blueprints have their places. If they stand free, they stay there.
+    giveWork(plan, sources);
+    plan.manual = !work(plan, sources).problems.some((q) => q.tight);
   });
 }
 
@@ -2120,7 +2140,30 @@ function placeDetails(p: Place): Node[] {
       numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), { placeholder: "No limit" }),
     );
   fields.append(...(goal ? [goal] : []), limit);
+  if (m)
+    fields.append(
+      field(
+        "Highest clock speed (%)",
+        numberInput("clock", p.clock && +(p.clock * 100).toFixed(4), (v) => (v ? (p.clock = Math.min(MOST_CLOCK, Math.max(LEAST_CLOCK, v / 100))) : delete p.clock), {
+          placeholder: p.limit === undefined ? "100" : String(MOST_CLOCK * 100),
+          max: String(MOST_CLOCK * 100),
+        }),
+        true,
+      ),
+    );
   parts.push(fields);
+  if (m && speed > 1.00001) {
+    const shards = shardsFor(speed);
+    parts.push(el("p", { className: "soft", id: "shards" }, `Above 100%, each one needs ${counted(shards, "Power Shard")}.`));
+  }
+  if (restOf(plan, result, p))
+    parts.push(
+      el(
+        "div",
+        { className: "files" },
+        button("Use all of it", () => change(() => useAll(plan, result, p)), { id: "use-all", title: "Make as much as this limit permits" }),
+      ),
+    );
   if (copies > 1 && canStack(s)) parts.push(stackFields(p, s, copies));
 
   const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)),

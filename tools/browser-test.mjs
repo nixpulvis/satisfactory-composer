@@ -220,12 +220,16 @@ await Promise.all([
     await pull(smelter.locator(".end.out i"), graph.x + graph.width / 2, graph.y + graph.height - 70);
     await page.keyboard.type("iron rod constructor x4");
     await page.keyboard.press("Enter");
-    // A limit on the first blueprint sets the size of all that comes after it, and the two share its ingots.
+    // A limit on the first blueprint makes nothing larger. On a press, all that comes after it grows until it uses all ingots.
+    const before3 = await total();
     await smelter.locator("input").fill("3");
     await smelter.locator("input").press("Tab");
+    check("graph: a limit makes nothing larger", (await total()) === before3);
+    await smelter.locator(".name").click();
+    await page.click("#use-all");
     check(
-      "graph: a limit sets the size of the factory",
-      /3 × at 100%/.test(await smelter.innerText()) && /Iron Rod\s+180\/min/.test(await total()) && /Iron Plate\s+120\/min/.test(await total()),
+      "graph: a press uses all that a limit permits",
+      /3 × at 100%/.test(await smelter.innerText()) && /Iron Rod\s+120\/min/.test(await total()) && /Iron Plate\s+160\/min/.test(await total()),
     );
     // Connect and disconnect two cards that are there.
     const plates = await card("Iron Plate Constructor x4").locator(".name").boundingBox();
@@ -374,6 +378,7 @@ await Promise.all([
     const upgrades = async (copies) => {
       await page.fill("#limit", String(copies));
       await page.press("#limit", "Tab");
+      await page.click("#use-all");
       await page.fill("#rows", "1");
       await page.press("#rows", "Tab");
       await placed(page);
@@ -504,9 +509,48 @@ await Promise.all([
     await page.click("#redo");
     await placed(page);
     check("stays: redo has the order of Reflow again", !(await moved(order, 99)));
+    // Fewer nodes, and another mine: the numbers of all others stay.
+    await open("Coal Mine");
+    await put("#limit", 1);
+    await put("#clock", 250);
+    check(`stays: another number of nodes moves nothing: ${await moved(order, 99)}`, !(await moved(order, 99)));
+    // One more mine for the same foundry, from its input in the graph.
+    await page.click("#close");
+    await page.waitForTimeout(200);
+    const from = await page.locator(".card", { hasText: "Steel Ingot Foundry" }).locator(".end.in", { hasText: "Coal" }).locator("i").boundingBox(); // prettier-ignore
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(60, 420, { steps: 5 });
+    await page.mouse.up();
+    await page.locator(".choices button", { hasText: "Coal Mine" }).first().click();
+    await placed(page);
+    const n = order.places.length,
+      mines = (await saved()).places.filter((p) => p.source.startsWith("mine:Desc_Coal")).length;
+    check(`stays: another mine moves nothing: ${await moved(order, n)}`, mines === 2 && !(await moved(order, n)));
+    // A file has the whole layout: it comes back in an empty plan.
+    const text = JSON.stringify({ planner: 1, ...(await saved()) });
+    const [download] = await Promise.all([page.waitForEvent("download"), page.evaluate(() => document.querySelector("#save").click())]),
+      file = await download.path(),
+      kept = await saved();
+    await page.evaluate(() => document.querySelector("#clear").click());
+    await page.setInputFiles("#open", file);
+    await page.waitForSelector(".card");
+    await placed(page);
+    check(`stays: a saved file has the layout: ${await moved(kept, 99)}`, (await saved()).places.length === kept.places.length && !(await moved(kept, 99)));
+    // A file of an older version does not say that the places are fixed.
+    const older = JSON.parse(text);
+    delete older.manual;
+    delete older.drawn;
+    older.places[0].z -= 80;
+    await page.setInputFiles("#open", { name: "older.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(older)) });
+    await page.waitForFunction((z) => JSON.parse(localStorage["satisfactory-composer"]).places[0].z === z, older.places[0].z);
+    await placed(page);
+    check(`stays: an older file keeps its layout: ${await moved(older, 99)}`, !(await moved(older, 99)));
+    await page.click("#undo");
+    await placed(page);
     await page.click("#tidy");
     await placed(page);
-    check(`stays: Tidy up moves only the graph: ${await moved(order, 99)}`, (await moved(order, 99)) === "graph");
+    check(`stays: Tidy up moves only the graph: ${await moved(order, n)}`, (await moved(order, n)) === "graph");
   }),
   visit("layout", "", {}, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),

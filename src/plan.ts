@@ -2,6 +2,7 @@
 import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import {
   BELTS,
+  MOST_CLOCK,
   PIPES,
   RECIPES,
   copiesOf,
@@ -50,6 +51,8 @@ export interface Place {
   /** How many copies the fastest belt or pipe can serve, by the id of the opening, where it can't serve all. The page works it out. */
   most?: Record<string, number>;
   limit?: number;
+  /** Only for a mine: its highest clock speed, 1 for 100%. Without it, a mine goes faster than 100% only if its nodes are not enough. */
+  clock?: number;
   /** What it must make. auto is a goal of the page itself, for a blueprint that feeds nothing. It goes away when the person connects it. */
   goal?: { item: string; rate: number; auto?: boolean };
   /** The corner of its card in the graph. */
@@ -112,6 +115,17 @@ export interface Result extends Solution {
   problems: { place?: string; text: string; sink?: string; tight?: boolean }[];
 }
 
+/** How fast a place can go. Only mines go faster than 100%. */
+const mostClock = (p: Place) => (mineOf(p.source) ? (p.clock ?? (p.limit === undefined ? 1 : MOST_CLOCK)) : 1);
+/** The copies to build for a run, and the speed of each. All nodes that the person has come first, and then the clock speed. */
+function sizeFor(p: Place, run: number): Result["copies"][string] {
+  const clock = mostClock(p),
+    usual = copiesOf(run);
+  if (clock === 1 || !usual.copies) return usual;
+  const copies = p.limit === undefined ? copiesOf(run / clock).copies : Math.min(usual.copies, Math.max(1, Math.ceil(p.limit)));
+  return { copies, speed: run / copies };
+}
+
 export function work(plan: Plan, sources: Sources): Result {
   const places = plan.places.filter((p) => sources.has(p.source)),
     of = (id: string) => sources.get(plan.places.find((p) => p.id === id)!.source)!,
@@ -122,14 +136,14 @@ export function work(plan: Plan, sources: Sources): Result {
       places.map((p) => ({
         id: p.id,
         piece: sources.get(p.source)!.piece,
-        limit: p.limit,
+        limit: p.limit === undefined ? undefined : p.limit * mostClock(p),
         goal: p.goal,
         // What comes back is not enough. If nothing else brings the item, the rest comes from outside the plan.
         open: plan.links.filter((l) => l.to === p.id && comesBack(plan, sources, l) && !fresh(l)).map((l) => l.item),
       })),
       plan.links.map((l) => ({ ...l, first: early.has(l.id) })),
     ),
-    copies = Object.fromEntries(places.map((p) => [p.id, copiesOf(s.runs[p.id])])),
+    copies = Object.fromEntries(places.map((p) => [p.id, sizeFor(p, s.runs[p.id])])),
     load: Result["load"] = {},
     problems: Result["problems"] = [];
   let power = 0,
@@ -140,7 +154,7 @@ export function work(plan: Plan, sources: Sources): Result {
     load[p.id] = { power: n * piecePower(piece, speed), makes: n * speed * piece.makes, machines: n * piece.machines.reduce((a, g) => a + g.count, 0) };
     power += load[p.id].power;
     machines += load[p.id].machines;
-    if (p.goal && !p.goal.auto && s.reached[p.id] < 0.999) {
+    if (p.goal && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
       const can = s.reached[p.id] * p.goal.rate;
       problems.push({ place: p.id, text: `${name} makes only ${number(can)} of ${number(p.goal.rate)} ${itemName(p.goal.item)}/min, because of a limit.` });
     }
@@ -267,31 +281,17 @@ export function connect(plan: Plan, sources: Sources, from: Place, to: Place, it
 export function mainItem({ piece: { machines, net } }: Source): string | undefined {
   return machines.map((g) => RECIPES[g.recipe].out[0][0]).find((i) => net[i] > 0) ?? Object.keys(net).find((i) => net[i] > 0);
 }
-const finite = (n: number) => (Number.isFinite(n) ? n : 1);
-/** The most copies that can work, because of the limits of this place and of those that feed it. Without such a limit it is Infinity. */
-function most(plan: Plan, sources: Sources, p: Place, known = new Map<string, number>()): number {
-  let n = p.limit ?? Infinity;
-  if (known.has(p.id)) return known.get(p.id)!;
-  // For items that go around: the way back comes here again.
-  known.set(p.id, n);
-  for (const [item, rate] of Object.entries(sources.get(p.source)?.piece.net ?? {})) {
-    const links = rate < 0 ? plan.links.filter((l) => l.to === p.id && l.item === item) : [];
-    // What goes around is not all that there is: the rest comes from outside.
-    if (!links.length || links.some((l) => comesBack(plan, sources, l))) continue;
-    const comes = links.reduce((sum, l) => {
-      const q = plan.places.find((o) => o.id === l.from)!;
-      return sum + most(plan, sources, q, known) * (sources.get(q.source)?.piece.net[item] ?? 0);
-    }, 0);
-    n = Math.min(n, comes / -rate);
-  }
-  known.set(p.id, n);
-  return n;
-}
 /**
- * Each blueprint that feeds nothing has work of its own, until the person says how much it should make: as much as the limits in the plan
- * permit, or one copy if there is no limit.
+ * Each blueprint that feeds nothing has work of its own: one copy, until the person says how much it should make. It then keeps that work. A limit
+ * makes nothing larger, because then one change would change the whole factory (useAll).
  */
 export function giveWork(plan: Plan, sources: Sources) {
+  const old = new Map(plan.places.map((p) => [p.id, p.goal])),
+    /** What the page chose before, if the blueprint still makes it. */
+    workOf = (p: Place, s: Source, item: string): Place["goal"] => {
+      const was = old.get(p.id);
+      return was?.auto && was.item === item ? was : { item, rate: s.piece.net[item], auto: true };
+    };
   for (const p of plan.places) {
     const s = sources.get(p.source),
       item = s && mainItem(s),
@@ -300,14 +300,24 @@ export function giveWork(plan: Plan, sources: Sources) {
       feeds = plan.links.some((l) => l.from === p.id && !comesBack(plan, sources, l) && !toSink(plan, sources, l));
     if (p.goal && !p.goal.auto) continue;
     delete p.goal;
-    if (item && !feeds) p.goal = { item, rate: s.piece.net[item] * finite(most(plan, sources, p)), auto: true };
+    if (item && !feeds) p.goal = workOf(p, s, item);
   }
   // In a loop, each blueprint feeds another one. The first one that has no goal behind it is then the end.
   for (const p of plan.places) {
     const s = sources.get(p.source),
       item = s && mainItem(s);
-    if (item && !plan.places.some((q) => q.goal && comesAfter(plan, p.id, q.id))) p.goal = { item, rate: s.piece.net[item] * finite(most(plan, sources, p)), auto: true };
+    if (item && !plan.places.some((q) => q.goal && comesAfter(plan, p.id, q.id))) p.goal = workOf(p, s, item);
   }
+}
+/** How much larger all that comes after a place with a limit can be, until it uses all of it. Without a value, the place is in use, or the person chose what to make. */
+export function restOf(plan: Plan, { runs }: Pick<Result, "runs">, { id, limit }: Place): number | undefined {
+  const ends = plan.places.filter((p) => p.goal && comesAfter(plan, id, p.id));
+  if (limit && runs[id] > 1e-6 && runs[id] < limit * 0.999 && ends.every((p) => p.goal!.auto)) return limit / runs[id];
+}
+/** Make as much as a place with a limit permits. All that it feeds grows by the same part. */
+export function useAll(plan: Plan, result: Pick<Result, "runs">, place: Place) {
+  const by = restOf(plan, result, place);
+  if (by) for (const p of plan.places) if (p.goal && comesAfter(plan, place.id, p.id)) p.goal.rate = Math.floor(p.goal.rate * by * 1e4 + 1e-3) / 1e4;
 }
 
 /** The places that only feed this one, directly or through others. A place with a goal of the person has a use of its own. */
