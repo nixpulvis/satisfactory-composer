@@ -2,7 +2,7 @@
 // The app only follows the belts, thus the two must agree.
 import fs from "node:fs";
 import path from "node:path";
-import { isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
+import { clashes, isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
@@ -10,7 +10,7 @@ import { connect, fill, giveWork, layout, makersOf, work } from "../src/plan.ts"
 import { space, stackOf } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
-import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
+import { chooseEnds, stretches, tangled, waysOf } from "../src/ways.ts";
 
 const GUIDE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "guide.json"), "utf8")),
   problems = [],
@@ -54,7 +54,7 @@ for (const g of GUIDE.blueprints) {
 /** A belt on the ground never turns back on itself, and it goes around the blueprints. Only its two ends can be in one. */
 function looks(plan, sources, r, name) {
   const boxes = plan.places.map((p) => space(p, sources.get(p.source), r.copies[p.id].copies));
-  const { ways, splits } = waysOf(plan, sources, r),
+  const { ways, splits, joins, overflows } = waysOf(plan, sources, r),
     // All straight parts of a belt or a pipe, with its lifts.
     partsOf = (id) => ways.get(id).path.slice(1).map((q, i) => [ways.get(id).path[i], q]), // prettier-ignore
     room = (l) => (isFluid(l.item) ? 0.65 : 1);
@@ -71,6 +71,17 @@ function looks(plan, sources, r, name) {
         }
     }),
   );
+  // What the page draws: no belt, lift, splitter or pipe stands in another one, also not in the lines of the stacks.
+  const nodes = [...splits, ...joins, ...overflows].map(({ at, item, first, link }) => ({ at, pipe: isFluid(item ?? plan.links.find((l) => l.id === (link ?? first[0])).item) })),
+    lines = stretches(
+      ways,
+      nodes.map((n) => n.at),
+    ).map(({ path, links: [id] }) => ({ path, pipe: isFluid(plan.links.find((l) => l.id === id).item) })),
+    feeds = plan.places.flatMap((p) => stackOf(p, sources.get(p.source), r.copies[p.id].copies).feeds),
+    pathsOf = (pipe) => [...lines.filter((l) => l.pipe === pipe).map((l) => l.path), ...feeds.filter((f) => f.port.pipe === pipe).flatMap((f) => f.parts.map((q) => q.path))],
+    nodesOf = (pipe) => [...nodes.filter((n) => n.pipe === pipe).map((n) => n.at), ...feeds.filter((f) => f.port.pipe === pipe).flatMap((f) => f.joints)];
+  for (const c of clashes({ belts: pathsOf(false), pipes: pathsOf(true), splitters: nodesOf(false), junctions: nodesOf(true) }))
+    check(false, `${name}: ${c.what} in one place, at ${c.at.map((v) => +v.toFixed(1))}`);
   // Two that use the same opening part on level ground, where a splitter or a merger fits. No lift of a skyway stands in or near the other one.
   for (const a of plan.links)
     for (const b of plan.links) {

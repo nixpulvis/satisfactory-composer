@@ -4,7 +4,7 @@ import { beltParts, cornersOf } from "satisfactory-blueprint-viewer/model";
 import { isFluid, type Port } from "satisfactory-blueprint-viewer/plan";
 import { mineOf } from "./mines.ts";
 import { pathTo, placesIn, shownAs } from "./outposts.ts";
-import { findWay, meets, type Area, type Other, type Vec2, type Vec3 } from "./router.ts";
+import { findWay, meets, type Area, type Other, type Shared, type Vec2, type Vec3 } from "./router.ts";
 import { portAt, space } from "./stack.ts";
 import { goesFirst, toSink, type Joint, type Place, type Plan, type Result, type Sources } from "./plan.ts";
 
@@ -217,8 +217,12 @@ export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Ma
       ...risers.filter(({ link: o }) => joined(l, o)).map(({ from, to }) => ({ from, to, room: PART, over: 1.6 })),
     ],
     /** The belts that it can share its way with, because they use the same opening. */
-    trunk = (l: Joint): Other[] => laid.filter(({ link: o }) => joined(l, o)).map(({ from, to }) => ({ from, to, room: PART, over: 1.6 })),
-    walk = (l: Joint, from: Vec2, to: Vec2, [ya, yb]: [number, number], before?: Vec2, after?: Vec2) => {
+    trunk = (l: Joint, back = false): Shared[] =>
+      laid
+        .filter(({ link: o }) => joined(l, o))
+        .map(({ link: o, from, to }) => ({ from, to, room: PART, over: 1.6, begins: (o.from === l.from && o.fromPort === l.fromPort) !== back })),
+    /** back: the way goes from the end of the connection to its beginning. */
+    walk = (l: Joint, from: Vec2, to: Vec2, [ya, yb]: [number, number], before?: Vec2, after?: Vec2, back = false) => {
       const same = Math.abs(ya - yb) <= 0.3;
       const way = findWay({
         from,
@@ -233,7 +237,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Ma
         beside: BESIDE,
         corner: 4,
         others: others(l),
-        shared: trunk(l),
+        shared: trunk(l, back),
       });
       lay(l, way);
       return way;
@@ -309,8 +313,11 @@ export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Ma
     // The deck starts in front of the side where the first belt comes out. It is on the grid.
     gate = (id: string, { at, out: [dx, dz] }: End): Vec2 => {
       const [x, z] = area(id),
-        grid = (v: number) => Math.round((v - 4) / 8) * 8 + 4;
-      return [dx ? (dx > 0 ? x[1] + ROOM : x[0] - ROOM) : grid(at[0]), dz ? (dz > 0 ? z[1] + ROOM : z[0] - ROOM) : grid(at[2])];
+        grid = (v: number) => Math.round((v - 4) / 8) * 8 + 4,
+        point = (by: number): Vec2 => [dx ? (dx > 0 ? x[1] + ROOM : x[0] - ROOM) : grid(at[0]) + by, dz ? (dz > 0 ? z[1] + ROOM : z[0] - ROOM) : grid(at[2]) + by],
+        isFree = (p: Vec2) => !boxes.some((b) => [0, 1].every((k) => p[k] > b.min[k * 2] - 4 && p[k] < b.max[k * 2] + 4));
+      // The lifts need a place that is not in a blueprint, thus the deck moves along the side of the first one until there is one.
+      return [0, 1, 2, 3, 4, 5, 6].flatMap((n) => [point(8 * n), point(-8 * n)]).find(isFree) ?? point(0);
     };
   const low: Joint[] = [],
     asks: { from: string; to: string; links: Joint[] }[] = [];
@@ -423,9 +430,12 @@ export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Ma
         near = [...others(l), ...trunk(l)],
         toward = (a: Vec2, b: Vec2, by: number): Vec2 => [a[0] + Math.sign(b[0] - a[0]) * by, a[1] + Math.sign(b[1] - a[1]) * by];
       /** Where the lift stands at an end of the deck: as near to it as the decks and the lifts of the others permit. */
-      const stand = (a: Vec2, b: Vec2, bottom: number) =>
+      const stand = (a: Vec2, b: Vec2, bottom: number) => {
         // A little beyond the end comes first, because the belts of a lower deck are on the other side.
-        [0, -3, -6, 3, 6, 9, 12, 15, 18, -9].filter((by) => by < far([a, b]) / 2).find((by) => !near.some((o) => lifted(o, toward(a, b, by), bottom, top)));
+        const all = [0, -3, -6, 3, 6, 9, 12, 15, 18, -9].filter((by) => by < far([a, b]) / 2 && !near.some((o) => lifted(o, toward(a, b, by), bottom, top)));
+        // Not in a blueprint, and not between the lines in front of a stack.
+        return all.find((by) => ((p) => !boxes.some((o) => [0, 1].every((k) => p[k] > o.min[k * 2] - 1 && p[k] < o.max[k * 2] + 1)))(toward(a, b, by))) ?? all[0];
+      };
       // The lane with the lifts nearest to the ends of the deck. Two lifts side by side are easy to build.
       const choices = free[deck].map((side) => {
           const lane = beside(path, side),
@@ -437,11 +447,15 @@ export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Ma
       free[deck] = free[deck].filter((v) => v !== side);
       [lane[0], lane[n - 1]] = [toward(lane[0], lane[1], first), toward(lane[n - 1], lane[n - 2], last)];
       const [s, t] = [lane[0], lane[n - 1]],
-        low = (id: string, a: End, b: Vec2): Vec3[] => [a.at, ...walk(l, front(id, a), b, [a.at[1], a.at[1]], a.out)],
+        low = (id: string, a: End, b: Vec2): Vec3[] => [a.at, ...walk(l, front(id, a), b, [a.at[1], a.at[1]], a.out, undefined, a === e.to)],
         up = low(l.from, e.from, s),
         // The way down goes from the opening to the deck, thus the last part turns around.
         down = raised(l)
-          ? [e.to.at, [front(l.to, e.to)[0], e.to.at[1], front(l.to, e.to)[1]] as Vec3, ...walk(l, front(l.to, e.to), t, [e.to.at[1] + ABOVE, e.to.at[1]])].reverse()
+          ? [
+              e.to.at,
+              [front(l.to, e.to)[0], e.to.at[1], front(l.to, e.to)[1]] as Vec3,
+              ...walk(l, front(l.to, e.to), t, [e.to.at[1] + ABOVE, e.to.at[1]], undefined, undefined, true),
+            ].reverse()
           : low(l.to, e.to, t).reverse(),
         deckWay = lane.map(([x, z]): Vec3 => [x, top, z]);
       lay(l, deckWay);
