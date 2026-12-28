@@ -131,8 +131,10 @@ export function machineSource(key: string): Source | undefined {
     },
     ports: Port[] = [];
   for (let x = 4; x < W; x += 8) for (let z = 4; z < L; z += 8) add(`floor ${x} ${z}`, "Foundation_8x1_01", [x, 0.5, z]);
-  add("pole", "PowerPoleMk1", [0.5, FLOOR, 0.5]);
   const body = add("machine", machine, [x0, FLOOR, z0], { recipeClass: recipe, ...(turned && { rotation: [0, 1, 0, 0] }) });
+  // The pole is in the corner from which its line goes around the machine.
+  add("pole", "PowerPoleMk1", [machine === "Blender" ? 0.5 : W - 0.5, FLOOR, machine === "OilRefinery" ? L - 0.5 : 0.5]);
+  add("power", "PowerLine", [0, 0, 0], { wire: ["pole", "machine"], ends: undefined });
 
   sides.forEach((list, k) => {
     const out = !!k,

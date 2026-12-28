@@ -10,6 +10,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Stack the copies of a blueprint in rows, columns and floors. If one belt is not enough for a row, the copies stand in more rows, each with a belt of its own.
 - Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own.
 - Send what is left over to an AWESOME Sink, if the game lets you sink it.
+- Turn on Chained power in the menu to have the machines pass power on, without poles. It needs the research Upgraded Power Connectors. Your own blueprints stay as they are.
 
 ## Work on it
 

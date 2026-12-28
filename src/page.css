@@ -235,6 +235,27 @@ button.icon {
   width: 100%;
   border-color: transparent;
 }
+#menu #chained {
+  display: grid;
+  gap: 2px;
+  max-width: 230px;
+  padding-block: 8px;
+  border-top-color: #4d505c;
+  border-radius: 0;
+  text-align: start;
+}
+#chained b {
+  font-weight: inherit;
+}
+#chained[aria-pressed="true"] b::after {
+  content: " ✓";
+}
+#chained small {
+  color: #b3b5be;
+  font-size: 13px;
+  font-weight: 400;
+  white-space: normal;
+}
 .pane {
   position: relative;
   flex: 1 1 0;

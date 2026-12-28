@@ -70,6 +70,17 @@ await Promise.all([
     await page.click("#example");
     await page.waitForTimeout(500);
     check("app: draws the example", (await colors(page, "#view canvas")) > 20);
+    // Chained power is a setting of the app, thus the browser remembers it without a plan.
+    const picture = () => page.locator("#view canvas").evaluate((c) => c.toDataURL()),
+      power = async () => {
+        await page.click("#menu-button");
+        await page.click("#chained");
+        await page.waitForTimeout(500);
+        return page.evaluate(() => [document.querySelector("#chained").ariaPressed, localStorage.getItem("satisfactory-composer power")].join());
+      },
+      poles = await picture();
+    check("app: chained power goes on", (await power()) === "true,chained" && (await picture()) !== poles);
+    check("app: chained power goes off again", (await power()) === "false,poles" && (await picture()) === poles);
     const far = () => page.locator("#view canvas").evaluate((c) => +c.dataset.cam.split(",")[2]),
       d = await far();
     await page.locator("#view canvas").hover();

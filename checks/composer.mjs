@@ -2,7 +2,7 @@
 // The app only follows the belts, thus the two must agree.
 import fs from "node:fs";
 import path from "node:path";
-import { markOf, upgraded } from "satisfactory-blueprint-viewer/blueprint";
+import { chainPower, markOf, upgraded } from "satisfactory-blueprint-viewer/blueprint";
 import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
@@ -277,6 +277,21 @@ for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
   const same = work(plan, sources).problems.filter((q) => /same space/.test(q.text));
   check(!same.length, `${name}: ${same.map((q) => q.text)}`);
   looks(plan, sources, work(plan, sources), name);
+}
+
+// Chained power: no blueprint of the app keeps a pole, and nothing but the poles and the power lines changes.
+for (const [name, b] of [
+  ...EXAMPLES.map((g) => [g.name, exampleBlueprint(g.id)]),
+  ...MACHINES.map((m) => [m.name, machineSource(machineKey(m.recipes[0])).blueprint]),
+  ...RAW.map((i) => [i, mineSource(mineKey(i)).blueprint]),
+  [SINK, sinkSource().blueprint],
+]) {
+  const isPole = (q) => q.type.startsWith("PowerPole"),
+    now = chainPower(b).buildings,
+    kept = b.buildings.filter((q) => !isPole(q) && !q.wire);
+  check(!now.some(isPole) && kept.every((q) => now.includes(q)) && now.every((q) => q.wire || kept.includes(q)), `${name}: chained power`);
+  const joined = now.flatMap((q) => q.wire ?? []);
+  check(!joined.some((id) => joined.filter((q) => q === id).length > 2), `${name}: more than two power lines at one machine`);
 }
 
 // A blueprint with a generator: its power, without a fuel and with one.

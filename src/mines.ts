@@ -56,7 +56,7 @@ export function mineSource(key: string): Source | undefined {
     joint = add(pipe ? "PipelineJunction_Cross" : "ConveyorAttachmentMerger", [W / 2, y, line]),
     before = way([0, line], [W / 2 - (pipe ? 1 : 2), line]),
     after = way([W / 2 + (pipe ? 1 : 2), line], [W, line]);
-  if (!pipe) add("PowerPoleMk1", [2, 1, 22]);
+  if (!pipe) add("PowerLine", [0, 0, 0], { wire: [add("PowerPoleMk1", [2, 1, 22]).id, miner.id] });
   // Join them, as in a file of the game.
   const end = (b: Building, name: string, to?: [Building, string]) => (b.ends ??= []).push({ name, pipe, ...(to && { to: [to[0].id, to[1]] as [string, string] }) }),
     [a, z] = pipe ? ["PipelineConnection0", "PipelineConnection1"] : ["ConveyorAny0", "ConveyorAny1"],
