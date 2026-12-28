@@ -1016,7 +1016,7 @@ await Promise.all([
           const off = (p, q) => Math.max(...p.map(([x, y]) => Math.min(...q.map(([u, v]) => Math.hypot(x - u, y - v)))));
           return Math.max(off(a[id], b[id]), off(b[id], a[id])) > 25;
         }).length,
-      name = await page.locator(".card", { hasText: "Water Pump" }).first().locator(".name").boundingBox();
+      name = await page.locator(".card", { hasText: "Aluminum Ingot Foundry" }).first().locator(".name").boundingBox();
     let old = await lines(),
       jumps = 0;
     await page.mouse.move(name.x + 30, name.y + 8);
