@@ -37,6 +37,8 @@ export interface UtilityLine {
   length: number;
 }
 
+/** How many belts get another way at most, if some are in the way of each other. */
+export const TRIES = 16;
 export const DECK = { y: 16, up: 4, wide: 8, lanes: [[0], [-2, 2], [-2, 0, 2]], tube: 5.3 };
 const LEG = 64,
   /** The space between two places that gets a utility line by itself, and the shortest utility line. */
@@ -49,7 +51,6 @@ const LEG = 64,
   AWRY = 10,
   /** The same for a lane where one or two belts normally do not go. It is only for a lift that has no room. */
   UNEVEN = 200,
-  TRIES = 16,
   /** How far a belt goes straight out of a blueprint, and the lines where it can go along one. */
   OUT = 3,
   BESIDE = [OUT, OUT + 2.5, OUT + 5],

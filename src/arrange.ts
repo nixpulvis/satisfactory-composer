@@ -6,7 +6,7 @@ import { AISLE, GAP, GRID, forward, inOrder, type Place, type Plan, type Result,
 import { canStack, portAt, space, stackOf } from "./stack.ts";
 import { within, type Vec2 } from "./router.ts";
 import { strandsOf } from "./strands.ts";
-import { long3, tangled, waysOf } from "./ways.ts";
+import { TRIES, long3, tangled, waysOf } from "./ways.ts";
 
 /** The steps from the least area to the most space. */
 export const SPREAD = { least: 0, usual: 2, most: 4 };
@@ -31,8 +31,11 @@ const AWAY = 120,
   TANGLE = 1e9,
   /** The free space in front of an opening. If the belts have no room, the wider one. */
   FRONTS = [8, 16],
-  /** How many belts the search for the least area can lay, if connections have more than one. */
-  LOOKS = 100;
+  /** How many belts the search for the least area can lay, if connections have more than one, and the fewest layouts that it looks at. */
+  LOOKS = 100,
+  FEWEST = 6,
+  /** For how many of them the belts that are in the way of each other get another way. */
+  MENDED = 3;
 
 const up = (v: number) => Math.ceil(v / GRID - 0.01) * GRID,
   onGrid = (v: number) => Math.round(v / GRID) * GRID;
@@ -228,24 +231,29 @@ function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flow
     part: Plan = { ...plan, places: placesIn(plan, id).filter((p) => sources.has(p.source)), links: plan.links.filter((l) => between.has(l.id)) },
     result = { copies: Object.fromEntries(part.places.map((p) => [p.id, { copies: copiesAt(p), speed: 1 }])), flows } as Result,
     area = (spots: Spots) => ((b) => b.w * b.l)(factory(spots)),
-    known = new Map<string, { length: number; bad: number }>(),
+    known = new Map<string, { spots: Spots; length: number; bad: number }>(),
+    /** The belts of the layout that the places have now. */
+    belts = (tries?: number) => {
+      const lines = waysOf(part, sources, result, tries);
+      return { length: [...lines.ways.values()].reduce((sum, way) => sum + way.length, 0), bad: tangled(part, sources, result, lines) };
+    },
+    cost = (spots: Spots, metre: number, { length, bad }: { length: number; bad: number }) => groundOf(factory(spots)) + metre * length + TANGLE * bad,
     /** What a layout costs, in square metres. */
     price = (spots: Spots, metre: number) => {
       const name = [...spots].map(([q, s]) => [q, s.x, s.z, s.shape.turn, s.shape.stack?.rows, s.shape.stack?.floors].join(" ")).sort().join("\n"); // prettier-ignore
       let v = known.get(name);
       if (!v) {
         put(spots);
-        const lines = waysOf(part, sources, result, 0);
-        v = { length: [...lines.ways.values()].reduce((sum, way) => sum + way.length, 0), bad: tangled(part, sources, result, lines) };
-        known.set(name, v);
+        known.set(name, (v = { spots, ...belts(0) }));
       }
-      return groundOf(factory(spots)) + metre * v.length + TANGLE * v.bad;
+      return cost(spots, metre, v);
     };
   let best = columns,
     // Many belts take a moment, thus the page looks at fewer layouts then.
-    left = task.wider ? Math.ceil(LOOKS / strands.length) : Infinity;
-  // The step before is a choice too, so that a step to less space never makes the factory larger.
-  for (let step = SPREAD.usual - 1; step >= spread; step--) {
+    left = task.wider ? Math.max(FEWEST, Math.ceil(LOOKS / strands.length)) : Infinity;
+  // The step before is a choice too, so that a step to less space never makes the factory larger. If the page can look at only a few layouts, all
+  // of them are for the step that the person chose.
+  for (let step = task.wider ? spread : SPREAD.usual - 1; step >= spread; step--) {
     const most = area(best),
       { metre } = PACKS[step],
       at = steps(step);
@@ -259,6 +267,20 @@ function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flow
         if (price(s, metre) < price(best, metre)) best = s;
       }
       if (clean) break;
+    }
+  }
+  // Belts that are in the way of each other can often go another way. That takes longer, thus only the best layouts get it, until one is clean. One with more faults than tries can't become clean.
+  if (task.wider && price(best, PACKS[spread].metre) >= TANGLE) {
+    const { metre } = PACKS[spread];
+    let least = Infinity;
+    for (const { spots } of [...known.values()]
+      .filter((l) => l.bad <= TRIES)
+      .sort((a, b) => cost(a.spots, metre, a) - cost(b.spots, metre, b))
+      .slice(0, MENDED)) {
+      put(spots);
+      const v = cost(spots, metre, belts());
+      if (v < least) [best, least] = [spots, v];
+      if (v < TANGLE) break;
     }
   }
   return put(best);

@@ -78,7 +78,7 @@ const inside = (p: Vec2, q: Vec2, y: number, a: Area, clear: number) => (y > (a.
 /** If two heights, or what is between them, come too near to another belt. */
 const near = (y0: number, y1: number, o: Other) => Math.max(y0, y1) > Math.min(o.from[1], o.to[1]) - o.over && Math.min(y0, y1) < Math.max(o.from[1], o.to[1]) + o.over;
 /** If a point is in a box, or nearer to it than room. */
-const at = (p: Vec2, min: Vec2, max: Vec2, room: number) => [0, 1].every((k) => p[k] > min[k] - room && p[k] < max[k] + room);
+const at = (p: Vec2, min: Vec2, max: Vec2, room: number) => p[0] > min[0] - room && p[0] < max[0] + room && p[1] > min[1] - room && p[1] < max[1] + room;
 /** If a level part is on a part of another belt. */
 const on = (p: Vec2, q: Vec2, y: number, o: Other) => Math.abs(y - o.from[1]) < 0.01 && Math.abs(y - o.to[1]) < 0.01 && [p, q].every((v) => at(v, ...corners(o), 0.01));
 const corners = (o: Other): [Vec2, Vec2] => [
@@ -131,6 +131,9 @@ function search(
     prices = new Float64Array(size * 2),
     lowest = Math.min(...levels),
     corner2 = others.map(corners),
+    cornerOf = new Map([...shared.map((o) => [o, corners(o)] as const), ...others.map((o, i) => [o, corner2[i]] as const)]),
+    // Only the lifts among the others count where a splitter goes.
+    risers = others.filter((o) => o.from[1] !== o.to[1]),
     // What is near to each line of the grid. A part of a way then looks only at that.
     lines = [new Map<number, Near>(), new Map<number, Near>()],
     lineOf = (p: Vec2, q: Vec2) => {
@@ -157,7 +160,7 @@ function search(
         line.others.forEach((i) => near(y, y, others[i]) && (v! += apart * within(p, q, ...corner2[i], others[i].room - 0.01)));
         // The part where it leaves them is short.
         const by = shared.filter((o) => near(y, y, o));
-        if (!by.some((o) => on(p, q, y, o))) v += PARTS * Math.max(0, ...by.map((o) => within(p, q, ...corners(o), 2 - 0.01)));
+        if (!by.some((o) => on(p, q, y, o))) v += PARTS * Math.max(0, ...by.map((o) => within(p, q, ...cornerOf.get(o)!, 2 - 0.01)));
         prices[key] = v;
       }
       return v;
@@ -187,7 +190,7 @@ function search(
         const by = Math.max(Math.abs(q[0] - p[0]), Math.abs(q[2] - p[1]));
         if (Math.abs(q[1] - y) < 2 && by < WIDE - 0.01 && (by > 0.01 || is !== merges)) v += apart * 4;
       }
-      for (const o of others) if (o.from[1] !== o.to[1] && near(y, y, { ...o, over: 0.5 }) && at(p, ...corners(o), BESIDE - 0.01)) v += apart * 4;
+      for (const o of risers) if (at(p, ...cornerOf.get(o)!, BESIDE - 0.01) && near(y, y, { ...o, over: 0.5 })) v += apart * 4;
       return v;
     },
     parts = (a: number, b: number, h: number) =>
@@ -203,13 +206,14 @@ function search(
           line = lineOf(p, p);
         v = LIFT + Math.abs(y1 - y0);
         let tight = false;
-        for (const o of shared) if (near(y0, y1, o) && at(p, ...corners(o), o.room - 0.01)) v += apart * 4;
+        for (const o of shared) if (near(y0, y1, o) && at(p, ...cornerOf.get(o)!, o.room - 0.01)) v += apart * 4;
         for (const i of line.others) {
           const [min, max] = corner2[i],
             { room } = others[i];
-          if (at(p, min, max, room) && near(y0, y1, others[i])) v += apart * 4;
+          if (!at(p, min, max, Math.max(room, BESIDE)) || !near(y0, y1, others[i])) continue;
+          if (at(p, min, max, room)) v += apart * 4;
           // A splitter fits beside it too, if there is enough room.
-          else if (!tight && at(p, min, max, BESIDE - 0.01) && near(y0, y1, others[i])) tight = true;
+          else if (at(p, min, max, BESIDE - 0.01)) tight = true;
         }
         if (tight) v += LIFT;
         for (const q of nodes) if (q.at[1] > Math.min(y0, y1) - 1 && q.at[1] < Math.max(y0, y1) + 1 && at(p, [q.at[0], q.at[2]], [q.at[0], q.at[2]], BESIDE - 0.01)) v += apart * 4;

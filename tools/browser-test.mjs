@@ -611,7 +611,13 @@ await Promise.all([
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
     check("machines: a reload keeps them", JSON.stringify((await saved()).places) === before);
-    check("machines: draws them", (await colors(page, "#view canvas")) > 20);
+    // The first picture comes a moment after the cards.
+    let drawn = 0;
+    for (let i = 0; i < 20 && drawn <= 20; i++) {
+      drawn = await colors(page, "#view canvas");
+      await page.waitForTimeout(100);
+    }
+    check("machines: draws them", drawn > 20);
     await page.click("#summary");
     const sum = await page.locator("#total").innerText();
     check("machines: do not count as blueprints", /Machines to build/.test(sum) && !/blueprint/i.test(sum));
