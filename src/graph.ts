@@ -426,6 +426,15 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       }
     },
     fit,
+    /** Remember what is in sight. The answer shows it again. */
+    look() {
+      const old = [X, Y, K, whole] as const;
+      return () => {
+        [X, Y, K, whole] = old;
+        if (whole) fit();
+        else look();
+      };
+    },
     /** The point of the graph in the middle of the view. */
     middle: () => spot(box.getBoundingClientRect().left + box.clientWidth / 2, box.getBoundingClientRect().top + box.clientHeight / 2).to,
   };

@@ -53,6 +53,7 @@ import { beltMark, builtMark, canHaveRows, canStack, changesFor, innerMarks, lan
 import { ABOVE, DECK, stretches, type Join, type Overflow, type UtilityLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import { sameStart, type Strand } from "./strands";
+import { createTabs } from "./tabs";
 import {
   CARD,
   beside,
@@ -103,7 +104,12 @@ const sources = new Map<string, Source>(),
   /** The last layouts by their key, for Undo and for changes that move nothing. */
   answers = new Map<string, Answer>(),
   /** The files that a person added, to save them with the plan. */
-  files = new Map<string, { name: string; main: string; config?: string }>();
+  files = new Map<string, OwnFile>();
+interface OwnFile {
+  name: string;
+  main: string;
+  config?: string;
+}
 /** Another file with the same name came in. What the page knows about the old one does not count for it. */
 let edition = 0;
 function addSource(key: string, name: string, blueprint: Blueprint, built?: number) {
@@ -119,6 +125,15 @@ const toText = (b: ArrayBuffer) => {
     return btoa(s);
   },
   toBuffer = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
+
+/** Add a blueprint from a plan. Another plan can have another file with the same name. */
+function addFile(f: OwnFile) {
+  const key = "file:" + f.name,
+    old = files.get(key);
+  if (old?.main === f.main && old.config === f.config) return;
+  addSource(key, f.name, readBlueprint(f.name, toBuffer(f.main), f.config ? toBuffer(f.config) : undefined));
+  files.set(key, f);
+}
 
 // The page gets the example only when it needs it.
 let example: typeof import("./example") | undefined;
@@ -281,6 +296,7 @@ function change(f: () => void, undo = true) {
   if (undo && JSON.stringify(plan) !== before) {
     past.push(before);
     next.length = 0;
+    tabs.edited();
   }
   const there = (id?: string) => !!id && (!!byId(id) || !!outpostOf(plan, id));
   if (!there(open)) open = undefined;
@@ -312,16 +328,9 @@ function change(f: () => void, undo = true) {
     if (!plan.manual) result.problems = result.problems.filter((q) => !q.tight);
     inBackground(ask);
   }
-  save();
+  tabs.save();
   show();
   if (known) runLater();
-}
-function save() {
-  try {
-    localStorage.setItem(KEY, toFile());
-  } catch {
-    // The storage is full or not permitted. The person can save a file.
-  }
 }
 /** The key of the layout that the 3D view waits for. */
 let waiting: string | undefined;
@@ -333,7 +342,7 @@ const later: (() => void)[] = [],
       if (answer.key !== waiting) return;
       waiting = undefined;
       use(answer);
-      save();
+      tabs.save();
       showModel();
       refreshDetails();
       runLater();
@@ -404,13 +413,10 @@ const toFile = () => {
 };
 async function fromFile(text: string) {
   // Older plans have another name for the example.
-  const data = JSON.parse(text.replaceAll('"guide:', '"example:')) as Plan & { planner: number; files: { name: string; main: string; config?: string }[] };
+  const data = JSON.parse(text.replaceAll('"guide:', '"example:')) as Plan & { planner: number; files?: OwnFile[] };
   if (data.planner !== 1 || !Array.isArray(data.places) || !Array.isArray(data.links)) throw new Error("not a plan");
   await loadExample();
-  for (const f of data.files ?? []) {
-    addSource("file:" + f.name, f.name, readBlueprint(f.name, toBuffer(f.main), f.config ? toBuffer(f.config) : undefined));
-    files.set("file:" + f.name, f);
-  }
+  data.files?.forEach(addFile);
   for (const p of data.places)
     if (p.source.startsWith("example:")) fromExample(p.source.slice(8));
     else if (p.source === SINK) sink();
@@ -434,6 +440,59 @@ async function fromFile(text: string) {
     plan.manual = !work(plan, sources).problems.some((q) => q.tight);
   });
 }
+
+/** All that belongs to one plan while another one shows. */
+interface Visit {
+  plan: Plan;
+  files: [string, OwnFile][];
+  past: string[];
+  next: string[];
+  open?: string;
+  chosen?: string;
+  later: (() => void)[];
+  look: () => void;
+}
+const isEmpty = () => !plan.places.length && !plan.outposts?.length,
+  tabs = createTabs<Visit>($("plans"), KEY, LIVE, {
+    text: () => toFile(),
+    empty: () => isEmpty(),
+    fail: (message) => fail(message),
+    undoes: () => showUndo(),
+    leave() {
+      const all = [JSON.stringify(plan), ...past, ...next];
+      return {
+        plan,
+        files: [...files].filter(([k]) => all.some((t) => t.includes(JSON.stringify(k)))),
+        past: past.splice(0),
+        next: next.splice(0),
+        open,
+        chosen,
+        later: later.splice(0),
+        look: graph.look(),
+      };
+    },
+    async enter(visit, text) {
+      pick();
+      summary = false;
+      open = undefined;
+      if (visit) {
+        visit.files.forEach(([, f]) => addFile(f));
+        ({ open, chosen } = visit);
+        later.push(...visit.later);
+        change(() => (plan = visit.plan), false);
+        past.push(...visit.past);
+        next.push(...visit.next);
+        show();
+        visit.look();
+        return;
+      }
+      if (text) await fromFile(text);
+      else change(() => (plan = { places: [], links: [] }), false);
+      past.length = next.length = 0;
+      show();
+      graph.fit();
+    },
+  });
 
 /** Put a blueprint beside all others. node is the place of its card, if the person chose one. */
 function place(s: Source, node?: [number, number]) {
@@ -1203,11 +1262,15 @@ $("controls").querySelector("[data-a=labels]")!.textContent = "Show labels";
 const resetView = () => $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
 /** What the 3D view shows now. */
 let shown = "",
+  /** The plan that it is from. */
+  shownTab: string | undefined,
   /** Shows the sign after a moment. For a short wait, it would only be a flash. */
   sign = 0;
 /** Make the 3D model again, if something in it changed. While its layout is not there, the old model stays, with a sign that the page works on it. */
 function showModel() {
   $("model").ariaBusy = String(!!waiting);
+  // The old model can stay, but not the one of another plan.
+  $("view").style.visibility = waiting && shownTab !== tabs.id() ? "hidden" : "";
   if (waiting) return void (sign ||= window.setTimeout(() => ($("working").hidden = false), 200));
   clearTimeout(sign);
   sign = 0;
@@ -1220,10 +1283,11 @@ function showModel() {
     result.flows,
     [open, chosen, many, wire, joining?.place, joining?.port.id, chained, edition],
   ]);
-  if (now === shown) return;
+  if (now === shown && shownTab === tabs.id()) return;
   shown = now;
+  shownTab = tabs.id();
   viewer.show({
-    key: "plan " + (open ?? ""),
+    key: `plan ${tabs.id()} ${open ?? ""}`,
     label: `3D model of ${outpostOf(plan, open)?.name ?? "the factory"}, ${countText(placesIn(plan, open))}`,
     build,
     camera() {
@@ -1234,17 +1298,18 @@ function showModel() {
     height: () => 6,
   });
 }
+const showUndo = () => ($("undo").hidden = !past.length && !tabs.canUnclose());
 function show() {
   showModel();
   showGraph();
-  $("empty").hidden = plan.places.length + (plan.outposts?.length ?? 0) > 0;
+  $("empty").hidden = !isEmpty();
   $("way").hidden = !open;
   $("way").replaceChildren(
     ...[undefined, ...pathTo(plan, open)].map((o) =>
       el("button", { type: "button", ariaCurrent: o?.id === open ? "true" : null, onclick: () => enter(o?.id) }, o?.name ?? "Factory"),
     ),
   );
-  $("undo").hidden = !past.length;
+  showUndo();
   $("redo").hidden = !next.length;
   $("arrange").hidden = plan.places.length < 2;
   $("spread-field").hidden = plan.places.length < 2;
@@ -1260,7 +1325,7 @@ function showDetails() {
   const { activeElement: at } = document,
     focus = at?.id,
     parts = details(),
-    empty = !plan.places.length && !plan.outposts?.length;
+    empty = isEmpty();
   if (empty) summary = false;
   $("chosen").replaceChildren(...parts);
   $("total").replaceChildren(...(parts.length || !summary ? [] : total()));
@@ -2337,6 +2402,7 @@ $("summary").onclick = () => {
 $("close").onclick = () => pressOn([]);
 $("menu").onclick = () => $("menu").hidePopover();
 $("undo").onclick = () => {
+  if (tabs.canUnclose()) return tabs.unclose();
   const last = past.pop();
   joining = undefined;
   if (!last) return;
@@ -2385,7 +2451,7 @@ $("chained").onclick = () => {
 };
 $("clear").onclick = () => change(() => (plan = { places: [], links: [] }));
 $("save").onclick = () => {
-  const a = el("a", { href: URL.createObjectURL(new Blob([toFile()], { type: "application/json" })), download: "factory-plan.json" });
+  const a = el("a", { href: URL.createObjectURL(new Blob([toFile()], { type: "application/json" })), download: `${tabs.name()}.json` });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
@@ -2393,12 +2459,7 @@ $<HTMLInputElement>("open").onchange = async (e) => {
   const input = e.target as HTMLInputElement,
     file = input.files![0];
   input.value = "";
-  try {
-    await fromFile(await file.text());
-    fail();
-  } catch {
-    fail(`${file.name} is not a plan of this page.`);
-  }
+  if (!(await tabs.add(file.name.replace(/\.json$/i, ""), await file.text()))) fail(`${file.name} is not a plan of this page.`);
 };
 $("example").onclick = async () => {
   await loadExample();
@@ -2440,16 +2501,5 @@ addEventListener("drop", async (e) => {
   addFiles(await fromDrop(e.dataTransfer!));
 });
 
-// Read the last plan first, because each change writes the storage.
-let saved: string | null = null;
-try {
-  saved = localStorage.getItem(KEY) ?? localStorage.getItem(LIVE) ?? localStorage.getItem("satisfactory-planner");
-} catch {
-  // Without storage, the page starts empty.
-}
 change(() => {}, false);
-loadExample().then(async () => {
-  if (saved && JSON.parse(saved).places?.length) await fromFile(saved).catch(() => {});
-  past.length = 0;
-  show();
-});
+loadExample().then(tabs.start, () => fail("A part of the page did not load. Your plans are still in the browser. Load the page again."));

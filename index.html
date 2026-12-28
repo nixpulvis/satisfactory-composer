@@ -12,6 +12,7 @@
 </head>
 <body>
 <main class="stage" id="stage">
+<nav class="plans" id="plans" aria-label="Plans"></nav>
 <section class="panes" aria-label="Factory">
 <div class="pane graph-pane"><div id="graph"></div>
 <nav class="way" id="way" aria-label="Open outpost" hidden></nav>
@@ -33,7 +34,7 @@
 <div class="bar"><button id="add" class="primary">Add</button><button class="icon" id="undo" aria-label="Undo" title="Undo"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4L3 8l4 4M3 8h8a5 5 0 0 1 0 9H8"/></svg></button><button class="icon" id="redo" aria-label="Redo" title="Redo"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13 4l4 4-4 4M17 8H9a5 5 0 0 0 0 9h3"/></svg></button>
 <div id="views" role="group" aria-label="Views"><button value="graph">Graph</button><button value="both">Both</button><button value="model">3D</button></div>
 <button class="icon" id="menu-button" popovertarget="menu" aria-label="Menu" title="Menu"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h.01M10 10h.01M16 10h.01"/></svg></button></div>
-<div id="menu" popover><button id="save">Save plan</button><label class="choose"><input type="file" id="open" accept=".json"><span>Open plan</span></label><button id="clear">New plan</button><button id="chained" aria-pressed="false"><b>Chained power</b><small>No poles. Needs Upgraded Power Connectors from the MAM.</small></button></div>
+<div id="menu" popover><button id="save">Save plan</button><label class="choose"><input type="file" id="open" accept=".json"><span>Open plan</span></label><button id="clear">Clear plan</button><button id="chained" aria-pressed="false"><b>Chained power</b><small>No poles. Needs Upgraded Power Connectors from the MAM.</small></button></div>
 <div hidden><div class="load" id="load"><p>Your own blueprints (.sbp)</p><label class="choose"><input type="file" id="file" accept=".sbp,.sbpcfg" multiple><span>Files</span></label><label class="choose"><input type="file" id="folder" webkitdirectory><span>Folder</span></label></div></div>
 </main>
 <script type="module" src="./src/main.ts"></script>
