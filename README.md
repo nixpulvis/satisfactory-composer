@@ -31,6 +31,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/plan.ts` | The plan: what works, what is missing, and the order of the columns |
 | `src/arrange.ts` | Where the blueprints stand, from compact to one lane for each chain, and how many rows and floors their copies have |
 | `src/stack.ts` | The rows, columns and floors of the copies, with the lines between them |
+| `src/reflow.ts`, `src/worker.ts`, `src/background.ts` | All that takes long after a change. It runs in a worker, so that the page never waits for it |
 | `src/ways.ts`, `src/router.ts` | The belts, pipes and utility lines between the blueprints |
 | `src/strands.ts` | How many belts or pipes a connection has, and which rows they join |
 | `src/machines.ts` | The single machines, each with the belts and pipes for its recipe |

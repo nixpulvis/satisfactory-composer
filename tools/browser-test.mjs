@@ -33,6 +33,8 @@ const visit = async (what, address, options, f) => {
   check(`${what}: asks no other site for anything ${s.blocked.join(" ")}`, !s.blocked.length);
   await s.close();
 };
+/** Wait until the layout is there: the page works it out beside all else. */
+const placed = (page) => page.waitForSelector("#model:not([aria-busy=true])", { state: "attached", timeout: 60000 });
 const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
 await Promise.all([
@@ -68,6 +70,7 @@ await Promise.all([
     check("app: the list starts short", (await page.locator(".choices button:visible").count()) < 3);
     await page.keyboard.press("Escape");
     await page.click("#example");
+    await placed(page);
     await page.waitForTimeout(500);
     check("app: draws the example", (await colors(page, "#view canvas")) > 20);
     // Chained power is a setting of the app, thus the browser remembers it without a plan.
@@ -278,6 +281,7 @@ await Promise.all([
     await more();
     check("utility lines: say what to build", /Foundations\s+\d+/.test(await text("#chosen")));
     await page.selectOption("#way-type", "belt");
+    await placed(page);
     check("utility lines: a belt on the ground instead", !/Foundations/.test(await text("#chosen")) && (await lines()) === 3);
     await clear();
     await add("Iron Ingot Smelter");
@@ -340,6 +344,7 @@ await Promise.all([
       await page.press("#limit", "Tab");
       await page.fill("#rows", "1");
       await page.press("#rows", "Tab");
+      await placed(page);
       await page.evaluate(() => document.querySelectorAll("#chosen details").forEach((d) => (d.open = true)));
       return (await page.locator("#upgrades li").allInnerTexts()).join(" / ");
     };
@@ -378,6 +383,7 @@ await Promise.all([
     await page.keyboard.press("Enter");
     // The ingots leave on belts that part later: the list has the belt that carries them all, as in the model.
     await page.locator('.hit[data-wire$="Desc_IronIngot"]').dispatchEvent("pointerdown", { button: 0 });
+    await placed(page);
     await page.waitForSelector("#chosen .lines li");
     const list = (await page.locator("#chosen .lines li").allInnerTexts()).map((t) => t.split(/\n/)[0].trim());
     check(`shared: a connection lists the belts of the model, each one once: ${list}`, list.includes("Belt Mk.6") && new Set(list).size === list.length);
@@ -418,11 +424,16 @@ await Promise.all([
       put = async (id, v) => {
         await page.fill(id, String(v));
         await page.press(id, "Tab");
+        await placed(page);
+      },
+      slide = async (v) => {
+        await page.locator("#spread").fill(v);
+        await placed(page);
       },
       values = () => Promise.all(["#rows", "#columns", "#floors"].map((id) => page.inputValue(id)));
     check("layout: no slider without a factory", !(await page.locator("#spread").isVisible()));
     await page.click("#example");
-    await page.waitForTimeout(400);
+    await placed(page);
     await page.locator(".card .name", { hasText: "Rotor Assembler" }).click();
     check(`layout: Reflow puts nine copies in rows: ${await values()}`, (await values()).join() === "3,3,1");
     await put("#rows", 3);
@@ -439,28 +450,99 @@ await Promise.all([
     const how = await page.locator(".fold", { hasText: "How to join the rows" }).innerText();
     check("layout: says how to join the rows", /1 merger, level with the openings/.test(how) && /1 splitter/.test(how));
     const usual = await saved();
-    await page.locator("#spread").fill("0");
+    await slide("0");
     const small = await saved();
-    await page.locator("#spread").fill("4");
+    await slide("4");
     const large = await saved();
     check("layout: the slider moves the blueprints", small.spread === 0 && large.spread === 4 && width(small) < width(usual) && JSON.stringify(large) !== JSON.stringify(usual));
     const rotor = (p) => p.places.find((q) => q.stack && !q.stack.auto);
     check("layout: the slider keeps the rows of the person", rotor(small)?.stack.rows === 2 && rotor(large)?.stack.rows === 2);
-    await page.locator("#spread").fill("0");
+    await slide("0");
     await page.getByText("Let Reflow choose").click();
+    await placed(page);
     const [rows, , floors] = await values();
     check(`layout: compact uses rows and floors: ${rows} and ${floors}`, floors > 1 && !rotor(await saved()) && !(await page.getByText("Let Reflow choose").isVisible()));
-    await page.locator("#spread").fill("4");
+    await slide("4");
     check("layout: one row in chains", (await values()).join() === "1,9,1");
     large.places = (await saved()).places;
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 11);
+    await placed(page);
     check("layout: a reload keeps it", JSON.stringify((await saved()).places) === JSON.stringify(large.places) && (await page.inputValue("#spread")) === "4");
     await page.evaluate(() => (document.querySelector("#arrange").hidden = false));
     const [slider, reflow, top] = await Promise.all(["#spread-field", "#arrange", "[data-a=top]"].map((q) => page.locator(q).boundingBox()));
     check("layout: Reflow is next to the slider", reflow.y === slider.y && reflow.x - slider.x - slider.width < 20 && top.x - reflow.x - reflow.width > 100);
+    await page.waitForTimeout(200);
     check("layout: draws it", (await colors(page, "#view canvas")) > 20);
   }),
+  ...[true, false].map((worker) =>
+    visit(worker ? "busy" : "busy without a worker", "", { before: worker ? undefined : () => delete window.Worker }, async (page) => {
+      const what = worker ? "busy" : "busy without a worker",
+        saved = () =>
+          page.evaluate(() =>
+            JSON.parse(localStorage["satisfactory-composer"])
+              .places.map((p) => [p.x, p.z, p.turn, p.stack])
+              .join(),
+          ),
+        slide = (...list) =>
+          page.evaluate((list) => {
+            const input = document.querySelector("#spread");
+            for (const v of list) {
+              input.value = v;
+              input.dispatchEvent(new Event("input"));
+            }
+          }, list);
+      await page.click("#example");
+      await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
+      await page.locator("#goal").fill("120");
+      await page.keyboard.press("Enter");
+      await placed(page);
+      const usual = await saved();
+      await page.evaluate(() =>
+        new MutationObserver((_, o) => {
+          if (document.querySelector("#working").hidden) return;
+          window.signed = true;
+          o.disconnect();
+        }).observe(document.querySelector("#working"), { attributes: true }),
+      );
+      // A large factory with short belts takes long.
+      await slide(0);
+      await page.waitForFunction(() => window.signed, undefined, { timeout: 60000 });
+      if (worker) {
+        // The numbers and the graph still work, and the details open at once.
+        const start = Date.now();
+        await page.locator(".card .name", { hasText: "Stator Assembler" }).click();
+        check(
+          "busy: the page still works",
+          /Stator/.test(await page.locator("#chosen h2").innerText()) && Date.now() - start < 1000 && (await page.locator("#working").isVisible()),
+        );
+        // Something that needs the places waits for them.
+        await page.getByRole("button", { name: "Turn" }).click();
+        check("busy: Turn waits", await page.evaluate(() => !JSON.parse(localStorage["satisfactory-composer"]).manual));
+        await page.waitForFunction(() => JSON.parse(localStorage["satisfactory-composer"]).manual, undefined, { timeout: 60000 });
+        await page.click("#undo");
+      }
+      await placed(page);
+      check(`${what}: the sign goes away`, !(await page.locator("#working").isVisible()));
+      const compact = await saved();
+      check(`${what}: the blueprints move`, compact !== usual);
+      // Only the last one of some quick changes counts, also if the page knows its layout already.
+      await slide(1, 3, 2);
+      check(`${what}: goes back to a layout that it knows at once`, (await saved()) === usual && (await page.locator("#model").getAttribute("aria-busy")) === "false");
+      if (worker) {
+        // What the person types stays when a layout comes in.
+        await slide(1);
+        await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
+        await page.locator("#limit").pressSequentially("50");
+        await placed(page);
+        check("busy: a layout does not disturb the person who types", (await page.inputValue("#limit")) === "50");
+        await page.locator("#limit").fill("");
+      }
+      await slide(4, 1, 0);
+      await page.waitForTimeout(500);
+      check(`${what}: an old layout does not come back`, (await saved()) === compact);
+    }),
+  ),
   visit(
     "preview",
     "pr-preview/pr-7/",

@@ -4,7 +4,7 @@ import { mineOf } from "./mines.ts";
 import { placesIn, shownAs, type Level } from "./outposts.ts";
 import { AISLE, GAP, GRID, forward, inOrder, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 import { canStack, portAt, space, stackOf } from "./stack.ts";
-import { within, type Vec2 } from "./router.ts";
+import { span, type Vec2 } from "./router.ts";
 import { strandsOf } from "./strands.ts";
 import { TRIES, long3, tangled, waysOf } from "./ways.ts";
 
@@ -38,7 +38,8 @@ const AWAY = 120,
   MENDED = 3;
 
 const up = (v: number) => Math.ceil(v / GRID - 0.01) * GRID,
-  onGrid = (v: number) => Math.round(v / GRID) * GRID;
+  onGrid = (v: number) => Math.round(v / GRID) * GRID,
+  sized = (w: number, l: number) => ({ w, l, wide: up(w), long: up(l) });
 
 /** A blueprint with its copies, or an outpost, at one of its turns. All is measured from its corner. */
 interface Shape {
@@ -46,6 +47,9 @@ interface Shape {
   stack?: Place["stack"];
   w: number;
   l: number;
+  /** The same on the grid. */
+  wide: number;
+  long: number;
   /** Where the connections start and end, and the direction away from it. */
   ends: Map<string, { at: Vec2; out: Vec2 }>;
   /** The sides that have an opening: left, right, top, bottom. */
@@ -168,8 +172,7 @@ function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flow
           return {
             turn,
             stack,
-            w: max[0] - min[0],
-            l: max[2] - min[2],
+            ...sized(max[0] - min[0], max[2] - min[2]),
             ends: endsOf([q], min[0], min[2]),
             open: [outs.some(([x]) => x < 0), outs.some(([x]) => x > 0), outs.some(([, z]) => z < 0), outs.some(([, z]) => z > 0)],
           };
@@ -196,7 +199,7 @@ function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flow
     const part: Part = {
       id: o.id,
       mine: false,
-      shapes: [{ turn: 0, w: box.w + 2 * by, l: box.l + 2 * by, ends: endsOf(inside.filter((p) => sources.has(p.source)), x0, z0), open: [false, false, false, false] }], // prettier-ignore
+      shapes: [{ turn: 0, ...sized(box.w + 2 * by, box.l + 2 * by), ends: endsOf(inside.filter((p) => sources.has(p.source)), x0, z0), open: [false, false, false, false] }], // prettier-ignore
       at: () => part,
       put(x, z) {
         inside.forEach((p, i) => ((p.x = at[i][0] + onGrid(x - x0)), (p.z = at[i][1] + onGrid(z - z0))));
@@ -396,10 +399,10 @@ function packed({ parts, links }: Task, { flush, metre, front }: { flush: boolea
     /** The space between two that are beside each other. */
     space = (a: Shape, side: number, b: Shape) => Math.max(room(a, side), room(b, side ^ 1)),
     free = (a: Spot, b: Spot) =>
-      b.x >= a.x + up(a.shape.w) + space(a.shape, 1, b.shape) ||
-      a.x >= b.x + up(b.shape.w) + space(b.shape, 1, a.shape) ||
-      b.z >= a.z + up(a.shape.l) + space(a.shape, 3, b.shape) ||
-      a.z >= b.z + up(b.shape.l) + space(b.shape, 3, a.shape),
+      b.x >= a.x + a.shape.wide + space(a.shape, 1, b.shape) ||
+      a.x >= b.x + b.shape.wide + space(b.shape, 1, a.shape) ||
+      b.z >= a.z + a.shape.long + space(a.shape, 3, b.shape) ||
+      a.z >= b.z + b.shape.long + space(b.shape, 3, a.shape),
     /** The point in front of an opening. */
     before = ({ x, z, shape }: Spot, link: string): Vec2 | undefined => {
       const e = shape.ends.get(link);
@@ -409,20 +412,17 @@ function packed({ parts, links }: Task, { flush, metre, front }: { flush: boolea
     length = (link: string, a: Spot, b: Spot, spots: Spots, own: Spot) => {
       const [p, q] = [before(a, link), before(b, link)];
       if (!p || !q) return 0;
-      const through = (m: Vec2) => {
-        let v = 0;
-        const hit = ({ x, z, shape }: Spot) => {
-          for (const [s, t] of [
-            [p, m],
-            [m, q],
-          ])
-            v += within(s, t, [x, z], [x + shape.w, z + shape.l], 1);
-        };
-        for (const s of spots.values()) hit(s);
-        hit(own);
-        return v;
+      // The two ways with one corner: first along z, or first along x.
+      let [one, two] = [0, 0];
+      const hit = ({ x, z, shape: { w, l } }: Spot) => {
+        one += span(p[0], p[1], p[0], q[1], x, z, x + w, z + l, 1);
+        one += span(p[0], q[1], q[0], q[1], x, z, x + w, z + l, 1);
+        two += span(p[0], p[1], q[0], p[1], x, z, x + w, z + l, 1);
+        two += span(q[0], p[1], q[0], q[1], x, z, x + w, z + l, 1);
       };
-      return 6 + Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.min(through([p[0], q[1]]), through([q[0], p[1]]));
+      for (const s of spots.values()) hit(s);
+      hit(own);
+      return 6 + Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.min(one, two);
     },
     /** The belts of one part, and how far its belts from the mines go through the factory. The mines are on the left. */
     belts = (id: string, own: Spot, spots: Spots, left: number, most: number) => {
@@ -448,9 +448,9 @@ function packed({ parts, links }: Task, { flush, metre, front }: { flush: boolea
       let best: { v: number; spot: Spot } | undefined;
       for (const shape of part.shapes) {
         const [xs, zs] = [new Set<number>(), new Set<number>()],
-          [w, l] = [up(shape.w), up(shape.l)];
+          { wide: w, long: l } = shape;
         for (const s of there) {
-          const [sw, sl] = [up(s.shape.w), up(s.shape.l)];
+          const { wide: sw, long: sl } = s.shape;
           for (const x of [s.x + sw + space(s.shape, 1, shape), s.x - space(shape, 1, s.shape) - w, s.x, s.x + sw - w]) xs.add(x);
           for (const z of [s.z + sl + space(s.shape, 3, shape), s.z - space(shape, 3, s.shape) - l, s.z, s.z + sl - l]) zs.add(z);
         }
