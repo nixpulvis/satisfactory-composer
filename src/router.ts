@@ -34,6 +34,8 @@ export interface Ask {
   /** The price of a corner, in metres. */
   corner: number;
   others?: Other[];
+  /** The belts that it can share its way with. No lift can stand next to them, because a splitter or a merger goes where they part. */
+  shared?: Other[];
   /** The price of a metre in the space of another one. */
   apart?: number;
   /** Puts a line on the grid, away from the area. */
@@ -56,6 +58,8 @@ export function within(p: Vec2, q: Vec2, min: Vec2, max: Vec2, clear: number) {
 const inside = (p: Vec2, q: Vec2, y: number, a: Area, clear: number) => (y > (a.low ?? -Infinity) && y < (a.high ?? Infinity) ? within(p, q, a.min, a.max, clear) : 0);
 /** If two heights, or what is between them, come too near to another belt. */
 const near = (y0: number, y1: number, o: Other) => Math.max(y0, y1) > Math.min(o.from[1], o.to[1]) - o.over && Math.min(y0, y1) < Math.max(o.from[1], o.to[1]) + o.over;
+/** If a point is in a box, or nearer to it than room. */
+const at = (p: Vec2, min: Vec2, max: Vec2, room: number) => [0, 1].every((k) => p[k] > min[k] - room && p[k] < max[k] + room);
 const corners = (o: Other): [Vec2, Vec2] => [
   [Math.min(o.from[0], o.to[0]), Math.min(o.from[2], o.to[2])],
   [Math.max(o.from[0], o.to[0]), Math.max(o.from[2], o.to[2])],
@@ -79,7 +83,7 @@ export function findWay(ask: Ask): Vec3[] {
   }
 }
 
-function search({ from, to, before, after, price, clear, beside, corner, others = [], apart = MEETS, levels = [0], grid = (v) => v }: Ask, areas: Area[]): Vec3[] {
+function search({ from, to, before, after, price, clear, beside, corner, others = [], shared = [], apart = MEETS, levels = [0], grid = (v) => v }: Ask, areas: Area[]): Vec3[] {
   // The way can end at the height where it starts. That is one level and not two, because a change between the two would hide a turn.
   const round = levels.length > 1 && levels.at(-1) === levels[0];
   if (round) levels = levels.slice(0, -1);
@@ -137,10 +141,11 @@ function search({ from, to, before, after, price, clear, beside, corner, others 
           [y0, y1] = [levels[h], levels[k]],
           line = lineOf(p, p);
         v = LIFT + Math.abs(y1 - y0);
+        for (const o of shared) if (near(y0, y1, o) && at(p, ...corners(o), o.room - 0.01)) v += apart * 4;
         for (const i of line.others) {
           const [min, max] = corner2[i],
             { room } = others[i];
-          if (p[1] > min[1] - room && p[1] < max[1] + room && near(y0, y1, others[i])) v += apart * 4;
+          if (at(p, min, max, room) && near(y0, y1, others[i])) v += apart * 4;
         }
         for (const o of line.areas)
           if (Math.max(y0, y1) > (o.low ?? -Infinity) && Math.min(y0, y1) < (o.high ?? Infinity) && p[1] > o.min[1] - clear && p[1] < o.max[1] + clear) v += price(o) * 4;
