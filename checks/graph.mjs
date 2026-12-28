@@ -1,10 +1,7 @@
 // The texts of the connections in the graph: none covers a card, an input, an output or another text, and it is clear whose text each one is.
-import { itemName, pieceOf } from "satisfactory-blueprint-viewer/plan";
-import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
-import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
-import { RAW, mineKey, mineSource } from "../src/mines.ts";
-import { CARD, cardHeight, fill, layout, makersOf, work } from "../src/plan.ts";
+import { CARD } from "../src/plan.ts";
 import { labelsOf, wideOf, wiresOf } from "../src/wires.ts";
+import { productionLines } from "./lines.mjs";
 import { check, finish } from "./looks.mjs";
 
 let count = 0;
@@ -47,40 +44,7 @@ for (const gap of [CARD.gap, 110])
     texts(`two outputs, ${dy} lower, ${gap} apart`, [turned(run("near", boxes[1])), turned(run("far", boxes[2]))], boxes.map((b) => ({ ...b, x: -b.x - b.w }))); // prettier-ignore
   }
 
-// Whole production lines, from the blueprints of the example and from single machines, after Tidy up.
-const blueprints = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }])),
-  machines = new Map(),
-  get = (key) => {
-    if (!machines.has(key)) machines.set(key, mineSource(key) ?? machineSource(key));
-    return machines.get(key);
-  };
-for (const i of RAW) blueprints.set(mineKey(i), mineSource(mineKey(i)));
-for (const item of ["Desc_Motor", "Desc_Computer", "Desc_ModularFrameHeavy", "Desc_AluminumIngot"])
-  for (const [kind, sources, choose] of [
-    ["blueprints", blueprints, (i) => (RAW.includes(i) ? blueprints.get(mineKey(i)) : makersOf(i, blueprints.values())[0])],
-    ["machines", machines, (i) => (RAW.includes(i) ? get(mineKey(i)) : usualRecipe(i) && get(machineKey(usualRecipe(i))))],
-  ]) {
-    const end = { id: "end", source: choose(item).key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate: 7 } },
-      plan = { places: [end], links: [] };
-    fill(plan, sources, end, choose);
-    const r = work(plan, sources);
-    layout(plan, sources, r, undefined);
-    const boxes = plan.places.map((p) => ({ x: p.node[0], y: p.node[1], w: CARD.w, h: cardHeight(plan, sources, r, p.id) })),
-      side = (id, i, out) => {
-        const p = plan.places.findIndex((q) => q.id === id),
-          { net } = sources.get(plan.places[p].source).piece,
-          row = Object.keys(net).filter((k) => net[k] > 0 === out).indexOf(i); // prettier-ignore
-        return [boxes[p].x + (out ? CARD.w : 0), boxes[p].y + CARD.head + CARD.row * (row + 0.5)];
-      },
-      runs = plan.links.map((l) => ({
-        id: `${itemName(l.item)} ${l.from} to ${l.to}`,
-        out: `${l.from} ${l.item}`,
-        into: `${l.to} ${l.item}`,
-        from: side(l.from, l.item, true),
-        to: side(l.to, l.item, false),
-        wide: plan.links.some((q) => q !== l && q.item === l.item && (q.from === l.from || q.to === l.to)) ? wideOf("112.5") : undefined,
-      }));
-    texts(`${itemName(item)} from ${kind}`, runs, boxes);
-  }
+// Whole production lines, after Tidy up.
+for (const { name, runs, boxes } of productionLines()) texts(name, runs, boxes);
 check(count > 40, `only ${count} texts`);
 finish(`The ${count} texts in the graph are clear.`);

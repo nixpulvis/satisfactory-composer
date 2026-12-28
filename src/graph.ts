@@ -2,7 +2,7 @@
 // It knows only what it draws. The page says what a drop or a press does.
 import { bent, el, follow, pullLine, svg } from "./dom";
 import { CARD } from "./plan";
-import { labelsOf, wideOf, wiresOf } from "./wires";
+import { labelsOf, memory, settle, wideOf, wiresOf } from "./wires";
 
 export interface Side {
   item: string;
@@ -137,7 +137,10 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   let chosenWire: string | undefined;
   let paths = new Map<string, [number, number][]>(),
     /** What the paths are for. */
-    drawn = "";
+    drawn = "",
+    /** Where the lines and the texts are, and the cards then. */
+    last = memory(),
+    stood = new Map<string, [number, number]>();
   function drawWires(moving?: string[]) {
     wires.replaceChildren();
     layer.querySelectorAll(".flow").forEach((e) => e.remove());
@@ -151,11 +154,17 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       })),
       boxes = cards.map(({ x, y, h }) => ({ x, y, w: CARD.w, h })),
       key = JSON.stringify([runs, boxes]);
-    // While cards move, only their own connections find a new way. At the end, all of them do.
-    if (moving) paths = wiresOf(runs, boxes, new Map(links.filter((l) => !moving.includes(l.from) && !moving.includes(l.to)).map((l) => [l.id, paths.get(l.id)!])));
-    else if (key !== drawn) paths = wiresOf(runs, boxes);
+    // While cards move, only their own connections find a new way. At the end, all of them can.
+    if (moving) paths = wiresOf(runs, boxes, new Map(links.filter((l) => !moving.includes(l.from) && !moving.includes(l.to)).map((l) => [l.id, paths.get(l.id)!])), last);
+    else if (key !== drawn) {
+      // The lines stay where they are, unless the cards got other places in another way than a drag, for example with Tidy up. The end of a drag only rounds the places.
+      const known = cards.filter((c) => stood.has(c.id));
+      if (!known.length || known.some((c) => Math.hypot(c.x - stood.get(c.id)![0], c.y - stood.get(c.id)![1]) > 1)) last = memory();
+      paths = settle(runs, boxes, last);
+    }
+    stood = new Map(cards.map((c) => [c.id, [c.x, c.y]]));
     drawn = moving ? "" : key;
-    const labels = labelsOf(paths, new Map(links.filter((l) => l.text).map((l) => [l.id, wideOf(l.text)])), boxes);
+    const labels = labelsOf(paths, new Map(links.filter((l) => l.text).map((l) => [l.id, wideOf(l.text)])), boxes, last);
     for (const l of links) {
       const d = bent(paths.get(l.id)!),
         on = l.id === chosenWire,

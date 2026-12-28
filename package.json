@@ -9,7 +9,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "check": "node checks/composer.mjs && node checks/belts.mjs && node checks/graph.mjs",
+    "check": "node checks/composer.mjs && node checks/belts.mjs && node checks/graph.mjs && node checks/drag.mjs",
     "test": "npm run check && npm run build && node tools/browser-test.mjs",
     "example": "node tools/example.mjs",
     "update-library": "node tools/update-library.mjs",

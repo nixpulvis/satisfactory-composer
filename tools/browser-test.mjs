@@ -1001,6 +1001,35 @@ await Promise.all([
       );
     });
     check("loop: no two connections cross", !meet);
+    // A slow drag with a hand that is not steady: the connections go with the card, and do not jump.
+    const lines = () =>
+        page.evaluate(() =>
+          Object.fromEntries(
+            [...document.querySelectorAll(".wires .hit")].map((w) => [
+              w.dataset.wire,
+              [...Array(60)].map((_, i) => ((p) => [p.x, p.y])(w.getPointAtLength((w.getTotalLength() * i) / 59))),
+            ]),
+          ),
+        ),
+      jumped = (a, b) =>
+        Object.keys(a).filter((id) => {
+          const off = (p, q) => Math.max(...p.map(([x, y]) => Math.min(...q.map(([u, v]) => Math.hypot(x - u, y - v)))));
+          return Math.max(off(a[id], b[id]), off(b[id], a[id])) > 25;
+        }).length,
+      name = await page.locator(".card", { hasText: "Water Pump" }).first().locator(".name").boundingBox();
+    let old = await lines(),
+      jumps = 0;
+    await page.mouse.move(name.x + 30, name.y + 8);
+    await page.mouse.down();
+    for (let i = 1; i <= 40; i++) {
+      await page.mouse.move(name.x + 30 - (i % 2), name.y + 8 + i - (i % 3));
+      const now = await lines();
+      jumps += jumped(old, now);
+      old = now;
+    }
+    await page.mouse.up();
+    check("loop: the connections stay in place during a drag", jumps <= 1);
+    check("loop: the connections stay in place after a drag", !jumped(old, await lines()));
   }),
   visit("sinks", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
