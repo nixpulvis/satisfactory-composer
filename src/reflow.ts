@@ -18,26 +18,31 @@ export interface Answer extends Ways {
   spots: Spot[];
 }
 
-/** What a plan needs from here. edition is another number after a blueprint got another content. */
-export function askOf(plan: Plan, sources: Sources, { copies, flows }: Result, edition: number): Ask {
-  const { places, links, outposts, manual } = plan,
+/** The key of the answer for a plan. edition is another number after a blueprint got another content. */
+export function keyOf(plan: Plan, { copies, flows }: Result, edition: number): string {
+  const { places, links, outposts, manual } = plan;
+  return JSON.stringify([
+    // Where the page puts the plan in order, the old places do not count.
+    places.map(({ id, source, most, in: level, x, y, z, turn, stack }) => [id, source, most, level, manual ? [x, y, z, turn, stack] : stack?.auto ? undefined : stack]),
+    links,
+    outposts?.map((o) => [o.id, o.in]),
+    [manual, spreadOf(plan), edition],
+    [copies, flows],
+  ]);
+}
+/** What a plan needs from here. */
+export function askOf(plan: Plan, sources: Sources, result: Result, edition: number): Ask {
+  const { copies, flows } = result,
     used = new Set(plan.places.map((p) => p.source));
   return {
-    key: JSON.stringify([
-      // Where the page keeps the plan in order, the old places do not count.
-      places.map(({ id, source, most, in: level, x, y, z, turn, stack }) => [id, source, most, level, manual ? [x, y, z, turn, stack] : stack?.auto ? undefined : stack]),
-      links,
-      outposts?.map((o) => [o.id, o.in]),
-      [manual, spreadOf(plan), edition],
-      [copies, flows],
-    ]),
+    key: keyOf(plan, result, edition),
     // The person can change the plan before the worker gets this.
     plan: structuredClone(plan),
     sources: new Map([...sources].flatMap(([key, { name, piece }]) => (used.has(key) ? [[key, { key, name, piece }]] : []))),
     result: { copies, flows },
   };
 }
-/** Arrange the plan, unless the person did it, and lay its belts and pipes. */
+/** Arrange the plan, unless it has its places, and lay its belts and pipes. */
 export function reflow({ key, plan, sources: known, result: some }: Ask): Answer {
   const sources = known as Sources,
     result = some as Result;

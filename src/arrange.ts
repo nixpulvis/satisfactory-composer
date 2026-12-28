@@ -2,7 +2,7 @@
 // area with short belts. In the middle, the blueprints stand in columns.
 import { mineOf } from "./mines.ts";
 import { placesIn, shownAs, type Level } from "./outposts.ts";
-import { AISLE, GAP, GRID, forward, inOrder, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
+import { AISLE, AWAY, GAP, GRID, forward, inOrder, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 import { canStack, portAt, space, stackOf } from "./stack.ts";
 import { span, type Vec2 } from "./router.ts";
 import { strandsOf } from "./strands.ts";
@@ -10,12 +10,10 @@ import { TRIES, long3, tangled, waysOf } from "./ways.ts";
 
 /** The steps from the least area to the most space. */
 export const SPREAD = { least: 0, usual: 2, most: 4 };
-export const spreadOf = (plan: Plan) => plan.spread ?? SPREAD.usual;
+export const spreadOf = (plan: Plan) => Math.min(SPREAD.most, Math.max(SPREAD.least, Math.round(plan.spread ?? SPREAD.usual)));
 
-/** The mines are far from the factory, one after the other. */
-const AWAY = 120,
-  /** The space around an outpost. */
-  APART = [16, 24, 32, 32, 48],
+/** The space around an outpost. */
+const APART = [16, 24, 32, 32, 48],
   /** Between a blueprint and the next one of its chain, and between two chains. */
   LANES: Record<number, { aisle: number; gap: number }> = { 3: { aisle: 24, gap: 24 }, 4: { aisle: 40, gap: 56 } },
   /**
@@ -95,7 +93,7 @@ const groundOf = ({ w, l }: Pick<Box, "w" | "l">) => ground(w, l),
   ground = (w: number, l: number) => (w * l + ((w + l) / 2) ** 2) / 2;
 
 /** The stack with the least ground and short belts in front of its rows. The choice of the person stays. */
-function stackFor(p: Place, s: Source, copies: number, spread: number): Place["stack"] {
+export function stackFor(p: Place, s: Source, copies: number, spread: number): Place["stack"] {
   if (p.stack && !p.stack.auto) return p.stack;
   const rule = STACKS[spread];
   if (!rule || copies < 2 || !canStack(s)) return;
@@ -122,7 +120,7 @@ const found = new Map<string, Pick<Place, "id" | "x" | "y" | "z" | "turn" | "sta
 /** Put all places on the ground. An outpost is arranged by itself, and stands apart. */
 export function arrange(plan: Plan, sources: Sources, result: Pick<Result, "copies" | "flows">) {
   const { copies, flows } = result,
-    spread = Math.min(SPREAD.most, Math.max(SPREAD.least, Math.round(spreadOf(plan)))),
+    spread = spreadOf(plan),
     // The search takes a moment, and most changes, such as another name, need no new one.
     all = JSON.stringify([
       plan.places.map((p) => [p.id, p.source, p.in, copies[p.id]?.copies, p.stack?.auto ? 0 : p.stack, sources.get(p.source)?.piece.min, sources.get(p.source)?.piece.max, p.most]),

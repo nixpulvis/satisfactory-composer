@@ -2,14 +2,14 @@
 // The app only follows the belts, thus the two must agree.
 import fs from "node:fs";
 import path from "node:path";
-import { chainPower, markOf, upgraded } from "satisfactory-blueprint-viewer/blueprint";
+import { chainPower, markOf } from "satisfactory-blueprint-viewer/blueprint";
 import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
-import { connect, fill, giveWork, layout, makersOf, work } from "../src/plan.ts";
-import { innerMarks, lanesIn, marksIn, space, stackOf, upgradesFor } from "../src/stack.ts";
+import { connect, fill, giveWork, layout, makersOf, restOf, useAll, mendLinks, work } from "../src/plan.ts";
+import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
 import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
@@ -51,6 +51,18 @@ for (const g of GUIDE.blueprints) {
   );
 }
 
+// A saved plan keeps its connections when a blueprint gets a new version with its openings at other places.
+{
+  const sources = new Map(["iron-ingot", "iron-plate:1"].map((id) => [id, { key: id, blueprint: exampleBlueprint(id), piece: pieceOf(exampleBlueprint(id)) }])),
+    places = [...sources.keys()].map((source, i) => ({ id: "p" + i, source, x: i * 64, y: 0, z: 0, turn: 0 })),
+    plan = { places, links: [] };
+  check(!connect(plan, sources, places[0], places[1], "Desc_IronIngot"), "the plates do not take ingots");
+  const [link] = structuredClone(plan.links);
+  Object.assign(plan.links[0], { fromPort: "out ConveyorBeltMk1 0 99 0", toPort: "in ConveyorBeltMk1 0 99 0" });
+  mendLinks(plan, sources);
+  check(link.fromPort === plan.links[0].fromPort && link.toPort === plan.links[0].toPort, "a saved connection is lost when its blueprint has a new version");
+}
+
 // The copies of a row are joined, each belt in it is fast enough, and what joins them stands in nothing else.
 for (const { id, name } of EXAMPLES) {
   const blueprint = exampleBlueprint(id),
@@ -61,9 +73,20 @@ for (const { id, name } of EXAMPLES) {
     touches = (port) => lanesIn(s).some((l) => l.port === port && l.next && Math.abs(Math.abs(l.next[0] - l.at[0]) - (s.piece.max[0] - s.piece.min[0])) < 0.1),
     rate = (port) => Math.abs(s.piece.net[port.items[0]] ?? 0);
   // The marks in the file tell which item each opening is for, thus one copy alone has nothing to upgrade.
-  check(!lanesIn(s).some((l) => upgradesFor(s, l, 1, rate(l.port)).parts.length), `${name}: one copy alone has belts that are too slow`);
+  check(!lanesIn(s).some((l) => changesFor(s, l, 1, rate(l.port)).parts.some((q) => !q.down)), `${name}: one copy alone has belts that are too slow`);
   const inner = innerMarks(s, (port) => port.items[0], 1);
   check(!blueprint.buildings.some((b) => (inner.get(b.id) ?? 0) > markOf(b)), `${name}: the belts to its machines are too slow`);
+  // The files for the game have the slowest belts. At a low rate they are right, and those of a file with faster ones must go down.
+  const few = marksIn(s, stack, 0, (port) => rate(port) / 100),
+    low = new Map([...innerMarks(s, (port) => port.items[0], 0.01), ...few]);
+  check(
+    withMarks(blueprint, low).buildings.every((b) => !low.has(b.id) || markOf(b) === 1),
+    `${name}: has fast belts at a low rate`,
+  );
+  for (const l of lanesIn(s)) {
+    const [slow, fast] = [1, 5].map((built) => changesFor({ ...s, built }, l, 1, rate(l.port) / 100).parts);
+    check(!slow.length && (!l.lines.size || !rate(l.port) || (fast[0].mark === 1 && fast[0].down)), `${name}: does not say which belts to downgrade`);
+  }
   for (const port of s.piece.ports) {
     const own = joins.filter((j) => j.port === port);
     check(own.length === copies - 1 || touches(port), `${name}: ${port.items.map(itemName)} ${port.out ? "out" : "in"} is not joined in a row`);
@@ -72,7 +95,7 @@ for (const { id, name } of EXAMPLES) {
     if (!need || !lane.lines.size) continue;
     // The copy at the opening of the row has everything, and the one at the other end only its own.
     const at = [0, copies - 1].sort((a, b) => stack.carries(port, b) - stack.carries(port, a)),
-      [first, last] = at.map((i) => upgraded(blueprint, marksIn(s, stack, i, rate)).buildings.filter((b) => lane.lines.has(b.id)));
+      [first, last] = at.map((i) => withMarks(blueprint, marksIn(s, stack, i, rate)).buildings.filter((b) => lane.lines.has(b.id)));
     check(
       first.every((b) => markOf(b) >= need),
       `${name}: the first copy has no Mk.${need} for ${port.items.map(itemName)}`,
@@ -81,7 +104,7 @@ for (const { id, name } of EXAMPLES) {
       last.every((b) => markOf(b) >= markFor(rate(port), port.pipe)),
       `${name}: the last copy is too slow for ${port.items.map(itemName)}`,
     );
-    const [most] = upgradesFor(s, lane, copies, rate(port)).parts,
+    const [most] = changesFor(s, lane, copies, rate(port)).parts,
       slow = blueprint.buildings.some((b) => lane.lines.has(b.id) && markOf(b) < need);
     check(slow ? most?.mark === need : !most, `${name}: says Mk.${most?.mark} for ${port.items.map(itemName)}, and not Mk.${need}`);
   }
@@ -489,5 +512,44 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
     }
   // Each second one has the rows and floors of the person.
   check(small[0] < 0.75 * small[1], `Reflow takes ${small[0]} m² with its own stacks, and ${small[1]} m² with those of the person`);
+}
+// Fewer or more nodes change nothing after the mine. The nodes that are left go faster, and only a press uses more of them.
+{
+  const all = new Map(["Desc_SteelPipe", "Desc_SteelPlate", "Desc_SteelIngot"].map((i) => machineSource(machineKey(usualRecipe(i)))).map((s) => [s.key, s])),
+    key = (item) => machineKey(usualRecipe(item)),
+    coal = mineSource(mineKey("Desc_Coal")),
+    at = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
+    plan = { places: [at("coal", coal.key), at("steel", key("Desc_SteelIngot")), at("pipe", key("Desc_SteelPipe"), { goal: { item: "Desc_SteelPipe", rate: 160, auto: true } }), at("beam", key("Desc_SteelPlate"))], links: [] }, // prettier-ignore
+    of = (id) => plan.places.find((p) => p.id === id),
+    size = () => {
+      giveWork(plan, all);
+      return work(plan, all);
+    },
+    after = ({ copies, runs }) => JSON.stringify(["steel", "pipe", "beam"].map((id) => [copies[id], +runs[id].toFixed(6)]));
+  all.set(coal.key, coal);
+  connect(plan, all, of("coal"), of("steel"), "Desc_Coal");
+  connect(plan, all, of("steel"), of("pipe"), "Desc_SteelIngot");
+  connect(plan, all, of("steel"), of("beam"), "Desc_SteelIngot");
+  const free = size(),
+    need = free.flows[plan.links[0].id];
+  check(free.copies.coal.copies === Math.ceil(need / 120), `mines: ${free.copies.coal.copies} nodes for ${need}`);
+  for (const limit of [1, 2, 3, 6]) {
+    of("coal").limit = limit;
+    const r = size();
+    check(after(r) === after(free), `mines: a limit of ${limit} changes ${after(free)} to ${after(r)}`);
+    check(near(r.copies.coal.copies * r.copies.coal.speed * 120, need) && r.copies.coal.copies <= limit, `mines: ${JSON.stringify(r.copies.coal)} with ${limit} nodes`);
+  }
+  const rest = restOf(plan, size(), of("coal"));
+  useAll(plan, size(), of("coal"));
+  const full = size();
+  check(rest > 1 && near(full.runs.coal, 6) && near(full.runs.pipe / full.runs.beam, free.runs.pipe / free.runs.beam), `mines: ${JSON.stringify(full.runs)} do not use all`);
+  // Without more speed, there is less, and the page says so.
+  Object.assign(of("coal"), { limit: 1, clock: 1 });
+  const less = size();
+  check(less.copies.coal.speed === 1 && less.problems.some((q) => /because of a limit/.test(q.text)), "mines: too little coal is no problem");
+  // A clock speed without a limit needs fewer nodes.
+  Object.assign(of("coal"), { limit: undefined, clock: 2.5 });
+  const fast = size();
+  check(near(fast.copies.coal.copies, Math.ceil(fast.runs.coal / 2.5)), `mines: ${JSON.stringify(fast.copies.coal)} at the highest speed`);
 }
 finish(`${EXAMPLES.length} blueprints and ${GUIDE.designs.length} designs agree with the guide`);
