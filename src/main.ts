@@ -36,6 +36,7 @@ import {
   type Vec3,
 } from "satisfactory-blueprint-viewer/model";
 import { RECIPES, isFluid, itemName, pieceOf, rateText, ratesOf, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
+import { createBackground } from "./background";
 import { openChooser, type Choice } from "./chooser";
 import { $, el, follow, pullLine, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
@@ -43,9 +44,10 @@ import { GATE, addOutpost, bundlesAt, copyOutpost, dissolve, endsFor, moveInto, 
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
-import { SPREAD, arrange, spreadOf } from "./arrange";
+import { SPREAD, spreadOf } from "./arrange";
+import { askOf, reflow, type Answer } from "./reflow";
 import { beltMark, canHaveRows, canStack, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, upgradesFor } from "./stack";
-import { ABOVE, DECK, chooseEnds, stretches, waysOf, type Join, type Overflow, type UtilityLine, type Split, type Way } from "./ways";
+import { ABOVE, DECK, stretches, type Join, type Overflow, type UtilityLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import { sameStart, type Strand } from "./strands";
 import {
@@ -89,10 +91,15 @@ const rates = (o: Record<string, number>) => Object.entries(o).map(([i, v]): [st
 
 // ---- The blueprints ----
 const sources = new Map<string, Source>(),
+  /** The last layouts by their key, for Undo and for changes that move nothing. */
+  answers = new Map<string, Answer>(),
   /** The files that a person added, to save them with the plan. */
   files = new Map<string, { name: string; main: string; config?: string }>();
+/** Another file with the same name came in. What the page knows about the old one does not count for it. */
+let edition = 0;
 function addSource(key: string, name: string, blueprint: Blueprint) {
   const s = { key, name, blueprint, piece: pieceOf(blueprint) };
+  if (sources.has(key)) edition++;
   sources.set(key, s);
   forgetShapes(key);
   return s;
@@ -270,28 +277,68 @@ function change(f: () => void, undo = true) {
   if (!there(chosen)) chosen = undefined;
   if (!many.every(there)) many = [];
   result = work(plan, sources);
-  // The page keeps the plan in order, until the person moves something.
-  if (!plan.manual) {
-    arrange(plan, sources, result);
-    result = work(plan, sources);
-  } else if (sizes && result.problems.some((q) => q.tight)) {
+  if (plan.manual && sizes && result.problems.some((q) => q.tight)) {
     // A blueprint that needs more copies takes more space. The others make room, and only what the person put in the same space stays there.
     makeRoom(plan, sources, result.copies, sizes);
     result = work(plan, sources);
   }
-  chooseEnds(plan, sources, result);
-  ({ strands, ways, utilityLines, joins, overflows, splits } = waysOf(plan, sources, result));
   for (const o of [undefined, ...(plan.outposts ?? [])]) {
     const cards = cardsAt(plan, o?.id);
     if (!(o ?? plan).drawn || !cards.some((c) => c.node)) layout(plan, sources, result, o?.id);
     else for (const c of cards) if (!c.node) newCard(c);
   }
+  // The page keeps the plan in order, until the person moves something. That can take long, thus the 3D view follows later.
+  const ask = askOf(plan, sources, result, edition),
+    known = plan.places.length ? answers.get(ask.key) : reflow(ask);
+  waiting = known ? undefined : ask.key;
+  if (known) use(known);
+  else {
+    // Where it still has to put them, it does not matter if two stand in the same space.
+    if (!plan.manual) result.problems = result.problems.filter((q) => !q.tight);
+    inBackground(ask);
+  }
+  save();
+  show();
+  if (known) runLater();
+}
+function save() {
   try {
     localStorage.setItem(KEY, toFile());
   } catch {
     // The storage is full or not permitted. The person can save a file.
   }
-  show();
+}
+/** The key of the layout that the 3D view waits for. */
+let waiting: string | undefined;
+const later: (() => void)[] = [],
+  inBackground = createBackground(
+    (answer) => {
+      answers.set(answer.key, answer);
+      if (answers.size > 20) answers.delete(answers.keys().next().value!);
+      // The plan is another one by now, and the page knew the layout for it.
+      if (answer.key !== waiting) return;
+      waiting = undefined;
+      use(answer);
+      save();
+      showModel();
+      refreshDetails();
+      runLater();
+    },
+    () => ($("working").hidden = false),
+  );
+/** Put everything where the layout has it. */
+function use(answer: Answer) {
+  for (const { id, ...spot } of answer.spots) Object.assign(byId(id), structuredClone(spot));
+  ({ strands, ways, utilityLines, joins, overflows, splits } = answer);
+  result = work(plan, sources);
+}
+/** Do something that needs the places of the blueprints: now, or when the layout is there. */
+function whenPlaced(f: () => void) {
+  later.push(f);
+  if (!waiting) runLater();
+}
+function runLater() {
+  while (!waiting && later.length) later.shift()!();
 }
 /** What a sink gets in a minute: of one item, or of all. */
 const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + (l.to === id && (!item || l.item === item) ? (result.flows[l.id] ?? 0) : 0), 0),
@@ -990,14 +1037,19 @@ function build(model: Model) {
       .find((b) => b.id === wire)
       ?.links.map((l) => l.id),
   );
-  for (const s of utilityLines) {
-    if (!s.links.every((id) => ((l) => groups.has(l.from) && groups.has(l.to))(strands.find((l) => l.id === id)!))) continue;
-    drawUtilityLine(
-      model.root,
-      s,
-      s.links.some((id) => chosenLinks.has(strands.find((l) => l.id === id)!.of)),
-    );
-  }
+  drawnLines = new Map(
+    utilityLines.flatMap((s) => {
+      const own = s.links.map((id) => strands.find((l) => l.id === id)!);
+      if (!own.every((l) => groups.has(l.from) && groups.has(l.to))) return [];
+      return [
+        drawUtilityLine(
+          model.root,
+          s,
+          own.some((l) => chosenLinks.has(l.of)),
+        ),
+      ];
+    }),
+  );
 }
 /** If a point is on a belt or a pipe. */
 const isOn = (path: Vec3[], at: THREE.Vector3) =>
@@ -1007,7 +1059,16 @@ function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
   if (pipe) model.pipe(model.root, path);
   else beltLine(model, model.root, path, { mark: beltMark(rate, false), moving: rate > 0.001 });
 }
+/** The utility lines of the last model. Most changes leave them as they are. */
+let drawnLines = new Map<string, THREE.Object3D>();
 function drawUtilityLine(root: THREE.Object3D, s: UtilityLine, on: boolean) {
+  const { path, decks, y, legs } = s,
+    key = JSON.stringify([path, decks, y, legs, on]),
+    g = drawnLines.get(key) ?? utilityLineShape(s, on);
+  root.add(g);
+  return [key, g] as const;
+}
+function utilityLineShape(s: UtilityLine, on: boolean) {
   const g = new THREE.Group(),
     top = s.y + (s.decks - 1) * DECK.up,
     half = DECK.wide / 2;
@@ -1055,10 +1116,11 @@ function drawUtilityLine(root: THREE.Object3D, s: UtilityLine, on: boolean) {
     beam([0.6, 0.4, DECK.wide], [0, y - 1.2]);
   }
   for (const at of poles) powerPole(g, { at, height: 6 });
-  merge(g);
-  poles.slice(1).forEach(([x, h, z], i) => powerLine(g, { from: [poles[i][0], poles[i][1] + 6, poles[i][2]], to: [x, h + 6, z] }));
   hypertube(g, { points: [], path: tubeAlong(s.path, y) });
-  root.add(g);
+  poles.slice(1).forEach(([x, h, z], i) => powerLine(g, { from: [poles[i][0], poles[i][1] + 6, poles[i][2]], to: [x, h + 6, z] }));
+  // Also the many rings of the tube are one part then, because each part that three.js draws takes time.
+  merge(g);
+  return g;
 }
 /** The space between two supports of a hypertube, and between two power poles. */
 const SUPPORT = 24,
@@ -1103,7 +1165,28 @@ const viewer = createViewer($("view"), { controls: $("controls"), onPress: press
 $("view").classList.add("bare");
 $("controls").querySelector("[data-a=labels]")!.textContent = "Show labels";
 
-function show() {
+const resetView = () => $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
+/** What the 3D view shows now. */
+let shown = "",
+  /** Shows the sign after a moment. For a short wait, it would only be a flash. */
+  sign = 0;
+/** Make the 3D model again, if something in it changed. While its layout is not there, the old model stays, with a sign that the page works on it. */
+function showModel() {
+  $("model").ariaBusy = String(!!waiting);
+  if (waiting) return void (sign ||= window.setTimeout(() => ($("working").hidden = false), 200));
+  clearTimeout(sign);
+  sign = 0;
+  $("working").hidden = true;
+  const now = JSON.stringify([
+    plan.places.map((p) => ({ ...p, node: 0, limit: 0, goal: 0 })),
+    plan.links,
+    plan.outposts?.map((o) => ({ ...o, node: 0 })),
+    result.copies,
+    result.flows,
+    [open, chosen, many, wire, joining?.place, joining?.port.id, chained, edition],
+  ]);
+  if (now === shown) return;
+  shown = now;
   viewer.show({
     key: "plan " + (open ?? ""),
     label: `3D model of ${outpostOf(plan, open)?.name ?? "the factory"}, ${countText(placesIn(plan, open))}`,
@@ -1115,6 +1198,9 @@ function show() {
     },
     height: () => 6,
   });
+}
+function show() {
+  showModel();
   showGraph();
   $("empty").hidden = plan.places.length + (plan.outposts?.length ?? 0) > 0;
   $("way").hidden = !open;
@@ -1136,6 +1222,7 @@ function show() {
 }
 /** The details of what the person chose, or the numbers of the factory if they opened those. Without both, nothing covers the views. */
 function showDetails() {
+  typed = false;
   const { activeElement: at } = document,
     focus = at?.id,
     parts = details(),
@@ -1147,6 +1234,23 @@ function showDetails() {
   $("summary").hidden = empty || !$("details").hidden;
   $("summary").replaceChildren(...summaryText());
   if (focus && !at!.isConnected) document.getElementById(focus)?.focus();
+}
+
+/** The person typed something that the plan does not have yet. */
+let typed = false;
+$("details").addEventListener("input", () => (typed = true));
+/** The layout is there. The details show the rows, the belts and what to build, thus they can be different now. */
+function refreshDetails() {
+  const now = (["chosen", "total"] as const).flatMap((id) => [...$(id).children]),
+    fields = (l: Element[]) => l.flatMap((e) => [...e.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")]),
+    values = (l: Element[]) => fields(l).map((e) => e.value).join("\n"), // prettier-ignore
+    parts = details(),
+    next = (parts.length || !summary ? parts : total()) as Element[];
+  if (next.length === now.length && next.every((e, i) => e.isEqualNode(now[i])) && values(next) === values(now)) return;
+  // What the person types now stays. The rest shows after that.
+  const at = document.activeElement;
+  if (typed && at instanceof HTMLInputElement && fields(now).includes(at)) return void at.addEventListener("focusout", () => setTimeout(showDetails), { once: true });
+  showDetails();
 }
 
 /** How many blueprints there are, and how many machines that are in none. */
@@ -1361,6 +1465,8 @@ function wayBelow(ray: THREE.Ray) {
   return best?.id;
 }
 function press(e: PointerEvent, ray: THREE.Ray): boolean {
+  // The old model can still turn, but what it shows is not the plan.
+  if (waiting) return false;
   const it = below(ray);
   if (it && "ball" in it) {
     const { place: id, port } = it.ball!;
@@ -1507,7 +1613,7 @@ function pressPort(id: string, port: Port) {
 }
 
 // ---- The numbers ----
-function numberInput(id: string, value: number | undefined, set: (v: number | undefined) => void, props: Record<string, unknown> = {}) {
+function numberInput(id: string, value: number | undefined, set: (v: number | undefined) => void, props: Record<string, unknown> = {}, run = (f: () => void) => change(f)) {
   return el("input", {
     id,
     type: "number",
@@ -1518,7 +1624,7 @@ function numberInput(id: string, value: number | undefined, set: (v: number | un
     ...props,
     onchange(e: Event) {
       const v = (e.target as HTMLInputElement).value.trim();
-      change(() => set(v === "" || !(+v >= 0) ? undefined : +v));
+      run(() => set(v === "" || !(+v >= 0) ? undefined : +v));
     },
   });
 }
@@ -1801,11 +1907,16 @@ function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string)
     ...(rest ? [el("div", { className: "joint" }, rest)] : []),
   );
 }
+/** The person puts a place somewhere. After that, all others stay where they are, thus they need their places first. */
+const byHand = (p: Place, f: (p: Place) => void) =>
+  whenPlaced(() => {
+    if (byId(p.id)) change(() => (f(byId(p.id)), (plan.manual = true)));
+  });
 const placeButtons = (p: Place) => [
   el(
     "div",
     { className: "files" },
-    button("Turn", () => change(() => ((p.turn = (p.turn + 1) % 4), (plan.manual = true), snap(p, sourceOf(p))))),
+    button("Turn", () => byHand(p, (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
     button("Copy", () =>
       change(() => {
         const c: Place = { ...structuredClone(p), id: newId(plan.places), z: p.z + sizeOf(sourceOf(p)).l + 8 };
@@ -1822,7 +1933,13 @@ const placeFields = (p: Place) =>
     { className: "fields" },
     field(
       "Height in m",
-      numberInput("height", p.y, (v) => ((p.y = v ?? 0), (plan.manual = true)), { step: "4" }),
+      numberInput(
+        "height",
+        p.y,
+        (v) => (p.y = v ?? 0),
+        { step: "4" },
+        (f) => byHand(p, f),
+      ),
       true,
     ),
     whereSelect([p.id], p.in),
@@ -2041,7 +2158,7 @@ function buildChain(p: Place) {
     giveWork(plan, sources);
     settle(old, p, -1);
   });
-  $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
+  whenPlaced(resetView);
 }
 
 const nameOf = (id: string) => (byId(id) ? sourceOf(byId(id)).name : outpostOf(plan, id)?.name) ?? "";
@@ -2182,7 +2299,7 @@ $("arrange").onclick = () => change(inOrder);
   };
   input.onchange = () => {
     going = false;
-    $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
+    whenPlaced(resetView);
   };
 }
 $("chained").ariaPressed = String(chained);
@@ -2222,7 +2339,7 @@ $("example").onclick = async () => {
     plan = { places: [snap(p, s)], links: [] };
     fill(plan, sources, p, standardBlueprint);
   });
-  $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
+  whenPlaced(resetView);
 };
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") {

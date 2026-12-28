@@ -126,6 +126,39 @@ select {
   background: #6b2a20;
   color: #fff;
 }
+/* The layout is not there yet. */
+.working {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  margin: auto;
+  width: fit-content;
+  height: fit-content;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 6px;
+  background: var(--deep);
+  font-weight: 600;
+  pointer-events: none;
+}
+.working i {
+  width: 20px;
+  height: 20px;
+  border: 3px solid #6d707c;
+  border-top-color: var(--or);
+  border-radius: 50%;
+  animation: turn 0.8s linear infinite;
+}
+#view:has(~ .working:not([hidden])) {
+  opacity: 0.5;
+}
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
 .tools {
   display: flex;
   gap: 6px;
