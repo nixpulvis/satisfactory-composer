@@ -27,6 +27,7 @@ export function sinkSource(): Source {
     ],
   });
   add("PowerPoleMk1", [1, 1, 1]);
+  add("PowerLine", [0, 0, 0], { wire: ["2", "0"] });
   for (const x of [4, 12]) for (const z of [4, 12]) add("Foundation_8x1_01", [x, 0.5, z]);
   const blueprint: Blueprint = { name: SINK_NAME, description: "", designer: [2, 2, 3], cost: [], buildings, gameBuild: 0 };
   return { key: SINK, name: SINK_NAME, blueprint, piece: pieceOf(blueprint) };

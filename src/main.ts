@@ -1,7 +1,7 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
-import { BlueprintError, drawBlueprint, markOf, readBlueprint, upgraded, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import { BlueprintError, chainPower, drawBlueprint, markOf, readBlueprint, upgraded, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import {
   MAT,
   Model,
@@ -671,11 +671,19 @@ const shapeOf = (s: Source, { belt, open, marks = new Map() }: { belt?: number; 
 /** Each opening of a machine has the belt or the pipe that its row needs. */
 const machineShapeOf = (s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
   shapeAs([s.key, ...Object.values(marks), first, last].join(" "), () => machineShape(s.blueprint, marks, first, last));
+/** Power goes from machine to machine, and not over poles. It is a setting of the app, and not of a plan. The person's own blueprints stay as they are. */
+const POWER = LIVE + " power";
+let chained = false;
+try {
+  chained = localStorage.getItem(POWER) === "chained";
+} catch {
+  // Without storage, each visit starts with poles.
+}
 function shapeAs(key: string, blueprint: () => Blueprint) {
   let g = shapes.get(key)!;
   if (!g) {
     const m = new Model(document.createElement("div"));
-    const file = blueprint(),
+    const file = chained && !key.startsWith("file:") ? chainPower(blueprint()) : blueprint(),
       own: Metres = new Map();
     drawBlueprint(m, file);
     for (const b of file.buildings) {
@@ -2160,6 +2168,18 @@ $("arrange").onclick = () => change(inOrder);
     $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
   };
 }
+$("chained").ariaPressed = String(chained);
+$("chained").onclick = () => {
+  chained = !chained;
+  $("chained").ariaPressed = String(chained);
+  try {
+    localStorage.setItem(POWER, chained ? "chained" : "poles");
+  } catch {
+    // The setting then only lasts for this visit.
+  }
+  shapes.clear();
+  show();
+};
 $("clear").onclick = () => change(() => (plan = { places: [], links: [] }));
 $("save").onclick = () => {
   const a = el("a", { href: URL.createObjectURL(new Blob([toFile()], { type: "application/json" })), download: "factory-plan.json" });
