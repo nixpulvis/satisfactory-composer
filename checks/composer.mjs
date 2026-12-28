@@ -8,7 +8,7 @@ import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
-import { connect, fill, giveWork, layout, makersOf, work } from "../src/plan.ts";
+import { connect, fill, giveWork, layout, makersOf, mendLinks, work } from "../src/plan.ts";
 import { innerMarks, lanesIn, marksIn, space, stackOf, upgradesFor } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
@@ -49,6 +49,18 @@ for (const g of GUIDE.blueprints) {
     [0, 2].every((k) => Math.abs(p.min[k] + p.max[k]) <= 8 && Math.abs(p.min[k]) % 4 < 0.01),
     `${name}: is not in the middle of its designer`,
   );
+}
+
+// A saved plan keeps its connections when a blueprint gets a new version with its openings at other places.
+{
+  const sources = new Map(["iron-ingot", "iron-plate:1"].map((id) => [id, { key: id, blueprint: exampleBlueprint(id), piece: pieceOf(exampleBlueprint(id)) }])),
+    places = [...sources.keys()].map((source, i) => ({ id: "p" + i, source, x: i * 64, y: 0, z: 0, turn: 0 })),
+    plan = { places, links: [] };
+  check(!connect(plan, sources, places[0], places[1], "Desc_IronIngot"), "the plates do not take ingots");
+  const [link] = structuredClone(plan.links);
+  Object.assign(plan.links[0], { fromPort: "out ConveyorBeltMk1 0 99 0", toPort: "in ConveyorBeltMk1 0 99 0" });
+  mendLinks(plan, sources);
+  check(link.fromPort === plan.links[0].fromPort && link.toPort === plan.links[0].toPort, "a saved connection is lost when its blueprint has a new version");
 }
 
 // The copies of a row are joined, each belt in it is fast enough, and what joins them stands in nothing else.

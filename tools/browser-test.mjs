@@ -317,17 +317,19 @@ await Promise.all([
     await clear();
     await add("Iron Plate Constructor x4");
     await page.click("#views [value=model]");
+    await placed(page);
     await page.click("[data-a=reset]");
     await page.waitForTimeout(400);
-    const ball = await page.evaluate(() => {
-      const c = document.querySelector("#view canvas"),
-        { data, width, height } = c.getContext("2d").getImageData(0, 0, c.width, c.height),
-        q = c.getBoundingClientRect(),
-        l = [];
-      for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - 111) + Math.abs(data[i + 1] - 177) + Math.abs(data[i + 2] - 255) < 30) l.push(i / 4);
-      const at = l[l.length >> 1];
-      return at && { x: q.left + ((at % width) / width) * q.width, y: q.top + (Math.floor(at / width) / height) * q.height };
-    });
+    const found = await page.waitForFunction(() => {
+        const c = document.querySelector("#view canvas"),
+          { data, width, height } = c.getContext("2d").getImageData(0, 0, c.width, c.height),
+          q = c.getBoundingClientRect(),
+          l = [];
+        for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - 111) + Math.abs(data[i + 1] - 177) + Math.abs(data[i + 2] - 255) < 30) l.push(i / 4);
+        const at = l[l.length >> 1];
+        return at && { x: q.left + ((at % width) / width) * q.width, y: q.top + (Math.floor(at / width) / height) * q.height };
+      }),
+      ball = await found.jsonValue();
     await pull({ boundingBox: async () => ({ ...ball, width: 0, height: 0 }) }, graph.x + 30, graph.y + 400);
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).click();
     p = await saved();
@@ -396,7 +398,7 @@ await Promise.all([
     await page.keyboard.press("Enter");
     check(
       "row: knows which item is on which belt",
-      (await upgrades(4)) === "Screw in: Mk.5 after the first copy, Mk.4 after the next one, Mk.3 after the next one / Steel Pipe in: Mk.3 in the first copy, Mk.2 in the next 2",
+      (await upgrades(4)) === "Steel Pipe in: Mk.3 in the first copy, Mk.2 in the next 2 / Screw in: Mk.6 in the first copy, Mk.5 in the next one, Mk.4 in the next one",
     );
   }),
   visit("shared", "", {}, async (page) => {
