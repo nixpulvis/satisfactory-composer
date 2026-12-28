@@ -338,8 +338,11 @@ await Promise.all([
         "Iron Ingot in: Mk.4 in the first copy, Mk.3 in the next 2, Mk.2 in the next one / Iron Rod out: Mk.4 in the first copy, Mk.3 in the next 2, Mk.2 in the next one",
     );
     check("row: a faster belt is no problem", !/It needs a Mk|fast enough/.test(await page.locator("#chosen").innerText()));
+    // More than the fastest belt can carry: the copies stand in more rows, also if the person asks for one.
     await upgrades(30);
-    check("row: says when no belt is fast enough", /No belt is fast enough/.test(await page.locator("#chosen").innerText()));
+    const rows = await Promise.all(["#rows", "#columns", "#floors"].map((id) => page.inputValue(id))),
+      says = await page.locator("#chosen").innerText();
+    check(`row: too much for one belt makes more rows: ${rows}`, rows.join() === "2,15,1" && /enough for 20 copies/.test(says) && !/No belt is fast enough/.test(says));
     // Four inputs: the screws are at the opening whose belts are made for them.
     await page.keyboard.press("Escape");
     await page.click("#add");

@@ -13,8 +13,9 @@ import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, arrange, spreadOf } from "./arrange";
-import { beltMark, canHaveRows, canStack, innerMarks, lanesIn, marksIn, portAt, sizeOf, space, stackOf, toWorld, upgradesFor } from "./stack";
+import { beltMark, canHaveRows, canStack, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, upgradesFor } from "./stack";
 import { ABOVE, DECK, chooseEnds, stretches, waysOf, type Join, type Overflow, type Skyway, type Split, type Way } from "./ways";
+import type { Strand } from "./strands";
 import {
   CARD,
   beside,
@@ -196,6 +197,7 @@ const LIVE = "satisfactory-composer",
   KEY = LIVE + (/\/pr-preview\/pr-\d+\//.exec(location.pathname)?.[0] ?? "");
 let plan: Plan = { places: [], links: [] },
   result: Result,
+  strands: Strand[] = [],
   ways = new Map<string, Way>(),
   skyways: Skyway[] = [],
   joins: Join[] = [],
@@ -235,11 +237,11 @@ function change(f: () => void, undo = true) {
   result = work(plan, sources);
   // The page keeps the plan in order, until the person moves something.
   if (!plan.manual) {
-    arrange(plan, sources, result.copies);
+    arrange(plan, sources, result);
     result = work(plan, sources);
   }
   chooseEnds(plan, sources, result);
-  ({ ways, skyways, joins, overflows, splits } = waysOf(plan, sources, result));
+  ({ strands, ways, skyways, joins, overflows, splits } = waysOf(plan, sources, result));
   for (const o of [undefined, ...(plan.outposts ?? [])]) {
     const cards = cardsAt(plan, o?.id);
     if (!(o ?? plan).drawn || !cards.some((c) => c.node)) layout(plan, sources, result, o?.id);
@@ -730,14 +732,19 @@ function build(model: Model) {
       far: [number, number, number] = [stack.columns - 1, stack.rows - 1, stack.floors - 1],
       g = turned(model.root, { at: [p.x, p.y, p.z], turns: p.turn }),
       mine = mineOf(s.key),
-      belt = mine ? beltMark(n * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)) : s.key === SINK ? beltMark(sunk(p.id), false) : undefined,
+      belt = mine
+        ? beltMark(stack.columns * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item))
+        : s.key === SINK
+          ? beltMark((sunk(p.id) / n) * stack.columns, false)
+          : undefined,
       rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
       machine = !!recipeOf(s.key),
       inner = belt || machine ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed),
-      first = p.back ? n - 1 : 0,
+      /** If nothing comes to a node from another one of its row. */
+      isFirst = (i: number) => (p.back ? i === n - 1 || i % stack.columns === stack.columns - 1 : i % stack.columns === 0),
       /** The model of one copy. Its belts are as fast as its place in the row needs. */
       shapeAt = (i: number) => {
-        if (belt) return shapeOf(s, { belt, open: mine && i === first ? (p.back ? "right" : "left") : undefined });
+        if (belt) return shapeOf(s, { belt, open: mine && isFirst(i) ? (p.back ? "right" : "left") : undefined });
         if (!machine) return shapeOf(s, { marks: new Map([...inner!, ...marksIn(s, stack, i, (port) => rate.get(port)!)]) });
         const column = i % stack.columns,
           marks = Object.fromEntries(s.piece.ports.map((q) => [q.id, beltMark(rate.get(q)! * stack.carries(q, i), q.pipe)]));
@@ -780,18 +787,19 @@ function build(model: Model) {
     const top = toWorld(p, s, [(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2], [far[0] / 2, far[1] / 2, far[2]]);
     model.label(s.name, top, { sub: isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "", color: p.id === chosen ? "#fa9549" : undefined });
     for (const port of s.piece.ports) {
-      const { at } = portAt(p, s, port, copies),
-        used = plan.links.some((q) => (port.out ? q.from === p.id && q.fromPort === port.id : q.to === p.id && q.toPort === port.id)),
+      const used = plan.links.some((q) => (port.out ? q.from === p.id && q.fromPort === port.id : q.to === p.id && q.toPort === port.id)),
         wait = joining?.place === p.id && joining.port.id === port.id,
         fit = wait || fits(p, port).length > 0;
       if (joining && !fit) continue;
-      const o = new THREE.Mesh(BALL, fit ? MARK.fits : port.out ? MARK.out : MARK.in),
-        r = fit ? 2.4 : used ? 0.8 : 1.5;
-      o.position.set(...at);
-      o.scale.setScalar(r);
-      o.renderOrder = 10;
-      model.root.add(o);
-      balls.push({ place: p.id, port, at: o.position.clone(), r });
+      const r = fit ? 2.4 : used ? 0.8 : 1.5;
+      for (const { at } of stack.gates(port)) {
+        const o = new THREE.Mesh(BALL, fit ? MARK.fits : port.out ? MARK.out : MARK.in);
+        o.position.set(...at);
+        o.scale.setScalar(r);
+        o.renderOrder = 10;
+        model.root.add(o);
+        balls.push({ place: p.id, port, at: o.position.clone(), r });
+      }
     }
   }
   // The lines in the stacks.
@@ -803,10 +811,10 @@ function build(model: Model) {
     }
   }
   // The belts and the pipes between the blueprints. What two connections share is one belt that carries both.
-  const shown = new Map(plan.links.flatMap((l) => (groups.has(l.from) && groups.has(l.to) && ways.has(l.id) ? [[l.id, l] as const] : []))),
+  const shown = new Map(strands.flatMap((l) => (groups.has(l.from) && groups.has(l.to) && ways.has(l.id) ? [[l.id, l] as const] : []))),
     nodes = [...splits, ...joins, ...overflows].map((n) => n.at);
   for (const { path, links } of stretches(new Map([...ways].filter(([id]) => shown.has(id))), nodes)) {
-    const rate = links.reduce((sum, id) => sum + (result.flows[id] ?? 0), 0);
+    const rate = links.reduce((sum, id) => sum + shown.get(id)!.flow, 0);
     drawLine(model, path, isFluid(shown.get(links[0])!.item), rate);
   }
   for (const { at, item, links } of splits) {
@@ -814,10 +822,9 @@ function build(model: Model) {
     if (isFluid(item)) pipelineJunction(model.root, { at });
     else splitter(model.root, { at: [at[0], at[1] - 1, at[2]] });
   }
-  for (const l of plan.links) {
-    const way = ways.get(l.id);
-    if (!groups.has(l.from) || !groups.has(l.to) || !way) continue;
-    const flow = result.flows[l.id] ?? 0,
+  for (const l of shown.values()) {
+    const way = ways.get(l.id)!,
+      { flow } = l,
       pipe = isFluid(l.item),
       mark = beltMark(flow, pipe);
     // The label is at the middle of the longest part.
@@ -829,14 +836,14 @@ function build(model: Model) {
     });
   }
   for (const j of joins) {
-    const [to] = plan.links.filter((l) => l.id === j.first[0]);
+    const to = strands.find((l) => l.id === j.first[0])!;
     if (!groups.has(to.to)) continue;
     if (j.pipe) pipelineJunction(model.root, { at: j.at });
     else splitter(model.root, { at: [j.at[0], j.at[1] - 1, j.at[2]] });
     model.label(j.pipe ? "Priority junction" : "Priority Merger", [j.at[0], j.at[1] + 2, j.at[2]], { sub: `${itemName(to.item)} from ${sourceOf(byId(to.from)).name} goes first` });
   }
   for (const { at, item, link } of overflows) {
-    const l = plan.links.find((q) => q.id === link)!;
+    const l = strands.find((q) => q.id === link)!;
     if (!groups.has(l.from) || !groups.has(l.to)) continue;
     splitter(model.root, { at: [at[0], at[1] - 1, at[2]] });
     model.label("Smart Splitter", [at[0], at[1] + 2, at[2]], { sub: `Overflow of ${itemName(item)} to the ${sourceOf(byId(l.to)).name}` });
@@ -847,11 +854,11 @@ function build(model: Model) {
       ?.links.map((l) => l.id),
   );
   for (const s of skyways) {
-    if (!s.links.every((id) => ((l) => groups.has(l.from) && groups.has(l.to))(plan.links.find((l) => l.id === id)!))) continue;
+    if (!s.links.every((id) => ((l) => groups.has(l.from) && groups.has(l.to))(strands.find((l) => l.id === id)!))) continue;
     drawSkyway(
       model.root,
       s,
-      s.links.some((id) => chosenLinks.has(id)),
+      s.links.some((id) => chosenLinks.has(strands.find((l) => l.id === id)!.of)),
     );
   }
 }
@@ -863,7 +870,7 @@ function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
 function drawSkyway(root: THREE.Object3D, s: Skyway, on: boolean) {
   const g = new THREE.Group(),
     top = s.y + (s.decks - 1) * DECK.up,
-    half = DECK.wide / 2;
+    half = s.wide / 2;
   s.path.slice(1).forEach(([x1, z1], i) => {
     const [x0, z0] = s.path[i],
       along = z0 === z1,
@@ -877,7 +884,7 @@ function drawSkyway(root: THREE.Object3D, s: Skyway, on: boolean) {
           ? box(g, { size: [long, h, w], at: [mid, y, z0 + side], material: m, edges: true })
           : box(g, { size: [w, h, long], at: [x0 + side, y, mid], material: m, edges: true });
     for (let d = 0; d < s.decks; d++) {
-      part(1, s.y + d * DECK.up, 0, DECK.wide, MAT.slab);
+      part(1, s.y + d * DECK.up, 0, s.wide, MAT.slab);
       for (const side of [0.5 - half, half - 0.5]) part(0.6, s.y + d * DECK.up + 1.2, side, 0.6, on ? MAT.light : MAT.orange);
     }
   });
@@ -885,8 +892,9 @@ function drawSkyway(root: THREE.Object3D, s: Skyway, on: boolean) {
     at: [x, z],
     along,
   } of s.legs) {
-    for (const side of [-3, 3]) box(g, { size: [1, top, 1], at: [x + (along === "z" ? side : 0), top / 2, z + (along === "x" ? side : 0)], material: MAT.slate, edges: true });
-    box(g, { size: [along === "z" ? 8 : 1.2, 0.8, along === "x" ? 8 : 1.2], at: [x, s.y - 0.9, z], material: MAT.slate, edges: true });
+    for (const side of [1 - half, half - 1])
+      box(g, { size: [1, top, 1], at: [x + (along === "z" ? side : 0), top / 2, z + (along === "x" ? side : 0)], material: MAT.slate, edges: true });
+    box(g, { size: [along === "z" ? s.wide : 1.2, 0.8, along === "x" ? s.wide : 1.2], at: [x, s.y - 0.9, z], material: MAT.slate, edges: true });
   }
   merge(g);
   root.add(g);
@@ -1136,12 +1144,14 @@ function below(ray: THREE.Ray) {
   }
   return best;
 }
+/** The belts and the pipes of a line of the graph. */
+const strandsIn = (b: Bundle) => strands.filter((l) => b.links.some((q) => q.id === l.of));
 /** The connection below the pointer, if the graph shows it too. */
 function wayBelow(ray: THREE.Ray) {
   let best: { id: string; far: number } | undefined;
   const [a, b, hit] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   for (const bundle of bundles)
-    for (const l of bundle.links) {
+    for (const l of strandsIn(bundle)) {
       if (!groups.has(l.from) || !groups.has(l.to)) continue;
       for (const part of ways.get(l.id)?.flat ?? [])
         part.slice(1).forEach((q, i) => {
@@ -1360,7 +1370,8 @@ function wayDetails(): Node[] {
       el("option", { value: "belt", selected: now === "belt" }, pipe ? "Pipe on the ground" : "Belt on the ground"),
       el("option", { value: "skyway", selected: now === "skyway" }, "Skyway"),
     ),
-    all = b.links.flatMap((l) => ways.get(l.id) ?? []),
+    own = strandsIn(b),
+    all = own.flatMap((l) => ways.get(l.id) ?? []),
     skies = [...new Set(all.flatMap((w) => w.sky ?? []))],
     parts: Node[] = [
       el("h2", {}, itemName(b.item)),
@@ -1368,16 +1379,15 @@ function wayDetails(): Node[] {
       el("p", { className: "soft" }, `${title(b.from)} to ${title(b.to)}`),
       el("div", { className: "fields" }, field("Goes on", select, true)),
       ul(
-        b.links.flatMap((l): [Child, string][] => {
-          const w = ways.get(l.id),
-            v = result.flows[l.id] ?? 0;
+        own.flatMap(({ id, flow: v }): [Child, string][] => {
+          const w = ways.get(id);
           return w ? [[pipe ? `Pipe Mk.${beltMark(v, true)}` : `Belt Mk.${beltMark(v, false)}`, `${Math.round(w.length)} m`]] : [];
         }),
       ),
     ];
-  const meet = joins.find((j) => b.links.some((l) => j.first.includes(l.id) || j.rest.includes(l.id)));
+  const meet = joins.find((j) => own.some((l) => j.first.includes(l.id) || j.rest.includes(l.id)));
   if (meet) {
-    const first = b.links.some((l) => meet.first.includes(l.id));
+    const first = own.some((l) => meet.first.includes(l.id));
     parts.push(
       el("h3", {}, first ? "Goes in first" : "Fills up the rest"),
       el(
@@ -1389,7 +1399,7 @@ function wayDetails(): Node[] {
       ),
     );
   }
-  if (overflows.some((o) => b.links.some((l) => l.id === o.link)))
+  if (overflows.some((o) => own.some((l) => l.id === o.link)))
     parts.push(
       el("h3", {}, "Only what is left over"),
       el("p", { className: "soft" }, "Put a Smart Splitter where the two belts part. Set its output to the sink to Overflow, and the other one to Any."),
@@ -1407,9 +1417,9 @@ function wayDetails(): Node[] {
 }
 const skywayParts = (s: Skyway): [Child, string][] => [
   ["Length", `${Math.round(s.length)} m`],
-  ["Belts and pipes on it", String(s.links.length)],
+  ["Belts and pipes on it", String(s.lines)],
   ...(s.decks > 1 ? [["Decks, one above the other", String(s.decks)] as [Child, string]] : []),
-  ["Foundations", String(Math.ceil(s.length / 8) * s.decks)],
+  ["Foundations", String(Math.ceil(s.length / 8) * (s.wide / DECK.wide) * s.decks)],
   ["Pairs of legs", String(s.legs.length)],
 ];
 /** What the person opened. It stays open for the next blueprint too. */
@@ -1650,6 +1660,15 @@ function stackFields(p: Place, s: Source, copies: number) {
       put(fixed ? { rows: 1, floors: Math.ceil(copies / v) } : { rows: Math.ceil(copies / v / most), floors: most });
     }),
     input("floors", "Floors", floors, (v) => put({ rows, floors: v })),
+    ...(p.most && longest(p) < copies
+      ? [
+          el(
+            "p",
+            { className: "soft all" },
+            `One belt or pipe is enough for ${longest(p) === 1 ? "one copy" : longest(p) + " copies"}. Thus no row is longer, and each part has its own.`,
+          ),
+        ]
+      : []),
     // Back to the choice of the page.
     ...(p.stack && !p.stack.auto
       ? [
@@ -1690,11 +1709,18 @@ function wiring(p: Place, s: Source, copies: number): Node[] {
   const stack = stackOf(p, s, copies),
     steps = wiringSteps(stack);
   if (!steps.length) return [];
+  // An opening has more than one line if one belt is not enough. Most of them are the same.
+  const lines = new Map<string, { port: Port; count: number }>();
+  for (const f of stack.feeds) {
+    if (!f.line) continue;
+    const key = `${f.port.id}\n${wiringOf(f, stack.floorHeight)}`;
+    lines.set(key, { port: f.port, count: (lines.get(key)?.count ?? 0) + 1 });
+  }
   return [
     fold(
       stack.floors > 1 ? "How to join the rows and floors" : "How to join the rows",
       el("ol", {}, ...steps.map((t) => el("li", {}, t))),
-      el("ul", {}, ...stack.feeds.filter((f) => f.line).map((f) => el("li", {}, el("b", {}, portName(p, f.port)), wiringOf(f, stack.floorHeight)))),
+      el("ul", {}, ...[...lines].map(([text, { port, count }]) => el("li", {}, el("b", {}, portName(p, port)), text.split("\n")[1] + (count > 1 ? ` (${count} times)` : "")))),
     ),
   ];
 }
@@ -1889,12 +1915,7 @@ function total(): Node[] {
     ...toBuild("Blueprints to build", (p) => !isSingle(p)),
     ...toBuild("Machines to build", isSingle),
     ...(skyways.length
-      ? [
-          fold(
-            "Skyways to build",
-            ul(skyways.map((s) => [`${nameOf(s.from)} to ${nameOf(s.to)}`, `${Math.round(s.length)} m, ${s.links.length === 1 ? "1 line" : s.links.length + " lines"}`])),
-          ),
-        ]
+      ? [fold("Skyways to build", ul(skyways.map((s) => [`${nameOf(s.from)} to ${nameOf(s.to)}`, `${Math.round(s.length)} m, ${s.lines === 1 ? "1 line" : s.lines + " lines"}`])))]
       : []),
   ];
 }

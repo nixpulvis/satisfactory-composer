@@ -1,6 +1,20 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
 import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
-import { RECIPES, copiesOf, isFluid, itemName, markFor, piecePower, sinkPoints, solve, type Piece, type Port, type Solution } from "satisfactory-blueprint-viewer/plan";
+import {
+  BELTS,
+  PIPES,
+  RECIPES,
+  copiesOf,
+  isFluid,
+  itemName,
+  markFor,
+  piecePower,
+  sinkPoints,
+  solve,
+  type Piece,
+  type Port,
+  type Solution,
+} from "satisfactory-blueprint-viewer/plan";
 import { isSink, sunkAt, whyNotSunk } from "./sinks.ts";
 import { sizeOf, space } from "./stack.ts";
 import { bundlesAt, shownAs, tradeOf, type Level } from "./outposts.ts";
@@ -29,6 +43,8 @@ export interface Place {
    * page, which a new layout can change.
    */
   stack?: { rows: number; floors: number; auto?: boolean };
+  /** How many copies the fastest belt or pipe can serve, by the id of the opening, where it can't serve all. The page works it out. */
+  most?: Record<string, number>;
   limit?: number;
   /** What it must make. auto is a goal of the page itself, for a blueprint that feeds nothing. It goes away when the person connects it. */
   goal?: { item: string; rate: number; auto?: boolean };
@@ -144,17 +160,24 @@ export function work(plan: Plan, sources: Sources): Result {
       });
     }
   }
-  // All connections at one opening share its belt, and so do all copies. It gets the mark that it needs, thus only what is too much for the fastest one is a problem.
-  for (const p of places)
+  // All connections at one opening share its belt, and so do the copies. It gets the mark that it needs. If the fastest one is not enough, the
+  // copies stand in more rows, thus only what is too much for one copy is a problem.
+  for (const p of places) {
+    delete p.most;
     for (const port of of(p.id).piece.ports) {
       const rate = rateAt(plan, p, of(p.id), port, { copies, flows: s.flows });
       if (markFor(rate, port.pipe)) continue;
+      const each = rate / copies[p.id].copies,
+        most = Math.floor((port.pipe ? PIPES : BELTS).at(-1)! / each + 1e-6);
+      p.most = { ...(p.most ?? {}), [port.id]: most };
+      if (most) continue;
       const item = itemAt(plan, p, of(p.id), port)!;
       problems.push({
         place: p.id,
-        text: `${number(rate)}${unit(item)} of ${itemName(item)} go ${port.out ? "out of" : "into"} ${of(p.id).name}. No ${port.pipe ? "pipe" : "belt"} is fast enough, so use more than one.`,
+        text: `${number(each)}${unit(item)} of ${itemName(item)} go ${port.out ? "out of" : "into"} one ${of(p.id).name}. No ${port.pipe ? "pipe" : "belt"} is fast enough for that.`,
       });
     }
+  }
   const boxes = places.map((p) => ({ p, ...space(p, sources.get(p.source)!, copies[p.id].copies) }));
   boxes.forEach((a, i) =>
     boxes.slice(i + 1).forEach((b) => {
