@@ -101,12 +101,26 @@ await Promise.all([
       power = async () => {
         await page.click("#menu-button");
         await page.click("#chained");
-        await page.waitForTimeout(500);
         return page.evaluate(() => [document.querySelector("#chained").ariaPressed, localStorage.getItem("satisfactory-composer power")].join());
       },
-      poles = await picture();
-    check("app: chained power goes on", (await power()) === "true,chained" && (await picture()) !== poles);
-    check("app: chained power goes off again", (await power()) === "false,poles" && (await picture()) === poles);
+      // The picture when nothing in it changes any more.
+      still = async () => {
+        for (let last, now = await picture(); ; last = now, now = await picture()) {
+          if (now === last) return now;
+          await page.waitForTimeout(300);
+        }
+      },
+      poles = await still(),
+      // On a slow computer the new picture takes a moment.
+      hasPoles = async (yes) => {
+        for (let i = 0; i < 100; i++) {
+          if (((await picture()) === poles) === yes) return true;
+          await page.waitForTimeout(100);
+        }
+        return false;
+      };
+    check("app: chained power goes on", (await power()) === "true,chained" && (await hasPoles(false)));
+    check("app: chained power goes off again", (await power()) === "false,poles" && (await hasPoles(true)));
     const far = () => page.locator("#view canvas").evaluate((c) => +c.dataset.cam.split(",")[2]),
       d = await far();
     await page.locator("#view canvas").hover();
