@@ -2038,6 +2038,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(sinks ? [counted(sinks, SINK_NAME)] : []),
         counted(machines, "machine"),
         `${number(sum((p) => result.load[p.id].power))} MW`,
+        ...(sum((p) => result.load[p.id].makes) ? [`makes ${number(sum((p) => result.load[p.id].makes))} MW`] : []),
       ].join(", "),
     );
   };
