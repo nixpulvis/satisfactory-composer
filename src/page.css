@@ -261,6 +261,17 @@ button.icon {
 #views [aria-pressed="true"] {
   background: #474a56;
 }
+/* The picture on Both shows how the two views stand. */
+#views svg {
+  width: 16px;
+  margin-inline-start: 6px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+[data-side="true"] #views svg {
+  transform: rotate(90deg);
+}
 .summary {
   position: absolute;
   z-index: 2;
@@ -353,6 +364,7 @@ button.icon {
   flex: 1 1 0;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
 }
 .pane .tools {
@@ -398,12 +410,45 @@ button.icon {
   padding: 0;
   accent-color: var(--or);
 }
-.graph-pane {
-  flex-grow: 1.35;
+/* --share is the part of the graph. */
+[data-views="both"] .pane {
+  min-width: 160px;
+  min-height: 160px;
 }
-.model-pane {
-  border-top: 1px solid #34363f;
+[data-views="both"] .graph-pane {
+  flex-grow: var(--share);
 }
+[data-views="both"] .model-pane {
+  flex-grow: calc(1 - var(--share));
+}
+/* A thin line, with more room around it for the pointer. */
+#divide {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 1px;
+  background: #34363f;
+  cursor: row-resize;
+  touch-action: none;
+}
+#divide::before {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
+}
+#divide:is(:hover, :active, :focus-visible) {
+  outline: 1px solid var(--or);
+  background: var(--or);
+}
+[data-views="both"][data-side="true"] .panes {
+  flex-direction: row;
+}
+[data-side="true"] #divide {
+  cursor: col-resize;
+}
+[data-side="true"] #divide::before {
+  inset: 0 -5px;
+}
+.stage:not([data-views="both"]) #divide,
 [data-views="graph"] .model-pane,
 [data-views="model"] .graph-pane {
   display: none;
