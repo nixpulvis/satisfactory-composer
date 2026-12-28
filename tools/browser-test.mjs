@@ -97,23 +97,42 @@ await Promise.all([
     await page.waitForTimeout(500);
     check("app: draws the example", await drawsModel(page));
     // Chained power is a setting of the app, thus the browser remembers it without a plan.
-    const picture = () => page.locator("#view canvas").evaluate((c) => c.toDataURL()),
+    const keepPicture = () =>
+        page.evaluate(() => {
+          const c = document.querySelector("#view canvas");
+          window.kept = { size: [c.width, c.height].join(), cam: c.dataset.cam, data: c.getContext("2d").getImageData(0, 0, c.width, c.height).data };
+        }),
+      /** How many pixels are clearly different from the picture that the test kept, and what else changed. */
+      different = () =>
+        page.evaluate(() => {
+          const c = document.querySelector("#view canvas"),
+            { size, cam, data } = window.kept,
+            now = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+          let n = 0;
+          for (let i = 0; i < now.length; i += 4) if (Math.max(...[0, 1, 2].map((k) => Math.abs(now[i + k] - data[i + k]))) > 24) n++;
+          return { n, text: `${n} pixels, ${size} to ${[c.width, c.height]}, ${cam} to ${c.dataset.cam}` };
+        }),
       power = async () => {
         await page.click("#menu-button");
         await page.click("#chained");
         return page.evaluate(() => [document.querySelector("#chained").ariaPressed, localStorage.getItem("satisfactory-composer power")].join());
       },
-      poles = await picture(),
-      /** If the picture gets to be the one with poles, or another one. A slow computer draws it later. */
-      shows = async (same) => {
-        for (let i = 0; i < 100; i++) {
-          if (((await picture()) === poles) === same) return true;
+      /** Wait until the picture is as it should be. A slow computer draws it later, and not all of them draw each edge the same twice. */
+      until = async (good) => {
+        let d = await different();
+        for (let i = 0; i < 50 && !good(d.n); i++) {
           await page.waitForTimeout(100);
+          d = await different();
         }
-        return false;
+        return d;
       };
-    check("app: chained power goes on", (await power()) === "true,chained" && (await shows(false)));
-    check("app: chained power goes off again", (await power()) === "false,poles" && (await shows(true)));
+    await keepPicture();
+    const on = await power(),
+      without = await until((n) => n > 50);
+    check(`app: chained power goes on: ${without.text}`, on === "true,chained" && without.n > 50);
+    const off = await power(),
+      back = await until((n) => n < without.n / 10);
+    check(`app: chained power goes off again: ${back.text}`, off === "false,poles" && back.n < without.n / 10);
     const far = () => page.locator("#view canvas").evaluate((c) => +c.dataset.cam.split(",")[2]),
       d = await far();
     await page.locator("#view canvas").hover();
