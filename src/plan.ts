@@ -207,6 +207,18 @@ export function portFor(plan: Plan, place: Place, s: Source, item: string, out: 
     at = (q: Port) => plan.links.filter((l) => (out ? l.from === place.id && l.fromPort === q.id : l.to === place.id && l.toPort === q.id));
   return ports.find((q) => at(q).some((l) => l.item === item)) ?? ports.find((q) => !at(q).length && q.items[0] === item) ?? ports.find((q) => !at(q).length) ?? ports[0];
 }
+/** Join each connection again whose opening is not there any more, because the blueprint has a new version. It goes to the opening for its item. */
+export function mendLinks(plan: Plan, sources: Sources) {
+  const end = (id: string, port: string, item: string, out: boolean) => {
+    const p = plan.places.find((q) => q.id === id),
+      s = p && sources.get(p.source);
+    return !s || s.piece.ports.some((q) => q.out === out && q.id === port) ? port : (portFor(plan, p, s, item, out)?.id ?? port);
+  };
+  for (const l of plan.links) {
+    l.fromPort = end(l.from, l.fromPort, l.item, true);
+    l.toPort = end(l.to, l.toPort, l.item, false);
+  }
+}
 /** If something can come in: the blueprint needs it, or a sink takes it. */
 export const takes = (s: Source, item: string) => s.piece.net[item] < 0 || (isSink(s) && sinkPoints(item) > 0);
 /** The items that can go from one opening to the other. */

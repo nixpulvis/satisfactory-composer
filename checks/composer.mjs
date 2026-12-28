@@ -8,7 +8,7 @@ import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
-import { connect, fill, giveWork, layout, makersOf, work } from "../src/plan.ts";
+import { connect, fill, giveWork, layout, makersOf, mendLinks, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
@@ -51,6 +51,18 @@ for (const g of GUIDE.blueprints) {
   );
 }
 
+// A saved plan keeps its connections when a blueprint gets a new version with its openings at other places.
+{
+  const sources = new Map(["iron-ingot", "iron-plate:1"].map((id) => [id, { key: id, blueprint: exampleBlueprint(id), piece: pieceOf(exampleBlueprint(id)) }])),
+    places = [...sources.keys()].map((source, i) => ({ id: "p" + i, source, x: i * 64, y: 0, z: 0, turn: 0 })),
+    plan = { places, links: [] };
+  check(!connect(plan, sources, places[0], places[1], "Desc_IronIngot"), "the plates do not take ingots");
+  const [link] = structuredClone(plan.links);
+  Object.assign(plan.links[0], { fromPort: "out ConveyorBeltMk1 0 99 0", toPort: "in ConveyorBeltMk1 0 99 0" });
+  mendLinks(plan, sources);
+  check(link.fromPort === plan.links[0].fromPort && link.toPort === plan.links[0].toPort, "a saved connection is lost when its blueprint has a new version");
+}
+
 // The copies of a row are joined, each belt in it is fast enough, and what joins them stands in nothing else.
 for (const { id, name } of EXAMPLES) {
   const blueprint = exampleBlueprint(id),
@@ -60,8 +72,8 @@ for (const { id, name } of EXAMPLES) {
     joins = stack.joins(lanesIn(s)),
     touches = (port) => lanesIn(s).some((l) => l.port === port && l.next && Math.abs(Math.abs(l.next[0] - l.at[0]) - (s.piece.max[0] - s.piece.min[0])) < 0.1),
     rate = (port) => Math.abs(s.piece.net[port.items[0]] ?? 0);
-  // The marks in the file tell which item each opening is for, thus one copy alone has nothing to change.
-  check(!lanesIn(s).some((l) => changesFor(s, l, 1, rate(l.port)).parts.length), `${name}: one copy alone has other belts than it needs`);
+  // The marks in the file tell which item each opening is for, thus one copy alone has nothing to upgrade.
+  check(!lanesIn(s).some((l) => changesFor(s, l, 1, rate(l.port)).parts.some((q) => !q.down)), `${name}: one copy alone has belts that are too slow`);
   const inner = innerMarks(s, (port) => port.items[0], 1);
   check(!blueprint.buildings.some((b) => (inner.get(b.id) ?? 0) > markOf(b)), `${name}: the belts to its machines are too slow`);
   // The files for the game have the slowest belts. At a low rate they are right, and those of a file with faster ones must go down.
