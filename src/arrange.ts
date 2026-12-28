@@ -5,7 +5,8 @@ import { placesIn, shownAs, type Level } from "./outposts.ts";
 import { AISLE, GAP, GRID, forward, inOrder, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 import { canStack, portAt, space, stackOf } from "./stack.ts";
 import { within, type Vec2 } from "./router.ts";
-import { long3, tangled, waysOf } from "./ways.ts";
+import { strandsOf } from "./strands.ts";
+import { TRIES, long3, tangled, waysOf } from "./ways.ts";
 
 /** The steps from the least area to the most space. */
 export const SPREAD = { least: 0, usual: 2, most: 4 };
@@ -29,7 +30,12 @@ const AWAY = 120,
   /** What a belt costs that goes through something. A layout without one always wins. */
   TANGLE = 1e9,
   /** The free space in front of an opening. If the belts have no room, the wider one. */
-  FRONTS = [8, 16];
+  FRONTS = [8, 16],
+  /** How many belts the search for the least area can lay, if connections have more than one, and the fewest layouts that it looks at. */
+  LOOKS = 100,
+  FEWEST = 6,
+  /** For how many of them the belts that are in the way of each other get another way. */
+  MENDED = 3;
 
 const up = (v: number) => Math.ceil(v / GRID - 0.01) * GRID,
   onGrid = (v: number) => Math.round(v / GRID) * GRID;
@@ -70,6 +76,8 @@ interface Task {
   parts: Map<string, Part>;
   /** The connections between two of the parts. */
   links: { id: string; from: string; to: string }[];
+  /** The space that a connection with more than one belt needs in front of the openings. */
+  wider: number;
 }
 
 function boxOf(spots: Iterable<Spot>): Box {
@@ -107,26 +115,29 @@ function stackFor(p: Place, s: Source, copies: number, spread: number): Place["s
 
 const found = new Map<string, Pick<Place, "id" | "x" | "y" | "z" | "turn" | "stack">[]>();
 /** Put all places on the ground. An outpost is arranged by itself, and stands apart. */
-export function arrange(plan: Plan, sources: Sources, copies: Result["copies"]) {
-  const spread = Math.min(SPREAD.most, Math.max(SPREAD.least, Math.round(spreadOf(plan)))),
+export function arrange(plan: Plan, sources: Sources, result: Pick<Result, "copies" | "flows">) {
+  const { copies, flows } = result,
+    spread = Math.min(SPREAD.most, Math.max(SPREAD.least, Math.round(spreadOf(plan)))),
     // The search takes a moment, and most changes, such as another name, need no new one.
     key = JSON.stringify([
       spread,
-      plan.places.map((p) => [p.id, p.source, p.in, copies[p.id]?.copies, p.stack?.auto ? 0 : p.stack, sources.get(p.source)?.piece.min, sources.get(p.source)?.piece.max]),
-      plan.links.map((l) => [l.id, l.from, l.fromPort, l.to, l.toPort, l.way]),
+      plan.places.map((p) => [p.id, p.source, p.in, copies[p.id]?.copies, p.stack?.auto ? 0 : p.stack, sources.get(p.source)?.piece.min, sources.get(p.source)?.piece.max, p.most]),
+      // How much they carry says something only where one belt is not enough.
+      plan.links.map((l) => [l.id, l.from, l.fromPort, l.to, l.toPort, l.way, plan.places.some((p) => p.most && (p.id === l.from || p.id === l.to)) && flows[l.id]]),
       plan.outposts?.map((o) => [o.id, o.in]),
     ]),
     old = found.get(key);
   if (old) return void plan.places.forEach((p, i) => Object.assign(p, old[i]));
   for (const p of plan.places) delete p.back;
-  level(plan, sources, copies, spread, undefined);
+  level(plan, sources, result, spread, undefined);
   if (found.size > 20) found.delete(found.keys().next().value!);
   found.set(key, plan.places.map(({ id, x, y, z, turn, stack }) => ({ id, x, y, z, turn, stack }))); // prettier-ignore
 }
 
 /** Arrange a level. The result is the space of it. */
-function level(plan: Plan, sources: Sources, copies: Result["copies"], spread: number, id: Level): Box {
-  const parts = new Map<string, Part>(),
+function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flows">, spread: number, id: Level): Box {
+  const { copies, flows } = work,
+    parts = new Map<string, Part>(),
     mines = (q: string) => !!parts.get(q)?.mine,
     copiesAt = (p: Place) => Math.max(1, copies[p.id]?.copies ?? 1),
     /** Where the connections of some places start and end. */
@@ -178,7 +189,7 @@ function level(plan: Plan, sources: Sources, copies: Result["copies"], spread: n
   for (const o of plan.outposts ?? []) {
     const inside = placesIn(plan, o.id);
     if (o.in !== id || !inside.length) continue;
-    const box = level(plan, sources, copies, spread, o.id),
+    const box = level(plan, sources, work, spread, o.id),
       by = APART[spread],
       [x0, z0] = [box.x0 - by, box.z0 - by],
       at = inside.map((p): Vec2 => [p.x, p.z]);
@@ -198,13 +209,17 @@ function level(plan: Plan, sources: Sources, copies: Result["copies"], spread: n
       return from && to && from !== to ? [{ id: l.id, from, to }] : [];
     }),
     ahead = forward(plan, sources)(id).filter((b) => parts.has(b.from) && parts.has(b.to)),
-    task = { parts, links },
+    counts = new Map<string, number>(),
+    task = { parts, links, wider: 0 },
     put = (spots: Spots) => {
       for (const [q, { x, z, shape }] of spots) parts.get(q)!.put(x, z, shape);
       return boxOf(spots.values());
     };
-  if (LANES[spread]) return put(inLanes(task, ahead, LANES[spread], mines));
-  const steps = (step: number): Task => ({ parts: new Map([...parts].map(([q, p]) => [q, p.at(step)])), links }),
+  const strands = strandsOf(plan, sources, work);
+  for (const { of } of strands) counts.set(of, (counts.get(of) ?? 0) + 1);
+  task.wider = up(4 * Math.max(0, ...links.map((l) => counts.get(l.id)! - 1)));
+  if (LANES[spread]) return put(inLanes(task, ahead, { ...LANES[spread], aisle: LANES[spread].aisle + task.wider }, mines));
+  const steps = (step: number): Task => ({ parts: new Map([...parts].map(([q, p]) => [q, p.at(step)])), links, wider: task.wider }),
     /** The factory without its mines. */
     factory = (spots: Spots) => boxOf([...spots].flatMap(([q, s]) => (mines(q) ? [] : [s]))),
     // The columns with one row of each blueprint, or with more rows if that takes less ground.
@@ -214,36 +229,58 @@ function level(plan: Plan, sources: Sources, copies: Result["copies"], spread: n
   // The least area. The real belts decide in the end, because they have to go around the blueprints and around each other.
   const between = new Set(links.map((l) => l.id)),
     part: Plan = { ...plan, places: placesIn(plan, id).filter((p) => sources.has(p.source)), links: plan.links.filter((l) => between.has(l.id)) },
-    result = { copies: Object.fromEntries(part.places.map((p) => [p.id, { copies: copiesAt(p), speed: 1 }])) } as Result,
+    result = { copies: Object.fromEntries(part.places.map((p) => [p.id, { copies: copiesAt(p), speed: 1 }])), flows } as Result,
     area = (spots: Spots) => ((b) => b.w * b.l)(factory(spots)),
-    known = new Map<string, { length: number; bad: number }>(),
+    known = new Map<string, { spots: Spots; length: number; bad: number }>(),
+    /** The belts of the layout that the places have now. */
+    belts = (tries?: number) => {
+      const lines = waysOf(part, sources, result, tries);
+      return { length: [...lines.ways.values()].reduce((sum, way) => sum + way.length, 0), bad: tangled(part, sources, result, lines) };
+    },
+    cost = (spots: Spots, metre: number, { length, bad }: { length: number; bad: number }) => groundOf(factory(spots)) + metre * length + TANGLE * bad,
     /** What a layout costs, in square metres. */
     price = (spots: Spots, metre: number) => {
       const name = [...spots].map(([q, s]) => [q, s.x, s.z, s.shape.turn, s.shape.stack?.rows, s.shape.stack?.floors].join(" ")).sort().join("\n"); // prettier-ignore
       let v = known.get(name);
       if (!v) {
         put(spots);
-        const { ways } = waysOf(part, sources, result);
-        v = { length: [...ways.values()].reduce((sum, way) => sum + way.length, 0), bad: tangled(part, sources, result, ways) };
-        known.set(name, v);
+        known.set(name, (v = { spots, ...belts(0) }));
       }
-      return groundOf(factory(spots)) + metre * v.length + TANGLE * v.bad;
+      return cost(spots, metre, v);
     };
-  let best = columns;
-  // The step before is a choice too, so that a step to less space never makes the factory larger.
-  for (let step = SPREAD.usual - 1; step >= spread; step--) {
+  let best = columns,
+    // Many belts take a moment, thus the page looks at fewer layouts then.
+    left = task.wider ? Math.max(FEWEST, Math.ceil(LOOKS / strands.length)) : Infinity;
+  // The step before is a choice too, so that a step to less space never makes the factory larger. If the page can look at only a few layouts, all
+  // of them are for the step that the person chose.
+  for (let step = task.wider ? spread : SPREAD.usual - 1; step >= spread; step--) {
     const most = area(best),
       { metre } = PACKS[step],
       at = steps(step);
-    for (const front of FRONTS) {
+    for (const front of task.wider ? [...FRONTS, FRONTS[1] + task.wider] : FRONTS) {
       let clean = 0;
       // The best guesses come first, thus one or two good ones are enough.
       for (const s of packed(at, { ...PACKS[step], front })) {
-        if (area(s) > most || clean === (parts.size > 15 ? 1 : 2)) continue;
+        if (left <= 0 || area(s) > most || clean === (parts.size > 15 ? 1 : 2)) continue;
+        left--;
         if (price(s, metre) < TANGLE) clean++;
         if (price(s, metre) < price(best, metre)) best = s;
       }
       if (clean) break;
+    }
+  }
+  // Belts that are in the way of each other can often go another way. That takes longer, thus only the best layouts get it, until one is clean. One with more faults than tries can't become clean.
+  if (task.wider && price(best, PACKS[spread].metre) >= TANGLE) {
+    const { metre } = PACKS[spread];
+    let least = Infinity;
+    for (const { spots } of [...known.values()]
+      .filter((l) => l.bad <= TRIES)
+      .sort((a, b) => cost(a.spots, metre, a) - cost(b.spots, metre, b))
+      .slice(0, MENDED)) {
+      put(spots);
+      const v = cost(spots, metre, belts());
+      if (v < least) [best, least] = [spots, v];
+      if (v < TANGLE) break;
     }
   }
   return put(best);
@@ -251,7 +288,7 @@ function level(plan: Plan, sources: Sources, copies: Result["copies"], spread: n
 
 type Ahead = { from: string; to: string }[];
 /** Columns from the ore to the last part. Each row ends at the aisle in front of the next column. */
-function inColumns({ parts }: Task, ahead: Ahead, isMine: (id: string) => boolean): Spots {
+function inColumns({ parts, wider }: Task, ahead: Ahead, isMine: (id: string) => boolean): Spots {
   const rows: { id: string; c: number; z: number }[] = [],
     spots: Spots = new Map();
   inOrder([...parts.keys()], ahead, (q) => parts.get(q)!.shapes[0].l, GAP, (q, c, z) => rows.push({ id: q, c, z: onGrid(z) }), isMine); // prettier-ignore
@@ -259,7 +296,7 @@ function inColumns({ parts }: Task, ahead: Ahead, isMine: (id: string) => boolea
     left = 0,
     column = 0;
   for (const { id, c, z } of rows) {
-    if (c > column) [right, column] = [left - (isMine(id) ? AWAY : AISLE), c];
+    if (c > column) [right, column] = [left - (isMine(id) ? AWAY : AISLE + wider), c];
     const [shape] = parts.get(id)!.shapes;
     spots.set(id, { x: right - shape.w, z, shape });
     left = Math.min(left, right - shape.w);
@@ -480,10 +517,10 @@ function packed({ parts, links }: Task, { flush, metre, front }: { flush: boolea
   return list
     .filter((a, i) => !i || a.v > list[i - 1].v + 1)
     .slice(0, 4)
-    .map(({ spots }) => withMines({ parts, links }, spots));
+    .map(({ spots }) => withMines(links, parts, spots));
 }
 /** The mines stand in front of the factory, each one near what it feeds. */
-function withMines({ parts, links }: Task, spots: Spots): Spots {
+function withMines(links: Task["links"], parts: Task["parts"], spots: Spots): Spots {
   const { x0 } = boxOf(spots.values()),
     mines = [...parts.values()]
       .filter((p) => p.mine)

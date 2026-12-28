@@ -1,8 +1,24 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
-import { BlueprintError, drawBlueprint, readBlueprint, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
-import { MAT, Model, beltLine, box, branches, createViewer, frame, merge, pipelineJunction, splitter, turned, type Vec3 } from "satisfactory-blueprint-viewer/model";
+import { BlueprintError, drawBlueprint, markOf, readBlueprint, upgraded, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import {
+  MAT,
+  Model,
+  beltLine,
+  beltMaterial,
+  cssColor,
+  box,
+  branches,
+  createViewer,
+  frame,
+  merge,
+  repeat,
+  pipelineJunction,
+  splitter,
+  turned,
+  type Vec3,
+} from "satisfactory-blueprint-viewer/model";
 import { RECIPES, isFluid, itemName, pieceOf, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
 import { fromDrop, fromInput, type Added } from "./files";
 import { openChooser, type Choice } from "./chooser";
@@ -13,12 +29,14 @@ import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, arrange, spreadOf } from "./arrange";
-import { canHaveRows, canStack, portAt, sizeOf, space, stackOf, toWorld } from "./stack";
+import { beltMark, canHaveRows, canStack, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, upgradesFor } from "./stack";
 import { ABOVE, DECK, chooseEnds, stretches, waysOf, type Join, type Overflow, type Skyway, type Split, type Way } from "./ways";
+import type { Strand } from "./strands";
 import {
   CARD,
   beside,
-  beltMark,
+  makeRoom,
+  sizesOf,
   cardHeight,
   cardsAt,
   goesAround,
@@ -26,6 +44,7 @@ import {
   connect,
   fill,
   giveWork,
+  itemAt,
   layout,
   mainItem,
   makersOf,
@@ -33,6 +52,7 @@ import {
   number,
   onlyFor,
   putCard,
+  rateAt,
   remove,
   rowsHeight,
   snap,
@@ -58,7 +78,7 @@ const sources = new Map<string, Source>(),
 function addSource(key: string, name: string, blueprint: Blueprint) {
   const s = { key, name, blueprint, piece: pieceOf(blueprint) };
   sources.set(key, s);
-  shapes.delete(key);
+  forgetShapes(key);
   return s;
 }
 const toText = (b: ArrayBuffer) => {
@@ -89,7 +109,7 @@ function mine(key: string) {
     const s = mineSource(key);
     if (s) {
       sources.set(key, s);
-      shapes.delete(key);
+      forgetShapes(key);
     }
   }
   return sources.get(key);
@@ -195,6 +215,7 @@ const LIVE = "satisfactory-composer",
   KEY = LIVE + (/\/pr-preview\/pr-\d+\//.exec(location.pathname)?.[0] ?? "");
 let plan: Plan = { places: [], links: [] },
   result: Result,
+  strands: Strand[] = [],
   ways = new Map<string, Way>(),
   skyways: Skyway[] = [],
   joins: Join[] = [],
@@ -220,7 +241,8 @@ const byId = (id: string) => plan.places.find((p) => p.id === id)!,
 
 /** Do something to the plan, and show the result. */
 function change(f: () => void, undo = true) {
-  const before = JSON.stringify(plan);
+  const before = JSON.stringify(plan),
+    sizes = undo && result ? sizesOf(plan, sources, result.copies) : undefined;
   f();
   giveWork(plan, sources);
   if (undo && JSON.stringify(plan) !== before) {
@@ -234,11 +256,15 @@ function change(f: () => void, undo = true) {
   result = work(plan, sources);
   // The page keeps the plan in order, until the person moves something.
   if (!plan.manual) {
-    arrange(plan, sources, result.copies);
+    arrange(plan, sources, result);
+    result = work(plan, sources);
+  } else if (sizes && result.problems.some((q) => q.tight)) {
+    // A blueprint that needs more copies takes more space. The others make room, and only what the person put in the same space stays there.
+    makeRoom(plan, sources, result.copies, sizes);
     result = work(plan, sources);
   }
   chooseEnds(plan, sources, result);
-  ({ ways, skyways, joins, overflows, splits } = waysOf(plan, sources, result));
+  ({ strands, ways, skyways, joins, overflows, splits } = waysOf(plan, sources, result));
   for (const o of [undefined, ...(plan.outposts ?? [])]) {
     const cards = cardsAt(plan, o?.id);
     if (!(o ?? plan).drawn || !cards.some((c) => c.node)) layout(plan, sources, result, o?.id);
@@ -622,13 +648,21 @@ const standardMachine = (item: string) => {
 const standardFor = (p: Place) => (recipeOf(p.source) ? standardMachine : standardBlueprint);
 
 // ---- The 3D view ----
+/** How many metres of each belt and each pipe there are, by a key such as "Belt Mk.2". */
+type Metres = Map<string, number>;
+const lineKey = (pipe: boolean, mark: number) => `${pipe ? "Pipe" : "Belt"} Mk.${mark}`,
+  addMetres = (to: Metres, key: string, length: number) => to.set(key, (to.get(key) ?? 0) + length),
+  lengthOf = (path: Vec3[]) => path.slice(1).reduce((sum, q, i) => sum + Math.hypot(...q.map((v, k) => v - path[i][k])), 0);
 const shapes = new Map<string, THREE.Object3D>(),
   /** The belts in each shape, for the items on them. */
-  belts = new Map<string, Vec3[][]>();
-/** The model of a blueprint. All copies share it. */
-/** A mine has the belt that its row needs, and nothing comes from before its first node. */
-const shapeOf = (s: Source, belt?: number, open?: "left" | "right") =>
-  belt ? shapeAs([s.key, belt, open].join(" "), () => mineShape(s.blueprint, belt, open)) : shapeAs(s.key, () => s.blueprint);
+  belts = new Map<string, Vec3[][]>(),
+  /** The metres of belt and pipe in a shape, by their mark. */
+  metres = new Map<string, Metres>();
+/** The models of a blueprint, with each set of marks, are made again when its file changes. */
+const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === source || k.startsWith(source + " ")).forEach((k) => shapes.delete(k));
+/** The model of a blueprint, for all copies with the same belts. A mine has the belt that its row needs, and nothing comes from before its first node. */
+const shapeOf = (s: Source, { belt, open, marks = new Map() }: { belt?: number; open?: "left" | "right"; marks?: Map<string, number> } = {}) =>
+  belt ? shapeAs([s.key, belt, open].join(" "), () => mineShape(s.blueprint, belt, open)) : shapeAs([s.key, ...marks.values()].join(" "), () => upgraded(s.blueprint, marks));
 /** Each opening of a machine has the belt or the pipe that its row needs. */
 const machineShapeOf = (s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
   shapeAs([s.key, ...Object.values(marks), first, last].join(" "), () => machineShape(s.blueprint, marks, first, last));
@@ -636,7 +670,14 @@ function shapeAs(key: string, blueprint: () => Blueprint) {
   let g = shapes.get(key)!;
   if (!g) {
     const m = new Model(document.createElement("div"));
-    drawBlueprint(m, blueprint());
+    const file = blueprint(),
+      own: Metres = new Map();
+    drawBlueprint(m, file);
+    for (const b of file.buildings) {
+      const path = b.path ?? (b.top && [[0, 0, 0] as Vec3, b.top]);
+      if (path && /^(Conveyor|Pipeline)/.test(b.type)) addMetres(own, lineKey(b.type.startsWith("Pipeline"), markOf(b)), lengthOf(path));
+    }
+    metres.set(key, own);
     // The items of all copies are one part, thus they are not in the shape of one.
     m.items.forEach((i) => i.o.removeFromParent());
     belts.set(
@@ -646,15 +687,106 @@ function shapeAs(key: string, blueprint: () => Blueprint) {
     g = m.root;
     shapes.set(key, g);
   }
-  return { g, belts: belts.get(key)! };
+  return { g, belts: belts.get(key)!, metres: metres.get(key)! };
+}
+/** The model of each copy of a place. Its belts are as fast as its place in the row needs. */
+function shapesOf(p: Place) {
+  const s = sourceOf(p),
+    { copies, speed } = result.copies[p.id],
+    n = Math.max(1, copies),
+    stack = stackOf(p, s, copies),
+    mine = mineOf(s.key),
+    belt = mine
+      ? beltMark(stack.columns * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item))
+      : s.key === SINK
+        ? beltMark((sunk(p.id) / n) * stack.columns, false)
+        : undefined,
+    rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
+    machine = !!recipeOf(s.key),
+    inner = belt || machine ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed),
+    /** If nothing comes to a node from another one of its row. */
+    isFirst = (i: number) => (p.back ? i === n - 1 || i % stack.columns === stack.columns - 1 : i % stack.columns === 0);
+  return (i: number) => {
+    if (belt) return shapeOf(s, { belt, open: mine && isFirst(i) ? (p.back ? "right" : "left") : undefined });
+    if (!machine) return shapeOf(s, { marks: new Map([...inner!, ...marksIn(s, stack, i, (port) => rate.get(port)!)]) });
+    const column = i % stack.columns,
+      marks = Object.fromEntries(s.piece.ports.map((q) => [q.id, beltMark(rate.get(q)! * stack.carries(q, i), q.pipe)]));
+    return machineShapeOf(s, marks, !column, column === stack.columns - 1 || i === n - 1);
+  };
+}
+/** The belts and the pipes of some places: in the copies, between them, and in front of their rows. */
+function metresIn(places: Place[]): Metres {
+  const all: Metres = new Map();
+  for (const p of places) {
+    const { copies } = result.copies[p.id];
+    if (!copies) continue;
+    const s = sourceOf(p),
+      stack = stackOf(p, s, copies),
+      shapeAt = shapesOf(p),
+      rate = (port: Port) => rateAt(plan, p, s, port, result);
+    for (let i = 0; i < copies; i++) for (const [key, m] of shapeAt(i).metres) addMetres(all, key, m);
+    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) addMetres(all, lineKey(port.pipe, beltMark((rate(port) / copies) * behind, port.pipe)), lengthOf(path));
+    for (const { port, parts } of stack.feeds) for (const { path, share } of parts) addMetres(all, lineKey(port.pipe, beltMark(rate(port) * share, port.pipe)), lengthOf(path));
+  }
+  return all;
+}
+/** A part of a belt or a pipe between the places. */
+interface Stretch {
+  path: Vec3[];
+  /** The strands that use it. */
+  links: string[];
+  pipe: boolean;
+  /** What all of them carry together. */
+  rate: number;
+}
+let stretched: { ways: typeof ways; list: Stretch[] } | undefined;
+/** The parts that some strands use, with what the others carry on them too: the model and the lists need the belt that carries it all. */
+function linesBetween(own: Iterable<Strand>): Stretch[] {
+  if (stretched?.ways !== ways) {
+    const known = new Map(strands.map((l) => [l.id, l]));
+    stretched = {
+      ways,
+      list: stretches(
+        ways,
+        [...splits, ...joins, ...overflows].map((n) => n.at),
+      ).map(({ path, links }) => ({
+        path,
+        links,
+        pipe: isFluid(known.get(links[0])!.item),
+        rate: links.reduce((sum, id) => sum + known.get(id)!.flow, 0),
+      })),
+    };
+  }
+  const ids = new Set([...own].map((l) => l.id));
+  return stretched.list.filter(({ links }) => links.some((id) => ids.has(id)));
+}
+/** The belts and the pipes that some connections use. What two of them share counts once. */
+function metresOf(own: Strand[]): Metres {
+  const all: Metres = new Map();
+  for (const { path, pipe, rate } of linesBetween(own)) addMetres(all, lineKey(pipe, beltMark(rate, pipe)), lengthOf(path));
+  return all;
+}
+/** The name of a belt or a pipe, with its color in the 3D view. */
+const lineName = (key: string) => {
+  const mark = +key.slice(-1),
+    swatch = el("i", { className: "swatch" });
+  swatch.style.background = cssColor((key.startsWith("Pipe") ? MAT.pipe : beltMaterial(mark)).color.getHex());
+  return el("span", {}, swatch, key);
+};
+/** Which belts and pipes there are, and how long all of them are. */
+function lineList(...lists: Metres[]): Node[] {
+  const all: Metres = new Map();
+  for (const l of lists) for (const [key, m] of l) addMetres(all, key, m);
+  const rows = [...all].filter(([, m]) => m > 0.5).sort(([a], [b]) => a.localeCompare(b));
+  if (!rows.length) return [];
+  const title = ["Belt", "Pipe"].filter((k) => rows.some(([key]) => key.startsWith(k))).map((k) => k + "s").join(" and "); // prettier-ignore
+  return [el("h3", {}, title.replace("and P", "and p")), el("div", { className: "lines" }, ul(rows.map(([key, m]) => [lineName(key), `${number(Math.round(m))} m`])))];
 }
 const GROUND = new THREE.LineBasicMaterial({ color: 0x3a3c45 }),
   PICKED = new THREE.LineBasicMaterial({ color: 0xfa9549 }),
   mark = (color: number) => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }),
   MARK = { in: mark(0x6fb1ff), out: mark(0xfa9549), fits: mark(0xffffff) },
-  BALL = new THREE.SphereGeometry(1, 16, 12),
-  /** The most copies that the view draws for one place. */
-  MOST = 60;
+  BALL = new THREE.SphereGeometry(1, 16, 12);
 let balls: { place: string; port: Port; at: THREE.Vector3; r: number }[] = [],
   groups = new Map<string, THREE.Object3D>(),
   areas: { id: string; box: THREE.Box3; parts: THREE.Object3D[] }[] = [];
@@ -727,32 +859,36 @@ function build(model: Model) {
       stack = stackOf(p, s, copies),
       far: [number, number, number] = [stack.columns - 1, stack.rows - 1, stack.floors - 1],
       g = turned(model.root, { at: [p.x, p.y, p.z], turns: p.turn }),
-      mine = mineOf(s.key),
-      belt = mine ? beltMark(n * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)) : s.key === SINK ? beltMark(sunk(p.id), false) : undefined,
-      proto = shapeOf(s, belt),
-      start = mine ? shapeOf(s, belt, p.back ? "right" : "left") : proto,
-      marks = recipeOf(s.key) && Object.fromEntries(s.piece.ports.map((q) => [q.id, beltMark(stack.columns * speed * Math.abs(s.piece.net[q.items[0]]), q.pipe)]));
+      rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
+      shapeAt = shapesOf(p);
     groups.set(p.id, g);
-    const items: Vec3[][] = [];
-    for (let i = 0; i < Math.min(n, MOST); i++) {
-      const c = new THREE.Group(),
-        column = i % stack.columns,
-        shape = marks ? machineShapeOf(s, marks, !column, column === stack.columns - 1 || i === n - 1) : i === (p.back ? n - 1 : 0) ? start : proto;
-      // A clone uses the same shapes.
-      c.add(...shape.g.clone().children);
-      // The items on lifts do not move, thus they are in the shape. A blueprint that makes nothing has none.
-      if (!copies) c.traverse((o) => (o.visible &&= (o as THREE.Mesh).material !== MAT.item));
-      const [cx, cy, cz] = toWorld({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, [0, 0, 0], stack.spot(i));
-      c.position.set(cx, cy, cz);
-      g.add(c);
+    const items: Vec3[][] = [],
+      /** Where each shape stands. Many copies have the same one. */
+      spots = new Map<THREE.Object3D, Vec3[]>();
+    for (let i = 0; i < n; i++) {
+      const shape = shapeAt(i),
+        [cx, cy, cz] = toWorld({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, [0, 0, 0], stack.spot(i));
+      spots.set(shape.g, [...(spots.get(shape.g) ?? []), [cx, cy, cz]]);
       if (!copies) continue;
       for (const path of shape.belts) {
-        const l = path.map(([x, y, z]): Vec3 => [x + c.position.x, y + c.position.y, z + c.position.z]);
+        const l = path.map(([x, y, z]): Vec3 => [x + cx, y + cy, z + cz]);
         // A mine that uses its other end moves the items along the row the other way.
         items.push(p.back && l[0][2] === l.at(-1)![2] ? l.reverse() : l);
       }
     }
+    for (const [shape, at] of spots) repeat(g, shape, at);
+    // The items on lifts do not move, thus they are in the shape. A blueprint that makes nothing has none.
+    if (!copies) g.traverse((o) => (o.visible &&= (o as THREE.Mesh).material !== MAT.item));
     model.flow(g, items);
+    // From each copy to the next one in its row.
+    const between: Vec3[][] = [];
+    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) {
+      const v = rate.get(port)! * behind;
+      if (port.pipe) model.pipe(model.root, path);
+      else model.belt(model.root, path, { mark: beltMark(v, false) });
+      if (!port.pipe && v > 0.001) between.push(path);
+    }
+    model.flow(model.root, between);
     const { min: low, max: high } = stackOf({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, copies).solid,
       f = frame(g, { size: [w * stack.columns, high[1], l * stack.rows], at: [(low[0] + high[0]) / 2, high[1] / 2, (low[2] + high[2]) / 2] });
     model.addFrame(f);
@@ -760,65 +896,62 @@ function build(model: Model) {
     const top = toWorld(p, s, [(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2], [far[0] / 2, far[1] / 2, far[2]]);
     model.label(s.name, top, { sub: isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "", color: p.id === chosen ? "#fa9549" : undefined });
     for (const port of s.piece.ports) {
-      const { at } = portAt(p, s, port, copies),
-        used = plan.links.some((q) => (port.out ? q.from === p.id && q.fromPort === port.id : q.to === p.id && q.toPort === port.id)),
+      const used = plan.links.some((q) => (port.out ? q.from === p.id && q.fromPort === port.id : q.to === p.id && q.toPort === port.id)),
         wait = joining?.place === p.id && joining.port.id === port.id,
         fit = wait || fits(p, port).length > 0;
       if (joining && !fit) continue;
-      const o = new THREE.Mesh(BALL, fit ? MARK.fits : port.out ? MARK.out : MARK.in),
-        r = fit ? 2.4 : used ? 0.8 : 1.5;
-      o.position.set(...at);
-      o.scale.setScalar(r);
-      o.renderOrder = 10;
-      model.root.add(o);
-      balls.push({ place: p.id, port, at: o.position.clone(), r });
+      const r = fit ? 2.4 : used ? 0.8 : 1.5;
+      for (const { at } of stack.gates(port)) {
+        const o = new THREE.Mesh(BALL, fit ? MARK.fits : port.out ? MARK.out : MARK.in);
+        o.position.set(...at);
+        o.scale.setScalar(r);
+        o.renderOrder = 10;
+        model.root.add(o);
+        balls.push({ place: p.id, port, at: o.position.clone(), r });
+      }
     }
   }
   // The lines in the stacks.
   for (const p of placesIn(plan, open)) {
-    const s = sourceOf(p),
-      { copies, speed } = result.copies[p.id];
-    for (const { port, ...feed } of stackOf(p, s, copies).feeds) {
-      const item = itemAt(p, port),
-        rate = Math.abs(s.piece.net[item] ?? 0) * copies * speed;
+    const s = sourceOf(p);
+    for (const { port, ...feed } of stackOf(p, s, result.copies[p.id].copies).feeds) {
+      const rate = rateAt(plan, p, s, port, result);
       branches(model, model.root, { ...feed, pipe: port.pipe, style: (share) => ({ mark: beltMark(rate * share, false), moving: rate * share > 0.001 }) });
     }
   }
   // The belts and the pipes between the blueprints. What two connections share is one belt that carries both.
-  const shown = new Map(plan.links.flatMap((l) => (groups.has(l.from) && groups.has(l.to) && ways.has(l.id) ? [[l.id, l] as const] : []))),
-    nodes = [...splits, ...joins, ...overflows].map((n) => n.at);
-  for (const { path, links } of stretches(new Map([...ways].filter(([id]) => shown.has(id))), nodes)) {
-    const rate = links.reduce((sum, id) => sum + (result.flows[id] ?? 0), 0);
-    drawLine(model, path, isFluid(shown.get(links[0])!.item), rate);
-  }
+  const shown = new Map(strands.flatMap((l) => (groups.has(l.from) && groups.has(l.to) && ways.has(l.id) ? [[l.id, l] as const] : []))),
+    between = linesBetween(shown.values());
+  for (const { path, pipe, rate } of between) drawLine(model, path, pipe, rate);
   for (const { at, item, links } of splits) {
     if (links.filter((id) => shown.has(id)).length < 2) continue;
     if (isFluid(item)) pipelineJunction(model.root, { at });
     else splitter(model.root, { at: [at[0], at[1] - 1, at[2]] });
   }
-  for (const l of plan.links) {
-    const way = ways.get(l.id);
-    if (!groups.has(l.from) || !groups.has(l.to) || !way) continue;
-    const flow = result.flows[l.id] ?? 0,
-      pipe = isFluid(l.item),
-      mark = beltMark(flow, pipe);
+  for (const l of shown.values()) {
+    const way = ways.get(l.id)!,
+      { flow } = l,
+      pipe = isFluid(l.item);
     // The label is at the middle of the longest part.
     const long = way.main,
-      [p, q] = [long[Math.floor((long.length - 1) / 2)], long[Math.ceil((long.length - 1) / 2)]];
-    model.label(itemName(l.item), [(p[0] + q[0]) / 2, p[1] + 1, (p[2] + q[2]) / 2], {
-      sub: number(flow) + unit(l.item) + (pipe ? "" : `, Mk.${mark}`) + `, ${Math.round(way.length)} m`,
+      [p, q] = [long[Math.floor((long.length - 1) / 2)], long[Math.ceil((long.length - 1) / 2)]],
+      at = new THREE.Vector3(...p).lerp(new THREE.Vector3(...q), 0.5),
+      // The belt there can carry other connections too.
+      carried = between.find(({ path, links }) => links.includes(l.id) && isOn(path, at))?.rate ?? flow;
+    model.label(itemName(l.item), [at.x, p[1] + 1, at.z], {
+      sub: number(flow) + unit(l.item) + (pipe ? "" : `, Mk.${beltMark(carried, false)}`) + `, ${Math.round(way.length)} m`,
       lane: true,
     });
   }
   for (const j of joins) {
-    const [to] = plan.links.filter((l) => l.id === j.first[0]);
+    const to = strands.find((l) => l.id === j.first[0])!;
     if (!groups.has(to.to)) continue;
     if (j.pipe) pipelineJunction(model.root, { at: j.at });
     else splitter(model.root, { at: [j.at[0], j.at[1] - 1, j.at[2]] });
     model.label(j.pipe ? "Priority junction" : "Priority Merger", [j.at[0], j.at[1] + 2, j.at[2]], { sub: `${itemName(to.item)} from ${sourceOf(byId(to.from)).name} goes first` });
   }
   for (const { at, item, link } of overflows) {
-    const l = plan.links.find((q) => q.id === link)!;
+    const l = strands.find((q) => q.id === link)!;
     if (!groups.has(l.from) || !groups.has(l.to)) continue;
     splitter(model.root, { at: [at[0], at[1] - 1, at[2]] });
     model.label("Smart Splitter", [at[0], at[1] + 2, at[2]], { sub: `Overflow of ${itemName(item)} to the ${sourceOf(byId(l.to)).name}` });
@@ -829,14 +962,17 @@ function build(model: Model) {
       ?.links.map((l) => l.id),
   );
   for (const s of skyways) {
-    if (!s.links.every((id) => ((l) => groups.has(l.from) && groups.has(l.to))(plan.links.find((l) => l.id === id)!))) continue;
+    if (!s.links.every((id) => ((l) => groups.has(l.from) && groups.has(l.to))(strands.find((l) => l.id === id)!))) continue;
     drawSkyway(
       model.root,
       s,
-      s.links.some((id) => chosenLinks.has(id)),
+      s.links.some((id) => chosenLinks.has(strands.find((l) => l.id === id)!.of)),
     );
   }
 }
+/** If a point is on a belt or a pipe. */
+const isOn = (path: Vec3[], at: THREE.Vector3) =>
+  path.slice(1).some((q, i) => new THREE.Line3(new THREE.Vector3(...path[i]), new THREE.Vector3(...q)).closestPointToPoint(at, true, new THREE.Vector3()).distanceTo(at) < 0.05);
 /** A belt with its lifts, or a pipe. */
 function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
   if (pipe) model.pipe(model.root, path);
@@ -845,7 +981,7 @@ function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
 function drawSkyway(root: THREE.Object3D, s: Skyway, on: boolean) {
   const g = new THREE.Group(),
     top = s.y + (s.decks - 1) * DECK.up,
-    half = DECK.wide / 2;
+    half = s.wide / 2;
   s.path.slice(1).forEach(([x1, z1], i) => {
     const [x0, z0] = s.path[i],
       along = z0 === z1,
@@ -859,7 +995,7 @@ function drawSkyway(root: THREE.Object3D, s: Skyway, on: boolean) {
           ? box(g, { size: [long, h, w], at: [mid, y, z0 + side], material: m, edges: true })
           : box(g, { size: [w, h, long], at: [x0 + side, y, mid], material: m, edges: true });
     for (let d = 0; d < s.decks; d++) {
-      part(1, s.y + d * DECK.up, 0, DECK.wide, MAT.slab);
+      part(1, s.y + d * DECK.up, 0, s.wide, MAT.slab);
       for (const side of [0.5 - half, half - 0.5]) part(0.6, s.y + d * DECK.up + 1.2, side, 0.6, on ? MAT.light : MAT.orange);
     }
   });
@@ -867,8 +1003,9 @@ function drawSkyway(root: THREE.Object3D, s: Skyway, on: boolean) {
     at: [x, z],
     along,
   } of s.legs) {
-    for (const side of [-3, 3]) box(g, { size: [1, top, 1], at: [x + (along === "z" ? side : 0), top / 2, z + (along === "x" ? side : 0)], material: MAT.slate, edges: true });
-    box(g, { size: [along === "z" ? 8 : 1.2, 0.8, along === "x" ? 8 : 1.2], at: [x, s.y - 0.9, z], material: MAT.slate, edges: true });
+    for (const side of [1 - half, half - 1])
+      box(g, { size: [1, top, 1], at: [x + (along === "z" ? side : 0), top / 2, z + (along === "x" ? side : 0)], material: MAT.slate, edges: true });
+    box(g, { size: [along === "z" ? s.wide : 1.2, 0.8, along === "x" ? s.wide : 1.2], at: [x, s.y - 0.9, z], material: MAT.slate, edges: true });
   }
   merge(g);
   root.add(g);
@@ -1118,12 +1255,14 @@ function below(ray: THREE.Ray) {
   }
   return best;
 }
+/** The belts and the pipes of a line of the graph. */
+const strandsIn = (b: Bundle) => strands.filter((l) => b.links.some((q) => q.id === l.of));
 /** The connection below the pointer, if the graph shows it too. */
 function wayBelow(ray: THREE.Ray) {
   let best: { id: string; far: number } | undefined;
   const [a, b, hit] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   for (const bundle of bundles)
-    for (const l of bundle.links) {
+    for (const l of strandsIn(bundle)) {
       if (!groups.has(l.from) || !groups.has(l.to)) continue;
       for (const part of ways.get(l.id)?.flat ?? [])
         part.slice(1).forEach((q, i) => {
@@ -1342,24 +1481,19 @@ function wayDetails(): Node[] {
       el("option", { value: "belt", selected: now === "belt" }, pipe ? "Pipe on the ground" : "Belt on the ground"),
       el("option", { value: "skyway", selected: now === "skyway" }, "Skyway"),
     ),
-    all = b.links.flatMap((l) => ways.get(l.id) ?? []),
+    own = strandsIn(b),
+    all = own.flatMap((l) => ways.get(l.id) ?? []),
     skies = [...new Set(all.flatMap((w) => w.sky ?? []))],
     parts: Node[] = [
       el("h2", {}, itemName(b.item)),
       el("p", { className: "big" }, number(flow) + unit(b.item)),
       el("p", { className: "soft" }, `${title(b.from)} to ${title(b.to)}`),
       el("div", { className: "fields" }, field("Goes on", select, true)),
-      ul(
-        b.links.flatMap((l): [Child, string][] => {
-          const w = ways.get(l.id),
-            v = result.flows[l.id] ?? 0;
-          return w ? [[pipe ? `Pipe Mk.${beltMark(v, true)}` : `Belt Mk.${beltMark(v, false)}`, `${Math.round(w.length)} m`]] : [];
-        }),
-      ),
+      ...lineList(metresOf(own)),
     ];
-  const meet = joins.find((j) => b.links.some((l) => j.first.includes(l.id) || j.rest.includes(l.id)));
+  const meet = joins.find((j) => own.some((l) => j.first.includes(l.id) || j.rest.includes(l.id)));
   if (meet) {
-    const first = b.links.some((l) => meet.first.includes(l.id));
+    const first = own.some((l) => meet.first.includes(l.id));
     parts.push(
       el("h3", {}, first ? "Goes in first" : "Fills up the rest"),
       el(
@@ -1371,7 +1505,7 @@ function wayDetails(): Node[] {
       ),
     );
   }
-  if (overflows.some((o) => b.links.some((l) => l.id === o.link)))
+  if (overflows.some((o) => own.some((l) => l.id === o.link)))
     parts.push(
       el("h3", {}, "Only what is left over"),
       el("p", { className: "soft" }, "Put a Smart Splitter where the two belts part. Set its output to the sink to Overflow, and the other one to Any."),
@@ -1389,9 +1523,9 @@ function wayDetails(): Node[] {
 }
 const skywayParts = (s: Skyway): [Child, string][] => [
   ["Length", `${Math.round(s.length)} m`],
-  ["Belts and pipes on it", String(s.links.length)],
+  ["Belts and pipes on it", String(s.lines)],
   ...(s.decks > 1 ? [["Decks, one above the other", String(s.decks)] as [Child, string]] : []),
-  ["Foundations", String(Math.ceil(s.length / 8) * s.decks)],
+  ["Foundations", String(Math.ceil(s.length / 8) * (s.wide / DECK.wide) * s.decks)],
   ["Pairs of legs", String(s.legs.length)],
 ];
 /** What the person opened. It stays open for the next blueprint too. */
@@ -1407,12 +1541,17 @@ function fold(title: string, ...parts: Node[]) {
   return e;
 }
 const warnings = (l: Result["problems"]) =>
-  l.map(({ place, text, sink: item }) => {
+  l.map(({ place, text, sink: item, tight }) => {
     const w = el("p", { className: "warn" }, text);
     if (place && item)
       w.append(
         " ",
         button("Sink the rest", () => sinkRest(byId(place), item)),
+      );
+    if (tight)
+      w.append(
+        " ",
+        button("Make room", () => change(() => makeRoom(plan, sources, result.copies))),
       );
     return w;
   });
@@ -1479,6 +1618,12 @@ function severalDetails(): Node[] {
     ),
   ];
 }
+/** The belts and the pipes in an outpost. */
+function insideLines(id: string) {
+  const places = placesIn(plan, id),
+    inside = (q: string) => places.some((p) => p.id === q);
+  return lineList(metresIn(places), metresOf(strands.filter((l) => inside(l.from) && inside(l.to))));
+}
 function outpostDetails(o: Outpost): Node[] {
   const name = el("input", {
     id: "outpost-name",
@@ -1494,6 +1639,7 @@ function outpostDetails(o: Outpost): Node[] {
     el("h2", {}, o.name),
     el("div", { className: "fields" }, field("Name", name, true)),
     ...numbers(o.id),
+    ...insideLines(o.id),
     el(
       "div",
       { className: "files" },
@@ -1632,6 +1778,15 @@ function stackFields(p: Place, s: Source, copies: number) {
       put(fixed ? { rows: 1, floors: Math.ceil(copies / v) } : { rows: Math.ceil(copies / v / most), floors: most });
     }),
     input("floors", "Floors", floors, (v) => put({ rows, floors: v })),
+    ...(p.most && longest(p) < copies
+      ? [
+          el(
+            "p",
+            { className: "soft all" },
+            `One belt or pipe is enough for ${longest(p) === 1 ? "one copy" : longest(p) + " copies"}. Thus no row is longer, and each part has its own.`,
+          ),
+        ]
+      : []),
     // Back to the choice of the page.
     ...(p.stack && !p.stack.auto
       ? [
@@ -1644,23 +1799,46 @@ function stackFields(p: Place, s: Source, copies: number) {
       : []),
   );
 }
-/** The belt or the pipe that an opening has in this plan. */
-const itemAt = (p: Place, port: Port) =>
-  plan.links.find((l) => (port.out ? l.from === p.id && l.fromPort === port.id : l.to === p.id && l.toPort === port.id))?.item ?? port.items[0];
+/** The name of an opening, from the item that it has in this plan. */
+const portName = (p: Place, port: Port) => `${itemName(itemAt(plan, p, sourceOf(p), port) ?? "")} ${port.out ? "out" : "in"}: `;
+/** The belts and the pipes that a row needs faster than they are in the file. */
+function upgrades(p: Place, s: Source, copies: number): Node[] {
+  // The belts of single machines are not in a file, thus the model has the right ones.
+  if (!copies || !canStack(s) || recipeOf(s.key)) return [];
+  const { columns } = stackOf(p, s, copies),
+    say = (n: number, i: number, isNew: boolean) => {
+      if (n === (isNew ? columns - 1 : columns)) return isNew ? " between the copies" : "";
+      return ` ${isNew ? "after" : "in"} the ` + (i ? `next ${n > 1 ? n : "one"}` : n > 1 ? `first ${n} copies` : "first copy");
+    },
+    list = lanesIn(s).flatMap((lane) => {
+      const { parts, isNew } = upgradesFor(s, lane, columns, rateAt(plan, p, s, lane.port, result) / copies);
+      return parts.length ? [el("li", {}, el("b", {}, portName(p, lane.port)), parts.map((q, i) => `Mk.${q.mark}${say(q.copies, i, isNew)}`).join(", "))] : [];
+    });
+  // The belts to the machines, if an item comes in where the blueprint has slower ones.
+  const inner = innerMarks(s, (port) => itemAt(plan, p, s, port), result.copies[p.id].speed),
+    slow = s.blueprint.buildings.filter((b) => (inner.get(b.id) ?? 0) > markOf(b));
+  if (slow.length) list.push(el("li", {}, el("b", {}, "To the machines: "), [...new Set(slow.map((b) => `Mk.${inner.get(b.id)}`))].sort().join(", ")));
+  if (!list.length) return [];
+  const how = columns > 1 ? "Upgrade these along each row, also between the copies. The first copy is the one at the opening." : "The blueprint has slower ones, so upgrade these.";
+  return [fold("What to upgrade", el("p", { className: "soft" }, how), el("ul", { id: "upgrades" }, ...list))];
+}
 /** How to build the lines in front of the rows and the floors. */
 function wiring(p: Place, s: Source, copies: number): Node[] {
   const stack = stackOf(p, s, copies),
     steps = wiringSteps(stack);
   if (!steps.length) return [];
+  // An opening has more than one line if one belt is not enough. Most of them are the same.
+  const lines = new Map<string, { port: Port; count: number }>();
+  for (const f of stack.feeds) {
+    if (!f.line) continue;
+    const key = `${f.port.id}\n${wiringOf(f, stack.floorHeight)}`;
+    lines.set(key, { port: f.port, count: (lines.get(key)?.count ?? 0) + 1 });
+  }
   return [
     fold(
       stack.floors > 1 ? "How to join the rows and floors" : "How to join the rows",
       el("ol", {}, ...steps.map((t) => el("li", {}, t))),
-      el(
-        "ul",
-        {},
-        ...stack.feeds.filter((f) => f.line).map((f) => el("li", {}, el("b", {}, `${itemName(itemAt(p, f.port))} ${f.port.out ? "out" : "in"}: `), wiringOf(f, stack.floorHeight))),
-      ),
+      el("ul", {}, ...[...lines].map(([text, { port, count }]) => el("li", {}, el("b", {}, portName(p, port)), text.split("\n")[1] + (count > 1 ? ` (${count} times)` : "")))),
     ),
   ];
 }
@@ -1726,7 +1904,9 @@ function placeDetails(p: Place): Node[] {
     );
   parts.push(
     ...rows("Makes", made, true),
+    ...lineList(metresIn([p])),
     ...placeButtons(p),
+    ...upgrades(p, s, copies),
     ...wiring(p, s, copies),
     fold(
       "More",
@@ -1851,15 +2031,11 @@ function total(): Node[] {
     ...(missing().length ? [el("div", { className: "files" }, button("Add mines for these", addMines, { id: "add-mines", className: "primary" }))] : []),
     ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
     ...(mined.size ? [el("h3", {}, "From the ground"), ul(rates(Object.fromEntries(mined)))] : []),
+    ...lineList(metresIn(plan.places), metresOf(strands)),
     ...toBuild("Blueprints to build", (p) => !isSingle(p)),
     ...toBuild("Machines to build", isSingle),
     ...(skyways.length
-      ? [
-          fold(
-            "Skyways to build",
-            ul(skyways.map((s) => [`${nameOf(s.from)} to ${nameOf(s.to)}`, `${Math.round(s.length)} m, ${s.links.length === 1 ? "1 line" : s.links.length + " lines"}`])),
-          ),
-        ]
+      ? [fold("Skyways to build", ul(skyways.map((s) => [`${nameOf(s.from)} to ${nameOf(s.to)}`, `${Math.round(s.length)} m, ${s.lines === 1 ? "1 line" : s.lines + " lines"}`])))]
       : []),
   ];
 }

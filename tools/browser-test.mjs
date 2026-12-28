@@ -207,7 +207,7 @@ await Promise.all([
     await clear();
     await page.click("#example");
     await page.waitForTimeout(300);
-    const sums = async () => (await total()).split("Blueprints to build")[0].split(/^Makes$/m)[1],
+    const sums = async () => (await total()).split(/^(?:Belts|Blueprints to build)/m)[0].split(/^Makes$/m)[1],
       numbers = await sums(),
       drop = async (from, to) => {
         await page.waitForTimeout(100);
@@ -318,6 +318,88 @@ await Promise.all([
     check("app: moves a blueprint on the grid", (await at()) !== before);
     check("app: a drag in the 3D view opens no details", !(await page.locator("#chosen").isVisible()));
   }),
+  // A long row: the belts near its opening are faster than those of the file, and the details say which ones.
+  visit("row", "", {}, async (page) => {
+    await page.click("#add");
+    await page.waitForFunction(() => document.querySelectorAll(".choices details button").length > 50);
+    await page.keyboard.type("Iron Rod Constructor x4");
+    await page.keyboard.press("Enter");
+    const upgrades = async (copies) => {
+      await page.fill("#limit", String(copies));
+      await page.press("#limit", "Tab");
+      await page.fill("#rows", "1");
+      await page.press("#rows", "Tab");
+      await page.evaluate(() => document.querySelectorAll("#chosen details").forEach((d) => (d.open = true)));
+      return (await page.locator("#upgrades li").allInnerTexts()).join(" / ");
+    };
+    check(
+      "row: says which belts to upgrade",
+      (await upgrades(5)) ===
+        "Iron Ingot in: Mk.4 in the first copy, Mk.3 in the next 2, Mk.2 in the next one / Iron Rod out: Mk.4 in the first copy, Mk.3 in the next 2, Mk.2 in the next one",
+    );
+    const lines = await page
+      .locator("#chosen .lines li")
+      .evaluateAll((l) => l.map((e) => [e.innerText.replace(/\s+/g, " "), getComputedStyle(e.querySelector(".swatch")).backgroundColor]));
+    check(
+      `row: lists its belts with their colors: ${JSON.stringify(lines)}`,
+      lines.length === 4 && lines.every(([text], i) => new RegExp(`^Belt Mk\\.${i + 1} \\d+ m$`).test(text)) && new Set(lines.map(([, color]) => color)).size === 4,
+    );
+    check("row: a faster belt is no problem", !/It needs a Mk|fast enough/.test(await page.locator("#chosen").innerText()));
+    // More than the fastest belt can carry: the copies stand in more rows, also if the person asks for one.
+    await upgrades(30);
+    const rows = await Promise.all(["#rows", "#columns", "#floors"].map((id) => page.inputValue(id))),
+      says = await page.locator("#chosen").innerText();
+    check(`row: too much for one belt makes more rows: ${rows}`, rows.join() === "2,15,1" && /enough for 20 copies/.test(says) && !/No belt is fast enough/.test(says));
+    // Four inputs: the screws are at the opening whose belts are made for them.
+    await page.keyboard.press("Escape");
+    await page.click("#add");
+    await page.keyboard.type("Heavy Modular Frame Manufacturer");
+    await page.keyboard.press("Enter");
+    check(
+      "row: knows which item is on which belt",
+      (await upgrades(4)) === "Screw in: Mk.5 after the first copy, Mk.4 after the next one, Mk.3 after the next one / Steel Pipe in: Mk.3 in the first copy, Mk.2 in the next 2",
+    );
+  }),
+  visit("shared", "", {}, async (page) => {
+    await page.click("#example");
+    await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
+    await page.locator("#chosen input").first().fill("120");
+    await page.keyboard.press("Enter");
+    // The ingots leave on belts that part later: the list has the belt that carries them all, as in the model.
+    await page.locator('.hit[data-wire$="Desc_IronIngot"]').dispatchEvent("pointerdown", { button: 0 });
+    await page.waitForSelector("#chosen .lines li");
+    const list = (await page.locator("#chosen .lines li").allInnerTexts()).map((t) => t.split(/\n/)[0].trim());
+    check(`shared: a connection lists the belts of the model, each one once: ${list}`, list.includes("Belt Mk.6") && new Set(list).size === list.length);
+  }),
+  visit("room", "", {}, async (page) => {
+    const plan = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      put = async (p) => {
+        await page.evaluate((text) => (localStorage["satisfactory-composer"] = text), JSON.stringify(p));
+        await page.reload();
+        await page.waitForSelector(".card");
+      },
+      warned = () => page.locator(".card.warned").count();
+    await page.click("#example");
+    // The person moved something, thus the page keeps all places.
+    await put({ ...(await plan()), manual: true });
+    await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
+    const old = (await plan()).places;
+    await page.locator("#chosen input").first().fill("60");
+    await page.keyboard.press("Enter");
+    const now = await plan();
+    check("room: a blueprint that grows moves the others away", now.manual && !(await warned()) && now.places.some((p, i) => p.z !== old[i].z));
+    // Two in the same space, as after a drag.
+    const [a, b] = now.places;
+    Object.assign(b, { x: a.x, z: a.z });
+    await put(now);
+    check("room: says that two are in the same space", (await warned()) > 0);
+    await page
+      .locator(".card.warned")
+      .first()
+      .click({ position: { x: 20, y: 10 } });
+    await page.getByRole("button", { name: "Make room" }).first().click();
+    check("room: one press moves them apart", !(await warned()));
+  }),
   visit("layout", "", {}, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       width = (p) => Math.max(...p.places.map((q) => q.x)) - Math.min(...p.places.map((q) => q.x)),
@@ -383,6 +465,8 @@ await Promise.all([
     await page.waitForTimeout(400);
     check("phone: fits", await fits(page));
     await page.locator(".card .name", { hasText: "Stator" }).click();
+    // The graph moves the card when its own size changes.
+    await page.waitForTimeout(200);
     const [d, c] = [await page.locator("#details").boundingBox(), await page.locator(".card.on").boundingBox()];
     check("phone: the details do not cover the blueprint", c.y > 0 && c.y + c.height <= d.y);
     const views = await page.locator(".panes").boundingBox();
@@ -526,7 +610,13 @@ await Promise.all([
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
     check("machines: a reload keeps them", JSON.stringify((await saved()).places) === before);
-    check("machines: draws them", (await colors(page, "#view canvas")) > 20);
+    // The first picture comes a moment after the cards.
+    let drawn = 0;
+    for (let i = 0; i < 20 && drawn <= 20; i++) {
+      drawn = await colors(page, "#view canvas");
+      await page.waitForTimeout(100);
+    }
+    check("machines: draws them", drawn > 20);
     await page.click("#summary");
     const sum = await page.locator("#total").innerText();
     check("machines: do not count as blueprints", /Machines to build/.test(sum) && !/blueprint/i.test(sum));

@@ -638,6 +638,13 @@ button.open {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.swatch {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-inline-end: 0.45em;
+  border-radius: 3px;
+}
 .pair button {
   min-height: 0;
   padding: 0;

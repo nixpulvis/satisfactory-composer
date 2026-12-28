@@ -2,21 +2,20 @@
 // The app only follows the belts, thus the two must agree.
 import fs from "node:fs";
 import path from "node:path";
-import { RECIPES, clashes, isFluid, itemName, linesIn, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
+import { markOf, upgraded } from "satisfactory-blueprint-viewer/blueprint";
+import { RECIPES, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, makersOf, work } from "../src/plan.ts";
-import { space, stackOf } from "../src/stack.ts";
+import { innerMarks, lanesIn, marksIn, space, stackOf, upgradesFor } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
-import { chooseEnds, stretches, tangled, waysOf } from "../src/ways.ts";
+import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
+import { check, finish, looks, near } from "./looks.mjs";
 
-const GUIDE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "guide.json"), "utf8")),
-  problems = [],
-  check = (ok, what) => ok || problems.push(what);
-const near = (a, b) => Math.abs(a - b) < 0.02 * Math.max(1, Math.abs(b)) ** 0.5;
+const GUIDE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "guide.json"), "utf8"));
 check(GUIDE.blueprints.length === EXAMPLES.length, "guide.json and the example are not of the same time");
 for (const g of GUIDE.blueprints) {
   const { name } = EXAMPLES.find((e) => e.id === g.id),
@@ -52,71 +51,50 @@ for (const g of GUIDE.blueprints) {
   );
 }
 
-/** A belt on the ground never turns back on itself, and it goes around the blueprints. Only its two ends can be in one. */
-function looks(plan, sources, r, name) {
-  const boxes = plan.places.map((p) => space(p, sources.get(p.source), r.copies[p.id].copies));
-  const { ways, splits, joins, overflows } = waysOf(plan, sources, r),
-    // All straight parts of a belt or a pipe, with its lifts.
-    partsOf = (id) => ways.get(id).path.slice(1).map((q, i) => [ways.get(id).path[i], q]), // prettier-ignore
-    room = (l) => (isFluid(l.item) ? 0.65 : 1);
-  // Two of them never share a place, except where they use the same opening.
-  plan.links.forEach((a, i) =>
-    plan.links.slice(i + 1).forEach((b) => {
-      if (!ways.has(a.id) || !ways.has(b.id) || (a.from === b.from && a.fromPort === b.fromPort) || (a.to === b.to && a.toPort === b.toPort)) return;
-      for (const [p, q] of partsOf(a.id))
-        for (const [s, t] of partsOf(b.id)) {
-          const o = { from: s, to: t, room: room(a) + room(b), over: 1.5 },
-            level = p[1] === q[1];
-          const m = level ? meets(p, q, o) : s[1] === t[1] ? meets(s, t, { ...o, from: p, to: q }) : 0;
-          check(m < 0.2, `${name}: ${itemName(a.item)} and ${itemName(b.item)} meet: ${JSON.stringify([p, q, s, t])}`);
-        }
-    }),
-  );
-  // What the page draws: no belt, lift, splitter or pipe stands in another one, also not in the lines of the stacks.
-  const nodes = [...splits, ...joins, ...overflows].map(({ at, item, first, link }) => ({ at, pipe: isFluid(item ?? plan.links.find((l) => l.id === (link ?? first[0])).item) })),
-    lines = stretches(
-      ways,
-      nodes.map((n) => n.at),
-    ).map(({ path, links: [id] }) => ({ path, pipe: isFluid(plan.links.find((l) => l.id === id).item) })),
-    feeds = plan.places.flatMap((p) => stackOf(p, sources.get(p.source), r.copies[p.id].copies).feeds),
-    pathsOf = (pipe) => [...lines.filter((l) => l.pipe === pipe).map((l) => l.path), ...feeds.filter((f) => f.port.pipe === pipe).flatMap((f) => f.parts.map((q) => q.path))],
-    nodesOf = (pipe) => [...nodes.filter((n) => n.pipe === pipe).map((n) => n.at), ...feeds.filter((f) => f.port.pipe === pipe).flatMap((f) => f.joints)];
-  for (const c of clashes({ belts: pathsOf(false), pipes: pathsOf(true), splitters: nodesOf(false), junctions: nodesOf(true) }))
-    check(false, `${name}: ${c.what} in one place, at ${c.at.map((v) => +v.toFixed(1))}`);
-  // Two that use the same opening part on level ground, where a splitter or a merger fits. No lift of a skyway stands in or near the other one.
-  for (const a of plan.links)
-    for (const b of plan.links) {
-      if (a === b || !((a.from === b.from && a.fromPort === b.fromPort) || (a.to === b.to && a.toPort === b.toPort)) || !ways.get(a.id)?.sky || !ways.has(b.id)) continue;
-      const deck = Math.min(...ways.get(a.id).main.map((q) => q[1]));
-      for (const [p, q] of partsOf(a.id).filter((l) => l[0][1] !== l[1][1] && Math.max(l[0][1], l[1][1]) === deck))
-        for (const [s, t] of partsOf(b.id)) {
-          const close = [0, 2].every((k) => p[k] > Math.min(s[k], t[k]) - 2.9 && p[k] < Math.max(s[k], t[k]) + 2.9),
-            high = Math.max(s[1], t[1]) > Math.min(p[1], q[1]) - 1 && Math.min(s[1], t[1]) < Math.max(p[1], q[1]) + 1;
-          check(!close || !high, `${name}: the lift of ${itemName(a.item)} is too near to the other belt of its opening: ${JSON.stringify([p, q, s, t])}`);
-        }
-    }
-  for (const { at, links } of splits)
-    for (const id of links)
-      for (const [p, q] of partsOf(id))
-        check(
-          p[1] === q[1] || at[1] < Math.min(p[1], q[1]) - 1 || at[1] > Math.max(p[1], q[1]) + 1 || [0, 2].some((k) => Math.abs(at[k] - p[k]) > 2.9),
-          `${name}: a splitter at a lift: ${JSON.stringify([at, p, q])}`,
-        );
-  for (const [id, w] of ways) {
-    const all = w.sky ? [] : w.flat;
-    for (const l of all)
-      for (let i = 1; i < l.length - 1; i++) {
-        const [a, b] = [0, 2].map((k) => (l[i][k] - l[i - 1][k]) * (l[i + 1][k] - l[i][k]));
-        check(a >= -1e-6 && b >= -1e-6, `${name}: the belt ${id} turns back: ${JSON.stringify(l)}`);
-      }
-    const parts = all.flatMap((l) => l.slice(1).map((q, i) => [l[i], q])).slice(1, -1);
-    for (const [p, q] of parts)
-      check(
-        !boxes.some((b) => [0, 1, 2].every((k) => Math.min(p[k], q[k]) < b.max[k] - 0.1 && Math.max(p[k], q[k]) > b.min[k] + 0.1)),
-        `${name}: the belt ${id} goes through a blueprint: ${JSON.stringify([p, q])}`,
-      );
+// The copies of a row are joined, each belt in it is fast enough, and what joins them stands in nothing else.
+for (const { id, name } of EXAMPLES) {
+  const blueprint = exampleBlueprint(id),
+    s = { key: id, name, blueprint, piece: pieceOf(blueprint) },
+    copies = 4,
+    stack = stackOf({ x: 0, y: 0, z: 0, turn: 0 }, s, copies),
+    joins = stack.joins(lanesIn(s)),
+    touches = (port) => lanesIn(s).some((l) => l.port === port && l.next && Math.abs(Math.abs(l.next[0] - l.at[0]) - (s.piece.max[0] - s.piece.min[0])) < 0.1),
+    rate = (port) => Math.abs(s.piece.net[port.items[0]] ?? 0);
+  // The marks in the file tell which item each opening is for, thus one copy alone has nothing to upgrade.
+  check(!lanesIn(s).some((l) => upgradesFor(s, l, 1, rate(l.port)).parts.length), `${name}: one copy alone has belts that are too slow`);
+  const inner = innerMarks(s, (port) => port.items[0], 1);
+  check(!blueprint.buildings.some((b) => (inner.get(b.id) ?? 0) > markOf(b)), `${name}: the belts to its machines are too slow`);
+  for (const port of s.piece.ports) {
+    const own = joins.filter((j) => j.port === port);
+    check(own.length === copies - 1 || touches(port), `${name}: ${port.items.map(itemName)} ${port.out ? "out" : "in"} is not joined in a row`);
+    const lane = lanesIn(s).find((l) => l.port === port),
+      need = markFor(rate(port) * copies, port.pipe);
+    if (!need || !lane.lines.size) continue;
+    // The copy at the opening of the row has everything, and the one at the other end only its own.
+    const at = [0, copies - 1].sort((a, b) => stack.carries(port, b) - stack.carries(port, a)),
+      [first, last] = at.map((i) => upgraded(blueprint, marksIn(s, stack, i, rate)).buildings.filter((b) => lane.lines.has(b.id)));
+    check(
+      first.every((b) => markOf(b) >= need),
+      `${name}: the first copy has no Mk.${need} for ${port.items.map(itemName)}`,
+    );
+    check(
+      last.every((b) => markOf(b) >= markFor(rate(port), port.pipe)),
+      `${name}: the last copy is too slow for ${port.items.map(itemName)}`,
+    );
+    const [most] = upgradesFor(s, lane, copies, rate(port)).parts,
+      slow = blueprint.buildings.some((b) => lane.lines.has(b.id) && markOf(b) < need);
+    check(slow ? most?.mark === need : !most, `${name}: says Mk.${most?.mark} for ${port.items.map(itemName)}, and not Mk.${need}`);
   }
+  // Two copies, with what joins them.
+  const moved = (i) => blueprint.buildings.map((b) => ({ ...b, position: stack.toWorld(b.position, stack.spot(i)) })),
+    lines = linesIn([...moved(0), ...moved(1)]),
+    here = joins.filter((j) => !j.copy),
+    paths = (pipe) => here.filter((j) => j.port.pipe === pipe).map((j) => j.path),
+    before = clashes(lines).length,
+    all = clashes({ ...lines, belts: [...lines.belts, ...paths(false)], pipes: [...lines.pipes, ...paths(true)] });
+  check(all.length === before, `${name}: what joins two copies stands in something: ${JSON.stringify(all)}`);
 }
+
 // A mine at many places around a smelter, turned to each side.
 {
   const id = EXAMPLES.find((g) => g.name === "Iron Ingot Smelter").id,
@@ -172,7 +150,7 @@ function looks(plan, sources, r, name) {
     for (const way of ["belt", undefined]) {
       for (const l of plan.links) l.way = way;
       const r = work(plan, all);
-      arrange(plan, all, r.copies);
+      arrange(plan, all, r);
       looks(plan, all, work(plan, all), `what brings the items of ${s.name}${way ? ", on the ground" : ""}`);
       scenes++;
     }
@@ -231,10 +209,10 @@ function looks(plan, sources, r, name) {
         check(near(from(scrap), runs(scrap)), `water, ${name}: ${from(scrap)} of ${runs(scrap)} comes back`);
         check(near(from(pump), runs(alumina) - runs(scrap)), `water, ${name}: the pump brings ${from(pump)}, and not ${runs(alumina) - runs(scrap)}`);
         check(!Object.keys(r.needs[alumina]).length, `water, ${name}: something is missing`);
-        arrange(plan, all, r.copies);
+        arrange(plan, all, r);
         looks(plan, all, work(plan, all), `water, ${name}`);
         const { joins } = waysOf(plan, all, r);
-        check(joins.length === 1 && joins[0].pipe && joins[0].first.length === 1 && joins[0].rest.length === 1, `water, ${name}: no priority for what comes back`);
+        check(joins.length && joins.every((j) => j.pipe && j.first.length && j.rest.length), `water, ${name}: no priority for what comes back`);
         layout(plan, all, r, undefined);
         const x = (k) => plan.places.find((p) => p.id === k).node[0];
         check(x(pump) < x(alumina) && x(alumina) < x(scrap) && (!keys.includes(ingot) || x(scrap) < x(ingot)), `water, ${name}: the cards are not in the order of the flow`);
@@ -272,7 +250,7 @@ function looks(plan, sources, r, name) {
         sinkWithRoom(plan, all, r.flows, undefined, 1200 - flow + 1) === undefined && sinkWithRoom(plan, all, r.flows, undefined, 1200 - flow - 1)?.id === "s",
         `${s.name}: a full sink`,
       );
-      arrange(plan, all, r.copies);
+      arrange(plan, all, r);
       const { overflows } = waysOf(plan, all, r);
       check(overflows.length === (user ? 1 : 0), `${s.name}: ${overflows.length} Smart Splitters`);
       looks(plan, all, r, `${itemName(item)} of ${s.name} to a sink`);
@@ -289,7 +267,7 @@ for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
     plan = { places: [end], links: [] };
   fill(plan, sources, end, (i) => makersOf(i, sources.values())[0]);
   const r = work(plan, sources);
-  arrange(plan, sources, r.copies);
+  arrange(plan, sources, r);
   for (const p of plan.places) {
     const net = sources.get(p.source).piece.net,
       made = Math.max(...Object.values(net).filter((v) => v > 0)) * r.runs[p.id];
@@ -373,7 +351,7 @@ for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
       for (let spread = SPREAD.least; spread <= SPREAD.most; spread++) {
         const name = `${s.name}${stack ? " in stacks" : ""}, step ${spread}`;
         plan.spread = spread;
-        arrange(plan, all, r.copies);
+        arrange(plan, all, r);
         check(!work(plan, all).problems.some((q) => /same space/.test(q.text)), `${name}: two are in the same space`);
         looks(plan, all, r, name);
       }
@@ -445,18 +423,18 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
       for (let spread = SPREAD.least; spread <= SPREAD.most; spread++) {
         const name = `${s.name}${stack ? " in stacks" : ""}, step ${spread}`;
         plan.spread = spread;
-        arrange(plan, all, r.copies);
+        arrange(plan, all, r);
         const boxes = plan.places.filter((p) => !mineOf(p.source)).map((p) => space(p, all.get(p.source), r.copies[p.id].copies)),
           size = (k) => Math.max(...boxes.map((b) => b.max[k])) - Math.min(...boxes.map((b) => b.min[k]));
         areas.push(size(0) * size(2));
         check(!work(plan, all).problems.some((q) => /same space/.test(q.text)), `${name}: two are in the same space`);
-        check(!tangled(plan, all, r, waysOf(plan, all, r).ways), `${name}: the belts are in the way of each other`);
+        check(!tangled(plan, all, r, waysOf(plan, all, r)), `${name}: the belts are in the way of each other`);
         looks(plan, all, r, name);
         for (const p of plan.places) {
           const { floors, rows } = stackOf(p, all.get(p.source), r.copies[p.id].copies);
           if (stack) check(p.stack === undefined || !p.stack.auto, `${name}: changes the rows that the person chose`);
           else {
-            check(spread < 3 || rows * floors === 1, `${name}: a chain that is not in one row`);
+            check(spread < 3 || rows * floors === 1 || p.most, `${name}: a chain that is not in one row`);
             check(floors === 1 || (spread < 2 && !all.get(p.source).piece.ports.some((o) => o.pipe)), `${name}: ${floors} floors of ${p.source}`);
           }
         }
@@ -466,7 +444,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
             `${name}: no stacks`,
           );
         const again = JSON.stringify(plan);
-        arrange(plan, all, r.copies);
+        arrange(plan, all, r);
         check(JSON.stringify(plan) === again, `${name}: another layout the second time`);
       }
       check(
@@ -479,9 +457,4 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   // Each second one has the rows and floors of the person.
   check(small[0] < 0.75 * small[1], `Reflow takes ${small[0]} m² with its own stacks, and ${small[1]} m² with those of the person`);
 }
-if (problems.length) {
-  console.log(problems.join("\n"));
-  console.log(problems.length + " problems");
-  process.exit(1);
-}
-console.log(`${EXAMPLES.length} blueprints and ${GUIDE.designs.length} designs agree with the guide`);
+finish(`${EXAMPLES.length} blueprints and ${GUIDE.designs.length} designs agree with the guide`);
