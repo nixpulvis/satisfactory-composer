@@ -295,14 +295,11 @@ function change(f: () => void, undo = true) {
   else {
     // Where it still has to put them, it does not matter if two stand in the same space.
     if (!plan.manual) result.problems = result.problems.filter((q) => !q.tight);
-    background.ask(ask);
+    inBackground(ask);
   }
   save();
   show();
-  if (known) {
-    runLater();
-    lookAhead();
-  }
+  if (known) runLater();
 }
 function save() {
   try {
@@ -314,36 +311,21 @@ function save() {
 /** The key of the layout that the 3D view waits for. */
 let waiting: string | undefined;
 const later: (() => void)[] = [],
-  background = createBackground(
-    (answer, took) => {
-      quick = took < SHORT;
+  inBackground = createBackground(
+    (answer) => {
       answers.set(answer.key, answer);
-      if (answers.size > 40) answers.delete(answers.keys().next().value!);
+      if (answers.size > 20) answers.delete(answers.keys().next().value!);
       // The plan is another one by now, and the page knew the layout for it.
-      if (answer.key !== waiting) return lookAhead();
+      if (answer.key !== waiting) return;
       waiting = undefined;
       use(answer);
       save();
       showModel();
       refreshDetails();
       runLater();
-      lookAhead();
     },
     () => ($("working").hidden = false),
   );
-/** The page only looks ahead if the last layout took less than this, in milliseconds. A large factory would keep the computer busy for nothing. */
-const SHORT = 1000;
-let quick = false;
-/** Work out the layouts for the other steps of the slider, the nearest one first, so that it moves without a wait. */
-function lookAhead() {
-  if (waiting || !quick || plan.manual || plan.places.length < 2) return;
-  const now = spreadOf(plan),
-    steps = Array.from({ length: SPREAD.most - SPREAD.least + 1 }, (_, i) => SPREAD.least + i).sort((a, b) => Math.abs(a - now) - Math.abs(b - now));
-  for (const spread of steps) {
-    const ask = askOf({ ...plan, spread }, sources, result, edition);
-    if (!answers.has(ask.key)) return background.guess(ask);
-  }
-}
 /** Put everything where the layout has it. */
 function use(answer: Answer) {
   for (const { id, ...spot } of answer.spots) Object.assign(byId(id), structuredClone(spot));

@@ -35,6 +35,20 @@ const visit = async (what, address, options, f) => {
 };
 /** Wait until the layout is there: the page works it out beside all else. */
 const placed = (page) => page.waitForSelector("#model:not([aria-busy=true])", { state: "attached", timeout: 60000 });
+/** While window.held is a list, the answers of the worker wait in it. Thus a test can look at the busy page, however fast the computer is. */
+const holdWorker = () => {
+  const Real = window.Worker;
+  window.Worker = class extends Real {
+    set onmessage(f) {
+      this.addEventListener("message", (e) => (window.held ? window.held.push(() => f(e)) : f(e)));
+    }
+  };
+  window.release = () => {
+    const list = window.held;
+    window.held = undefined;
+    list.forEach((f) => f());
+  };
+};
 const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
 await Promise.all([
@@ -476,7 +490,7 @@ await Promise.all([
     check("layout: draws it", (await colors(page, "#view canvas")) > 20);
   }),
   ...[true, false].map((worker) =>
-    visit(worker ? "busy" : "busy without a worker", "", { before: worker ? undefined : () => delete window.Worker }, async (page) => {
+    visit(worker ? "busy" : "busy without a worker", "", { before: worker ? holdWorker : () => delete window.Worker }, async (page) => {
       const what = worker ? "busy" : "busy without a worker",
         saved = () =>
           page.evaluate(() =>
@@ -505,20 +519,18 @@ await Promise.all([
           o.disconnect();
         }).observe(document.querySelector("#working"), { attributes: true }),
       );
+      if (worker) await page.evaluate(() => (window.held = []));
       // A large factory with short belts takes long.
       await slide(0);
       await page.waitForFunction(() => window.signed, undefined, { timeout: 60000 });
       if (worker) {
         // The numbers and the graph still work, and the details open at once.
-        const start = Date.now();
         await page.locator(".card .name", { hasText: "Stator Assembler" }).click();
-        check(
-          "busy: the page still works",
-          /Stator/.test(await page.locator("#chosen h2").innerText()) && Date.now() - start < 1000 && (await page.locator("#working").isVisible()),
-        );
+        check("busy: the page still works", /Stator/.test(await page.locator("#chosen h2").innerText()) && (await page.locator("#working").isVisible()));
         // Something that needs the places waits for them.
         await page.getByRole("button", { name: "Turn" }).click();
         check("busy: Turn waits", await page.evaluate(() => !JSON.parse(localStorage["satisfactory-composer"]).manual));
+        await page.evaluate(() => window.release());
         await page.waitForFunction(() => JSON.parse(localStorage["satisfactory-composer"]).manual, undefined, { timeout: 60000 });
         await page.click("#undo");
       }

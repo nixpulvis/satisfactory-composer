@@ -91,7 +91,8 @@ function boxOf(spots: Iterable<Spot>): Box {
 }
 
 /** The price of the ground. Half of it is for the square with the same outline, because a long strip is not a small factory. */
-const groundOf = ({ w, l }: Box) => (w * l + ((w + l) / 2) ** 2) / 2;
+const groundOf = ({ w, l }: Pick<Box, "w" | "l">) => ground(w, l),
+  ground = (w: number, l: number) => (w * l + ((w + l) / 2) ** 2) / 2;
 
 /** The stack with the least ground and short belts in front of its rows. The choice of the person stays. */
 function stackFor(p: Place, s: Source, copies: number, spread: number): Place["stack"] {
@@ -111,7 +112,7 @@ function stackFor(p: Place, s: Source, copies: number, spread: number): Place["s
       known.add(name);
       const { min, max } = stack.space,
         belts = stack.feeds.flatMap((f) => f.parts).reduce((sum, { path }) => sum + long3(path), 0),
-        v = groundOf({ x0: 0, z0: 0, w: max[0] - min[0] + GAP, l: max[2] - min[2] + GAP }) + rule.metre * belts;
+        v = groundOf({ w: max[0] - min[0] + GAP, l: max[2] - min[2] + GAP }) + rule.metre * belts;
       if (!best || v < best.v - 1) best = { v, stack: stack.lines > 1 ? { rows: stack.rows, floors: stack.floors, auto: true } : undefined };
     }
   return best?.stack;
@@ -123,23 +124,25 @@ export function arrange(plan: Plan, sources: Sources, result: Pick<Result, "copi
   const { copies, flows } = result,
     spread = Math.min(SPREAD.most, Math.max(SPREAD.least, Math.round(spreadOf(plan)))),
     // The search takes a moment, and most changes, such as another name, need no new one.
-    key = JSON.stringify([
-      spread,
+    all = JSON.stringify([
       plan.places.map((p) => [p.id, p.source, p.in, copies[p.id]?.copies, p.stack?.auto ? 0 : p.stack, sources.get(p.source)?.piece.min, sources.get(p.source)?.piece.max, p.most]),
       // How much they carry says something only where one belt is not enough.
       plan.links.map((l) => [l.id, l.from, l.fromPort, l.to, l.toPort, l.way, plan.places.some((p) => p.most && (p.id === l.from || p.id === l.to)) && flows[l.id]]),
       plan.outposts?.map((o) => [o.id, o.in]),
     ]),
+    key = spread + all,
     old = found.get(key);
   if (old) return void plan.places.forEach((p, i) => Object.assign(p, old[i]));
   for (const p of plan.places) delete p.back;
-  level(plan, sources, result, spread, undefined);
+  level(plan, sources, result, spread, undefined, all);
   if (found.size > 20) found.delete(found.keys().next().value!);
   found.set(key, plan.places.map(({ id, x, y, z, turn, stack }) => ({ id, x, y, z, turn, stack }))); // prettier-ignore
 }
 
-/** Arrange a level. The result is the space of it. */
-function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flows">, spread: number, id: Level): Box {
+/** The layout that the search found one step before the least area, and the plan that it is for. Who moves the slider step by step needs it again. */
+let before: { of: string; spots: Spots } | undefined;
+/** Arrange a level. The result is the space of it. all is a text for the plan, if this is the whole factory. */
+function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flows">, spread: number, id: Level, all?: string): Box {
   const { copies, flows } = work,
     parts = new Map<string, Part>(),
     mines = (q: string) => !!parts.get(q)?.mine,
@@ -257,6 +260,12 @@ function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flow
   // The step before is a choice too, so that a step to less space never makes the factory larger. If the page can look at only a few layouts, all
   // of them are for the step that the person chose.
   for (let step = task.wider ? spread : SPREAD.usual - 1; step >= spread; step--) {
+    // An outpost has another size at each step, thus a layout around it is only good for its own step.
+    const keep = !task.wider && !plan.outposts?.length && step === SPREAD.usual - 1 ? all : undefined;
+    if (keep && before?.of === keep) {
+      best = before.spots;
+      continue;
+    }
     const most = area(best),
       { metre } = PACKS[step],
       at = steps(step);
@@ -271,6 +280,7 @@ function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flow
       }
       if (clean) break;
     }
+    if (keep) before = { of: keep, spots: best };
   }
   // Belts that are in the way of each other can often go another way. That takes longer, thus only the best layouts get it, until one is clean. One with more faults than tries can't become clean.
   if (task.wider && price(best, PACKS[spread].metre) >= TANGLE) {
@@ -466,8 +476,8 @@ function packed({ parts, links }: Task, { flush, metre, front }: { flush: boolea
         }
         for (const x of xs)
           for (const z of zs) {
-            const [x0, z0] = [Math.min(box.x0, x), Math.min(box.z0, z)],
-              v = groundOf({ x0, z0, w: Math.max(x1, x + shape.w) - x0, l: Math.max(z1, z + shape.l) - z0 });
+            const x0 = Math.min(box.x0, x),
+              v = ground(Math.max(x1, x + shape.w) - x0, Math.max(z1, z + shape.l) - Math.min(box.z0, z));
             if (best && v >= best.v) continue;
             const spot = { x, z, shape };
             if (!there.every((s) => free(s, spot))) continue;
