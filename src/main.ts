@@ -16,10 +16,12 @@ import {
   merge,
   repeat,
   pipelineJunction,
+  portsAt,
   powerPole,
   splitter,
   turned,
   wire as powerLine,
+  type PortLine,
   type Vec3,
 } from "satisfactory-blueprint-viewer/model";
 import { RECIPES, isFluid, itemName, pieceOf, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
@@ -35,7 +37,7 @@ import { SPREAD, arrange, spreadOf } from "./arrange";
 import { beltMark, canHaveRows, canStack, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, upgradesFor } from "./stack";
 import { ABOVE, DECK, chooseEnds, stretches, waysOf, type Join, type Overflow, type UtilityLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
-import type { Strand } from "./strands";
+import { sameStart, type Strand } from "./strands";
 import {
   CARD,
   beside,
@@ -928,10 +930,15 @@ function build(model: Model) {
   const shown = new Map(strands.flatMap((l) => (groups.has(l.from) && groups.has(l.to) && ways.has(l.id) ? [[l.id, l] as const] : []))),
     between = linesBetween(shown.values());
   for (const { path, pipe, rate } of between) drawLine(model, path, pipe, rate);
+  /** A splitter or a merger where belts meet. set gives the setting for the belt that has these connections. */
+  const drawSplitter = (at: Vec3, links: string[], set?: (links: string[]) => Pick<PortLine, "rules" | "priority">) => {
+    const lines = between.filter((l) => !l.pipe && l.links.some((id) => links.includes(id)));
+    splitter(model.root, { at: [at[0], at[1] - 1, at[2]], ports: portsAt(at, lines.map((l) => ({ path: l.path, ...set?.(l.links) }))) }); // prettier-ignore
+  };
   for (const { at, item, links } of splits) {
     if (links.filter((id) => shown.has(id)).length < 2) continue;
     if (isFluid(item)) pipelineJunction(model.root, { at });
-    else splitter(model.root, { at: [at[0], at[1] - 1, at[2]] });
+    else drawSplitter(at, links);
   }
   for (const l of shown.values()) {
     const way = ways.get(l.id)!,
@@ -952,13 +959,14 @@ function build(model: Model) {
     const to = strands.find((l) => l.id === j.first[0])!;
     if (!groups.has(to.to)) continue;
     if (j.pipe) pipelineJunction(model.root, { at: j.at });
-    else splitter(model.root, { at: [j.at[0], j.at[1] - 1, j.at[2]] });
+    else drawSplitter(j.at, [...j.first, ...j.rest], (links) => ({ priority: links.some((id) => j.first.includes(id)) ? 2 : 0 }));
     model.label(j.pipe ? "Priority junction" : "Priority Merger", [j.at[0], j.at[1] + 2, j.at[2]], { sub: `${itemName(to.item)} from ${sourceOf(byId(to.from)).name} goes first` });
   }
   for (const { at, item, link } of overflows) {
     const l = strands.find((q) => q.id === link)!;
     if (!groups.has(l.from) || !groups.has(l.to)) continue;
-    splitter(model.root, { at: [at[0], at[1] - 1, at[2]] });
+    const same = strands.filter((q) => sameStart(l, q)).map((q) => q.id);
+    drawSplitter(at, same, (links) => ({ rules: [links.every((id) => id === link) ? "overflow" : "any"] }));
     model.label("Smart Splitter", [at[0], at[1] + 2, at[2]], { sub: `Overflow of ${itemName(item)} to the ${sourceOf(byId(l.to)).name}` });
   }
   const chosenLinks = new Set(
