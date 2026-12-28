@@ -722,32 +722,42 @@ function metresIn(places: Place[]): Metres {
   }
   return all;
 }
+/** A part of a belt or a pipe between the places. */
+interface Stretch {
+  path: Vec3[];
+  /** The strands that use it. */
+  links: string[];
+  pipe: boolean;
+  /** What all of them carry together. */
+  rate: number;
+}
+let stretched: { ways: typeof ways; list: Stretch[] } | undefined;
+/** The parts that some strands use, with what the others carry on them too: the model and the lists need the belt that carries it all. */
+function linesBetween(own: Iterable<Strand>): Stretch[] {
+  if (stretched?.ways !== ways) {
+    const known = new Map(strands.map((l) => [l.id, l]));
+    stretched = {
+      ways,
+      list: stretches(
+        ways,
+        [...splits, ...joins, ...overflows].map((n) => n.at),
+      ).map(({ path, links }) => ({
+        path,
+        links,
+        pipe: isFluid(known.get(links[0])!.item),
+        rate: links.reduce((sum, id) => sum + known.get(id)!.flow, 0),
+      })),
+    };
+  }
+  const ids = new Set([...own].map((l) => l.id));
+  return stretched.list.filter(({ links }) => links.some((id) => ids.has(id)));
+}
 /** The belts and the pipes that some connections use. What two of them share counts once. */
 function metresOf(own: Strand[]): Metres {
-  const all: Metres = new Map(),
-    flow = new Map(strands.map((l) => [l.id, l]));
-  for (const { path, links } of linesBetween(own)) {
-    const pipe = isFluid(flow.get(links[0])!.item);
-    addMetres(
-      all,
-      lineKey(
-        pipe,
-        beltMark(
-          links.reduce((sum, id) => sum + flow.get(id)!.flow, 0),
-          pipe,
-        ),
-      ),
-      lengthOf(path),
-    );
-  }
+  const all: Metres = new Map();
+  for (const { path, pipe, rate } of linesBetween(own)) addMetres(all, lineKey(pipe, beltMark(rate, pipe)), lengthOf(path));
   return all;
 }
-/** The parts of the belts between the places, each one with the connections that use it. */
-const linesBetween = (own: Strand[]) =>
-  stretches(
-    new Map(own.flatMap((l) => (ways.has(l.id) ? [[l.id, ways.get(l.id)!] as const] : []))),
-    [...splits, ...joins, ...overflows].map((n) => n.at),
-  );
 /** The name of a belt or a pipe, with its color in the 3D view. */
 const lineName = (key: string) => {
   const mark = +key.slice(-1),
@@ -907,11 +917,8 @@ function build(model: Model) {
   }
   // The belts and the pipes between the blueprints. What two connections share is one belt that carries both.
   const shown = new Map(strands.flatMap((l) => (groups.has(l.from) && groups.has(l.to) && ways.has(l.id) ? [[l.id, l] as const] : []))),
-    between = linesBetween([...shown.values()]);
-  for (const { path, links } of between) {
-    const rate = links.reduce((sum, id) => sum + shown.get(id)!.flow, 0);
-    drawLine(model, path, isFluid(shown.get(links[0])!.item), rate);
-  }
+    between = linesBetween(shown.values());
+  for (const { path, pipe, rate } of between) drawLine(model, path, pipe, rate);
   for (const { at, item, links } of splits) {
     if (links.filter((id) => shown.has(id)).length < 2) continue;
     if (isFluid(item)) pipelineJunction(model.root, { at });
@@ -920,13 +927,15 @@ function build(model: Model) {
   for (const l of shown.values()) {
     const way = ways.get(l.id)!,
       { flow } = l,
-      pipe = isFluid(l.item),
-      mark = beltMark(flow, pipe);
+      pipe = isFluid(l.item);
     // The label is at the middle of the longest part.
     const long = way.main,
-      [p, q] = [long[Math.floor((long.length - 1) / 2)], long[Math.ceil((long.length - 1) / 2)]];
-    model.label(itemName(l.item), [(p[0] + q[0]) / 2, p[1] + 1, (p[2] + q[2]) / 2], {
-      sub: number(flow) + unit(l.item) + (pipe ? "" : `, Mk.${mark}`) + `, ${Math.round(way.length)} m`,
+      [p, q] = [long[Math.floor((long.length - 1) / 2)], long[Math.ceil((long.length - 1) / 2)]],
+      at = new THREE.Vector3(...p).lerp(new THREE.Vector3(...q), 0.5),
+      // The belt there can carry other connections too.
+      carried = between.find(({ path, links }) => links.includes(l.id) && isOn(path, at))?.rate ?? flow;
+    model.label(itemName(l.item), [at.x, p[1] + 1, at.z], {
+      sub: number(flow) + unit(l.item) + (pipe ? "" : `, Mk.${beltMark(carried, false)}`) + `, ${Math.round(way.length)} m`,
       lane: true,
     });
   }
@@ -957,6 +966,9 @@ function build(model: Model) {
     );
   }
 }
+/** If a point is on a belt or a pipe. */
+const isOn = (path: Vec3[], at: THREE.Vector3) =>
+  path.slice(1).some((q, i) => new THREE.Line3(new THREE.Vector3(...path[i]), new THREE.Vector3(...q)).closestPointToPoint(at, true, new THREE.Vector3()).distanceTo(at) < 0.05);
 /** A belt with its lifts, or a pipe. */
 function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
   if (pipe) model.pipe(model.root, path);
@@ -1473,12 +1485,7 @@ function wayDetails(): Node[] {
       el("p", { className: "big" }, number(flow) + unit(b.item)),
       el("p", { className: "soft" }, `${title(b.from)} to ${title(b.to)}`),
       el("div", { className: "fields" }, field("Goes on", select, true)),
-      ul(
-        own.flatMap(({ id, flow: v }): [Child, string][] => {
-          const w = ways.get(id);
-          return w ? [[lineName(lineKey(pipe, beltMark(v, pipe))), `${Math.round(w.length)} m`]] : [];
-        }),
-      ),
+      ...lineList(metresOf(own)),
     ];
   const meet = joins.find((j) => own.some((l) => j.first.includes(l.id) || j.rest.includes(l.id)));
   if (meet) {

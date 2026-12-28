@@ -360,6 +360,17 @@ await Promise.all([
       (await upgrades(4)) === "Screw in: Mk.5 after the first copy, Mk.4 after the next one, Mk.3 after the next one / Steel Pipe in: Mk.3 in the first copy, Mk.2 in the next 2",
     );
   }),
+  visit("shared", "", {}, async (page) => {
+    await page.click("#example");
+    await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
+    await page.locator("#chosen input").first().fill("120");
+    await page.keyboard.press("Enter");
+    // The ingots leave on belts that part later: the list has the belt that carries them all, as in the model.
+    await page.locator('.hit[data-wire$="Desc_IronIngot"]').dispatchEvent("pointerdown", { button: 0 });
+    await page.waitForSelector("#chosen .lines li");
+    const list = (await page.locator("#chosen .lines li").allInnerTexts()).map((t) => t.split(/\n/)[0].trim());
+    check(`shared: a connection lists the belts of the model, each one once: ${list}`, list.includes("Belt Mk.6") && new Set(list).size === list.length);
+  }),
   visit("layout", "", {}, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       width = (p) => Math.max(...p.places.map((q) => q.x)) - Math.min(...p.places.map((q) => q.x)),
