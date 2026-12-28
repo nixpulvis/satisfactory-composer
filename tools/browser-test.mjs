@@ -101,12 +101,19 @@ await Promise.all([
       power = async () => {
         await page.click("#menu-button");
         await page.click("#chained");
-        await page.waitForTimeout(500);
         return page.evaluate(() => [document.querySelector("#chained").ariaPressed, localStorage.getItem("satisfactory-composer power")].join());
       },
-      poles = await picture();
-    check("app: chained power goes on", (await power()) === "true,chained" && (await picture()) !== poles);
-    check("app: chained power goes off again", (await power()) === "false,poles" && (await picture()) === poles);
+      poles = await picture(),
+      /** If the picture gets to be the one with poles, or another one. A slow computer draws it later. */
+      shows = async (same) => {
+        for (let i = 0; i < 100; i++) {
+          if (((await picture()) === poles) === same) return true;
+          await page.waitForTimeout(100);
+        }
+        return false;
+      };
+    check("app: chained power goes on", (await power()) === "true,chained" && (await shows(false)));
+    check("app: chained power goes off again", (await power()) === "false,poles" && (await shows(true)));
     const far = () => page.locator("#view canvas").evaluate((c) => +c.dataset.cam.split(",")[2]),
       d = await far();
     await page.locator("#view canvas").hover();
