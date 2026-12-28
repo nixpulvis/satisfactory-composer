@@ -2,12 +2,13 @@
 // The app only follows the belts, thus the two must agree.
 import fs from "node:fs";
 import path from "node:path";
-import { clashes, isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
+import { markOf, upgraded } from "satisfactory-blueprint-viewer/blueprint";
+import { clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, makersOf, work } from "../src/plan.ts";
-import { space, stackOf } from "../src/stack.ts";
+import { innerMarks, lanesIn, marksIn, space, stackOf, upgradesFor } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
 import { chooseEnds, stretches, tangled, waysOf } from "../src/ways.ts";
@@ -49,6 +50,50 @@ for (const g of GUIDE.blueprints) {
     [0, 2].every((k) => Math.abs(p.min[k] + p.max[k]) <= 8 && Math.abs(p.min[k]) % 4 < 0.01),
     `${name}: is not in the middle of its designer`,
   );
+}
+
+// The copies of a row are joined, each belt in it is fast enough, and what joins them stands in nothing else.
+for (const { id, name } of EXAMPLES) {
+  const blueprint = exampleBlueprint(id),
+    s = { key: id, name, blueprint, piece: pieceOf(blueprint) },
+    copies = 4,
+    stack = stackOf({ x: 0, y: 0, z: 0, turn: 0 }, s, copies),
+    joins = stack.joins(lanesIn(s)),
+    touches = (port) => lanesIn(s).some((l) => l.port === port && l.next && Math.abs(Math.abs(l.next[0] - l.at[0]) - (s.piece.max[0] - s.piece.min[0])) < 0.1),
+    rate = (port) => Math.abs(s.piece.net[port.items[0]] ?? 0);
+  // The marks in the file tell which item each opening is for, thus one copy alone has nothing to upgrade.
+  check(!lanesIn(s).some((l) => upgradesFor(s, l, 1, rate(l.port)).parts.length), `${name}: one copy alone has belts that are too slow`);
+  const inner = innerMarks(s, (port) => port.items[0], 1);
+  check(!blueprint.buildings.some((b) => (inner.get(b.id) ?? 0) > markOf(b)), `${name}: the belts to its machines are too slow`);
+  for (const port of s.piece.ports) {
+    const own = joins.filter((j) => j.port === port);
+    check(own.length === copies - 1 || touches(port), `${name}: ${port.items.map(itemName)} ${port.out ? "out" : "in"} is not joined in a row`);
+    const lane = lanesIn(s).find((l) => l.port === port),
+      need = markFor(rate(port) * copies, port.pipe);
+    if (!need || !lane.lines.size) continue;
+    // The copy at the opening of the row has everything, and the one at the other end only its own.
+    const at = [0, copies - 1].sort((a, b) => stack.carries(port, b) - stack.carries(port, a)),
+      [first, last] = at.map((i) => upgraded(blueprint, marksIn(s, stack, i, rate)).buildings.filter((b) => lane.lines.has(b.id)));
+    check(
+      first.every((b) => markOf(b) >= need),
+      `${name}: the first copy has no Mk.${need} for ${port.items.map(itemName)}`,
+    );
+    check(
+      last.every((b) => markOf(b) >= markFor(rate(port), port.pipe)),
+      `${name}: the last copy is too slow for ${port.items.map(itemName)}`,
+    );
+    const [most] = upgradesFor(s, lane, copies, rate(port)).parts,
+      slow = blueprint.buildings.some((b) => lane.lines.has(b.id) && markOf(b) < need);
+    check(slow ? most?.mark === need : !most, `${name}: says Mk.${most?.mark} for ${port.items.map(itemName)}, and not Mk.${need}`);
+  }
+  // Two copies, with what joins them.
+  const moved = (i) => blueprint.buildings.map((b) => ({ ...b, position: stack.toWorld(b.position, stack.spot(i)) })),
+    lines = linesIn([...moved(0), ...moved(1)]),
+    here = joins.filter((j) => !j.copy),
+    paths = (pipe) => here.filter((j) => j.port.pipe === pipe).map((j) => j.path),
+    before = clashes(lines).length,
+    all = clashes({ ...lines, belts: [...lines.belts, ...paths(false)], pipes: [...lines.pipes, ...paths(true)] });
+  check(all.length === before, `${name}: what joins two copies stands in something: ${JSON.stringify(all)}`);
 }
 
 /** A belt on the ground never turns back on itself, and it goes around the blueprints. Only its two ends can be in one. */

@@ -1,8 +1,8 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
 import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
-import { BELTS, RECIPES, copiesOf, isFluid, itemName, markFor, piecePower, sinkPoints, solve, type Piece, type Port, type Solution } from "satisfactory-blueprint-viewer/plan";
+import { RECIPES, copiesOf, isFluid, itemName, markFor, piecePower, sinkPoints, solve, type Piece, type Port, type Solution } from "satisfactory-blueprint-viewer/plan";
 import { isSink, sunkAt, whyNotSunk } from "./sinks.ts";
-import { shares, sizeOf, space } from "./stack.ts";
+import { sizeOf, space } from "./stack.ts";
 import { bundlesAt, shownAs, tradeOf, type Level } from "./outposts.ts";
 
 /** A blueprint that a person can use in a plan. */
@@ -144,38 +144,17 @@ export function work(plan: Plan, sources: Sources): Result {
       });
     }
   }
-  // All connections at one opening share its belt.
-  const belts = new Map<string, { place: string; port: Port; rate: number; item: string }>();
-  for (const l of plan.links) {
-    const v = s.flows[l.id] ?? 0;
-    for (const [place, id] of [
-      [l.from, l.fromPort],
-      [l.to, l.toPort],
-    ]) {
-      const port = of(place).piece.ports.find((q) => q.id === id);
-      if (!port) continue;
-      const key = place + "\n" + id,
-        q = belts.get(key) ?? { place, port, rate: 0, item: l.item };
-      q.rate += v;
-      belts.set(key, q);
+  // All connections at one opening share its belt, and so do all copies. It gets the mark that it needs, thus only what is too much for the fastest one is a problem.
+  for (const p of places)
+    for (const port of of(p.id).piece.ports) {
+      const rate = rateAt(plan, p, of(p.id), port, { copies, flows: s.flows });
+      if (markFor(rate, port.pipe)) continue;
+      const item = itemAt(plan, p, of(p.id), port)!;
+      problems.push({
+        place: p.id,
+        text: `${number(rate)}${unit(item)} of ${itemName(item)} go ${port.out ? "out of" : "into"} ${of(p.id).name}. No ${port.pipe ? "pipe" : "belt"} is fast enough, so use more than one.`,
+      });
     }
-  }
-  for (const { place, port, rate: sum, item } of belts.values()) {
-    // Each row of a stack takes its part. The belt to the rows can be a faster one.
-    const part =
-        sum *
-        shares(
-          plan.places.find((p) => p.id === place)!,
-          of(place),
-          copies[place].copies,
-        ),
-      rate = markFor(sum, port.pipe) ? part : sum;
-    if (rate <= port.most + 0.01) continue;
-    const mark = markFor(rate, port.pipe),
-      what = port.pipe ? "pipe" : "belt",
-      now = `The ${what} of ${part < sum ? "each row of " : ""}${of(place).name} carries ${number(port.most)}/min, and ${number(rate)} ${itemName(item)}/min go ${port.out ? "out" : "in"} there.`;
-    problems.push({ place, text: `${now} ${mark ? `It needs a Mk.${mark} ${what}` : `No ${what} is fast enough, so use more than one`}.` });
-  }
   const boxes = places.map((p) => ({ p, ...space(p, sources.get(p.source)!, copies[p.id].copies) }));
   boxes.forEach((a, i) =>
     boxes.slice(i + 1).forEach((b) => {
@@ -200,11 +179,11 @@ export function snap(p: Place, s: Source) {
 }
 
 const canCarry = (port: Port, item: string) => port.pipe === isFluid(item) && (!port.items.length || port.items.includes(item));
-/** The opening for an item. An opening that has the same item comes first, then a free one. */
+/** The opening for an item. An opening that has the same item comes first, then a free one, and best the one whose belts are made for it. */
 export function portFor(plan: Plan, place: Place, s: Source, item: string, out: boolean): Port | undefined {
   const ports = s.piece.ports.filter((q) => q.out === out && canCarry(q, item)),
     at = (q: Port) => plan.links.filter((l) => (out ? l.from === place.id && l.fromPort === q.id : l.to === place.id && l.toPort === q.id));
-  return ports.find((q) => at(q).some((l) => l.item === item)) ?? ports.find((q) => !at(q).length) ?? ports[0];
+  return ports.find((q) => at(q).some((l) => l.item === item)) ?? ports.find((q) => !at(q).length && q.items[0] === item) ?? ports.find((q) => !at(q).length) ?? ports[0];
 }
 /** If something can come in: the blueprint needs it, or a sink takes it. */
 export const takes = (s: Source, item: string) => s.piece.net[item] < 0 || (isSink(s) && sinkPoints(item) > 0);
@@ -212,6 +191,31 @@ export const takes = (s: Source, item: string) => s.piece.net[item] < 0 || (isSi
 export function common(a: Source, from: Port, b: Source, to: Port): string[] {
   return Object.keys(a.piece.net).filter((i) => a.piece.net[i] > 0 && takes(b, i) && canCarry(from, i) && canCarry(to, i));
 }
+/** The item at an opening in this plan. Without a connection, it is one that no connection brings to another opening. */
+export function itemAt(plan: Plan, p: Place, s: Source, port: Port): string | undefined {
+  const joined = (q: Port) => linksAt(plan, p, q)[0]?.item,
+    others = s.piece.ports.filter((q) => q !== port && q.out === port.out && q.items.length > 1);
+  if (joined(port) || port.items.length < 2) return joined(port) ?? port.items[0];
+  const used = others.map(joined),
+    left = port.items.filter((i) => !used.includes(i)),
+    free = others.filter((q) => !joined(q));
+  // The belts of another opening can be made for an item, and then it stays there.
+  return left.find((i) => i === port.items[0]) ?? left.find((i) => !free.some((q) => q.items[0] === i)) ?? left[0];
+}
+/** How much goes through an opening of all copies together. Openings with the same item share it. */
+export function rateAt(plan: Plan, p: Place, s: Source, port: Port, { copies, flows }: Pick<Result, "copies" | "flows">): number {
+  const item = itemAt(plan, p, s, port),
+    links = linksAt(plan, p, port),
+    same = s.piece.ports.filter((q) => q.out === port.out && itemAt(plan, p, s, q) === item),
+    used = same.filter((q) => linksAt(plan, p, q).length);
+  if (!item || (used.length && !links.length)) return 0;
+  const all = Math.abs(s.piece.net[item] ?? 0) * copies[p.id].copies * copies[p.id].speed;
+  return Math.max(
+    all / (used.length || same.length),
+    links.reduce((sum, l) => sum + (flows[l.id] ?? 0), 0),
+  );
+}
+const linksAt = (plan: Plan, p: Place, port: Port) => plan.links.filter((l) => (port.out ? l.from === p.id && l.fromPort === port.id : l.to === p.id && l.toPort === port.id));
 /** Join two places. The result is what is wrong, or nothing. */
 export function connect(plan: Plan, sources: Sources, from: Place, to: Place, item: string, ports: { from?: Port; to?: Port } = {}): string | undefined {
   const [a, b] = [from, to].map((p) => sources.get(p.source)!),
@@ -530,5 +534,3 @@ export function putCard(plan: Plan, sources: Sources, result: Result, card: Plac
   for (let hit; (hit = others.find((o) => Math.abs(o.x - x) < CARD.w + 10 && y < o.y + o.h + 10 && o.y < y + h + 10));) y = hit.y + hit.h + 16;
   card.node = [Math.round(x), Math.round(y)];
 }
-
-export const beltMark = (rate: number, fluid: boolean) => markFor(rate, fluid) || (fluid ? 2 : BELTS.length);

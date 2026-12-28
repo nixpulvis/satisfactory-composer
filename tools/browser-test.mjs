@@ -318,6 +318,38 @@ await Promise.all([
     check("app: moves a blueprint on the grid", (await at()) !== before);
     check("app: a drag in the 3D view opens no details", !(await page.locator("#chosen").isVisible()));
   }),
+  // A long row: the belts near its opening are faster than those of the file, and the details say which ones.
+  visit("row", "", {}, async (page) => {
+    await page.click("#add");
+    await page.waitForFunction(() => document.querySelectorAll(".choices details button").length > 50);
+    await page.keyboard.type("Iron Rod Constructor x4");
+    await page.keyboard.press("Enter");
+    const upgrades = async (copies) => {
+      await page.fill("#limit", String(copies));
+      await page.press("#limit", "Tab");
+      await page.fill("#rows", "1");
+      await page.press("#rows", "Tab");
+      await page.evaluate(() => document.querySelectorAll("#chosen details").forEach((d) => (d.open = true)));
+      return (await page.locator("#upgrades li").allInnerTexts()).join(" / ");
+    };
+    check(
+      "row: says which belts to upgrade",
+      (await upgrades(5)) ===
+        "Iron Ingot in: Mk.4 in the first copy, Mk.3 in the next 2, Mk.2 in the next one / Iron Rod out: Mk.4 in the first copy, Mk.3 in the next 2, Mk.2 in the next one",
+    );
+    check("row: a faster belt is no problem", !/It needs a Mk|fast enough/.test(await page.locator("#chosen").innerText()));
+    await upgrades(30);
+    check("row: says when no belt is fast enough", /No belt is fast enough/.test(await page.locator("#chosen").innerText()));
+    // Four inputs: the screws are at the opening whose belts are made for them.
+    await page.keyboard.press("Escape");
+    await page.click("#add");
+    await page.keyboard.type("Heavy Modular Frame Manufacturer");
+    await page.keyboard.press("Enter");
+    check(
+      "row: knows which item is on which belt",
+      (await upgrades(4)) === "Screw in: Mk.5 after the first copy, Mk.4 after the next one, Mk.3 after the next one / Steel Pipe in: Mk.3 in the first copy, Mk.2 in the next 2",
+    );
+  }),
   visit("layout", "", {}, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       width = (p) => Math.max(...p.places.map((q) => q.x)) - Math.min(...p.places.map((q) => q.x)),
