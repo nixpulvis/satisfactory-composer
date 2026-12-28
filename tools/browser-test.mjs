@@ -97,30 +97,42 @@ await Promise.all([
     await page.waitForTimeout(500);
     check("app: draws the example", await drawsModel(page));
     // Chained power is a setting of the app, thus the browser remembers it without a plan.
-    const picture = () => page.locator("#view canvas").evaluate((c) => c.toDataURL()),
+    const keepPicture = () =>
+        page.evaluate(() => {
+          const c = document.querySelector("#view canvas");
+          window.kept = { size: [c.width, c.height].join(), cam: c.dataset.cam, data: c.getContext("2d").getImageData(0, 0, c.width, c.height).data };
+        }),
+      /** How many pixels are clearly different from the picture that the test kept, and what else changed. */
+      different = () =>
+        page.evaluate(() => {
+          const c = document.querySelector("#view canvas"),
+            { size, cam, data } = window.kept,
+            now = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+          let n = 0;
+          for (let i = 0; i < now.length; i += 4) if (Math.max(...[0, 1, 2].map((k) => Math.abs(now[i + k] - data[i + k]))) > 24) n++;
+          return { n, text: `${n} pixels, ${size} to ${[c.width, c.height]}, ${cam} to ${c.dataset.cam}` };
+        }),
       power = async () => {
         await page.click("#menu-button");
         await page.click("#chained");
         return page.evaluate(() => [document.querySelector("#chained").ariaPressed, localStorage.getItem("satisfactory-composer power")].join());
       },
-      // The picture when nothing in it changes any more.
-      still = async () => {
-        for (let last, now = await picture(); ; last = now, now = await picture()) {
-          if (now === last) return now;
-          await page.waitForTimeout(300);
-        }
-      },
-      poles = await still(),
-      // On a slow computer the new picture takes a moment.
-      hasPoles = async (yes) => {
-        for (let i = 0; i < 100; i++) {
-          if (((await picture()) === poles) === yes) return true;
+      /** Wait until the picture is as it should be. A slow computer draws it later, and not all of them draw each edge the same twice. */
+      until = async (good) => {
+        let d = await different();
+        for (let i = 0; i < 50 && !good(d.n); i++) {
           await page.waitForTimeout(100);
+          d = await different();
         }
-        return false;
+        return d;
       };
-    check("app: chained power goes on", (await power()) === "true,chained" && (await hasPoles(false)));
-    check("app: chained power goes off again", (await power()) === "false,poles" && (await hasPoles(true)));
+    await keepPicture();
+    const on = await power(),
+      without = await until((n) => n > 50);
+    check(`app: chained power goes on: ${without.text}`, on === "true,chained" && without.n > 50);
+    const off = await power(),
+      back = await until((n) => n < without.n / 10);
+    check(`app: chained power goes off again: ${back.text}`, off === "false,poles" && back.n < without.n / 10);
     const far = () => page.locator("#view canvas").evaluate((c) => +c.dataset.cam.split(",")[2]),
       d = await far();
     await page.locator("#view canvas").hover();
@@ -227,12 +239,16 @@ await Promise.all([
     await pull(smelter.locator(".end.out i"), graph.x + graph.width / 2, graph.y + graph.height - 70);
     await page.keyboard.type("iron rod constructor x4");
     await page.keyboard.press("Enter");
-    // A limit on the first blueprint sets the size of all that comes after it, and the two share its ingots.
+    // A limit on the first blueprint makes nothing larger. On a press, all that comes after it grows until it uses all ingots.
+    const before3 = await total();
     await smelter.locator("input").fill("3");
     await smelter.locator("input").press("Tab");
+    check("graph: a limit makes nothing larger", (await total()) === before3);
+    await smelter.locator(".name").click();
+    await page.click("#use-all");
     check(
-      "graph: a limit sets the size of the factory",
-      /3 × at 100%/.test(await smelter.innerText()) && /Iron Rod\s+180\/min/.test(await total()) && /Iron Plate\s+120\/min/.test(await total()),
+      "graph: a press uses all that a limit permits",
+      /3 × at 100%/.test(await smelter.innerText()) && /Iron Rod\s+120\/min/.test(await total()) && /Iron Plate\s+160\/min/.test(await total()),
     );
     // Connect and disconnect two cards that are there.
     const plates = await card("Iron Plate Constructor x4").locator(".name").boundingBox();
@@ -362,11 +378,11 @@ await Promise.all([
     await page.click("[data-a=top]");
     if (await page.locator("#close").isVisible()) await page.click("#close");
     await page.waitForTimeout(300);
-    for (const dy of [90, -90, 60, -60, 120, -120]) {
+    for (const dy of [30, -30, 90, -90, 60, -60]) {
       if ((await at()) !== before) break;
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + dy);
+      await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + dy);
       await page.mouse.down();
-      await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + dy, { steps: 4 });
+      await page.mouse.move(box.x + box.width / 2 + 200, box.y + box.height / 2 + dy, { steps: 4 });
       await page.mouse.up();
     }
     check("app: moves a blueprint on the grid", (await at()) !== before);
@@ -381,6 +397,7 @@ await Promise.all([
     const upgrades = async (copies) => {
       await page.fill("#limit", String(copies));
       await page.press("#limit", "Tab");
+      await page.click("#use-all");
       await page.fill("#rows", "1");
       await page.press("#rows", "Tab");
       await placed(page);
@@ -495,6 +512,103 @@ await Promise.all([
     await page.getByRole("button", { name: "Make room" }).first().click();
     check("room: one press moves them apart", !(await warned()));
   }),
+  // Only Reflow, the slider and Tidy up put things in order. Nobody moved anything here, and still all of it stays.
+  visit("stays", "", {}, async (page) => {
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      spots = ({ places }, n = 11) => places.slice(0, n).map((p) => [p.id, p.x, p.y, p.z, p.turn, p.stack?.rows, p.stack?.floors].join(" ")).join("\n"), // prettier-ignore
+      nodes = ({ places }, n = 11) => places.slice(0, n).map((p) => p.node.join(" ")).join("\n"), // prettier-ignore
+      open = (name) => page.locator(".card .name", { hasText: name }).click(),
+      put = async (id, v) => {
+        await page.fill(id, String(v));
+        await page.press(id, "Tab");
+        await placed(page);
+      },
+      /** What is not where it was: in the 3D view, in the graph, or both. */
+      moved = async (old, n) => {
+        const now = await saved();
+        return [...(spots(now, n) === spots(old, n) ? [] : ["3D view"]), ...(nodes(now, n) === nodes(old, n) ? [] : ["graph"])].join(" and ");
+      };
+    await page.click("#example");
+    await placed(page);
+    const first = await saved();
+    await open("Rotor Assembler");
+    await put("#limit", 3);
+    check(`stays: a limit moves nothing: ${await moved(first)}`, !(await moved(first)));
+    await put("#limit", "");
+    await open("Motor Assembler");
+    await put("#goal", 5);
+    check(`stays: a lower rate moves nothing: ${await moved(first)}`, !(await moved(first)));
+    await put("#goal", 10);
+    check(`stays: the old rate again moves nothing: ${await moved(first)}`, !(await moved(first)));
+    await page.click("#add");
+    await page.keyboard.type("Computer");
+    await page.locator(".choices button", { hasText: /^Computer/ }).first().click(); // prettier-ignore
+    await placed(page);
+    check(`stays: a new blueprint moves nothing: ${await moved(first)}`, (await saved()).places.length === 12 && !(await moved(first)));
+    await page.getByRole("button", { name: "Copy" }).click();
+    await placed(page);
+    check("stays: a copy stands in nothing else", (await saved()).places.length === 13 && !(await page.locator(".card.warned").count()) && !(await moved(first)));
+    await page.getByRole("button", { name: "Add all that it needs" }).click();
+    await placed(page);
+    const more = await saved();
+    check(`stays: all that it needs finds a place: ${more.places.length} blueprints`, more.places.length > 13 && !(await page.locator(".card.warned").count()));
+    await page.reload();
+    await page.waitForSelector(".card");
+    await placed(page);
+    check(`stays: a reload moves nothing: ${await moved(more, 99)}`, !(await moved(more, 99)));
+    await page.click("#arrange");
+    await placed(page);
+    const order = await saved();
+    check(`stays: Reflow moves only the 3D view: ${await moved(more, 99)}`, (await moved(more, 99)) === "3D view");
+    await page.click("#undo");
+    await placed(page);
+    check("stays: undo brings the own order back", !(await moved(more, 99)));
+    await page.click("#redo");
+    await placed(page);
+    check("stays: redo has the order of Reflow again", !(await moved(order, 99)));
+    // Fewer nodes, and another mine: the numbers of all others stay.
+    await open("Coal Mine");
+    await put("#limit", 1);
+    await put("#clock", 250);
+    check(`stays: another number of nodes moves nothing: ${await moved(order, 99)}`, !(await moved(order, 99)));
+    // One more mine for the same foundry, from its input in the graph.
+    await page.click("#close");
+    await page.waitForTimeout(200);
+    const from = await page.locator(".card", { hasText: "Steel Ingot Foundry" }).locator(".end.in", { hasText: "Coal" }).locator("i").boundingBox(); // prettier-ignore
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(60, 420, { steps: 5 });
+    await page.mouse.up();
+    await page.locator(".choices button", { hasText: "Coal Mine" }).first().click();
+    await placed(page);
+    const n = order.places.length,
+      mines = (await saved()).places.filter((p) => p.source.startsWith("mine:Desc_Coal")).length;
+    check(`stays: another mine moves nothing: ${await moved(order, n)}`, mines === 2 && !(await moved(order, n)));
+    // A file has the whole layout: it comes back in an empty plan.
+    const text = JSON.stringify({ planner: 1, ...(await saved()) });
+    const [download] = await Promise.all([page.waitForEvent("download"), page.evaluate(() => document.querySelector("#save").click())]),
+      file = await download.path(),
+      kept = await saved();
+    await page.evaluate(() => document.querySelector("#clear").click());
+    await page.setInputFiles("#open", file);
+    await page.waitForSelector(".card");
+    await placed(page);
+    check(`stays: a saved file has the layout: ${await moved(kept, 99)}`, (await saved()).places.length === kept.places.length && !(await moved(kept, 99)));
+    // A file of an older version does not say that the places are fixed.
+    const older = JSON.parse(text);
+    delete older.manual;
+    delete older.drawn;
+    older.places[0].z -= 80;
+    await page.setInputFiles("#open", { name: "older.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(older)) });
+    await page.waitForFunction((z) => JSON.parse(localStorage["satisfactory-composer"]).places[0].z === z, older.places[0].z);
+    await placed(page);
+    check(`stays: an older file keeps its layout: ${await moved(older, 99)}`, !(await moved(older, 99)));
+    await page.click("#undo");
+    await placed(page);
+    await page.click("#tidy");
+    await placed(page);
+    check(`stays: Tidy up moves only the graph: ${await moved(order, n)}`, (await moved(order, n)) === "graph");
+  }),
   visit("layout", "", {}, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       width = (p) => Math.max(...p.places.map((q) => q.x)) - Math.min(...p.places.map((q) => q.x)),
@@ -572,6 +686,8 @@ await Promise.all([
       await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
       await page.locator("#goal").fill("120");
       await page.keyboard.press("Enter");
+      await placed(page);
+      await page.click("#arrange");
       await placed(page);
       const usual = await saved();
       await page.evaluate(() =>
@@ -653,6 +769,8 @@ await Promise.all([
     await page.click("#summary");
     await page.locator("#add-mines").click();
     await page.click("#close");
+    // The cards stay where they are when the mines come, thus only the tidy graph has no lines that cross.
+    await page.click("#tidy");
     await page.waitForTimeout(200);
     const card = (name) => page.locator(".card", { hasText: name }).first().innerText();
     check("loop: the pump brings what does not come back", /180 m³\/min/.test(await card("Water Pump")));

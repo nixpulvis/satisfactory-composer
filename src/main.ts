@@ -24,7 +24,21 @@ import {
   type PortLine,
   type Vec3,
 } from "satisfactory-blueprint-viewer/model";
-import { RECIPES, isFluid, itemName, pieceOf, rateText, ratesOf, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
+import {
+  LEAST_CLOCK,
+  MOST_CLOCK,
+  RECIPES,
+  isFluid,
+  itemName,
+  pieceOf,
+  rateText,
+  ratesOf,
+  shardsFor,
+  sinkPoints,
+  wiringOf,
+  wiringSteps,
+  type Port,
+} from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
 import { openChooser, type Choice } from "./chooser";
 import { $, el, follow, pullLine, type Child } from "./dom";
@@ -33,8 +47,8 @@ import { GATE, addOutpost, bundlesAt, copyOutpost, dissolve, endsFor, moveInto, 
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
-import { SPREAD, spreadOf } from "./arrange";
-import { askOf, reflow, type Answer } from "./reflow";
+import { SPREAD, spreadOf, stackFor } from "./arrange";
+import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { beltMark, builtMark, canHaveRows, canStack, changesFor, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, withMarks } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type UtilityLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
@@ -42,8 +56,10 @@ import { sameStart, type Strand } from "./strands";
 import {
   CARD,
   beside,
+  heightsOf,
   makeRoom,
-  sizesOf,
+  makeRoomForCards,
+  spacesOf,
   cardHeight,
   cardsAt,
   goesAround,
@@ -65,8 +81,11 @@ import {
   rowsHeight,
   snap,
   takes,
+  restOf,
+  toFree,
   toSink,
   unit,
+  useAll,
   work,
   type Outpost,
   type Place,
@@ -255,7 +274,8 @@ const byId = (id: string) => plan.places.find((p) => p.id === id)!,
 /** Do something to the plan, and show the result. */
 function change(f: () => void, undo = true) {
   const before = JSON.stringify(plan),
-    sizes = undo && result ? sizesOf(plan, sources, result.copies) : undefined;
+    old = plan,
+    [sizes, heights] = undo && result ? [spacesOf(plan, sources, result.copies), heightsOf(plan, sources, result)] : [];
   f();
   giveWork(plan, sources);
   if (undo && JSON.stringify(plan) !== before) {
@@ -267,7 +287,7 @@ function change(f: () => void, undo = true) {
   if (!there(chosen)) chosen = undefined;
   if (!many.every(there)) many = [];
   result = work(plan, sources);
-  if (plan.manual && sizes && result.problems.some((q) => q.tight)) {
+  if (plan === old && plan.manual && sizes && result.problems.some((q) => q.tight)) {
     // A blueprint that needs more copies takes more space. The others make room, and only what the person put in the same space stays there.
     makeRoom(plan, sources, result.copies, sizes);
     result = work(plan, sources);
@@ -275,9 +295,14 @@ function change(f: () => void, undo = true) {
   for (const o of [undefined, ...(plan.outposts ?? [])]) {
     const cards = cardsAt(plan, o?.id);
     if (!(o ?? plan).drawn || !cards.some((c) => c.node)) layout(plan, sources, result, o?.id);
-    else for (const c of cards) if (!c.node) newCard(c);
+    else {
+      if (plan === old && heights) makeRoomForCards(plan, sources, result, o?.id, heights);
+      for (const c of cards) if (!c.node) newCard(c);
+    }
+    // From now on, the cards stay where they are.
+    if (cards.length) (o ?? plan).drawn = true;
   }
-  // The page keeps the plan in order, until the person moves something. That can take long, thus the 3D view follows later.
+  // The belts, and the places of a plan that has none yet, can take long. Thus the 3D view follows later.
   const ask = askOf(plan, sources, result, edition),
     known = plan.places.length ? answers.get(ask.key) : reflow(ask);
   waiting = known ? undefined : ask.key;
@@ -303,8 +328,7 @@ let waiting: string | undefined;
 const later: (() => void)[] = [],
   inBackground = createBackground(
     (answer) => {
-      answers.set(answer.key, answer);
-      if (answers.size > 20) answers.delete(answers.keys().next().value!);
+      remember(answer.key, answer);
       // The plan is another one by now, and the page knew the layout for it.
       if (answer.key !== waiting) return;
       waiting = undefined;
@@ -321,6 +345,14 @@ function use(answer: Answer) {
   for (const { id, ...spot } of answer.spots) Object.assign(byId(id), structuredClone(spot));
   ({ strands, ways, utilityLines, joins, overflows, splits } = answer);
   result = work(plan, sources);
+  if (plan.manual) return;
+  // From now on, all stay where they are, and the belts for that are known.
+  plan.manual = true;
+  remember(keyOf(plan, result, edition), answer);
+}
+function remember(key: string, answer: Answer) {
+  answers.set(key, answer);
+  if (answers.size > 20) answers.delete(answers.keys().next().value!);
 }
 /** Do something that needs the places of the blueprints: now, or when the layout is there. */
 function whenPlaced(f: () => void) {
@@ -364,7 +396,7 @@ function newCard(c: Place | Outpost) {
   const [x, y] = c.in === open ? graph.middle() : (cardsAt(plan, c.in).find((q) => q.node)?.node ?? [0, 0]);
   put(x - CARD.w / 2, y - 65);
 }
-/** The person put a card of the open level somewhere. Then the page does not move the cards there. */
+/** The person put a card of the open level somewhere. Then the page does not put the cards there in order. */
 const drawn = () => ((outpostOf(plan, open) ?? plan).drawn = true);
 const toFile = () => {
   const used = new Set(plan.places.map((p) => p.source));
@@ -392,10 +424,14 @@ async function fromFile(text: string) {
       links: data.links.filter((l) => has.has(l.from) && has.has(l.to)).map((l) => ((l.way as string) === "skyway" ? { ...l, way: "utility" as const } : l)),
       manual: !!data.manual,
       ...(Number.isFinite(data.spread) && { spread: data.spread }),
-      drawn: !!data.drawn,
+      drawn: !!data.drawn || places.some((p) => p.node),
       outposts: Array.isArray(data.outposts) ? data.outposts : [],
     };
     mendLinks(plan, sources);
+    if (plan.manual || places.length < 2) return;
+    // Older files do not say that the blueprints have their places. If they stand free, they stay there.
+    giveWork(plan, sources);
+    plan.manual = !work(plan, sources).problems.some((q) => q.tight);
   });
 }
 
@@ -421,7 +457,7 @@ function place(s: Source, node?: [number, number]) {
     pick(p.id);
   });
 }
-/** Put new places near one that was there. If the page keeps the plan in order, it does this for all of them. */
+/** Put new places near one that was there. If the plan has no order yet, the page does this for all of them. */
 function settle(old: Set<string>, near: Place, side: -1 | 1) {
   if (!plan.manual) return;
   const { copies } = work(plan, sources);
@@ -470,7 +506,7 @@ function addAt(s: Source, end: End, drop: Drop) {
       drawn();
     }
     giveWork(plan, sources);
-    // While the page keeps the 3D view in order, it knows a better place there.
+    // While the page works out the first order, it knows a better place there.
     if (drop.ground && plan.manual) snap(Object.assign(q, { x: drop.ground[0], z: drop.ground[1] }), s);
     else settle(old, p, out ? 1 : -1);
     pick(q.id);
@@ -1210,11 +1246,10 @@ function show() {
   );
   $("undo").hidden = !past.length;
   $("redo").hidden = !next.length;
-  // Only what the person moved can go back in order.
-  $("arrange").hidden = !plan.manual || plan.places.length < 2;
+  $("arrange").hidden = plan.places.length < 2;
   $("spread-field").hidden = plan.places.length < 2;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan));
-  $("tidy").hidden = !(outpostOf(plan, open) ?? plan).drawn || cards.length < 2;
+  $("tidy").hidden = cards.length < 2;
   $("hint").hidden = !joining;
   if (joining) $("hint").textContent = `A white opening connects to ${sourceOf(byId(joining.place)).name}. Drag to an empty place to add something there.`;
   showDetails();
@@ -1906,10 +1941,10 @@ function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string)
     ...(rest ? [el("div", { className: "joint" }, rest)] : []),
   );
 }
-/** The person puts a place somewhere. After that, all others stay where they are, thus they need their places first. */
+/** The person puts a place somewhere. All others stay where they are, thus they need their places first. */
 const byHand = (p: Place, f: (p: Place) => void) =>
   whenPlaced(() => {
-    if (byId(p.id)) change(() => (f(byId(p.id)), (plan.manual = true)));
+    if (byId(p.id)) change(() => f(byId(p.id)));
   });
 const placeButtons = (p: Place) => [
   el(
@@ -1920,6 +1955,7 @@ const placeButtons = (p: Place) => [
       change(() => {
         const c: Place = { ...structuredClone(p), id: newId(plan.places), z: p.z + sizeOf(sourceOf(p)).l + 8 };
         plan.places.push(snap(c, sourceOf(p)));
+        toFree(plan, sources, work(plan, sources).copies, c);
         pick(c.id);
       }),
     ),
@@ -1998,7 +2034,7 @@ function stackFields(p: Place, s: Source, copies: number) {
           el(
             "div",
             { className: "all files" },
-            button("Let Reflow choose", () => change(() => (p.stack = { ...p.stack!, auto: true }))),
+            button("Let Reflow choose", () => change(() => (delete p.stack, (p.stack = stackFor(p, s, copies, spreadOf(plan)))))),
           ),
         ]
       : []),
@@ -2099,7 +2135,30 @@ function placeDetails(p: Place): Node[] {
       numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), { placeholder: "No limit" }),
     );
   fields.append(...(goal ? [goal] : []), limit);
+  if (m)
+    fields.append(
+      field(
+        "Highest clock speed (%)",
+        numberInput("clock", p.clock && +(p.clock * 100).toFixed(4), (v) => (v ? (p.clock = Math.min(MOST_CLOCK, Math.max(LEAST_CLOCK, v / 100))) : delete p.clock), {
+          placeholder: p.limit === undefined ? "100" : String(MOST_CLOCK * 100),
+          max: String(MOST_CLOCK * 100),
+        }),
+        true,
+      ),
+    );
   parts.push(fields);
+  if (m && speed > 1.00001) {
+    const shards = shardsFor(speed);
+    parts.push(el("p", { className: "soft", id: "shards" }, `Above 100%, each one needs ${counted(shards, "Power Shard")}.`));
+  }
+  if (restOf(plan, result, p))
+    parts.push(
+      el(
+        "div",
+        { className: "files" },
+        button("Use all of it", () => change(() => useAll(plan, result, p)), { id: "use-all", title: "Make as much as this limit permits" }),
+      ),
+    );
   if (copies > 1 && canStack(s)) parts.push(stackFields(p, s, copies));
 
   const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)),
@@ -2159,6 +2218,11 @@ function addMines() {
 function buildChain(p: Place) {
   change(() => {
     const old = idsNow();
+    // One blueprint has no order that could get lost.
+    if (old.size < 2) {
+      delete plan.manual;
+      delete plan.drawn;
+    }
     fill(plan, sources, p, standardFor(p));
     giveWork(plan, sources);
     settle(old, p, -1);
