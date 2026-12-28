@@ -2,14 +2,14 @@
 // The app only follows the belts, thus the two must agree.
 import fs from "node:fs";
 import path from "node:path";
-import { chainPower, markOf, upgraded } from "satisfactory-blueprint-viewer/blueprint";
+import { chainPower, markOf } from "satisfactory-blueprint-viewer/blueprint";
 import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, makersOf, work } from "../src/plan.ts";
-import { fileMark, innerMarks, lanesIn, marksIn, space, stackOf, upgradesFor, withMarks } from "../src/stack.ts";
+import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
 import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
@@ -60,27 +60,21 @@ for (const { id, name } of EXAMPLES) {
     joins = stack.joins(lanesIn(s)),
     touches = (port) => lanesIn(s).some((l) => l.port === port && l.next && Math.abs(Math.abs(l.next[0] - l.at[0]) - (s.piece.max[0] - s.piece.min[0])) < 0.1),
     rate = (port) => Math.abs(s.piece.net[port.items[0]] ?? 0);
-  // The marks in the file tell which item each opening is for, thus one copy alone has nothing to upgrade.
-  check(!lanesIn(s).some((l) => upgradesFor(s, l, 1, rate(l.port)).parts.length), `${name}: one copy alone has belts that are too slow`);
+  // The marks in the file tell which item each opening is for, thus one copy alone has nothing to change.
+  check(!lanesIn(s).some((l) => changesFor(s, l, 1, rate(l.port)).parts.length), `${name}: one copy alone has other belts than it needs`);
   const inner = innerMarks(s, (port) => port.items[0], 1);
   check(!blueprint.buildings.some((b) => (inner.get(b.id) ?? 0) > markOf(b)), `${name}: the belts to its machines are too slow`);
-  // At a low rate, the belts get slower. Those in a file of the person do not, and a line that leads there is not slower than them.
-  const few = innerMarks(s, (port) => port.items[0], 0.01),
-    low = new Map([...few, ...marksIn(s, stack, 0, (port) => rate(port) / 100)]),
-    own = { ...s, key: "file:" + name };
+  // The files for the game have the slowest belts. At a low rate they are right, and those of a file with faster ones must go down.
+  const few = marksIn(s, stack, 0, (port) => rate(port) / 100),
+    low = new Map([...innerMarks(s, (port) => port.items[0], 0.01), ...few]);
   check(
-    withMarks(s, low).buildings.every((b) => !low.has(b.id) || markOf(b) === 1),
+    withMarks(blueprint, low).buildings.every((b) => !low.has(b.id) || markOf(b) === 1),
     `${name}: has fast belts at a low rate`,
   );
-  check(
-    withMarks(own, low).buildings.every((b, i) => markOf(b) === markOf(blueprint.buildings[i])),
-    `${name}: the belts in a file of the person get slower`,
-  );
-  for (const { port, lines } of lanesIn(s))
-    check(
-      blueprint.buildings.every((b) => !lines.has(b.id) || markOf(b) <= fileMark(own, port)),
-      `${name}: a line to ${port.items.map(itemName)} can be slower than the belt there`,
-    );
+  for (const l of lanesIn(s)) {
+    const [slow, fast] = [1, 5].map((built) => changesFor({ ...s, built }, l, 1, rate(l.port) / 100).parts);
+    check(!slow.length && (!l.lines.size || !rate(l.port) || (fast[0].mark === 1 && fast[0].down)), `${name}: does not say which belts to downgrade`);
+  }
   for (const port of s.piece.ports) {
     const own = joins.filter((j) => j.port === port);
     check(own.length === copies - 1 || touches(port), `${name}: ${port.items.map(itemName)} ${port.out ? "out" : "in"} is not joined in a row`);
@@ -89,7 +83,7 @@ for (const { id, name } of EXAMPLES) {
     if (!need || !lane.lines.size) continue;
     // The copy at the opening of the row has everything, and the one at the other end only its own.
     const at = [0, copies - 1].sort((a, b) => stack.carries(port, b) - stack.carries(port, a)),
-      [first, last] = at.map((i) => upgraded(blueprint, marksIn(s, stack, i, rate)).buildings.filter((b) => lane.lines.has(b.id)));
+      [first, last] = at.map((i) => withMarks(blueprint, marksIn(s, stack, i, rate)).buildings.filter((b) => lane.lines.has(b.id)));
     check(
       first.every((b) => markOf(b) >= need),
       `${name}: the first copy has no Mk.${need} for ${port.items.map(itemName)}`,
@@ -98,7 +92,7 @@ for (const { id, name } of EXAMPLES) {
       last.every((b) => markOf(b) >= markFor(rate(port), port.pipe)),
       `${name}: the last copy is too slow for ${port.items.map(itemName)}`,
     );
-    const [most] = upgradesFor(s, lane, copies, rate(port)).parts,
+    const [most] = changesFor(s, lane, copies, rate(port)).parts,
       slow = blueprint.buildings.some((b) => lane.lines.has(b.id) && markOf(b) < need);
     check(slow ? most?.mark === need : !most, `${name}: says Mk.${most?.mark} for ${port.items.map(itemName)}, and not Mk.${need}`);
   }

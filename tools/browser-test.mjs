@@ -369,7 +369,7 @@ await Promise.all([
       await page.press("#rows", "Tab");
       await placed(page);
       await page.evaluate(() => document.querySelectorAll("#chosen details").forEach((d) => (d.open = true)));
-      return (await page.locator("#upgrades li").allInnerTexts()).join(" / ");
+      return (await page.locator("#changes li").allInnerTexts()).join(" / ");
     };
     check(
       "row: says which belts to upgrade",
@@ -396,7 +396,8 @@ await Promise.all([
     await page.keyboard.press("Enter");
     check(
       "row: knows which item is on which belt",
-      (await upgrades(4)) === "Screw in: Mk.5 after the first copy, Mk.4 after the next one, Mk.3 after the next one / Steel Pipe in: Mk.3 in the first copy, Mk.2 in the next 2",
+      (await upgrades(4)) ===
+        "Screw in: Mk.5 after the first copy, Mk.4 after the next one, Mk.3 after the next one / Steel Pipe in: Mk.3 in the first copy, Mk.2 in the next 2 / At the machines: Mk.3",
     );
   }),
   visit("shared", "", {}, async (page) => {
@@ -441,6 +442,9 @@ await Promise.all([
     const pipe = await inside("Steel Pipe Constructor x4"),
       beam = await inside("Steel Beam Constructor x4");
     check(`slow: the belts in a blueprint follow its speed: ${pipe} / ${beam}`, pipe === "Belt Mk.1" && beam.includes("Belt Mk.3"));
+    await page.evaluate(() => document.querySelectorAll("#chosen details").forEach((d) => (d.open = true)));
+    const todo = (await page.locator("#changes li").allInnerTexts()).join(" / ");
+    check(`slow: says what to change: ${todo}`, todo === "Steel Ingot in: Mk.3");
     await page.locator('.hit[data-wire="a b Desc_SteelIngot"]').dispatchEvent("pointerdown", { button: 0 });
     const outside = await lines();
     check(`slow: the belt outside is the same: ${outside}`, outside === "Belt Mk.1,Belt Mk.3");

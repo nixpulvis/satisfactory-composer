@@ -28,6 +28,8 @@ export interface Source {
   name: string;
   blueprint: Blueprint;
   piece: Piece;
+  /** The mark of all belts and pipes in the file that a person builds it from, if the blueprint here has others. */
+  built?: number;
 }
 export interface Place {
   id: string;
