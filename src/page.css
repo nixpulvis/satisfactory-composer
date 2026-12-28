@@ -586,6 +586,13 @@ button.open {
   font-size: 15px;
   color: var(--soft);
 }
+.chooser h3.part {
+  margin-top: 14px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: 17px;
+  color: inherit;
+}
 .choices {
   overflow-y: auto;
   margin-top: 6px;

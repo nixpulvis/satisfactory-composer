@@ -3,7 +3,8 @@
 Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your own blueprints. The app works out how many copies you need, the belts, the power and the raw items, and shows the factory in 3D. All of it runs in the browser, and your files stay on your computer.
 
 - Add blueprint files of the game (`.sbp`), or use the example blueprints.
-- Drag from an input or an output to add the next blueprint, or to connect two.
+- Add single machines with a recipe, to think a production line through before you make a blueprint for it.
+- Drag from an input or an output to add the next blueprint or machine, or to connect two.
 - Set a rate or a limit, and the rest of the factory follows.
 - Add mines, pumps and outposts, and join them with belts, pipes and skyways.
 - Stack the copies of a blueprint in rows, columns and floors.
@@ -30,7 +31,8 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/arrange.ts` | Where the blueprints stand, from compact to one lane for each chain, and how many rows and floors their copies have |
 | `src/stack.ts` | The rows, columns and floors of the copies, with the lines between them |
 | `src/ways.ts`, `src/router.ts` | The belts, pipes and skyways between the blueprints |
-| `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts` | What is not a blueprint of the game |
+| `src/machines.ts` | The single machines, each with the belts and pipes for its recipe |
+| `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts` | What else is not a blueprint of the game |
 | `src/graph.ts`, `src/wires.ts` | The graph |
 | `src/main.ts` | The page and the 3D view |
 | `src/example` | The example blueprints |

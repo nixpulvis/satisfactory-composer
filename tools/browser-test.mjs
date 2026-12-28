@@ -164,7 +164,7 @@ await Promise.all([
     await pull(page.locator(".card .end.in i"), graph.x + 60, graph.y + 60);
     check(
       "graph: offers only what fits",
-      (await page.locator(".choices button").allInnerTexts()).every((t) => /Ingot/.test(t)),
+      (await page.locator(".choices button").allInnerTexts()).every((t) => /Ingot/i.test(t)),
     );
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).click();
     let p = await saved();
@@ -483,6 +483,53 @@ await Promise.all([
     check("sinks: an empty one stays in the plan", /Nothing to sink/.test(await sink.innerText()));
     await add("Alumina Solution");
     check("sinks: take no fluids", (await offers("Alumina Solution", "Silica")) && !(await offers("Alumina Solution", "Alumina Solution")));
+  }),
+  visit("machines", "", { width: 1600, height: 900 }, async (page) => {
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      card = (name) => page.locator(".card", { hasText: name }),
+      chosen = () => page.locator("#chosen").innerText();
+    // The list has two groups. A machine shows its recipes on a press.
+    await page.click("#add");
+    const parts = await page.locator(".choices .part").allInnerTexts();
+    check(`machines: a group beside the blueprints: ${parts}`, parts.slice(0, 2).join() === "Blueprints,Machines");
+    await page.locator(".choices summary", { hasText: "Constructor" }).click();
+    await page
+      .locator(".choices button:visible", { hasText: /^Iron Plate/ })
+      .first()
+      .click();
+    check("machines: adds one with its recipe", /^Constructor: Iron Plate\s+1 machine at 100%/.test(await chosen()));
+    await page.fill("#goal", "90");
+    await page.press("#goal", "Tab");
+    check("machines: as many as the rate needs", /5 machines at 90%/.test(await chosen()) && /Iron Ingot\s+135\/min/.test(await chosen()));
+    // An input offers machines before blueprints.
+    await card("Constructor: Iron Plate").locator(".end.in").click();
+    const groups = await page.locator(".choices h3").allInnerTexts();
+    check(`machines: come first for a machine: ${groups}`, groups[0] === "Machines" && groups.includes("From the example"));
+    await page.keyboard.press("Enter");
+    check("machines: a pull adds the next one", (await saved()).links.length === 1 && /5 × at 90%/.test(await card("Smelter: Iron Ingot").innerText()));
+    // All that a machine needs comes from machines and mines.
+    await page.locator("#chosen .primary", { hasText: "Add all" }).click();
+    check("machines: get their ore from a mine", (await saved()).places.at(-1).source.startsWith("mine:Desc_OreIron"));
+    // Another recipe keeps the connections for its items.
+    await card("Constructor: Iron Plate").locator(".name").click();
+    await page.selectOption("#recipe", { label: "Iron Rod" });
+    check("machines: another recipe keeps what fits", (await saved()).links.length === 2 && /Iron Rod\s+15\/min/.test(await chosen()));
+    await page.selectOption("#recipe", { label: "Wire" });
+    check("machines: another recipe lets go of the rest", (await saved()).links.length === 1);
+    await page.click("#undo");
+    // They stay after a reload.
+    await page.click("#add");
+    await page.keyboard.type("Assembler");
+    check("machines: the search finds all recipes of one", (await page.locator(".choices button", { hasText: "Needs" }).count()) > 40);
+    await page.keyboard.press("Escape");
+    const before = JSON.stringify((await saved()).places);
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+    check("machines: a reload keeps them", JSON.stringify((await saved()).places) === before);
+    check("machines: draws them", (await colors(page, "#view canvas")) > 20);
+    await page.click("#summary");
+    const sum = await page.locator("#total").innerText();
+    check("machines: do not count as blueprints", /Machines to build/.test(sum) && !/blueprint/i.test(sum));
   }),
 ]);
 await browser.close();
