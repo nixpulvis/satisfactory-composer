@@ -6,21 +6,21 @@
 <meta name="description" content="Plan a Satisfactory factory with your own blueprints. It works out the ratios and shows the factory in 3D. Your files stay on your computer.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="./icon.svg">
-  <script type="module" crossorigin src="./assets/index-LPbkP8l7.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CGoQ_6PV.css">
+  <script type="module" crossorigin src="./assets/index-CYAYGpyD.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DUoWrW9G.css">
 </head>
 <body>
 <main class="stage" id="stage">
 <section class="panes" aria-label="Factory">
 <div class="pane graph-pane"><div id="graph"></div>
 <nav class="way" id="way" aria-label="Open outpost" hidden></nav>
-<p class="bare-outpost" id="bare-outpost" hidden>This outpost is empty. Double-click to add a blueprint.</p>
+<p class="bare-outpost" id="bare-outpost" hidden>This outpost is empty. Double-click to add something.</p>
 <div class="tools"><button id="tidy" title="Put the cards in order again">Tidy up</button><button id="fit">Show all</button></div></div>
 <div class="pane model-pane"><div id="view"></div>
 <div class="tools" id="controls"><label id="spread-field" title="How close the blueprints stand: the least space, or each chain in a lane of its own">Compact<input type="range" id="spread" aria-label="Space between the blueprints, from compact to one lane for each chain">Chains</label><button id="arrange" title="Put the blueprints in order again">Reflow</button><button data-a="top">Top</button><button data-a="reset">Reset view</button><button data-a="labels">Hide labels</button></div></div>
-<div class="empty" id="empty"><h1>Build a factory from blueprints</h1>
-<p>Add one, then drag from its inputs and outputs to add the next.</p>
-<div class="row"><button id="first" class="primary">Add a blueprint</button><button id="example">Open the example</button></div>
+<div class="empty" id="empty"><h1>Build a factory</h1>
+<p>Add a blueprint or a machine, then drag from its inputs and outputs to add the next.</p>
+<div class="row"><button id="first" class="primary">Add</button><button id="example">Open the example</button></div>
 <p class="soft">You can also drop your own .sbp files here.</p></div>
 <div class="hint" id="hint" role="status" hidden></div>
 <button class="hint error" id="error" role="alert" title="Close" hidden></button>
