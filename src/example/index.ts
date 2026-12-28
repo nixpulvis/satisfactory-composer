@@ -17,6 +17,8 @@ export interface Example {
 /** The buildings, without what is the same for almost all of them. */
 const { buildings, examples } = raw as unknown as { buildings: (Pick<Building, "id" | "type" | "position"> & Partial<Building>)[]; examples: Example[] };
 export const EXAMPLES = examples;
+/** The files for the game have the slowest belts and pipes, because one file is for many recipes. The blueprints here have those of their recipe. */
+export const BUILT = 1;
 
 const read = new Map<string, Blueprint>();
 export function exampleBlueprint(id: string): Blueprint | undefined {

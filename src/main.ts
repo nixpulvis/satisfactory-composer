@@ -1,18 +1,7 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
-import {
-  BlueprintError,
-  chainPower,
-  drawBlueprint,
-  fromDrop,
-  fromInput,
-  markOf,
-  readBlueprint,
-  upgraded,
-  type Added,
-  type Blueprint,
-} from "satisfactory-blueprint-viewer/blueprint";
+import { BlueprintError, chainPower, drawBlueprint, fromDrop, fromInput, markOf, readBlueprint, type Added, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import {
   MAT,
   Model,
@@ -60,7 +49,7 @@ import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, spreadOf, stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
-import { beltMark, canHaveRows, canStack, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, upgradesFor } from "./stack";
+import { beltMark, builtMark, canHaveRows, canStack, changesFor, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, withMarks } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type UtilityLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import { sameStart, type Strand } from "./strands";
@@ -117,8 +106,8 @@ const sources = new Map<string, Source>(),
   files = new Map<string, { name: string; main: string; config?: string }>();
 /** Another file with the same name came in. What the page knows about the old one does not count for it. */
 let edition = 0;
-function addSource(key: string, name: string, blueprint: Blueprint) {
-  const s = { key, name, blueprint, piece: pieceOf(blueprint) };
+function addSource(key: string, name: string, blueprint: Blueprint, built?: number) {
+  const s = { key, name, blueprint, piece: pieceOf(blueprint), built };
   if (sources.has(key)) edition++;
   sources.set(key, s);
   forgetShapes(key);
@@ -141,7 +130,7 @@ function fromExample(id: string) {
   if (!sources.has(key)) {
     const e = example!.EXAMPLES.find((g) => g.id === id),
       b = example!.exampleBlueprint(id);
-    if (e && b) addSource(key, e.name, b);
+    if (e && b) addSource(key, e.name, b, example!.BUILT);
   }
   return sources.get(key);
 }
@@ -763,7 +752,7 @@ const shapes = new Map<string, THREE.Object3D>(),
 const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === source || k.startsWith(source + " ")).forEach((k) => shapes.delete(k));
 /** The model of a blueprint, for all copies with the same belts. A mine has the belt that its row needs, and nothing comes from before its first node. */
 const shapeOf = (s: Source, { belt, open, marks = new Map() }: { belt?: number; open?: "left" | "right"; marks?: Map<string, number> } = {}) =>
-  belt ? shapeAs([s.key, belt, open].join(" "), () => mineShape(s.blueprint, belt, open)) : shapeAs([s.key, ...marks.values()].join(" "), () => upgraded(s.blueprint, marks));
+  belt ? shapeAs([s.key, belt, open].join(" "), () => mineShape(s.blueprint, belt, open)) : shapeAs([s.key, ...marks].join(" "), () => withMarks(s.blueprint, marks));
 /** Each opening of a machine has the belt or the pipe that its row needs. */
 const machineShapeOf = (s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
   shapeAs([s.key, ...Object.values(marks), first, last].join(" "), () => machineShape(s.blueprint, marks, first, last));
@@ -2053,26 +2042,32 @@ function stackFields(p: Place, s: Source, copies: number) {
 }
 /** The name of an opening, from the item that it has in this plan. */
 const portName = (p: Place, port: Port) => `${itemName(itemAt(plan, p, sourceOf(p), port) ?? "")} ${port.out ? "out" : "in"}: `;
-/** The belts and the pipes that a row needs faster than they are in the file. */
-function upgrades(p: Place, s: Source, copies: number): Node[] {
+/** The belts and the pipes to upgrade or to downgrade in the blueprint, so that they are as in the 3D view. */
+function changes(p: Place, s: Source, copies: number): Node[] {
   // The belts of single machines are not in a file, thus the model has the right ones.
   if (!copies || !canStack(s) || recipeOf(s.key)) return [];
   const { columns } = stackOf(p, s, copies),
+    markText = (mark: number, down: boolean) => `${down ? "down to " : ""}Mk.${mark}`,
     say = (n: number, i: number, isNew: boolean) => {
       if (n === (isNew ? columns - 1 : columns)) return isNew ? " between the copies" : "";
       return ` ${isNew ? "after" : "in"} the ` + (i ? `next ${n > 1 ? n : "one"}` : n > 1 ? `first ${n} copies` : "first copy");
     },
     list = lanesIn(s).flatMap((lane) => {
-      const { parts, isNew } = upgradesFor(s, lane, columns, rateAt(plan, p, s, lane.port, result) / copies);
-      return parts.length ? [el("li", {}, el("b", {}, portName(p, lane.port)), parts.map((q, i) => `Mk.${q.mark}${say(q.copies, i, isNew)}`).join(", "))] : [];
+      const { parts, isNew } = changesFor(s, lane, columns, rateAt(plan, p, s, lane.port, result) / copies);
+      return parts.length ? [el("li", {}, el("b", {}, portName(p, lane.port)), parts.map((q, i) => markText(q.mark, q.down) + say(q.copies, i, isNew)).join(", "))] : [];
+    }),
+    // The belts between the lanes and the machines.
+    inner = innerMarks(s, (port) => itemAt(plan, p, s, port), result.copies[p.id].speed),
+    other = s.blueprint.buildings.flatMap((b) => {
+      const [mark, built] = [inner.get(b.id), builtMark(s, b)];
+      return mark && mark !== built ? [markText(mark, mark < built)] : [];
     });
-  // The belts to the machines, if an item comes in where the blueprint has slower ones.
-  const inner = innerMarks(s, (port) => itemAt(plan, p, s, port), result.copies[p.id].speed),
-    slow = s.blueprint.buildings.filter((b) => (inner.get(b.id) ?? 0) > markOf(b));
-  if (slow.length) list.push(el("li", {}, el("b", {}, "To the machines: "), [...new Set(slow.map((b) => `Mk.${inner.get(b.id)}`))].sort().join(", ")));
+  if (other.length) list.push(el("li", {}, el("b", {}, "At the machines: "), [...new Set(other)].sort().join(", ")));
   if (!list.length) return [];
-  const how = columns > 1 ? "Upgrade these along each row, also between the copies. The first copy is the one at the opening." : "The blueprint has slower ones, so upgrade these.";
-  return [fold("What to upgrade", el("p", { className: "soft" }, how), el("ul", { id: "upgrades" }, ...list))];
+  const how =
+    "The 3D view shows the belts and pipes that this rate needs. The blueprint has others, so change these" +
+    (columns > 1 ? " along each row, also between the copies. The first copy is the one at the opening." : ".");
+  return [fold("What to change", el("p", { className: "soft" }, how), el("ul", { id: "changes" }, ...list))];
 }
 /** How to build the lines in front of the rows and the floors. */
 function wiring(p: Place, s: Source, copies: number): Node[] {
@@ -2181,7 +2176,7 @@ function placeDetails(p: Place): Node[] {
     ...rows("Makes", made, true),
     ...lineList(metresIn([p])),
     ...placeButtons(p),
-    ...upgrades(p, s, copies),
+    ...changes(p, s, copies),
     ...wiring(p, s, copies),
     fold(
       "More",
