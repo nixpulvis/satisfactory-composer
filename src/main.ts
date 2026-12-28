@@ -884,8 +884,6 @@ function build(model: Model) {
       }
     }
     for (const [shape, at] of spots) repeat(g, shape, at);
-    // The items on lifts do not move, thus they are in the shape. A blueprint that makes nothing has none.
-    if (!copies) g.traverse((o) => (o.visible &&= (o as THREE.Mesh).material !== MAT.item));
     model.flow(g, items);
     // From each copy to the next one in its row.
     const between: Vec3[][] = [];
