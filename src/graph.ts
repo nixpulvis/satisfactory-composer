@@ -2,7 +2,7 @@
 // It knows only what it draws. The page says what a drop or a press does.
 import { bent, el, follow, pullLine, svg } from "./dom";
 import { CARD } from "./plan";
-import { labelsOf, wiresOf } from "./wires";
+import { labelsOf, wideOf, wiresOf } from "./wires";
 
 export interface Side {
   item: string;
@@ -147,6 +147,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         into: l.to + " " + l.item,
         from: point({ id: l.from, item: l.item, out: true }),
         to: point({ id: l.to, item: l.item, out: false }),
+        wide: l.text ? wideOf(l.text) : undefined,
       })),
       boxes = cards.map(({ x, y, h }) => ({ x, y, w: CARD.w, h })),
       key = JSON.stringify([runs, boxes]);
@@ -154,10 +155,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     if (moving) paths = wiresOf(runs, boxes, new Map(links.filter((l) => !moving.includes(l.from) && !moving.includes(l.to)).map((l) => [l.id, paths.get(l.id)!])));
     else if (key !== drawn) paths = wiresOf(runs, boxes);
     drawn = moving ? "" : key;
-    const labels = labelsOf(
-      paths,
-      links.filter((l) => l.text).map((l) => l.id),
-    );
+    const labels = labelsOf(paths, new Map(links.filter((l) => l.text).map((l) => [l.id, wideOf(l.text)])), boxes);
     for (const l of links) {
       const d = bent(paths.get(l.id)!),
         on = l.id === chosenWire,
