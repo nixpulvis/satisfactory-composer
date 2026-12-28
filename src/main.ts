@@ -67,6 +67,7 @@ import {
   itemAt,
   layout,
   mainItem,
+  mendLinks,
   makersOf,
   newId,
   number,
@@ -411,18 +412,18 @@ async function fromFile(text: string) {
     else mine(p.source) ?? machine(p.source);
   const places = data.places.filter((p) => sources.has(p.source)),
     has = new Set(places.map((p) => p.id));
-  change(
-    () =>
-      (plan = {
-        places,
-        // Older plans have another name for a utility line.
-        links: data.links.filter((l) => has.has(l.from) && has.has(l.to)).map((l) => ((l.way as string) === "skyway" ? { ...l, way: "utility" as const } : l)),
-        manual: !!data.manual,
-        ...(Number.isFinite(data.spread) && { spread: data.spread }),
-        drawn: !!data.drawn,
-        outposts: Array.isArray(data.outposts) ? data.outposts : [],
-      }),
-  );
+  change(() => {
+    plan = {
+      places,
+      // Older plans have another name for a utility line.
+      links: data.links.filter((l) => has.has(l.from) && has.has(l.to)).map((l) => ((l.way as string) === "skyway" ? { ...l, way: "utility" as const } : l)),
+      manual: !!data.manual,
+      ...(Number.isFinite(data.spread) && { spread: data.spread }),
+      drawn: !!data.drawn,
+      outposts: Array.isArray(data.outposts) ? data.outposts : [],
+    };
+    mendLinks(plan, sources);
+  });
 }
 
 /** Put a blueprint beside all others. node is the place of its card, if the person chose one. */
@@ -978,6 +979,15 @@ function build(model: Model) {
     const { min: low, max: high } = stackOf({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, copies).solid,
       f = frame(g, { size: [w * stack.columns, high[1], l * stack.rows], at: [(low[0] + high[0]) / 2, high[1] / 2, (low[2] + high[2]) / 2] });
     model.addFrame(f);
+    // The floor below each level, if the blueprint has none.
+    const { slab } = s.piece;
+    if (slab)
+      for (let i = 0; i < stack.floors; i++)
+        box(g, {
+          size: [w * stack.columns, slab, l * stack.rows],
+          at: [(low[0] + high[0]) / 2, low[1] + i * stack.floorHeight + slab / 2, (low[2] + high[2]) / 2],
+          material: MAT.slab,
+        });
     if (p.id === chosen || many.includes(p.id)) f.material = PICKED;
     const top = toWorld(p, s, [(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2], [far[0] / 2, far[1] / 2, far[2]]);
     model.label(s.name, top, { sub: isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "", color: p.id === chosen ? "#fa9549" : undefined });
