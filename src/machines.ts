@@ -1,7 +1,7 @@
 // Single machines, to think a production line through before there is a blueprint for it. Each one stands on its own foundations. Its belts and
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
-import { connectorsOf, kindOf, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
-import { BELTS, PIPES, RECIPES, isFluid, itemName, pieceOf, type Port } from "satisfactory-blueprint-viewer/plan";
+import { connectorsOf, kindOf, withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
+import { BELTS, PIPES, RECIPES, isFluid, itemName, pieceOf, recipesOf, type Port } from "satisfactory-blueprint-viewer/plan";
 import type { Source } from "./plan";
 
 type Vec3 = Building["position"];
@@ -22,9 +22,7 @@ export const MACHINES: { machine: string; name: string; recipes: string[] }[] = 
   .map((machine) => ({
     machine,
     name: kindOf(machine).name,
-    recipes: Object.keys(RECIPES)
-      .filter((r) => RECIPES[r].machine === machine)
-      .sort((a, b) => +isAlternate(a) - +isAlternate(b) || RECIPES[a].name.localeCompare(RECIPES[b].name)),
+    recipes: recipesOf(machine),
   }));
 
 export const machineKey = (recipe: string) => "machine:" + recipe;
@@ -227,7 +225,7 @@ export function machineShape(blueprint: Blueprint, marks: Record<string, number>
       .filter((b) => !gone.has(b.id))
       .map((b) => {
         const mark = markOf(b),
-          type = !mark ? b.type : b.type === "Pipeline" ? (mark > 1 ? "PipelineMK2" : b.type) : b.type.replace(/^(ConveyorBelt|ConveyorLift)Mk\d$/, "$1Mk" + mark);
+          type = mark ? withMark(b.type, mark) : b.type;
         return { ...b, type, ends: b.ends?.map((e) => (e.to && gone.has(e.to[0]) ? { name: e.name, pipe: e.pipe } : e)) };
       }),
   };
