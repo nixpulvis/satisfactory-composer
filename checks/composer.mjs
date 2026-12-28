@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { chainPower, markOf, upgraded } from "satisfactory-blueprint-viewer/blueprint";
-import { RECIPES, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
+import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
@@ -294,10 +294,28 @@ for (const [name, b] of [
   check(!joined.some((id) => joined.filter((q) => q === id).length > 2), `${name}: more than two power lines at one machine`);
 }
 
+// A blueprint with a generator: its power, without a fuel and with one.
+{
+  const generator = (more) => ({
+      name: "Coal",
+      description: "",
+      designer: [4, 4, 4],
+      cost: [],
+      gameBuild: 0,
+      buildings: [{ id: "g", type: "GeneratorCoal", position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], ends: [{ name: "Input0", pipe: false }], ...more }],
+    }),
+    sources = new Map(
+      [{}, { recipeClass: burning("GeneratorCoal", "Desc_Coal") }].map((m, i) => [`g${i}`, { key: `g${i}`, name: "Coal", blueprint: generator(m), piece: pieceOf(generator(m)) }]),
+    ),
+    r = work({ places: [...sources.keys()].map((id, i) => ({ id, source: id, x: 100 * i, y: 0, z: 0, turn: 0, limit: 2 })), links: [] }, sources);
+  check(near(r.load.g1.makes, 150) && r.load.g1.power === 0, `two generators make ${r.load.g1.makes} MW`);
+  check(near(r.needs.g1.Desc_Coal, 30), `two generators burn ${r.needs.g1.Desc_Coal} coal`);
+}
+
 // Single machines: each recipe has its own opening for each item, and nothing in a row of machines stands in something else.
 {
   const recipes = MACHINES.flatMap((m) => m.recipes),
-    wanted = Object.keys(RECIPES).filter((r) => !r.startsWith("Extract "));
+    wanted = Object.keys(RECIPES).filter((r) => !/^(Extract|Burn) /.test(r));
   check(recipes.length === wanted.length && MACHINES[0].name === "Smelter", `machines: ${recipes.length} of ${wanted.length} recipes`);
   for (const recipe of recipes) {
     const s = machineSource(machineKey(recipe)),

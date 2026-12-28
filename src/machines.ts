@@ -1,19 +1,20 @@
 // Single machines, to think a production line through before there is a blueprint for it. Each one stands on its own foundations. Its belts and
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
-import { connectorsOf, kindOf, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
-import { BELTS, PIPES, RECIPES, isFluid, itemName, pieceOf, type Port } from "satisfactory-blueprint-viewer/plan";
+import { connectorsOf, kindOf, withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
+import { BELTS, PIPES, RECIPES, isFluid, itemName, pieceOf, recipesOf, type Port } from "satisfactory-blueprint-viewer/plan";
 import type { Source } from "./plan";
 
 type Vec3 = Building["position"];
 const FIRST = ["SmelterMk1", "ConstructorMk1", "AssemblerMk1", "FoundryMk1", "OilRefinery", "Packager", "ManufacturerMk1", "Blender"],
   rank = (machine: string) => (FIRST.includes(machine) ? FIRST.indexOf(machine) : FIRST.length),
-  isRaw = (recipe: string) => recipe.startsWith("Extract "),
+  // What comes out of the ground, and what a generator burns.
+  isOther = (recipe: string) => /^(Extract|Burn) /.test(recipe),
   isAlternate = (recipe: string) => RECIPES[recipe].name.startsWith("Alternate");
-/** The recipes of each machine, without what comes out of the ground (mines.ts). The alternate recipes are last. */
+/** The recipes of each machine, without what comes out of the ground (mines.ts) and without the generators. The alternate recipes are last. */
 export const MACHINES: { machine: string; name: string; recipes: string[] }[] = [
   ...new Set(
     Object.keys(RECIPES)
-      .filter((r) => !isRaw(r))
+      .filter((r) => !isOther(r))
       .map((r) => RECIPES[r].machine),
   ),
 ]
@@ -21,16 +22,14 @@ export const MACHINES: { machine: string; name: string; recipes: string[] }[] = 
   .map((machine) => ({
     machine,
     name: kindOf(machine).name,
-    recipes: Object.keys(RECIPES)
-      .filter((r) => RECIPES[r].machine === machine)
-      .sort((a, b) => +isAlternate(a) - +isAlternate(b) || RECIPES[a].name.localeCompare(RECIPES[b].name)),
+    recipes: recipesOf(machine),
   }));
 
 export const machineKey = (recipe: string) => "machine:" + recipe;
 /** The recipe that the key of a source has, if it is a machine. */
 export function recipeOf(key: string): string | undefined {
   const recipe = key.startsWith("machine:") ? key.slice(8) : "";
-  return Object.hasOwn(RECIPES, recipe) && !isRaw(recipe) ? recipe : undefined;
+  return Object.hasOwn(RECIPES, recipe) && !isOther(recipe) ? recipe : undefined;
 }
 export const machineName = (recipe: string) => `${kindOf(RECIPES[recipe].machine).name}: ${RECIPES[recipe].name}`;
 
@@ -211,7 +210,7 @@ export function machineSource(key: string): Source | undefined {
       ports: used,
       // What the machine makes and also needs is still something to know.
       notes: [
-        ...piece.notes.filter((n) => n.includes("also needs it")),
+        ...piece.notes.filter((n) => n.includes("also needs")),
         ...(connectorsOf(machine).length ? [] : ["The openings of this machine are not at their exact places here."]),
       ],
     },
@@ -228,7 +227,7 @@ export function machineShape(blueprint: Blueprint, marks: Record<string, number>
       .filter((b) => !gone.has(b.id))
       .map((b) => {
         const mark = markOf(b),
-          type = !mark ? b.type : b.type === "Pipeline" ? (mark > 1 ? "PipelineMK2" : b.type) : b.type.replace(/^(ConveyorBelt|ConveyorLift)Mk\d$/, "$1Mk" + mark);
+          type = mark ? withMark(b.type, mark) : b.type;
         return { ...b, type, ends: b.ends?.map((e) => (e.to && gone.has(e.to[0]) ? { name: e.name, pipe: e.pipe } : e)) };
       }),
   };

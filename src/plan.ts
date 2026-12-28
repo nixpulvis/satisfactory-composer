@@ -8,9 +8,11 @@ import {
   isFluid,
   itemName,
   markFor,
+  number,
   piecePower,
   sinkPoints,
   solve,
+  unit,
   type Piece,
   type Port,
   type Solution,
@@ -101,8 +103,8 @@ export interface Result extends Solution {
   copies: Record<string, { copies: number; speed: number }>;
   power: number;
   machines: number;
-  /** The power and the machines of each place. */
-  load: Record<string, { power: number; machines: number }>;
+  /** The machines of each place, with the power that they need, and the power that its generators make. */
+  load: Record<string, { power: number; makes: number; machines: number }>;
   /** sink is an item that can go to a sink, and then the problem is gone. */
   problems: { place?: string; text: string; sink?: string; tight?: boolean }[];
 }
@@ -132,7 +134,7 @@ export function work(plan: Plan, sources: Sources): Result {
   for (const p of places) {
     const { copies: n, speed } = copies[p.id],
       { piece, name } = of(p.id);
-    load[p.id] = { power: n * piecePower(piece, speed), machines: n * piece.machines.reduce((a, g) => a + g.count, 0) };
+    load[p.id] = { power: n * piecePower(piece, speed), makes: n * speed * piece.makes, machines: n * piece.machines.reduce((a, g) => a + g.count, 0) };
     power += load[p.id].power;
     machines += load[p.id].machines;
     if (p.goal && !p.goal.auto && s.reached[p.id] < 0.999) {
@@ -184,8 +186,7 @@ export function work(plan: Plan, sources: Sources): Result {
   return { ...s, copies, power, machines, load, problems };
 }
 
-export const number = (v: number) => (Math.abs(v) >= 1000 ? Math.round(v) : +v.toFixed(v < 10 ? 2 : 1)).toLocaleString("en-US");
-export const unit = (item: string) => (isFluid(item) ? " m³/min" : "/min");
+export { number, unit };
 
 /** The place on the grid of the game: the edges of the blueprint are on the lines of the foundations. */
 export function snap(p: Place, s: Source) {
