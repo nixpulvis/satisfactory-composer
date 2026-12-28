@@ -2,8 +2,10 @@
 import { isFluid, itemName, markFor, pieceOf } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
-import { RAW, mineKey, mineSource } from "../src/mines.ts";
+import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
+import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { fill, makersOf, work } from "../src/plan.ts";
+import { space } from "../src/stack.ts";
 import { waysOf } from "../src/ways.ts";
 import { check, finish, looks, near } from "./looks.mjs";
 
@@ -57,6 +59,30 @@ import { check, finish, looks, near } from "./looks.mjs";
       }
   }
   check(process.argv[2] || more > 50, `only ${more} connections have more than one belt`);
+}
+
+// The most compact layout stays compact if the connections have many belts: this one has more than 40.
+if (!process.argv[2] || process.argv[2] === "machines") {
+  const all = new Map(RAW.map((i) => [mineKey(i), mineSource(mineKey(i))])),
+    machine = (item) => {
+      const key = machineKey(usualRecipe(item));
+      if (!all.has(key)) all.set(key, machineSource(key));
+      return all.get(key);
+    },
+    item = "Desc_IronPlateReinforced",
+    end = { id: "end", source: machine(item).key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate: 500 } },
+    plan = { places: [end], links: [] };
+  fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : machine(i)));
+  const [least, usual] = [SPREAD.least, SPREAD.usual].map((spread) => {
+    plan.spread = spread;
+    arrange(plan, all, work(plan, all));
+    const r = work(plan, all),
+      boxes = plan.places.filter((p) => !mineOf(p.source)).map((p) => space(p, all.get(p.source), r.copies[p.id].copies)),
+      [w, l] = [0, 2].map((k) => Math.max(...boxes.map((b) => b.max[k])) - Math.min(...boxes.map((b) => b.min[k])));
+    if (spread === SPREAD.least) looks(plan, all, r, "500 of Reinforced Iron Plate, single machines");
+    return w * l;
+  });
+  check(least < usual / 3, `single machines: the most compact layout has ${least} m², and the usual one ${usual} m²`);
 }
 
 finish("Each belt and each pipe of the large factories is fast enough");

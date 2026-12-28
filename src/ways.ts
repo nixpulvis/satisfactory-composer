@@ -37,6 +37,8 @@ export interface Skyway {
   length: number;
 }
 
+/** How many belts get another way at most, if some are in the way of each other. */
+export const TRIES = 16;
 export const DECK = { y: 16, up: 4, wide: 8, lanes: [-2, 0, 2] };
 const LEG = 64,
   /** The space between two places that gets a skyway by itself, and the shortest skyway. */
@@ -47,7 +49,6 @@ const LEG = 64,
   SPLIT = 8,
   /** What it costs to use another lane than the one in the order of the openings, in metres. */
   AWRY = 10,
-  TRIES = 16,
   /** How far a belt goes straight out of a blueprint, and the lines where it can go along one. */
   OUT = 3,
   BESIDE = [OUT, OUT + 2.5, OUT + 5],
