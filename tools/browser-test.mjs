@@ -19,6 +19,15 @@ const colors = (page, q) =>
       { data } = c.getContext("2d").getImageData(0, 0, c.width, c.height);
     return new Set(new Uint32Array(data.buffer)).size;
   }, q);
+/** If the 3D view of the app draws a model. The picture comes a moment after the layout, and on a slow computer later. */
+const drawsModel = async (page) => {
+  await placed(page);
+  for (let i = 0; i < 100; i++) {
+    if ((await colors(page, "#view canvas")) > 20) return true;
+    await page.waitForTimeout(100);
+  }
+  return false;
+};
 const browser = await launch();
 const only = process.argv.slice(2);
 const visit = async (what, address, options, f) => {
@@ -86,7 +95,7 @@ await Promise.all([
     await page.click("#example");
     await placed(page);
     await page.waitForTimeout(500);
-    check("app: draws the example", (await colors(page, "#view canvas")) > 20);
+    check("app: draws the example", await drawsModel(page));
     // Chained power is a setting of the app, thus the browser remembers it without a plan.
     const picture = () => page.locator("#view canvas").evaluate((c) => c.toDataURL()),
       power = async () => {
@@ -544,8 +553,7 @@ await Promise.all([
     await page.evaluate(() => (document.querySelector("#arrange").hidden = false));
     const [slider, reflow, top] = await Promise.all(["#spread-field", "#arrange", "[data-a=top]"].map((q) => page.locator(q).boundingBox()));
     check("layout: Reflow is next to the slider", reflow.y === slider.y && reflow.x - slider.x - slider.width < 20 && top.x - reflow.x - reflow.width > 100);
-    await page.waitForTimeout(200);
-    check("layout: draws it", (await colors(page, "#view canvas")) > 20);
+    check("layout: draws it", await drawsModel(page));
   }),
   ...[true, false].map((worker) =>
     visit(worker ? "busy" : "busy without a worker", "", { before: worker ? holdWorker : () => delete window.Worker }, async (page) => {
