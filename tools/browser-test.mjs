@@ -376,6 +376,7 @@ await Promise.all([
       put = async (p) => {
         await page.evaluate((text) => (localStorage["satisfactory-composer"] = text), JSON.stringify(p));
         await page.reload();
+        await page.waitForSelector(".card");
       },
       warned = () => page.locator(".card.warned").count();
     await page.click("#example");
