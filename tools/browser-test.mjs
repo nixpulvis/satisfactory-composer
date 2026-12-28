@@ -337,11 +337,11 @@ await Promise.all([
     await page.click("[data-a=top]");
     if (await page.locator("#close").isVisible()) await page.click("#close");
     await page.waitForTimeout(300);
-    for (const dy of [90, -90, 60, -60, 120, -120]) {
+    for (const dy of [30, -30, 90, -90, 60, -60]) {
       if ((await at()) !== before) break;
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + dy);
+      await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + dy);
       await page.mouse.down();
-      await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + dy, { steps: 4 });
+      await page.mouse.move(box.x + box.width / 2 + 200, box.y + box.height / 2 + dy, { steps: 4 });
       await page.mouse.up();
     }
     check("app: moves a blueprint on the grid", (await at()) !== before);
@@ -432,6 +432,64 @@ await Promise.all([
     await page.getByRole("button", { name: "Make room" }).first().click();
     check("room: one press moves them apart", !(await warned()));
   }),
+  // Only Reflow, the slider and Tidy up put things in order. Nobody moved anything here, and still all of it stays.
+  visit("stays", "", {}, async (page) => {
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      spots = ({ places }, n = 11) => places.slice(0, n).map((p) => [p.id, p.x, p.y, p.z, p.turn, p.stack?.rows, p.stack?.floors].join(" ")).join("\n"), // prettier-ignore
+      nodes = ({ places }, n = 11) => places.slice(0, n).map((p) => p.node.join(" ")).join("\n"), // prettier-ignore
+      open = (name) => page.locator(".card .name", { hasText: name }).click(),
+      put = async (id, v) => {
+        await page.fill(id, String(v));
+        await page.press(id, "Tab");
+        await placed(page);
+      },
+      /** What is not where it was: in the 3D view, in the graph, or both. */
+      moved = async (old, n) => {
+        const now = await saved();
+        return [...(spots(now, n) === spots(old, n) ? [] : ["3D view"]), ...(nodes(now, n) === nodes(old, n) ? [] : ["graph"])].join(" and ");
+      };
+    await page.click("#example");
+    await placed(page);
+    const first = await saved();
+    await open("Rotor Assembler");
+    await put("#limit", 3);
+    check(`stays: a limit moves nothing: ${await moved(first)}`, !(await moved(first)));
+    await put("#limit", "");
+    await open("Motor Assembler");
+    await put("#goal", 5);
+    check(`stays: a lower rate moves nothing: ${await moved(first)}`, !(await moved(first)));
+    await put("#goal", 10);
+    check(`stays: the old rate again moves nothing: ${await moved(first)}`, !(await moved(first)));
+    await page.click("#add");
+    await page.keyboard.type("Computer");
+    await page.locator(".choices button", { hasText: /^Computer/ }).first().click(); // prettier-ignore
+    await placed(page);
+    check(`stays: a new blueprint moves nothing: ${await moved(first)}`, (await saved()).places.length === 12 && !(await moved(first)));
+    await page.getByRole("button", { name: "Copy" }).click();
+    await placed(page);
+    check("stays: a copy stands in nothing else", (await saved()).places.length === 13 && !(await page.locator(".card.warned").count()) && !(await moved(first)));
+    await page.getByRole("button", { name: "Add all that it needs" }).click();
+    await placed(page);
+    const more = await saved();
+    check(`stays: all that it needs finds a place: ${more.places.length} blueprints`, more.places.length > 13 && !(await page.locator(".card.warned").count()));
+    await page.reload();
+    await page.waitForSelector(".card");
+    await placed(page);
+    check(`stays: a reload moves nothing: ${await moved(more, 99)}`, !(await moved(more, 99)));
+    await page.click("#arrange");
+    await placed(page);
+    const order = await saved();
+    check(`stays: Reflow moves only the 3D view: ${await moved(more, 99)}`, (await moved(more, 99)) === "3D view");
+    await page.click("#undo");
+    await placed(page);
+    check("stays: undo brings the own order back", !(await moved(more, 99)));
+    await page.click("#redo");
+    await placed(page);
+    check("stays: redo has the order of Reflow again", !(await moved(order, 99)));
+    await page.click("#tidy");
+    await placed(page);
+    check(`stays: Tidy up moves only the graph: ${await moved(order, 99)}`, (await moved(order, 99)) === "graph");
+  }),
   visit("layout", "", {}, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       width = (p) => Math.max(...p.places.map((q) => q.x)) - Math.min(...p.places.map((q) => q.x)),
@@ -510,6 +568,8 @@ await Promise.all([
       await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
       await page.locator("#goal").fill("120");
       await page.keyboard.press("Enter");
+      await placed(page);
+      await page.click("#arrange");
       await placed(page);
       const usual = await saved();
       await page.evaluate(() =>
@@ -591,6 +651,8 @@ await Promise.all([
     await page.click("#summary");
     await page.locator("#add-mines").click();
     await page.click("#close");
+    // The cards stay where they are when the mines come, thus only the tidy graph has no lines that cross.
+    await page.click("#tidy");
     await page.waitForTimeout(200);
     const card = (name) => page.locator(".card", { hasText: name }).first().innerText();
     check("loop: the pump brings what does not come back", /180 m³\/min/.test(await card("Water Pump")));

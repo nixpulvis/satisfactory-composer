@@ -17,6 +17,7 @@ import {
   type Port,
   type Solution,
 } from "satisfactory-blueprint-viewer/plan";
+import { mineOf } from "./mines.ts";
 import { isSink, sunkAt, whyNotSunk } from "./sinks.ts";
 import { sizeOf, space } from "./stack.ts";
 import type { Vec3 } from "./router.ts";
@@ -61,7 +62,7 @@ export interface Outpost {
   name: string;
   in?: string;
   node?: [x: number, y: number];
-  /** The person moved a card in it. */
+  /** The cards in it have their places. */
   drawn?: boolean;
 }
 export interface Joint {
@@ -78,7 +79,7 @@ export interface Plan {
   places: Place[];
   links: Joint[];
   outposts?: Outpost[];
-  /** The person moved something. Then the page does not move it back. */
+  /** The blueprints have their places, and stay there. Without this, the page puts all of them in order: at first, and when the person asks for it. */
   manual?: boolean;
   /** The same for the cards of the graph. */
   drawn?: boolean;
@@ -90,7 +91,9 @@ export type Sources = Map<string, Source>;
 export const GRID = 8,
   /** The free space between two columns, and between two rows. */
   AISLE = 16,
-  GAP = 8;
+  GAP = 8,
+  /** The mines are far from the factory, one after the other. */
+  AWAY = 120;
 
 export const newId = (used: { id: string }[]) => {
   let n = used.length + 1;
@@ -314,15 +317,24 @@ export function remove(plan: Plan, ids: string[]) {
   plan.links = plan.links.filter((l) => !ids.includes(l.from) && !ids.includes(l.to));
 }
 
-/** Put a new place beside another one, where nothing else is. side is -1 for before it, and 1 for after it. */
+/** Put a new place beside another one, where nothing else is. side is -1 for before it, and 1 for after it. A new mine is in front of the factory. */
 export function beside(plan: Plan, sources: Sources, copies: Result["copies"], p: Place, near: Place, side: -1 | 1) {
   const s = sources.get(p.source)!,
     n = (q: Place) => copies[q.id]?.copies ?? 1,
     b = space(near, sources.get(near.source)!, n(near)),
-    { w, l } = sizeOf(s);
-  Object.assign(p, { turn: 0, y: near.y, x: side < 0 ? b.min[0] - AISLE - w * Math.max(1, n(p)) + w / 2 : b.max[0] + AISLE + w / 2, z: b.min[2] + l / 2 });
+    { w, l } = sizeOf(s),
+    left = mineOf(p.source)
+      ? Math.min(b.min[0], ...plan.places.filter((q) => q.in === p.in && !mineOf(q.source)).map((q) => space(q, sources.get(q.source)!, n(q)).min[0])) - AWAY
+      : b.min[0] - AISLE;
+  Object.assign(p, { turn: 0, y: near.y, x: side < 0 ? left - w * Math.max(1, n(p)) + w / 2 : b.max[0] + AISLE + w / 2, z: b.min[2] + l / 2 });
   snap(p, s);
-  const others = plan.places.filter((q) => q !== p).map((q) => space(q, sources.get(q.source)!, n(q)));
+  toFree(plan, sources, copies, p);
+}
+/** Move a new place to the front until it stands in nothing else. */
+export function toFree(plan: Plan, sources: Sources, copies: Result["copies"], p: Place) {
+  const s = sources.get(p.source)!,
+    n = (q: Place) => copies[q.id]?.copies ?? 1,
+    others = plan.places.filter((q) => q !== p).map((q) => space(q, sources.get(q.source)!, n(q)));
   for (let i = 0; i < 500; i++) {
     const a = space(p, s, n(p));
     if (!others.some((o) => [0, 1, 2].every((k) => a.min[k] < o.max[k] - 0.1 && o.min[k] < a.max[k] - 0.1))) return;
@@ -343,13 +355,19 @@ const overlaps = (boxes: Box[]) =>
 
 /**
  * Move blueprints away from the ones that they stand in. All that is behind a blueprint moves with it, so that the person's order stays, and
- * nothing comes into the space of another one. If before has the old number of copies, only those that grew since then make room.
+ * nothing comes into the space of another one. If before has the old spaces, only those that grew since then make room.
  */
-export function makeRoom(plan: Plan, sources: Sources, copies: Result["copies"], before?: Map<string, string>) {
+export function makeRoom(plan: Plan, sources: Sources, copies: Result["copies"], before?: Spaces) {
   const boxes = boxesOf(plan, sources, copies),
-    grew = (b: Box) => !before || (before.has(b.p.id) && before.get(b.p.id) !== sizeText(b));
+    grown = new Set(
+      boxes.filter((b) => {
+        const old = before?.get(b.p.id);
+        // A turn makes nothing larger. The person chose it, and can turn it back.
+        return old && old.turn === b.p.turn && [0, 1, 2].some((k) => sizeIn(b, k) > sizeIn(old, k) + 0.1);
+      }),
+    );
   for (;;) {
-    const pair = overlaps(boxes).find((q) => q.some(grew));
+    const pair = overlaps(boxes).find((q) => !before || q.some((b) => grown.has(b)));
     if (!pair) return;
     // To the right, or to the front: the one that needs fewer metres.
     const [move] = [0, 2]
@@ -366,9 +384,12 @@ export function makeRoom(plan: Plan, sources: Sources, copies: Result["copies"],
     }
   }
 }
-const sizeText = ({ min, max }: Pick<Box, "min" | "max">) => max.map((v, k) => Math.round(v - min[k])).join();
-/** How large each place is, for makeRoom. */
-export const sizesOf = (plan: Plan, sources: Sources, copies: Result["copies"]) => new Map(boxesOf(plan, sources, copies).map((b) => [b.p.id, sizeText(b)]));
+type Space = Pick<Box, "min" | "max">;
+type Spaces = Map<string, Space & { turn: number }>;
+const sizeIn = ({ min, max }: Space, k: number) => max[k] - min[k];
+/** The space of each place, for makeRoom. */
+export const spacesOf = (plan: Plan, sources: Sources, copies: Result["copies"]): Spaces =>
+  new Map(boxesOf(plan, sources, copies).map(({ p, min, max }) => [p.id, { min, max, turn: p.turn }]));
 
 /** The blueprints that make an item, with the best one first: it makes that item and little else, and it is the largest. */
 export function makersOf(item: string, sources: Iterable<Source>): Source[] {
@@ -593,4 +614,20 @@ export function putCard(plan: Plan, sources: Sources, result: Result, card: Plac
       .map((q) => ({ x: q.node![0], y: q.node![1], h: height(q.id) }));
   for (let hit; (hit = others.find((o) => Math.abs(o.x - x) < CARD.w + 10 && y < o.y + o.h + 10 && o.y < y + h + 10));) y = hit.y + hit.h + 16;
   card.node = [Math.round(x), Math.round(y)];
+}
+/** How high the cards are, for makeRoomForCards. */
+export const heightsOf = (plan: Plan, sources: Sources, result: Result) =>
+  new Map([...plan.places, ...(plan.outposts ?? [])].map((c) => [c.id, cardHeight(plan, sources, result, c.id)]));
+/** A card with more inputs or outputs than before is higher. What is below it makes room. before has the old heights. */
+export function makeRoomForCards(plan: Plan, sources: Sources, result: Result, level: Level, before: Map<string, number>) {
+  const high = heightsOf(plan, sources, result),
+    cards = cardsAt(plan, level).filter((c) => c.node);
+  for (const c of cards) {
+    const old = before.get(c.id),
+      [x, y] = c.node!;
+    if (old === undefined || high.get(c.id)! <= old) continue;
+    for (const q of cards.filter((q) => q !== c && Math.abs(q.node![0] - x) < CARD.w && q.node![1] >= y + old && q.node![1] < y + high.get(c.id)!)) {
+      putCard(plan, sources, result, q, q.node![0], q.node![1]);
+    }
+  }
 }

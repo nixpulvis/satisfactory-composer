@@ -8,6 +8,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Set a rate or a limit, and the rest of the factory follows.
 - Add mines, pumps and outposts, and join them with belts, pipes and utility lines.
 - Stack the copies of a blueprint in rows, columns and floors. If one belt is not enough for a row, the copies stand in more rows, each with a belt of its own.
+- Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Press Reflow or Tidy up to put all in order again.
 - Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own.
 - Send what is left over to an AWESOME Sink, if the game lets you sink it.
 - Turn on Chained power in the menu to have the machines pass power on, without poles. It needs the research Upgraded Power Connectors. Your own blueprints stay as they are.
