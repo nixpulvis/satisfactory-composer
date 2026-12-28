@@ -986,7 +986,7 @@ function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
 function drawUtilityLine(root: THREE.Object3D, s: UtilityLine, on: boolean) {
   const g = new THREE.Group(),
     top = s.y + (s.decks - 1) * DECK.up,
-    half = s.wide / 2;
+    half = DECK.wide / 2;
   s.path.slice(1).forEach(([x1, z1], i) => {
     const [x0, z0] = s.path[i],
       along = z0 === z1,
@@ -1000,7 +1000,7 @@ function drawUtilityLine(root: THREE.Object3D, s: UtilityLine, on: boolean) {
           ? box(g, { size: [long, h, w], at: [mid, y, z0 + side], material: m, edges: true })
           : box(g, { size: [w, h, long], at: [x0 + side, y, mid], material: m, edges: true });
     for (let d = 0; d < s.decks; d++) {
-      part(1, s.y + d * DECK.up, 0, s.wide, MAT.slab);
+      part(1, s.y + d * DECK.up, 0, DECK.wide, MAT.slab);
       for (const side of [0.5 - half, half - 0.5]) part(0.6, s.y + d * DECK.up + 1.2, side, 0.6, on ? MAT.light : MAT.orange);
     }
   });
@@ -1010,7 +1010,7 @@ function drawUtilityLine(root: THREE.Object3D, s: UtilityLine, on: boolean) {
   } of s.legs) {
     for (const side of [1 - half, half - 1])
       box(g, { size: [1, top, 1], at: [x + (along === "z" ? side : 0), top / 2, z + (along === "x" ? side : 0)], material: MAT.slate, edges: true });
-    box(g, { size: [along === "z" ? s.wide : 1.2, 0.8, along === "x" ? s.wide : 1.2], at: [x, s.y - 0.9, z], material: MAT.slate, edges: true });
+    box(g, { size: [along === "z" ? DECK.wide : 1.2, 0.8, along === "x" ? DECK.wide : 1.2], at: [x, s.y - 0.9, z], material: MAT.slate, edges: true });
   }
   // The hypertube in the middle of the top deck, with its supports, and the power line at one side.
   const y = top + DECK.tube,
@@ -1028,7 +1028,7 @@ function drawUtilityLine(root: THREE.Object3D, s: UtilityLine, on: boolean) {
         edges: true,
       });
     for (const side of [0.5 - half, half - 0.5]) beam([0.6, DECK.tube - 1.7, 0.6], [side, top + 0.5 + (DECK.tube - 1.7) / 2]);
-    beam([0.6, 0.4, s.wide], [0, y - 1.2]);
+    beam([0.6, 0.4, DECK.wide], [0, y - 1.2]);
   }
   for (const at of poles) powerPole(g, { at, height: 6 });
   merge(g);
@@ -1588,7 +1588,7 @@ const utilityLineParts = (s: UtilityLine): [Child, string][] => [
   ["Length", `${Math.round(s.length)} m`],
   ["Belts and pipes on it", String(s.lines)],
   ...(s.decks > 1 ? [["Decks, one above the other", String(s.decks)] as [Child, string]] : []),
-  ["Foundations", String(Math.ceil(s.length / 8) * (s.wide / DECK.wide) * s.decks)],
+  ["Foundations", String(Math.ceil(s.length / 8) * s.decks)],
   ["Pairs of legs", String(s.legs.length)],
   ["Hypertube", `${Math.round(s.length)} m`],
   ["Power poles", String(pointsAlong(s.path, POLE).length)],

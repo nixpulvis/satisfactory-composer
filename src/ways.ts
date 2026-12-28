@@ -29,7 +29,6 @@ export interface UtilityLine {
   lines: number;
   /** The middle of the deck on the ground. */
   path: Vec2[];
-  wide: number;
   decks: number;
   /** The height of the lowest deck. */
   y: number;
@@ -520,12 +519,12 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       else lines.push([l]);
     }
     const apart = lines.some((l) => l.length > 1),
-      // Splitters need more space than belts, thus such a deck can be two foundations wide.
-      wide = apart && lines.length > 2 ? 2 * DECK.wide : DECK.wide,
-      each = !apart ? 3 : wide > DECK.wide ? 4 : 2,
+      { wide } = DECK,
+      // A splitter is 4 m wide, thus only two fit side by side behind the lifts. The other belts go on one more deck.
+      each = apart ? 2 : 3,
       decks = Math.ceil(lines.length / each),
       // One belt or pipe is in the middle of its deck, and two are at the sides.
-      sides = (deck: number) => (each === 4 ? [-6, -2, 2, 6] : DECK.lanes[Math.min(each, lines.length - each * deck) - 1]),
+      sides = (deck: number) => DECK.lanes[Math.min(each, lines.length - each * deck) - 1],
       [p, q] = gatesOf(from, to, links[0]);
     // The space between the two places.
     const [a, b] = [area(from), area(to)],
@@ -573,9 +572,9 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       above = (o: UtilityLine) => o.y + (o.decks + 1) * DECK.up;
     let y = low0;
     for (let hit; (hit = utilityLines.find((o) => y < above(o) && ((o.y < y + (decks + 1) * DECK.up && cross(parts(o.path))) || cross(lifts(o)))));) y = above(hit);
-    const built: UtilityLine = { from, to, links: links.map((l) => l.id), lines: lines.length, path, wide, decks, y, legs, length: long };
+    const built: UtilityLine = { from, to, links: links.map((l) => l.id), lines: lines.length, path, decks, y, legs, length: long };
     utilityLines.push(built);
-    const free = Array.from({ length: decks }, () => (each === 4 ? sides(0) : [...DECK.lanes[2]])),
+    const free = Array.from({ length: decks }, () => [...DECK.lanes[2]]),
       // The lanes in the order of the openings at both ends, so that the belts to the lifts do not cross.
       best = Array.from({ length: decks }, (_, d) => {
         const own = lines.slice(each * d, each * d + each).map(([l]) => l),
@@ -609,7 +608,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
           );
         };
         // A little beyond the end comes first, because the belts of a lower deck are on the other side.
-        const all = [0, -3, -6, 3, 6, 9, 12, 15, 18, -9].filter((by) => by < far([a, b]) / 2 && parts(by) && !near.some((o) => lifted(o, toward(a, b, by), bottom, top)));
+        const all = [0, -3, -6, 3, 6, 9, 12, 15, 18, -9, -12, -15].filter((by) => by < far([a, b]) / 2 && parts(by) && !near.some((o) => lifted(o, toward(a, b, by), bottom, top)));
         // Not in a blueprint, and not between the lines in front of a stack.
         return all.find((by) => ((p) => !boxes.some((o) => [0, 1].every((k) => p[k] > o.min[k * 2] - 1 && p[k] < o.max[k * 2] + 1)))(toward(a, b, by))) ?? all[0];
       };

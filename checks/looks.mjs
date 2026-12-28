@@ -3,7 +3,7 @@ import { clashes, isFluid, itemName } from "satisfactory-blueprint-viewer/plan";
 import { meets } from "../src/router.ts";
 import { space, stackOf } from "../src/stack.ts";
 import { sameEnd, sameStart } from "../src/strands.ts";
-import { stretches, waysOf } from "../src/ways.ts";
+import { DECK, stretches, waysOf } from "../src/ways.ts";
 
 const problems = [];
 export const check = (ok, what) => ok || problems.push(what),
@@ -21,10 +21,19 @@ export function finish(text) {
 /** A belt on the ground never turns back on itself, and it goes around the blueprints. Only its two ends can be in one. */
 export function looks(plan, sources, r, name) {
   const boxes = plan.places.map((p) => space(p, sources.get(p.source), r.copies[p.id].copies));
-  const { ways, splits, joins, overflows, strands } = waysOf(plan, sources, r),
+  const { ways, utilityLines, splits, joins, overflows, strands } = waysOf(plan, sources, r),
     // All straight parts of a belt or a pipe, with its lifts.
     partsOf = (id) => ways.get(id).path.slice(1).map((q, i) => [ways.get(id).path[i], q]), // prettier-ignore
     room = (l) => (isFluid(l.item) ? 0.65 : 1);
+  // A deck of a utility line is one foundation wide, with three belts and pipes at the most, as in the guide.
+  for (const u of utilityLines)
+    for (let d = 0; d < u.decks; d++) {
+      const [s, e] = u.path,
+        across = s[0] === e[0] ? 0 : 1,
+        starts = u.links.map((id) => ways.get(id).path.find((p) => p[1] === u.y + d * DECK.up + 1 && Math.abs(p[across * 2] - s[across]) < 40)),
+        lanes = [...new Set(starts.filter(Boolean).map((p) => p[across * 2] - s[across]))].sort((a, b) => a - b);
+      check(lanes.length > 0 && lanes.length <= 3 && lanes.every((v) => Math.abs(v) <= DECK.wide / 2 - 2), `${name}: the lanes of a deck are ${lanes}`);
+    }
   // Two of them never share a place, except where they use the same opening.
   strands.forEach((a, i) =>
     strands.slice(i + 1).forEach((b) => {
