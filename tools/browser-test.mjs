@@ -183,12 +183,25 @@ await Promise.all([
     await press("Rotor Assembler");
     check("details: Build stays open for the next blueprint", (await page.isVisible("#joining")) && !(await page.isVisible("#limit")));
     await half(page, "Plan");
+    const tops = await page.locator(".actions button").evaluateAll((l) => l.map((b) => b.offsetTop));
+    check(`details: the buttons are in one line: ${tops}`, tops.length === 3 && new Set(tops).size === 1);
     check("details: tell the machines and the power", /9 copies at 92\.6% 54 machines, 158\.4 MW/.test(await text("#chosen")));
     // The keys on the buttons.
     await page.keyboard.press("b");
     check("keys: B opens Build", await page.isVisible("#joining"));
     await page.keyboard.press("p");
     check("keys: P opens Plan", await page.isVisible("#limit"));
+    const turns = () =>
+      page.evaluate(() =>
+        JSON.parse(localStorage["satisfactory-composer"])
+          .places.map((p) => p.turn)
+          .join(),
+      );
+    const straight = await turns();
+    await page.keyboard.press("r");
+    await placed(page);
+    check("keys: R rotates", (await turns()) !== straight);
+    await page.click("#undo");
     await page.keyboard.press("c");
     check("keys: C copies", (await count()) === 12);
     await page.keyboard.press("Control+c");
@@ -740,8 +753,8 @@ await Promise.all([
         await page.locator(".card .name", { hasText: "Stator Assembler" }).click();
         check("busy: the page still works", /Stator/.test(await page.locator("#chosen h2").innerText()) && (await page.locator("#working").isVisible()));
         // Something that needs the places waits for them.
-        await page.getByRole("button", { name: "Turn" }).click();
-        check("busy: Turn waits", await page.evaluate(() => !JSON.parse(localStorage["satisfactory-composer"]).manual));
+        await page.getByRole("button", { name: "Rotate" }).click();
+        check("busy: Rotate waits", await page.evaluate(() => !JSON.parse(localStorage["satisfactory-composer"]).manual));
         await page.evaluate(() => window.release());
         await page.waitForFunction(() => JSON.parse(localStorage["satisfactory-composer"]).manual, undefined, { timeout: 60000 });
         await page.click("#undo");

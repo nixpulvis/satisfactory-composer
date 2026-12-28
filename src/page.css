@@ -922,10 +922,10 @@ p + .fields {
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
-.actions button {
+.details .actions button {
   min-height: 36px;
-  gap: 6px;
-  padding: 0 10px;
+  gap: 5px;
+  padding: 0 8px;
 }
 /* The key that presses a button */
 kbd {

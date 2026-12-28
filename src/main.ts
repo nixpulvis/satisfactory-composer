@@ -2117,7 +2117,7 @@ const placeButtons = (p: Place) =>
   el(
     "div",
     { className: "actions" },
-    keyed("Turn", "T", () => byHand(p, (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
+    keyed("Rotate", "R", () => byHand(p, (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
     keyed("Copy", "C", () =>
       change(() => {
         const c: Place = { ...structuredClone(p), id: newId(plan.places), z: p.z + sizeOf(sourceOf(p)).l + 8 };

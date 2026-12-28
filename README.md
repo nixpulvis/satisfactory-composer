@@ -14,7 +14,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Send what is left over to an AWESOME Sink, if the game lets you sink it.
 - See the graph, the 3D view, or both. Press Both again to put the two side by side, or one above the other, and drag the line between them to give one more space.
 - Press a blueprint to see its details. Plan has the rates and the settings, and Build says what to make in the game: the belts to change, how to join the rows, and what to build. Press the name of the factory at the top right for the same two parts of all of it.
-- Use the keys that the buttons of the details show, such as T to turn, C to copy, Del to remove, and P and B for the two parts.
+- Use the keys that the buttons of the details show, such as R to rotate, C to copy, Del to remove, and P and B for the two parts.
 - Keep several plans in tabs. Click the name of the open tab to rename it. Undo brings back a plan that you just closed.
 - Turn on Chained power in the menu to have the machines pass power on, without poles. It needs the research Upgraded Power Connectors. Your own blueprints stay as they are.
 
