@@ -72,8 +72,8 @@ function parting(a: Vec3[], b: Vec3[]): Vec3 {
     return along > 0.99 * m * n ? (m < n ? p : q) : s;
   }
 }
-/** How much higher the other pipes come in. The lowest one goes first in the game. */
-export const ABOVE = 3;
+/** How much higher the other pipes come in, and a pipe goes over something. There it is still below a belt on the second level. The lowest one goes first in the game. */
+export const ABOVE = 2.5;
 /** How far to the side of a Priority Merger a belt comes in. */
 const ASIDE = 4;
 
@@ -181,7 +181,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Ma
         before,
         after,
         // Over or under what is in the way, if it can't go beside it.
-        levels: [ya, Math.max(ya, yb) + 3, ...(same ? [ya] : [yb])],
+        levels: [ya, Math.max(ya, yb) + (isFluid(l.item) ? ABOVE : 3), ...(same ? [ya] : [yb])],
         areas: boxes.map((b) => ({ min: [b.min[0], b.min[2]], max: [b.max[0], b.max[2]], low: b.min[1] - 1, high: b.max[1] + 1 })),
         price: () => 20,
         clear: 2,
@@ -275,7 +275,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Ma
     low.push(...rest);
   }
   // The lifts of a skyway stand at its two ends, thus the others do not go there.
-  const gates = asks.map(({ from, to, links }) => ((e) => [gate(from, e.from), gate(to, e.to)])(ends(links[0])!));
+  const gates = asks.map(({ from, to, links }) => gatesOf(from, to, links[0]));
   asks.forEach(({ from, to, links }, i) => {
     const near = gates.filter((_, k) => k !== i).flat();
     if (!skyway(from, to, links, near)) low.push(...links);
@@ -293,12 +293,15 @@ export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Ma
   });
   return { ways, skyways, joins, overflows };
 
-  function skyway(from: string, to: string, links: Joint[], stands: Vec2[]): Skyway | undefined {
-    const first = ends(links[0])!,
-      p = gate(from, first.from),
-      q = gate(to, first.to);
-    // A step that is smaller than the deck is not a corner.
+  /** The two ends of the deck. A step that is smaller than the deck is not a corner. */
+  function gatesOf(from: string, to: string, first: Joint): [Vec2, Vec2] {
+    const e = ends(first)!,
+      [p, q] = [gate(from, e.from), gate(to, e.to)];
     for (const k of [0, 1] as const) if (Math.abs(p[k] - q[k]) <= DECK.wide) q[k] = p[k];
+    return [p, q];
+  }
+  function skyway(from: string, to: string, links: Joint[], stands: Vec2[]): Skyway | undefined {
+    const [p, q] = gatesOf(from, to, links[0]);
     // The space between the two places.
     const [a, b] = [area(from), area(to)],
       space2 = [0, 1].reduce((sum, k) => sum + Math.max(0, a[k][0] - b[k][1], b[k][0] - a[k][1]), 0);
@@ -347,7 +350,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result): { ways: Ma
     links.forEach((l, i) => {
       const e = ends(l)!,
         deck = Math.floor(i / 3),
-        top = y + deck * DECK.up + 1.1,
+        top = y + deck * DECK.up + 1,
         lane = beside(path, DECK.lanes[i % 3]),
         n = lane.length,
         toward = (a: Vec2, b: Vec2, by: number): Vec2 => [a[0] + Math.sign(b[0] - a[0]) * by, a[1] + Math.sign(b[1] - a[1]) * by];

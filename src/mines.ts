@@ -34,7 +34,8 @@ export function mineSource(key: string): Source | undefined {
   const pipe = !ORES.includes(m.item),
     // The size of the place, and the line where the belt or the pipe goes along the row.
     [W, L, line] = { OilPump: [16, 24, 20], WaterPump: [24, 24, 21] }[m.machine] ?? [16, 32, 26],
-    y = 2.1,
+    // The heights of the game: a belt is 1 m above the foundation, and a pipe 1.75 m.
+    y = pipe ? 2.75 : 2,
     buildings: Building[] = [],
     add = (type: string, position: [number, number, number], more: Partial<Building> = {}) => {
       const b: Building = { id: type + " " + buildings.length, type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more };
@@ -52,7 +53,7 @@ export function mineSource(key: string): Source | undefined {
   if (m.item !== WATER) for (let x = 4; x < W; x += 8) for (let z = 4; z < L; z += 8) add("Foundation_8x1_01", [x, 0.5, z]);
   const miner = add(m.machine, [W / 2, 1, m.item === WATER ? 6 : 9], { recipeClass: extraction(m.machine, m.item, m.purity) }),
     out = way([W / 2, 17], [W / 2, line - (pipe ? 0 : 2)]),
-    joint = add(pipe ? "PipelineJunction_Cross" : "ConveyorAttachmentMerger", [W / 2, pipe ? y : 2, line]),
+    joint = add(pipe ? "PipelineJunction_Cross" : "ConveyorAttachmentMerger", [W / 2, y, line]),
     before = way([0, line], [W / 2 - (pipe ? 1 : 2), line]),
     after = way([W / 2 + (pipe ? 1 : 2), line], [W, line]);
   if (!pipe) add("PowerPoleMk1", [2, 1, 22]);
