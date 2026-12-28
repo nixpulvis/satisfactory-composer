@@ -1,7 +1,7 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
-import { BlueprintError, drawBlueprint, markOf, readBlueprint, upgraded, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import { BlueprintError, drawBlueprint, fromDrop, fromInput, markOf, readBlueprint, upgraded, type Added, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import {
   MAT,
   Model,
@@ -24,8 +24,7 @@ import {
   type PortLine,
   type Vec3,
 } from "satisfactory-blueprint-viewer/model";
-import { RECIPES, isFluid, itemName, pieceOf, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
-import { fromDrop, fromInput, type Added } from "./files";
+import { RECIPES, isFluid, itemName, pieceOf, rateText, ratesOf, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
 import { openChooser, type Choice } from "./chooser";
 import { $, el, follow, pullLine, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
@@ -75,7 +74,7 @@ import {
 
 const field = (label: string, input: HTMLElement, all = false) => el("label", { className: all ? "all" : "" }, el("span", {}, label), input);
 const pair = (a: Child, b: string) => el("div", { className: "pair" }, el("span", {}, a), el("span", {}, b));
-const rates = (o: Record<string, number>) => Object.entries(o).map(([i, v]): [string, string] => [itemName(i), number(v) + unit(i)]);
+const rates = (o: Record<string, number>) => Object.entries(o).map(([i, v]): [string, string] => [itemName(i), rateText(i, v)]);
 
 // ---- The blueprints ----
 const sources = new Map<string, Source>(),
@@ -173,8 +172,8 @@ const makes = (s: Source) =>
     .join(", ");
 /** What a recipe needs and makes in a minute. */
 function recipeText(recipe: string) {
-  const { time, in: needs, out } = RECIPES[recipe],
-    list = (l: typeof needs) => l.map(([i, n]) => `${number((n * 60) / time)} ${itemName(i)}${unit(i)}`).join(", ");
+  const { in: needs, out } = ratesOf(RECIPES[recipe]),
+    list = (l: typeof needs) => l.map(([i, v]) => `${number(v)} ${itemName(i)}${unit(i)}`).join(", ");
   return [...(needs.length ? ["Needs " + list(needs)] : []), "Makes " + list(out)].join(". ");
 }
 interface Entries {
@@ -949,7 +948,7 @@ function build(model: Model) {
       // The belt there can carry other connections too.
       carried = between.find(({ path, links }) => links.includes(l.id) && isOn(path, at))?.rate ?? flow;
     model.label(itemName(l.item), [at.x, p[1] + 1, at.z], {
-      sub: number(flow) + unit(l.item) + (pipe ? "" : `, Mk.${beltMark(carried, false)}`) + `, ${Math.round(way.length)} m`,
+      sub: rateText(l.item, flow) + (pipe ? "" : `, Mk.${beltMark(carried, false)}`) + `, ${Math.round(way.length)} m`,
       lane: true,
     });
   }
@@ -1190,7 +1189,7 @@ function showGraph() {
         .map(([item, v]) => ({
           item,
           name: itemName(item),
-          rate: number(v) + unit(item),
+          rate: rateText(item, v),
           fluid: isFluid(item),
           joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
         })),
@@ -1554,7 +1553,7 @@ function wayDetails(): Node[] {
     linesUsed = [...new Set(all.flatMap((w) => w.utilityLine ?? []))],
     parts: Node[] = [
       el("h2", {}, itemName(b.item)),
-      el("p", { className: "big" }, number(flow) + unit(b.item)),
+      el("p", { className: "big" }, rateText(b.item, flow)),
       el("p", { className: "soft" }, `${title(b.from)} to ${title(b.to)}`),
       el("div", { className: "fields" }, field("Goes on", select, true)),
       ...lineList(metresOf(own)),
@@ -1777,7 +1776,7 @@ function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string)
   return el(
     "li",
     {},
-    pair(itemName(i), number(rate) + unit(i) + (more ? `, ${more}` : "")),
+    pair(itemName(i), rateText(i, rate) + (more ? `, ${more}` : "")),
     ...links.map(one),
     ...(links.length ? [] : [el("div", { className: "joint" }, connect)]),
     ...(rest ? [el("div", { className: "joint" }, rest)] : []),
@@ -2044,6 +2043,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(sinks ? [counted(sinks, SINK_NAME)] : []),
         counted(machines, "machine"),
         `${number(sum((p) => result.load[p.id].power))} MW`,
+        ...(sum((p) => result.load[p.id].makes) ? [`makes ${number(sum((p) => result.load[p.id].makes))} MW`] : []),
       ].join(", "),
     );
   };
