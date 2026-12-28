@@ -256,6 +256,21 @@ function entries(q: string): Entries[] {
     ] as [string, string, Entries["list"]][]
   ).map(([part, title, list]) => ({ part, title, list }));
 }
+/** The settings of the app are not in a plan. Without storage, they only last for this visit. */
+function setting(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function keepSetting(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // The person did not permit storage.
+  }
+}
 // ---- The plan ----
 const LIVE = "satisfactory-composer",
   /** The preview of a pull request has its own plan, because the browser gives it the same storage as the live app. */
@@ -817,12 +832,7 @@ const machineShapeOf = (s: Source, marks: Record<string, number>, first: boolean
   shapeAs([s.key, ...Object.values(marks), first, last].join(" "), () => machineShape(s.blueprint, marks, first, last));
 /** Power goes from machine to machine, and not over poles. It is a setting of the app, and not of a plan. The person's own blueprints stay as they are. */
 const POWER = LIVE + " power";
-let chained = false;
-try {
-  chained = localStorage.getItem(POWER) === "chained";
-} catch {
-  // Without storage, each visit starts with poles.
-}
+let chained = setting(POWER) === "chained";
 function shapeAs(key: string, blueprint: () => Blueprint) {
   let g = shapes.get(key)!;
   if (!g) {
@@ -1520,16 +1530,70 @@ $("tidy").onclick = () => {
 };
 $("fit").onclick = graph.fit;
 
+/** With both views, they stand side by side, or the graph above the 3D model. It is a setting of the app, and not of a plan. */
+const SIDE = LIVE + " both";
+let side = setting(SIDE) === "side";
 /** Which views show: the graph, the 3D model, or both. */
 function views(what: string) {
   $("stage").dataset.views = what;
-  for (const b of $("views").querySelectorAll("button")) b.ariaPressed = String(b.value === what);
+  $("stage").dataset.side = String(side);
+  $("divide").ariaOrientation = side ? "vertical" : "horizontal";
+  for (const b of $("views").querySelectorAll("button")) {
+    b.ariaPressed = String(b.value === what);
+    if (b.value === "both") b.title = what !== "both" ? "" : side ? "Press again to put one view above the other" : "Press again to put the views side by side";
+  }
 }
 $("views").onclick = (e) => {
   const b = (e.target as Element).closest("button");
-  if (b) views(b.value);
+  if (!b) return;
+  // Both, when it already shows, turns the views.
+  if (b.value === "both" && b.ariaPressed === "true") {
+    side = !side;
+    keepSetting(SIDE, side ? "side" : "above");
+  }
+  views(b.value);
 };
 views(innerWidth > 1050 && innerHeight > 650 ? "both" : "graph");
+
+// The line between the two views gives one more space, and the other less.
+{
+  const SHARE = LIVE + " share",
+    USUAL = 0.575,
+    LEAST = 160,
+    line = $("divide"),
+    panes = line.parentElement!;
+  let share = USUAL;
+  const set = (to: number) => {
+      const size = side ? panes.clientWidth : panes.clientHeight,
+        least = size ? Math.min(0.5, LEAST / size) : 0;
+      share = Math.max(least, Math.min(1 - least, to));
+      panes.style.setProperty("--share", String(share));
+      line.ariaValueNow = String(Math.round(share * 100));
+    },
+    keep = () => keepSetting(SHARE, String(share));
+  set(+(setting(SHARE) ?? "") || USUAL);
+  line.onpointerdown = (e) => {
+    if (e.button) return;
+    line.setPointerCapture(e.pointerId);
+  };
+  line.onpointermove = (e) => {
+    if (!line.hasPointerCapture(e.pointerId)) return;
+    const q = panes.getBoundingClientRect();
+    set(side ? (e.clientX - q.left) / q.width : (e.clientY - q.top) / q.height);
+  };
+  line.onlostpointercapture = keep;
+  line.ondblclick = () => {
+    set(USUAL);
+    keep();
+  };
+  line.onkeydown = (e) => {
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    set(share + step * 0.05);
+    keep();
+  };
+}
 
 /** What is below the pointer: an opening, or a blueprint and the point on it. */
 function below(ray: THREE.Ray) {
@@ -2441,11 +2505,7 @@ $("chained").ariaPressed = String(chained);
 $("chained").onclick = () => {
   chained = !chained;
   $("chained").ariaPressed = String(chained);
-  try {
-    localStorage.setItem(POWER, chained ? "chained" : "poles");
-  } catch {
-    // The setting then only lasts for this visit.
-  }
+  keepSetting(POWER, chained ? "chained" : "poles");
   shapes.clear();
   show();
 };

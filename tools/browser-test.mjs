@@ -885,6 +885,59 @@ await Promise.all([
       check("tabs preview: has a copy of all plans", live === 1 && own === 0 && (await page.locator(".tab").count()) === 2);
     },
   ),
+  visit("both views", "", { width: 1400, height: 900 }, async (page) => {
+    await page.click("#example");
+    await page.waitForSelector(".card");
+    const both = page.locator("#views [value=both]"),
+      /** How the two views stand, and if both have a good size and all cards are in sight. */
+      stand = async () => {
+        await page.waitForTimeout(300);
+        const [g, m] = [await page.locator("#graph").boundingBox(), await page.locator("#view canvas").boundingBox()],
+          cards = await Promise.all((await page.locator(".card").all()).map((c) => c.boundingBox())),
+          good =
+            Math.min(g.width, g.height, m.width, m.height) > 250 && cards.every((c) => c.x >= g.x && c.x + c.width <= g.x + g.width + 1 && c.y + c.height <= g.y + g.height + 1);
+        return (good ? "" : "bad ") + (g.x + g.width <= m.x + 1 ? "side" : g.y + g.height <= m.y + 1 ? "above" : "over");
+      };
+    check("both views: the graph starts above", (await stand()) === "above");
+    await both.click();
+    check("both views: a second press puts them side by side", (await stand()) === "side" && (await fits(page)));
+    check("both views: draws the model at the side", await drawsModel(page));
+    await page.click("#views [value=graph]");
+    check("both views: the graph alone takes all", !(await page.locator("#view").isVisible()) && (await page.locator("#graph").boundingBox()).width > 1390);
+    await both.click();
+    check("both views: come back as they were", (await stand()) === "side");
+    // The line between the views follows the pointer, and stops before a view is too small.
+    const line = page.locator("#divide"),
+      graph = async () => Math.round((await page.locator("#graph").boundingBox())[(await line.getAttribute("aria-orientation")) === "vertical" ? "width" : "height"]),
+      drag = async (x, y) => {
+        const q = await line.boundingBox();
+        await page.mouse.move(q.x + q.width / 2, q.y + q.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x, y, { steps: 4 });
+        await page.mouse.up();
+        return graph();
+      },
+      usual = await graph();
+    const wide = await drag(900, 400);
+    check(`both views: the line follows the pointer: ${wide}`, Math.abs(wide - 900) < 3 && (await stand()) === "side");
+    const small = await drag(5, 400);
+    check(`both views: the graph keeps some space: ${small}`, Math.abs(small - 160) < 3);
+    const large = await drag(1395, 400);
+    check(`both views: the 3D view keeps some space: ${large}`, Math.abs(large - 1240) < 3);
+    await line.dblclick();
+    check("both views: a double click brings back the usual size", (await graph()) === usual);
+    await line.press("ArrowLeft");
+    check("both views: the arrow keys move the line", (await graph()) < usual - 50);
+    await drag(800, 400);
+    await page.reload();
+    await page.waitForSelector(".card");
+    check("both views: the browser remembers all of it", (await stand()) === "side" && Math.abs((await graph()) - 800) < 3);
+    await both.click();
+    check("both views: another press puts the graph above again", (await stand()) === "above");
+    const high = await drag(700, 300),
+      top = (await page.locator(".panes").boundingBox()).y;
+    check(`both views: the line moves up and down too: ${high}`, Math.abs(high + top - 300) < 3);
+  }),
   visit("phone", "", { width: 390, height: 844 }, async (page) => {
     await page.click("#example");
     await page.waitForTimeout(400);
