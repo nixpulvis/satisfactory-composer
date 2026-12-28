@@ -309,9 +309,11 @@ button.icon {
   z-index: 1;
   top: 0;
   float: inline-end;
-  width: 36px;
+  width: auto;
+  min-width: 36px;
+  padding: 0 8px;
   min-height: 36px;
-  margin: -8px -8px 0 4px;
+  margin: -8px -8px -12px 4px;
   background: #202126;
 }
 .details h2 {
@@ -319,7 +321,8 @@ button.icon {
 }
 .details h3 {
   margin: 18px 0 6px;
-  font-size: 17px;
+  font-size: 15px;
+  color: var(--soft);
 }
 #menu {
   position: fixed;
@@ -793,6 +796,7 @@ button.open {
   gap: 12px;
 }
 .pair > :last-child {
+  flex: none;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -827,29 +831,135 @@ button.open {
   color: var(--soft);
 }
 .big {
-  margin-top: 8px;
-  font:
-    600 24px/1.2 "Barlow Semi Condensed",
-    "Arial Narrow",
-    Arial,
-    sans-serif;
+  margin-top: 2px;
+  font-weight: 600;
+  font-size: 17px;
+}
+.big small {
+  font-weight: 400;
+  font-size: 15px;
+  color: var(--soft);
+}
+/* What to decide, and what to build */
+.halves {
+  display: flex;
+  gap: 3px;
+  margin-top: 14px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--deep);
+}
+.halves button {
+  flex: 1;
+  justify-content: center;
+  min-height: 36px;
+  border-color: transparent;
+}
+.halves [aria-pressed="true"] {
+  background: #43454f;
 }
 .fields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px;
-  margin-top: 12px;
+  gap: 8px;
 }
-.fields span {
-  display: block;
-  font-weight: 600;
-  font-size: 15px;
+.fields label,
+.stack {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.fields span,
+.stack span {
+  flex: 1;
+}
+.fields :is(input, select) {
+  flex: none;
+  width: 130px;
+  min-height: 36px;
+}
+.fields input {
+  text-align: end;
 }
 .fields .all {
-  grid-column: 1 / -1;
+  display: block;
 }
-.fields.three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.fields .all span {
+  display: block;
+  margin-bottom: 4px;
+}
+.fields .all select {
+  width: 100%;
+}
+p + .fields {
+  margin-top: 12px;
+}
+.fields + .stack,
+.stack + .fields,
+.fields + .fields {
+  margin-top: 8px;
+}
+.stack {
+  gap: 6px;
+}
+.stack input {
+  flex: none;
+  width: 44px;
+  min-height: 36px;
+  padding: 0 2px;
+  text-align: center;
+}
+.details input[type="number"] {
+  appearance: textfield;
+}
+.details ::-webkit-inner-spin-button {
+  display: none;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.actions button {
+  min-height: 36px;
+  gap: 6px;
+  padding: 0 10px;
+}
+/* The key that presses a button */
+kbd {
+  min-width: 20px;
+  padding: 0 5px;
+  font:
+    600 12px/18px Barlow,
+    Arial,
+    sans-serif;
+  text-align: center;
+  color: #b3b5be;
+  border: 1px solid #6d707c;
+  border-radius: 4px;
+}
+.details button:has(kbd) {
+  gap: 7px;
+}
+.details .primary kbd {
+  color: inherit;
+  border-color: currentColor;
+}
+@media (hover: none) {
+  kbd {
+    display: none;
+  }
+}
+.quiet {
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  font-weight: 400;
+  color: var(--soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .warn {
   padding: 8px 12px;

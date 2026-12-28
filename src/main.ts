@@ -655,7 +655,13 @@ function moveTo(ids: string[], where: string, choose = true) {
     moveInto(plan, ids, to);
     if (where && choose) pick(to!);
   });
-  if (where === "new") $("outpost-name").focus();
+  if (where === "new") nameOutpost();
+}
+/** The person gives a new outpost its name. The field for it is in Plan. */
+function nameOutpost() {
+  tab = "Plan";
+  showDetails();
+  $("outpost-name").focus();
 }
 const nodeText = (m?: Mine) =>
   m ? `, ${m.item === "Desc_Water" ? "" : `${m.purity} node`}${MINERS.includes(m.machine) ? `, Miner Mk.${m.machine.at(-1)}` : ""}`.replace(/^, $/, "") : "";
@@ -751,7 +757,7 @@ function askAny(at: [number, number], node?: [number, number]) {
                       pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
                       if (node) drawn();
                     });
-                    $("outpost-name").focus();
+                    nameOutpost();
                   },
                 },
               ]
@@ -1811,7 +1817,7 @@ function whereSelect(ids: string[], now: string | undefined) {
         ),
       el("option", { value: "new" }, "A new outpost"),
     );
-  return field("Is in", select, true);
+  return field("Is in", select);
 }
 /** A connection: what it carries, how it goes, and what to build. */
 function wayDetails(): Node[] {
@@ -1872,7 +1878,7 @@ function wayDetails(): Node[] {
     el(
       "div",
       { className: "files" },
-      button("Disconnect", () => cut(b.id), { title: "Delete key" }),
+      keyed("Disconnect", "Del", () => cut(b.id)),
     ),
   );
   return parts;
@@ -1898,6 +1904,39 @@ function fold(title: string, ...parts: Node[]) {
   );
   return e;
 }
+/** The two halves of the details: what the person decides, and what they build in the game. The choice stays for the next blueprint too. */
+let tab: "Plan" | "Build" = "Plan";
+function tabbed(plan: Node[], build: Node[], nothing = "Nothing to build yet."): Node[] {
+  const parts = { Plan: plan, Build: build.length ? build : [el("p", { className: "soft" }, nothing)] };
+  return [
+    el(
+      "div",
+      { className: "halves", role: "group", ariaLabel: "Details for" },
+      ...(["Plan", "Build"] as const).map((name) =>
+        keyed(
+          name,
+          name[0],
+          () => {
+            tab = name;
+            $("details").scrollTop = 0;
+            showDetails();
+          },
+          { id: `half-${name}`, ariaPressed: String(tab === name) },
+        ),
+      ),
+    ),
+    ...(["Plan", "Build"] as const).map((name) => el("div", { hidden: tab !== name }, ...parts[name])),
+  ];
+}
+/** A button that a key presses too. It shows the key. */
+function keyed(text: string, key: string, onclick: () => void, props: Record<string, unknown> = {}) {
+  const b = button(text, onclick, { ariaKeyShortcuts: KEYS[key] ?? key, ...props });
+  b.dataset.key = key.toLowerCase();
+  b.append(el("kbd", { ariaHidden: "true" }, key));
+  return b;
+}
+/** The names of the keys that are not a letter. */
+const KEYS: Record<string, string> = { Del: "Delete Backspace", Esc: "Escape" };
 const warnings = (l: Result["problems"]) =>
   l.map(({ place, text, sink: item, tight }) => {
     const w = el("p", { className: "warn" }, text);
@@ -1971,8 +2010,8 @@ function severalDetails(): Node[] {
     el(
       "div",
       { className: "files" },
-      button("Make an outpost", () => moveTo(many, "new"), { className: "primary", id: "group" }),
-      button("Remove", () => removeAll(many)),
+      keyed("Make an outpost", "G", () => moveTo(many, "new"), { className: "primary", id: "group" }),
+      keyed("Remove", "Del", () => removeAll(many)),
     ),
   ];
 }
@@ -1993,33 +2032,32 @@ function outpostDetails(o: Outpost): Node[] {
       if (e.key === "Enter") name.blur();
     },
   });
+  const places = placesIn(plan, o.id);
   return [
     el("h2", {}, o.name),
-    el("div", { className: "fields" }, field("Name", name, true)),
-    ...numbers(o.id),
-    ...insideLines(o.id),
-    el(
-      "div",
-      { className: "files" },
-      ...(o.id === open ? [] : [button("Open", () => enter(o.id), { className: "primary" })]),
-      button("Remove", () => removeAll([o.id]), { title: "Delete key. This removes the blueprints in it too." }),
-    ),
-    fold(
-      "More",
-      el("div", { className: "fields" }, whereSelect([o.id], o.in)),
-      el(
-        "div",
-        { className: "files" },
-        button("Copy", () => {
-          change(() => {
-            const free = Math.ceil((all(plan.places).max.z - all(placesIn(plan, o.id)).min.z) / 8 + 5) * 8,
-              copy = copyOutpost(plan, o.id, newId);
-            for (const p of placesIn(plan, copy.id)) p.z += free;
-            pick(copy.id);
-          });
-        }),
-        button("Take apart", () => change(() => dissolve(plan, o.id)), { title: "Remove the outpost, but keep the blueprints" }),
-      ),
+    places.length ? sizeText(places) : el("p", { className: "soft" }, "It is empty. Drag cards onto it, or open it and add some."),
+    ...tabbed(
+      [
+        ...tradeLists(tradeOf(plan, sources, result, o.id), "Needs"),
+        el("h3", {}, "Settings"),
+        el("div", { className: "fields" }, field("Name", name), whereSelect([o.id], o.in)),
+        el(
+          "div",
+          { className: "actions" },
+          ...(o.id === open ? [] : [keyed("Open", "O", () => enter(o.id), { className: "primary" })]),
+          keyed("Copy", "C", () => {
+            change(() => {
+              const free = Math.ceil((all(plan.places).max.z - all(placesIn(plan, o.id)).min.z) / 8 + 5) * 8,
+                copy = copyOutpost(plan, o.id, newId);
+              for (const p of placesIn(plan, copy.id)) p.z += free;
+              pick(copy.id);
+            });
+          }),
+          keyed("Remove", "Del", () => removeAll([o.id]), { title: "This removes the blueprints in it too." }),
+        ),
+        button("Take apart", () => change(() => dissolve(plan, o.id)), { className: "quiet", title: "Remove the outpost, but keep the blueprints" }),
+      ],
+      [...toBuild(places), ...insideLines(o.id)],
     ),
   ];
 }
@@ -2075,12 +2113,12 @@ const byHand = (p: Place, f: (p: Place) => void) =>
   whenPlaced(() => {
     if (byId(p.id)) change(() => f(byId(p.id)));
   });
-const placeButtons = (p: Place) => [
+const placeButtons = (p: Place) =>
   el(
     "div",
-    { className: "files" },
-    button("Turn", () => byHand(p, (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
-    button("Copy", () =>
+    { className: "actions" },
+    keyed("Turn", "T", () => byHand(p, (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
+    keyed("Copy", "C", () =>
       change(() => {
         const c: Place = { ...structuredClone(p), id: newId(plan.places), z: p.z + sizeOf(sourceOf(p)).l + 8 };
         plan.places.push(snap(c, sourceOf(p)));
@@ -2088,26 +2126,22 @@ const placeButtons = (p: Place) => [
         pick(c.id);
       }),
     ),
-    button("Remove", () => removePlace(p.id, false), { id: "remove", title: "Delete key" }),
-  ),
-];
-const placeFields = (p: Place) =>
-  el(
-    "div",
-    { className: "fields" },
-    field(
-      "Height in m",
-      numberInput(
-        "height",
-        p.y,
-        (v) => (p.y = v ?? 0),
-        { step: "4" },
-        (f) => byHand(p, f),
-      ),
-      true,
-    ),
-    whereSelect([p.id], p.in),
+    keyed("Remove", "Del", () => removePlace(p.id, false), { id: "remove" }),
   );
+/** Where it stands: its height, and the outpost. */
+const placeFields = (p: Place) => [
+  field(
+    "Height in m",
+    numberInput(
+      "height",
+      p.y,
+      (v) => (p.y = v ?? 0),
+      { step: "4" },
+      (f) => byHand(p, f),
+    ),
+  ),
+  whereSelect([p.id], p.in),
+];
 /** What a sink takes, and from where. */
 function sinkDetails(p: Place): Node[] {
   const s = sourceOf(p),
@@ -2123,36 +2157,42 @@ function sinkDetails(p: Place): Node[] {
     ),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(items.length ? [el("h3", {}, "Takes"), el("ul", {}, ...items.map((i) => itemRow(p, i, false, sunk(p.id, i), working ? points(i, sunk(p.id, i)) : undefined)))] : []),
-    ...placeButtons(p),
-    fold("More", placeFields(p)),
+    el("h3", {}, "Settings"),
+    el("div", { className: "fields" }, ...placeFields(p)),
+    placeButtons(p),
   ];
 }
 /** The rows, the columns and the floors of the copies. The number of copies is known, thus the columns follow from the other two, or the rows from the columns. */
-function stackFields(p: Place, s: Source, copies: number) {
+function stackFields(p: Place, s: Source, copies: number): Node[] {
   const { rows, columns, floors } = stackOf(p, s, copies),
     // What the person chooses stays, also if it is one row.
     put = (stack: { rows: number; floors: number }) => (p.stack = stack),
-    input = (id: string, label: string, value: number, f: (v: number) => void, off = false) => {
-      const i = numberInput(id, value, (v) => f(Math.max(1, Math.round(v ?? 1))), { min: "1", max: String(copies), step: "1" });
+    input = (id: string, ariaLabel: string, value: number, f: (v: number) => void, off = false) => {
+      const i = numberInput(id, value, (v) => f(Math.max(1, Math.round(v ?? 1))), { ariaLabel, title: ariaLabel, min: "1", max: String(copies), step: "1" });
       if (off) Object.assign(i, { disabled: true, title: "An opening is at the side where the next row would be." });
-      return field(label, i);
+      return i;
     },
     fixed = !canHaveRows(s);
-  return el(
-    "div",
-    { className: "fields three" },
-    input("rows", "Rows", rows, (v) => put({ rows: v, floors }), fixed),
-    input("columns", "Columns", columns, (v) => {
-      // Fewer floors if the rows are so long that the copies do not fill them.
-      const most = Math.min(floors, Math.ceil(copies / v));
-      put(fixed ? { rows: 1, floors: Math.ceil(copies / v) } : { rows: Math.ceil(copies / v / most), floors: most });
-    }),
-    input("floors", "Floors", floors, (v) => put({ rows, floors: v })),
+  return [
+    el(
+      "div",
+      { className: "stack", role: "group", ariaLabel: "Rows, columns and floors" },
+      el("span", {}, "Rows × columns × floors"),
+      input("rows", "Rows", rows, (v) => put({ rows: v, floors }), fixed),
+      "×",
+      input("columns", "Columns", columns, (v) => {
+        // Fewer floors if the rows are so long that the copies do not fill them.
+        const most = Math.min(floors, Math.ceil(copies / v));
+        put(fixed ? { rows: 1, floors: Math.ceil(copies / v) } : { rows: Math.ceil(copies / v / most), floors: most });
+      }),
+      "×",
+      input("floors", "Floors", floors, (v) => put({ rows, floors: v })),
+    ),
     ...(p.most && longest(p) < copies
       ? [
           el(
             "p",
-            { className: "soft all" },
+            { className: "soft" },
             `One belt or pipe is enough for ${longest(p) === 1 ? "one copy" : longest(p) + " copies"}. Thus no row is longer, and each part has its own.`,
           ),
         ]
@@ -2162,12 +2202,12 @@ function stackFields(p: Place, s: Source, copies: number) {
       ? [
           el(
             "div",
-            { className: "all files" },
+            { className: "files" },
             button("Let Reflow choose", () => change(() => (delete p.stack, (p.stack = stackFor(p, s, copies, spreadOf(plan)))))),
           ),
         ]
       : []),
-  );
+  ];
 }
 /** The name of an opening, from the item that it has in this plan. */
 const portName = (p: Place, port: Port) => `${itemName(itemAt(plan, p, sourceOf(p), port) ?? "")} ${port.out ? "out" : "in"}: `;
@@ -2193,10 +2233,8 @@ function changes(p: Place, s: Source, copies: number): Node[] {
     });
   if (other.length) list.push(el("li", {}, el("b", {}, "At the machines: "), [...new Set(other)].sort().join(", ")));
   if (!list.length) return [];
-  const how =
-    "The 3D view shows the belts and pipes that this rate needs. The blueprint has others, so change these" +
-    (columns > 1 ? " along each row, also between the copies. The first copy is the one at the opening." : ".");
-  return [fold("What to change", el("p", { className: "soft" }, how), el("ul", { id: "changes" }, ...list))];
+  const how = "The 3D view shows these belts and pipes, and the blueprint has others." + (columns > 1 ? " The first copy is the one at the opening." : "");
+  return [el("h3", {}, "What to change"), el("ul", { id: "changes" }, ...list), el("p", { className: "soft" }, how)];
 }
 /** How to build the lines in front of the rows and the floors. */
 function wiring(p: Place, s: Source, copies: number): Node[] {
@@ -2211,11 +2249,9 @@ function wiring(p: Place, s: Source, copies: number): Node[] {
     lines.set(key, { port: f.port, count: (lines.get(key)?.count ?? 0) + 1 });
   }
   return [
-    fold(
-      stack.floors > 1 ? "How to join the rows and floors" : "How to join the rows",
-      el("ol", {}, ...steps.map((t) => el("li", {}, t))),
-      el("ul", {}, ...[...lines].map(([text, { port, count }]) => el("li", {}, el("b", {}, portName(p, port)), text.split("\n")[1] + (count > 1 ? ` (${count} times)` : "")))),
-    ),
+    el("h3", {}, stack.floors > 1 ? "How to join the rows and floors" : "How to join the rows"),
+    el("ol", { id: "joining" }, ...steps.map((t) => el("li", {}, t))),
+    el("ul", {}, ...[...lines].map(([text, { port, count }]) => el("li", {}, el("b", {}, portName(p, port)), text.split("\n")[1] + (count > 1 ? ` (${count} times)` : "")))),
   ];
 }
 function placeDetails(p: Place): Node[] {
@@ -2226,7 +2262,11 @@ function placeDetails(p: Place): Node[] {
     feeders = onlyFor(plan, sources, p.id).length,
     made = Object.keys(s.piece.net).filter((i) => s.piece.net[i] > 0),
     needed = Object.keys(s.piece.net).filter((i) => s.piece.net[i] < 0),
-    parts: Node[] = [
+    { machines, power, makes } = result.load[p.id],
+    size = [...(m || recipe || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${number(power)} MW`] : []), ...(makes ? [`makes ${number(makes)} MW`] : [])].join(
+      ", ",
+    ),
+    head: Node[] = [
       el("h2", {}, s.name),
       el(
         "p",
@@ -2236,10 +2276,11 @@ function placeDetails(p: Place): Node[] {
           : made.length
             ? "Not used"
             : "Makes nothing",
+        ...(copies && size ? [" ", el("small", {}, size)] : []),
       ),
       ...warnings(result.problems.filter((q) => q.place === p.id)),
     ];
-  if (!copies && !made.length) parts.push(el("p", { className: "soft" }, "It has no machine with a recipe, thus it does not count in the numbers."));
+  if (!copies && !made.length) head.push(el("p", { className: "soft" }, "It has no machine with a recipe, thus it does not count in the numbers."));
 
   // What it must make, and how many there can be.
   const item = p.goal?.item ?? made[0],
@@ -2251,7 +2292,7 @@ function placeDetails(p: Place): Node[] {
       { id: "goal-item", onchange: () => p.goal && change(() => (p.goal!.item = which!.value)) },
       ...made.map((i) => el("option", { value: i, selected: i === item }, itemName(i))),
     );
-    fields.append(field("Make", which, true));
+    fields.append(field("Item", which));
   }
   const goal =
       made.length &&
@@ -2272,27 +2313,27 @@ function placeDetails(p: Place): Node[] {
           placeholder: p.limit === undefined ? "100" : String(MOST_CLOCK * 100),
           max: String(MOST_CLOCK * 100),
         }),
-        true,
       ),
     );
-  parts.push(fields);
+  const settings: Node[] = [el("h3", {}, "Settings"), fields];
   if (m && speed > 1.00001) {
     const shards = shardsFor(speed);
-    parts.push(el("p", { className: "soft", id: "shards" }, `Above 100%, each one needs ${counted(shards, "Power Shard")}.`));
+    settings.push(el("p", { className: "soft", id: "shards" }, `Above 100%, each one needs ${counted(shards, "Power Shard")}.`));
   }
   if (restOf(plan, result, p))
-    parts.push(
+    settings.push(
       el(
         "div",
         { className: "files" },
         button("Use all of it", () => change(() => useAll(plan, result, p)), { id: "use-all", title: "Make as much as this limit permits" }),
       ),
     );
-  if (copies > 1 && canStack(s)) parts.push(stackFields(p, s, copies));
+  if (copies > 1 && canStack(s)) settings.push(...stackFields(p, s, copies));
+  settings.push(el("div", { className: "fields" }, ...placeFields(p)));
 
   const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)),
     rows = (title: string, l: string[], out: boolean) => (l.length ? [el("h3", {}, title), el("ul", {}, ...l.map((i) => row(i, out)))] : []);
-  parts.push(...rows("Needs", needed, false));
+  const parts: Node[] = [...rows("Makes", made, true), ...rows("Needs", needed, false)];
   if (needed.some((i) => !plan.links.some((l) => l.to === p.id && l.item === i) && standardFor(p)(i)))
     parts.push(
       el(
@@ -2301,28 +2342,11 @@ function placeDetails(p: Place): Node[] {
         button("Add all that it needs", () => buildChain(p), { className: "primary" }),
       ),
     );
-  parts.push(
-    ...rows("Makes", made, true),
-    ...lineList(metresIn([p])),
-    ...placeButtons(p),
-    ...changes(p, s, copies),
-    ...wiring(p, s, copies),
-    fold(
-      "More",
-      placeFields(p),
-      ...(feeders
-        ? [
-            el(
-              "div",
-              { className: "files" },
-              button(`Remove, with the ${feeders} that only ${feeders === 1 ? "feeds" : "feed"} it`, () => removePlace(p.id, true), { id: "remove-all" }),
-            ),
-          ]
-        : []),
-      ...s.piece.notes.map((n) => el("p", { className: "soft" }, n)),
-    ),
-  );
-  return parts;
+  parts.push(...settings, placeButtons(p));
+  if (feeders)
+    parts.push(button(`Remove, with the ${feeders} that only ${feeders === 1 ? "feeds" : "feed"} it`, () => removePlace(p.id, true), { id: "remove-all", className: "quiet" }));
+  parts.push(...s.piece.notes.map((n) => el("p", { className: "soft" }, n)));
+  return [...head, ...tabbed(parts, [...changes(p, s, copies), ...wiring(p, s, copies), ...lineList(metresIn([p]))])];
 }
 /** The raw items that come from outside the plan. */
 const missing = () =>
@@ -2388,12 +2412,6 @@ function tradeLists(t: ReturnType<typeof tradeOf>, needs: string): Node[] {
   };
   return [...list("Makes", t.out), ...list(needs, t.in)];
 }
-/** What an outpost makes and needs, and its size. */
-function numbers(id: string): Node[] {
-  const places = placesIn(plan, id);
-  if (!places.length) return [el("p", { className: "soft" }, "It is empty. Drag cards onto it, or open it and add some.")];
-  return [sizeText(places), ...tradeLists(tradeOf(plan, sources, result, id), "Needs")];
-}
 /** The numbers of the factory in a few words: what it makes, its power, and how many things need a look. */
 function summaryText(): Node[] {
   const made = [...tradeOf(plan, sources, result, undefined).out].filter(([, v]) => v > 1e-6),
@@ -2405,13 +2423,16 @@ function summaryText(): Node[] {
     ...(n ? [el("i", { title: `${n} thing${n === 1 ? "" : "s"} to look at` }, String(n))] : []),
   ];
 }
-/** What the person has to build, and how many. */
-function toBuild(title: string, which: (p: Place) => boolean) {
-  const rows = plan.places.filter(which).map((p): [Child, string] => {
-    const { copies: n, speed } = result.copies[p.id];
-    return [button(sourceOf(p).name, () => goTo(p.id)), n ? `${n} at ${percent(speed)}` : "0"];
-  });
-  return rows.length ? [fold(title, ul(rows))] : [];
+/** What the person has to build, and how many: the blueprints, and the machines that are in none. */
+function toBuild(places: Place[]): Node[] {
+  const list = (title: string, some: Place[]) => {
+    const rows = some.map((p): [Child, string] => {
+      const { copies: n, speed } = result.copies[p.id];
+      return [button(sourceOf(p).name, () => goTo(p.id)), n ? `${n} at ${percent(speed)}` : "0"];
+    });
+    return rows.length ? [el("h3", {}, title), ul(rows)] : [];
+  };
+  return [...list("Blueprints", places.filter((p) => !isSingle(p))), ...list("Machines", places.filter(isSingle))]; // prettier-ignore
 }
 function total(): Node[] {
   const gone = new Map<string, number>(),
@@ -2431,22 +2452,25 @@ function total(): Node[] {
   return [
     el("h2", {}, "Factory"),
     sizeText(plan.places),
-    ...(n ? [fold(`${n} thing${n === 1 ? "" : "s"} to look at`, ...problems)] : []),
-    ...tradeLists(tradeOf(plan, sources, result, undefined), "Needs from outside"),
-    ...(missing().length ? [el("div", { className: "files" }, button("Add mines for these", addMines, { id: "add-mines", className: "primary" }))] : []),
-    ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
-    ...(mined.size ? [el("h3", {}, "From the ground"), ul(rates(Object.fromEntries(mined)))] : []),
-    ...lineList(metresIn(plan.places), metresOf(strands)),
-    ...toBuild("Blueprints to build", (p) => !isSingle(p)),
-    ...toBuild("Machines to build", isSingle),
-    ...(utilityLines.length
-      ? [
-          fold(
-            "Utility lines to build",
-            ul(utilityLines.map((s) => [`${nameOf(s.from)} to ${nameOf(s.to)}`, `${Math.round(s.length)} m, ${s.lines === 1 ? "1 line" : s.lines + " lines"}`])),
-          ),
-        ]
-      : []),
+    ...tabbed(
+      [
+        ...(n ? [fold(`${n} thing${n === 1 ? "" : "s"} to look at`, ...problems)] : []),
+        ...tradeLists(tradeOf(plan, sources, result, undefined), "Needs from outside"),
+        ...(missing().length ? [el("div", { className: "files" }, button("Add mines for these", addMines, { id: "add-mines", className: "primary" }))] : []),
+        ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
+        ...(mined.size ? [el("h3", {}, "From the ground"), ul(rates(Object.fromEntries(mined)))] : []),
+      ],
+      [
+        ...toBuild(plan.places),
+        ...(utilityLines.length
+          ? [
+              el("h3", {}, "Utility lines"),
+              ul(utilityLines.map((s) => [`${nameOf(s.from)} to ${nameOf(s.to)}`, `${Math.round(s.length)} m, ${s.lines === 1 ? "1 line" : s.lines + " lines"}`])),
+            ]
+          : []),
+        ...lineList(metresIn(plan.places), metresOf(strands)),
+      ],
+    ),
   ];
 }
 
@@ -2544,6 +2568,9 @@ addEventListener("keydown", (e) => {
     else cut(wire!);
   }
   const key = e.key.toLowerCase();
+  // The letters on the buttons of the details. They wait while a list or the menu is open.
+  if (/^[a-z]$/.test(key) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && !document.querySelector(".chooser, :popover-open"))
+    document.querySelector<HTMLButtonElement>(`#details [data-key="${key}"]`)?.click();
   if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
     e.preventDefault();
     $(key === "y" || e.shiftKey ? "redo" : "undo").click();

@@ -58,6 +58,8 @@ const holdWorker = () => {
     list.forEach((f) => f());
   };
 };
+/** The details have two halves: "Plan" and "Build". */
+const half = (page, name) => page.click(`#half-${name}`);
 const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
 await Promise.all([
@@ -68,7 +70,10 @@ await Promise.all([
         await shut();
         await page.click("#summary");
         await page.evaluate(() => document.querySelectorAll("#total details").forEach((d) => (d.open = true)));
-        const t = await text("#total");
+        const plan = await text("#total");
+        await half(page, "Build");
+        const t = plan + "\n" + (await text("#total"));
+        await half(page, "Plan");
         await shut();
         return t;
       },
@@ -171,7 +176,30 @@ await Promise.all([
     check("app: what is left has work", !/Steel Pipe Constructor x4\s+0/.test(await total()));
     await page.click("#undo");
     await press("Stator Assembler");
-    await more();
+    // The half that the person looks at stays from one blueprint to the next.
+    check("details: the settings are in Plan", (await page.isVisible("#limit")) && !(await page.isVisible("#changes")));
+    await half(page, "Build");
+    check("details: what to change is in Build", (await page.isVisible("#changes")) && !(await page.isVisible("#limit")));
+    await press("Rotor Assembler");
+    check("details: Build stays open for the next blueprint", (await page.isVisible("#joining")) && !(await page.isVisible("#limit")));
+    await half(page, "Plan");
+    check("details: tell the machines and the power", /9 copies at 92\.6% 54 machines, 158\.4 MW/.test(await text("#chosen")));
+    // The keys on the buttons.
+    await page.keyboard.press("b");
+    check("keys: B opens Build", await page.isVisible("#joining"));
+    await page.keyboard.press("p");
+    check("keys: P opens Plan", await page.isVisible("#limit"));
+    await page.keyboard.press("c");
+    check("keys: C copies", (await count()) === 12);
+    await page.keyboard.press("Control+c");
+    check("keys: Ctrl+C is not C", (await count()) === 12);
+    await page.keyboard.press("Delete");
+    await page.click("#add");
+    await page.keyboard.type("cpt");
+    await page.keyboard.press("Escape");
+    await press("Stator Assembler");
+    await page.locator("#limit").pressSequentially("c");
+    check("keys: letters in a field or a list press nothing", (await count()) === 11);
     await page.click("#remove-all");
     check("app: removes what only feeds it", (await count()) === 4);
     await page.click("#undo");
@@ -274,7 +302,7 @@ await Promise.all([
     await clear();
     await page.click("#example");
     await page.waitForTimeout(300);
-    const sums = async () => (await total()).split(/^(?:Belts|Blueprints to build)/m)[0].split(/^Makes$/m)[1],
+    const sums = async () => (await total()).split(/^(?:Belts|Blueprints)$/m)[0].split(/^Makes$/m)[1],
       numbers = await sums(),
       drop = async (from, to) => {
         await page.waitForTimeout(100);
@@ -286,7 +314,7 @@ await Promise.all([
     await card("Steel Pipe Constructor")
       .locator(".name")
       .click({ modifiers: ["Shift"] });
-    await page.click("#group");
+    await page.keyboard.press("g");
     await page.keyboard.type("Steel works");
     await page.keyboard.press("Enter");
     const works = page.locator(".card.outpost");
@@ -307,7 +335,6 @@ await Promise.all([
     await drop(works.locator(".end.out", { hasText: "Iron Ingot" }).locator("i"), card("Rotor Assembler"));
     check("outposts: a pull connects", (await saved()).links.length === 11 && (await sums()) === numbers);
     await works.locator(".name").click();
-    await more();
     await page.locator("#chosen button", { hasText: "Copy" }).click();
     check("outposts: copy", (await works.count()) === 2 && (await saved()).places.length === 14);
     await page.keyboard.press("Delete");
@@ -315,7 +342,6 @@ await Promise.all([
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 9);
     await works.locator(".name").click();
-    await more();
     await page.locator("#chosen button", { hasText: "Take apart" }).click();
     check("outposts: take one apart", (await works.count()) === 0 && (await page.locator(".card").count()) === 11 && (await sums()) === numbers);
 
@@ -325,7 +351,7 @@ await Promise.all([
     await page.waitForTimeout(300);
     const lines = async () => [...(await total()).matchAll(/ m, (\d+) lines?/g)].reduce((sum, m) => sum + +m[1], 0);
     check("mines: the example has three", (await page.locator(".name", { hasText: / Mine$/ }).count()) === 3 && !(await sums()).includes("Needs from outside"));
-    check("utility lines: join the mines", (await lines()) === 4 && /Utility lines to build[^]*Coal Mine to Steel Ingot Foundry\s+\d+ m/.test(await total()));
+    check("utility lines: join the mines", (await lines()) === 4 && /Utility lines[^]*Coal Mine to Steel Ingot Foundry\s+\d+ m/.test(await total()));
     await card("Iron Ore Mine").locator(".name").click();
     check("mines: count their nodes", /3 nodes at 87\.5%/.test(await text("#chosen")));
     await page.selectOption("#node", "pure");
@@ -401,14 +427,15 @@ await Promise.all([
       await page.fill("#rows", "1");
       await page.press("#rows", "Tab");
       await placed(page);
-      await page.evaluate(() => document.querySelectorAll("#chosen details").forEach((d) => (d.open = true)));
-      return (await page.locator("#changes li").allInnerTexts()).join(" / ");
+      // The texts of the half that does not show are there too.
+      return (await page.locator("#changes li").allTextContents()).join(" / ");
     };
     check(
       "row: says which belts to upgrade",
       (await upgrades(5)) ===
         "Iron Ingot in: Mk.4 in the first copy, Mk.3 in the next 2, Mk.2 in the next one / Iron Rod out: Mk.4 in the first copy, Mk.3 in the next 2, Mk.2 in the next one",
     );
+    await half(page, "Build");
     const lines = await page
       .locator("#chosen .lines li")
       .evaluateAll((l) => l.map((e) => [e.innerText.replace(/\s+/g, " "), getComputedStyle(e.querySelector(".swatch")).backgroundColor]));
@@ -416,6 +443,7 @@ await Promise.all([
       `row: lists its belts with their colors: ${JSON.stringify(lines)}`,
       lines.length === 4 && lines.every(([text], i) => new RegExp(`^Belt Mk\\.${i + 1} \\d+ m$`).test(text)) && new Set(lines.map(([, color]) => color)).size === 4,
     );
+    await half(page, "Plan");
     check("row: a faster belt is no problem", !/It needs a Mk|fast enough/.test(await page.locator("#chosen").innerText()));
     // More than the fastest belt can carry: the copies stand in more rows, also if the person asks for one.
     await upgrades(30);
@@ -472,10 +500,11 @@ await Promise.all([
         await page.locator(".card .name", { hasText: name }).click();
         return lines();
       };
+    await page.locator(".card .name").first().click();
+    await half(page, "Build");
     const pipe = await inside("Steel Pipe Constructor x4"),
       beam = await inside("Steel Beam Constructor x4");
     check(`slow: the belts in a blueprint follow its speed: ${pipe} / ${beam}`, pipe === "Belt Mk.1" && beam.includes("Belt Mk.3"));
-    await page.evaluate(() => document.querySelectorAll("#chosen details").forEach((d) => (d.open = true)));
     const todo = (await page.locator("#changes li").allInnerTexts()).join(" / ");
     check(`slow: says what to change: ${todo}`, todo === "Steel Ingot in: Mk.3");
     await page.locator('.hit[data-wire="a b Desc_SteelIngot"]').dispatchEvent("pointerdown", { button: 0 });
@@ -641,8 +670,9 @@ await Promise.all([
     await put("#floors", 1);
     await put("#columns", 5);
     check("layout: five columns are two rows", (await values()).join() === "2,5,1");
-    await page.locator(".fold summary", { hasText: "How to join the rows" }).click();
-    const how = await page.locator(".fold", { hasText: "How to join the rows" }).innerText();
+    await half(page, "Build");
+    const how = await page.locator("#chosen").innerText();
+    await half(page, "Plan");
     check("layout: says how to join the rows", /1 merger, level with the openings/.test(how) && /1 splitter/.test(how));
     const usual = await saved();
     await slide("0");
@@ -1102,8 +1132,9 @@ await Promise.all([
     }
     check("machines: draws them", drawn > 20);
     await page.click("#summary");
+    await half(page, "Build");
     const sum = await page.locator("#total").innerText();
-    check("machines: do not count as blueprints", /Machines to build/.test(sum) && !/blueprint/i.test(sum));
+    check("machines: do not count as blueprints", /^Machines$/m.test(sum) && !/blueprint/i.test(sum));
   }),
 ]);
 await browser.close();
