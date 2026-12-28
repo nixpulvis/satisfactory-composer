@@ -614,7 +614,11 @@ button.open {
   margin: 0;
   padding: 0;
 }
-.details li {
+.details ol {
+  margin: 8px 0;
+  padding-left: 1.4em;
+}
+.details ul li {
   padding: 8px 0;
   border-top: 1px solid var(--line);
 }

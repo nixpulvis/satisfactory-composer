@@ -3,7 +3,7 @@ import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
 import { BlueprintError, drawBlueprint, readBlueprint, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import { MAT, Model, beltLine, box, branches, createViewer, frame, merge, pipelineJunction, splitter, turned, type Vec3 } from "satisfactory-blueprint-viewer/model";
-import { isFluid, itemName, pieceOf, sinkPoints, type Port } from "satisfactory-blueprint-viewer/plan";
+import { isFluid, itemName, pieceOf, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
 import { fromDrop, fromInput, type Added } from "./files";
 import { openChooser, type Choice } from "./chooser";
 import { $, el, follow, pullLine, type Child } from "./dom";
@@ -13,7 +13,7 @@ import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, arrange, spreadOf } from "./arrange";
 import { canHaveRows, canStack, portAt, sizeOf, space, stackOf, toWorld } from "./stack";
-import { ABOVE, DECK, chooseEnds, waysOf, type Join, type Overflow, type Skyway, type Way } from "./ways";
+import { ABOVE, DECK, chooseEnds, stretches, waysOf, type Join, type Overflow, type Skyway, type Split, type Way } from "./ways";
 import {
   CARD,
   beside,
@@ -164,6 +164,7 @@ let plan: Plan = { places: [], links: [] },
   skyways: Skyway[] = [],
   joins: Join[] = [],
   overflows: Overflow[] = [],
+  splits: Split[] = [],
   /** A blueprint or an outpost. */
   chosen: string | undefined,
   /** Two or more of them, or none. */
@@ -202,7 +203,7 @@ function change(f: () => void, undo = true) {
     result = work(plan, sources);
   }
   chooseEnds(plan, sources, result);
-  ({ ways, skyways, joins, overflows } = waysOf(plan, sources, result));
+  ({ ways, skyways, joins, overflows, splits } = waysOf(plan, sources, result));
   for (const o of [undefined, ...(plan.outposts ?? [])]) {
     const cards = cardsAt(plan, o?.id);
     if (!(o ?? plan).drawn || !cards.some((c) => c.node)) layout(plan, sources, result, o?.id);
@@ -714,18 +715,29 @@ function build(model: Model) {
     const s = sourceOf(p),
       { copies, speed } = result.copies[p.id];
     for (const { port, ...feed } of stackOf(p, s, copies).feeds) {
-      const item = plan.links.find((l) => (port.out ? l.from === p.id && l.fromPort === port.id : l.to === p.id && l.toPort === port.id))?.item ?? port.items[0],
+      const item = itemAt(p, port),
         rate = Math.abs(s.piece.net[item] ?? 0) * copies * speed;
       branches(model, model.root, { ...feed, pipe: port.pipe, style: (share) => ({ mark: beltMark(rate * share, false), moving: rate * share > 0.001 }) });
     }
   }
-  // The belts and the pipes between the blueprints.
+  // The belts and the pipes between the blueprints. What two connections share is one belt that carries both.
+  const shown = new Map(plan.links.flatMap((l) => (groups.has(l.from) && groups.has(l.to) && ways.has(l.id) ? [[l.id, l] as const] : []))),
+    nodes = [...splits, ...joins, ...overflows].map((n) => n.at);
+  for (const { path, links } of stretches(new Map([...ways].filter(([id]) => shown.has(id))), nodes)) {
+    const rate = links.reduce((sum, id) => sum + (result.flows[id] ?? 0), 0);
+    drawLine(model, path, isFluid(shown.get(links[0])!.item), rate);
+  }
+  for (const { at, item, links } of splits) {
+    if (links.filter((id) => shown.has(id)).length < 2) continue;
+    if (isFluid(item)) pipelineJunction(model.root, { at });
+    else splitter(model.root, { at: [at[0], at[1] - 1, at[2]] });
+  }
   for (const l of plan.links) {
     const way = ways.get(l.id);
     if (!groups.has(l.from) || !groups.has(l.to) || !way) continue;
     const flow = result.flows[l.id] ?? 0,
       pipe = isFluid(l.item),
-      mark = drawLine(model, way, pipe, flow);
+      mark = beltMark(flow, pipe);
     // The label is at the middle of the longest part.
     const long = way.main,
       [p, q] = [long[Math.floor((long.length - 1) / 2)], long[Math.ceil((long.length - 1) / 2)]];
@@ -761,12 +773,10 @@ function build(model: Model) {
     );
   }
 }
-/** A belt with its lifts, or a pipe. The result is the mark that it needs. */
-function drawLine(model: Model, way: Way, pipe: boolean, rate: number) {
-  const mark = beltMark(rate, pipe);
-  if (pipe) model.pipe(model.root, way.path);
-  else beltLine(model, model.root, way.path, { mark, moving: rate > 0.001 });
-  return mark;
+/** A belt with its lifts, or a pipe. */
+function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
+  if (pipe) model.pipe(model.root, path);
+  else beltLine(model, model.root, path, { mark: beltMark(rate, false), moving: rate > 0.001 });
 }
 function drawSkyway(root: THREE.Object3D, s: Skyway, on: boolean) {
   const g = new THREE.Group(),
@@ -1541,6 +1551,26 @@ function stackFields(p: Place, s: Source, copies: number) {
       : []),
   );
 }
+/** The belt or the pipe that an opening has in this plan. */
+const itemAt = (p: Place, port: Port) =>
+  plan.links.find((l) => (port.out ? l.from === p.id && l.fromPort === port.id : l.to === p.id && l.toPort === port.id))?.item ?? port.items[0];
+/** How to build the lines in front of the rows and the floors. */
+function wiring(p: Place, s: Source, copies: number): Node[] {
+  const stack = stackOf(p, s, copies),
+    steps = wiringSteps(stack);
+  if (!steps.length) return [];
+  return [
+    fold(
+      stack.floors > 1 ? "How to join the rows and floors" : "How to join the rows",
+      el("ol", {}, ...steps.map((t) => el("li", {}, t))),
+      el(
+        "ul",
+        {},
+        ...stack.feeds.filter((f) => f.line).map((f) => el("li", {}, el("b", {}, `${itemName(itemAt(p, f.port))} ${f.port.out ? "out" : "in"}: `), wiringOf(f, stack.floorHeight))),
+      ),
+    ),
+  ];
+}
 function placeDetails(p: Place): Node[] {
   const s = sourceOf(p),
     m = mineOf(p.source),
@@ -1603,6 +1633,7 @@ function placeDetails(p: Place): Node[] {
   parts.push(
     ...rows("Makes", made, true),
     ...placeButtons(p),
+    ...wiring(p, s, copies),
     fold(
       "More",
       placeFields(p),

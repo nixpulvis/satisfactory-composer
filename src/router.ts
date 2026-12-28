@@ -17,6 +17,11 @@ export interface Other {
   room: number;
   over: number;
 }
+/** A part of a belt that begins or ends at the same place as the new way. */
+export interface Shared extends Other {
+  /** They have the same beginning. The way can leave the belt then, but not come back to it. With the same end, it is the other way round. */
+  begins: boolean;
+}
 export interface Ask {
   from: Vec2;
   to: Vec2;
@@ -34,15 +39,20 @@ export interface Ask {
   /** The price of a corner, in metres. */
   corner: number;
   others?: Other[];
+  /** The belts that it can share its way with. It goes exactly on them or away from them, but not across them or right beside them. No lift can stand next to them, because a splitter or a merger goes where they part. */
+  shared?: Shared[];
   /** The price of a metre in the space of another one. */
   apart?: number;
   /** Puts a line on the grid, away from the area. */
   grid?: (v: number, away: -1 | 1) => number;
 }
 
-/** The price of a metre in the space of another belt, of a lift, and of a metre for each metre above the lowest height. */
+/** The price of a metre in the space of another belt, or of one that the way can share, of a lift, and of a metre for each metre above the lowest height. */
 const MEETS = 12,
+  PARTS = 4,
   LIFT = 6,
+  /** From the middle of a lift to the middle of a splitter that touches it. */
+  BESIDE = 3,
   HIGH = 0.02,
   DIRS: Vec2[] = [[1, 0], [0, 1], [-1, 0], [0, -1]]; // prettier-ignore
 
@@ -56,6 +66,10 @@ export function within(p: Vec2, q: Vec2, min: Vec2, max: Vec2, clear: number) {
 const inside = (p: Vec2, q: Vec2, y: number, a: Area, clear: number) => (y > (a.low ?? -Infinity) && y < (a.high ?? Infinity) ? within(p, q, a.min, a.max, clear) : 0);
 /** If two heights, or what is between them, come too near to another belt. */
 const near = (y0: number, y1: number, o: Other) => Math.max(y0, y1) > Math.min(o.from[1], o.to[1]) - o.over && Math.min(y0, y1) < Math.max(o.from[1], o.to[1]) + o.over;
+/** If a point is in a box, or nearer to it than room. */
+const at = (p: Vec2, min: Vec2, max: Vec2, room: number) => [0, 1].every((k) => p[k] > min[k] - room && p[k] < max[k] + room);
+/** If a level part is on a part of another belt. */
+const on = (p: Vec2, q: Vec2, y: number, o: Other) => Math.abs(y - o.from[1]) < 0.01 && Math.abs(y - o.to[1]) < 0.01 && [p, q].every((v) => at(v, ...corners(o), 0.01));
 const corners = (o: Other): [Vec2, Vec2] => [
   [Math.min(o.from[0], o.to[0]), Math.min(o.from[2], o.to[2])],
   [Math.max(o.from[0], o.to[0]), Math.max(o.from[2], o.to[2])],
@@ -79,13 +93,14 @@ export function findWay(ask: Ask): Vec3[] {
   }
 }
 
-function search({ from, to, before, after, price, clear, beside, corner, others = [], apart = MEETS, levels = [0], grid = (v) => v }: Ask, areas: Area[]): Vec3[] {
+function search({ from, to, before, after, price, clear, beside, corner, others = [], shared = [], apart = MEETS, levels = [0], grid = (v) => v }: Ask, areas: Area[]): Vec3[] {
   // The way can end at the height where it starts. That is one level and not two, because a change between the two would hide a turn.
   const round = levels.length > 1 && levels.at(-1) === levels[0];
   if (round) levels = levels.slice(0, -1);
   const [xs, zs] = [0, 1].map((k) => {
       const l = [from[k], to[k], (from[k] + to[k]) / 2];
       for (const a of areas) for (const d of beside) l.push(grid(a.min[k] - d, -1), grid(a.max[k] + d, 1));
+      for (const o of shared) l.push(o.from[2 * k], o.to[2 * k]);
       if (others.length) for (const v of [from[k], to[k]]) for (const d of beside) l.push(grid(v - d, -1), grid(v + d, 1));
       return [...new Set(l)].sort((a, b) => a - b);
     }),
@@ -107,7 +122,7 @@ function search({ from, to, before, after, price, clear, beside, corner, others 
       let l = known.get(p[k]);
       if (!l) {
         const at = (min: Vec2, max: Vec2, room: number) => p[k] > min[k] - room && p[k] < max[k] + room;
-        l = { areas: areas.filter((a) => at(a.min, a.max, clear)), others: others.flatMap((o, i) => (at(...corner2[i], o.room - 0.01) ? [i] : [])) };
+        l = { areas: areas.filter((a) => at(a.min, a.max, clear)), others: others.flatMap((o, i) => (at(...corner2[i], Math.max(o.room, BESIDE) - 0.01) ? [i] : [])) };
         known.set(p[k], l);
       }
       return l;
@@ -123,10 +138,29 @@ function search({ from, to, before, after, price, clear, beside, corner, others 
         const line = lineOf(p, q);
         for (const o of line.areas) v += price(o) * inside(p, q, y, o, clear);
         line.others.forEach((i) => near(y, y, others[i]) && (v! += apart * within(p, q, ...corner2[i], others[i].room - 0.01)));
+        // The part where it leaves them is short.
+        const by = shared.filter((o) => near(y, y, o));
+        if (!by.some((o) => on(p, q, y, o))) v += PARTS * Math.max(0, ...by.map((o) => within(p, q, ...corners(o), 2 - 0.01)));
         prices[key] = v;
       }
       return v;
     },
+    // The points on the belts with the same beginning, and on those with the same end.
+    [begins, ends] = [true, false].map((is) => {
+      const l = shared.filter((o) => o.begins === is),
+        known = new Map<number, boolean>();
+      return (n: number, h: number) => {
+        const key = n * levels.length + h;
+        if (!known.has(key))
+          known.set(
+            key,
+            l.some((o) => on(point(n), point(n), levels[h], o)),
+          );
+        return known.get(key)!;
+      };
+    }),
+    /** The way comes back to a belt that it left, or leaves one that has the same end. */
+    strays = (a: number, b: number, h: number) => shared.length > 0 && ((!begins(a, h) && begins(b, h)) || (ends(a, h) && !ends(b, h))),
     lifts = new Map<number, number>(),
     /** The price of a lift at a point, between two of the levels. It can't stand in another belt. */
     lift = (n: number, h: number, k: number) => {
@@ -137,11 +171,16 @@ function search({ from, to, before, after, price, clear, beside, corner, others 
           [y0, y1] = [levels[h], levels[k]],
           line = lineOf(p, p);
         v = LIFT + Math.abs(y1 - y0);
+        let tight = false;
+        for (const o of shared) if (near(y0, y1, o) && at(p, ...corners(o), o.room - 0.01)) v += apart * 4;
         for (const i of line.others) {
           const [min, max] = corner2[i],
             { room } = others[i];
-          if (p[1] > min[1] - room && p[1] < max[1] + room && near(y0, y1, others[i])) v += apart * 4;
+          if (at(p, min, max, room) && near(y0, y1, others[i])) v += apart * 4;
+          // A splitter fits beside it too, if there is enough room.
+          else if (!tight && at(p, min, max, BESIDE - 0.01) && near(y0, y1, others[i])) tight = true;
         }
+        if (tight) v += LIFT;
         for (const o of line.areas)
           if (Math.max(y0, y1) > (o.low ?? -Infinity) && Math.min(y0, y1) < (o.high ?? Infinity) && p[1] > o.min[1] - clear && p[1] < o.max[1] + clear) v += price(o) * 4;
         lifts.set(key, v);
@@ -209,7 +248,7 @@ function search({ from, to, before, after, price, clear, beside, corner, others 
       const m = x + z * xs.length,
         arrives = m === goal && h === end && last >= 0;
       if (arrives && e === (last + 2) % 4) return;
-      reach(state(m, h, e), step(n, m, h) + ((d < 4 && d !== e ? 1 : 0) + (arrives && e !== last ? 1 : 0)) * corner, m);
+      reach(state(m, h, e), step(n, m, h) + (strays(n, m, h) ? apart * 4 : 0) + ((d < 4 && d !== e ? 1 : 0) + (arrives && e !== last ? 1 : 0)) * corner, m);
     });
   }
   // With no crossing to turn at, for example when the two points are the same.

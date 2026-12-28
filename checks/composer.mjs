@@ -2,7 +2,7 @@
 // The app only follows the belts, thus the two must agree.
 import fs from "node:fs";
 import path from "node:path";
-import { isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
+import { clashes, isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
@@ -10,7 +10,7 @@ import { connect, fill, giveWork, layout, makersOf, work } from "../src/plan.ts"
 import { space, stackOf } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
-import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
+import { chooseEnds, stretches, tangled, waysOf } from "../src/ways.ts";
 
 const GUIDE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "guide.json"), "utf8")),
   problems = [],
@@ -54,7 +54,7 @@ for (const g of GUIDE.blueprints) {
 /** A belt on the ground never turns back on itself, and it goes around the blueprints. Only its two ends can be in one. */
 function looks(plan, sources, r, name) {
   const boxes = plan.places.map((p) => space(p, sources.get(p.source), r.copies[p.id].copies));
-  const { ways } = waysOf(plan, sources, r),
+  const { ways, splits, joins, overflows } = waysOf(plan, sources, r),
     // All straight parts of a belt or a pipe, with its lifts.
     partsOf = (id) => ways.get(id).path.slice(1).map((q, i) => [ways.get(id).path[i], q]), // prettier-ignore
     room = (l) => (isFluid(l.item) ? 0.65 : 1);
@@ -71,6 +71,36 @@ function looks(plan, sources, r, name) {
         }
     }),
   );
+  // What the page draws: no belt, lift, splitter or pipe stands in another one, also not in the lines of the stacks.
+  const nodes = [...splits, ...joins, ...overflows].map(({ at, item, first, link }) => ({ at, pipe: isFluid(item ?? plan.links.find((l) => l.id === (link ?? first[0])).item) })),
+    lines = stretches(
+      ways,
+      nodes.map((n) => n.at),
+    ).map(({ path, links: [id] }) => ({ path, pipe: isFluid(plan.links.find((l) => l.id === id).item) })),
+    feeds = plan.places.flatMap((p) => stackOf(p, sources.get(p.source), r.copies[p.id].copies).feeds),
+    pathsOf = (pipe) => [...lines.filter((l) => l.pipe === pipe).map((l) => l.path), ...feeds.filter((f) => f.port.pipe === pipe).flatMap((f) => f.parts.map((q) => q.path))],
+    nodesOf = (pipe) => [...nodes.filter((n) => n.pipe === pipe).map((n) => n.at), ...feeds.filter((f) => f.port.pipe === pipe).flatMap((f) => f.joints)];
+  for (const c of clashes({ belts: pathsOf(false), pipes: pathsOf(true), splitters: nodesOf(false), junctions: nodesOf(true) }))
+    check(false, `${name}: ${c.what} in one place, at ${c.at.map((v) => +v.toFixed(1))}`);
+  // Two that use the same opening part on level ground, where a splitter or a merger fits. No lift of a skyway stands in or near the other one.
+  for (const a of plan.links)
+    for (const b of plan.links) {
+      if (a === b || !((a.from === b.from && a.fromPort === b.fromPort) || (a.to === b.to && a.toPort === b.toPort)) || !ways.get(a.id)?.sky || !ways.has(b.id)) continue;
+      const deck = Math.min(...ways.get(a.id).main.map((q) => q[1]));
+      for (const [p, q] of partsOf(a.id).filter((l) => l[0][1] !== l[1][1] && Math.max(l[0][1], l[1][1]) === deck))
+        for (const [s, t] of partsOf(b.id)) {
+          const close = [0, 2].every((k) => p[k] > Math.min(s[k], t[k]) - 2.9 && p[k] < Math.max(s[k], t[k]) + 2.9),
+            high = Math.max(s[1], t[1]) > Math.min(p[1], q[1]) - 1 && Math.min(s[1], t[1]) < Math.max(p[1], q[1]) + 1;
+          check(!close || !high, `${name}: the lift of ${itemName(a.item)} is too near to the other belt of its opening: ${JSON.stringify([p, q, s, t])}`);
+        }
+    }
+  for (const { at, links } of splits)
+    for (const id of links)
+      for (const [p, q] of partsOf(id))
+        check(
+          p[1] === q[1] || at[1] < Math.min(p[1], q[1]) - 1 || at[1] > Math.max(p[1], q[1]) + 1 || [0, 2].some((k) => Math.abs(at[k] - p[k]) > 2.9),
+          `${name}: a splitter at a lift: ${JSON.stringify([at, p, q])}`,
+        );
   for (const [id, w] of ways) {
     const all = w.sky ? [] : w.flat;
     for (const l of all)
@@ -341,6 +371,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
         areas.push(size(0) * size(2));
         check(!work(plan, all).problems.some((q) => /same space/.test(q.text)), `${name}: two are in the same space`);
         check(!tangled(plan, all, r, waysOf(plan, all, r).ways), `${name}: the belts are in the way of each other`);
+        looks(plan, all, r, name);
         for (const p of plan.places) {
           const { floors, rows } = stackOf(p, all.get(p.source), r.copies[p.id].copies);
           if (stack) check(p.stack === undefined || !p.stack.auto, `${name}: changes the rows that the person chose`);

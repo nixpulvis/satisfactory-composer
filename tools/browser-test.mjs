@@ -341,6 +341,9 @@ await Promise.all([
     await put("#floors", 1);
     await put("#columns", 5);
     check("layout: five columns are two rows", (await values()).join() === "2,5,1");
+    await page.locator(".fold summary", { hasText: "How to join the rows" }).click();
+    const how = await page.locator(".fold", { hasText: "How to join the rows" }).innerText();
+    check("layout: says how to join the rows", /1 merger, level with the openings/.test(how) && /1 splitter/.test(how));
     const usual = await saved();
     await page.locator("#spread").fill("0");
     const small = await saved();
