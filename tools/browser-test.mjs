@@ -252,22 +252,22 @@ await Promise.all([
     await page.locator("#chosen button", { hasText: "Take apart" }).click();
     check("outposts: take one apart", (await works.count()) === 0 && (await page.locator(".card").count()) === 11 && (await sums()) === numbers);
 
-    // Mines and skyways: the example has both. A mine changes with its node, and a connection can go on the ground.
+    // Mines and utility lines: the example has both. A mine changes with its node, and a connection can go on the ground.
     await clear();
     await page.click("#example");
     await page.waitForTimeout(300);
-    const sky = async () => [...(await total()).matchAll(/ m, (\d+) lines?/g)].reduce((sum, m) => sum + +m[1], 0);
+    const lines = async () => [...(await total()).matchAll(/ m, (\d+) lines?/g)].reduce((sum, m) => sum + +m[1], 0);
     check("mines: the example has three", (await page.locator(".name", { hasText: / Mine$/ }).count()) === 3 && !(await sums()).includes("Needs from outside"));
-    check("skyways: join the mines", (await sky()) === 4 && /Skyways to build[^]*Coal Mine to Steel Ingot Foundry\s+\d+ m/.test(await total()));
+    check("utility lines: join the mines", (await lines()) === 4 && /Utility lines to build[^]*Coal Mine to Steel Ingot Foundry\s+\d+ m/.test(await total()));
     await card("Iron Ore Mine").locator(".name").click();
     check("mines: count their nodes", /3 nodes at 87\.5%/.test(await text("#chosen")));
     await page.selectOption("#node", "pure");
-    check("mines: a pure node makes the double", /2 nodes at 65\.6%/.test(await text("#chosen")) && (await sky()) === 4);
+    check("mines: a pure node makes the double", /2 nodes at 65\.6%/.test(await text("#chosen")) && (await lines()) === 4);
     await page.locator('.hit[data-wire$="Desc_Coal"]').dispatchEvent("pointerdown", { button: 0 });
     await more();
-    check("skyways: say what to build", /Foundations\s+\d+/.test(await text("#chosen")));
+    check("utility lines: say what to build", /Foundations\s+\d+/.test(await text("#chosen")));
     await page.selectOption("#way-type", "belt");
-    check("skyways: a belt on the ground instead", !/Foundations/.test(await text("#chosen")) && (await sky()) === 3);
+    check("utility lines: a belt on the ground instead", !/Foundations/.test(await text("#chosen")) && (await lines()) === 3);
     await clear();
     await add("Iron Ingot Smelter");
     await shut();

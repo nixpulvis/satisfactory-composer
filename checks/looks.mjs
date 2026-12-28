@@ -49,10 +49,10 @@ export function looks(plan, sources, r, name) {
     nodesOf = (pipe) => [...nodes.filter((n) => n.pipe === pipe).map((n) => n.at), ...feeds.filter((f) => f.port.pipe === pipe).flatMap((f) => f.joints)];
   for (const c of clashes({ belts: pathsOf(false), pipes: pathsOf(true), splitters: nodesOf(false), junctions: nodesOf(true) }))
     check(false, `${name}: ${c.what} in one place, at ${c.at.map((v) => +v.toFixed(1))}`);
-  // Two that use the same opening part on level ground, where a splitter or a merger fits. No lift of a skyway stands in or near the other one.
+  // Two that use the same opening part on level ground, where a splitter or a merger fits. No lift of a utility line stands in or near the other one.
   for (const a of strands)
     for (const b of strands) {
-      if (a === b || !(sameStart(a, b) || sameEnd(a, b)) || (a.of === b.of && sameStart(a, b)) || !ways.get(a.id)?.sky || !ways.has(b.id)) continue;
+      if (a === b || !(sameStart(a, b) || sameEnd(a, b)) || (a.of === b.of && sameStart(a, b)) || !ways.get(a.id)?.utilityLine || !ways.has(b.id)) continue;
       const deck = Math.min(...ways.get(a.id).main.map((q) => q[1]));
       for (const [p, q] of partsOf(a.id).filter((l) => l[0][1] !== l[1][1] && Math.max(l[0][1], l[1][1]) === deck))
         for (const [s, t] of partsOf(b.id)) {
@@ -72,7 +72,7 @@ export function looks(plan, sources, r, name) {
           `${name}: a splitter at a lift: ${JSON.stringify([at, p, q])}`,
         );
   for (const [id, w] of ways) {
-    const all = w.sky ? [] : w.flat;
+    const all = w.utilityLine ? [] : w.flat;
     for (const l of all)
       for (let i = 1; i < l.length - 1; i++) {
         const [a, b] = [0, 2].map((k) => (l[i][k] - l[i - 1][k]) * (l[i + 1][k] - l[i][k]));
