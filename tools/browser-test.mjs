@@ -207,7 +207,7 @@ await Promise.all([
     await clear();
     await page.click("#example");
     await page.waitForTimeout(300);
-    const sums = async () => (await total()).split("Blueprints to build")[0].split(/^Makes$/m)[1],
+    const sums = async () => (await total()).split(/^(?:Belts|Blueprints to build)/m)[0].split(/^Makes$/m)[1],
       numbers = await sums(),
       drop = async (from, to) => {
         await page.waitForTimeout(100);
@@ -337,6 +337,13 @@ await Promise.all([
       (await upgrades(5)) ===
         "Iron Ingot in: Mk.4 in the first copy, Mk.3 in the next 2, Mk.2 in the next one / Iron Rod out: Mk.4 in the first copy, Mk.3 in the next 2, Mk.2 in the next one",
     );
+    const lines = await page
+      .locator("#chosen .lines li")
+      .evaluateAll((l) => l.map((e) => [e.innerText.replace(/\s+/g, " "), getComputedStyle(e.querySelector(".swatch")).backgroundColor]));
+    check(
+      `row: lists its belts with their colors: ${JSON.stringify(lines)}`,
+      lines.length === 4 && lines.every(([text], i) => new RegExp(`^Belt Mk\\.${i + 1} \\d+ m$`).test(text)) && new Set(lines.map(([, color]) => color)).size === 4,
+    );
     check("row: a faster belt is no problem", !/It needs a Mk|fast enough/.test(await page.locator("#chosen").innerText()));
     // More than the fastest belt can carry: the copies stand in more rows, also if the person asks for one.
     await upgrades(30);
@@ -418,6 +425,8 @@ await Promise.all([
     await page.waitForTimeout(400);
     check("phone: fits", await fits(page));
     await page.locator(".card .name", { hasText: "Stator" }).click();
+    // The graph moves the card when its own size changes.
+    await page.waitForTimeout(200);
     const [d, c] = [await page.locator("#details").boundingBox(), await page.locator(".card.on").boundingBox()];
     check("phone: the details do not cover the blueprint", c.y > 0 && c.y + c.height <= d.y);
     const views = await page.locator(".panes").boundingBox();
