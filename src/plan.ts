@@ -69,8 +69,8 @@ export interface Joint {
   to: string;
   toPort: string;
   item: string;
-  /** How it goes. Without this, the page takes a skyway for a mine or an outpost that is far away. */
-  way?: "belt" | "skyway";
+  /** How it goes. Without this, the page takes a utility line for a mine or an outpost that is far away. */
+  way?: "belt" | "utility";
 }
 export interface Plan {
   places: Place[];

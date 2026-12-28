@@ -12,11 +12,14 @@ import {
   branches,
   createViewer,
   frame,
+  hypertube,
   merge,
   repeat,
   pipelineJunction,
+  powerPole,
   splitter,
   turned,
+  wire as powerLine,
   type Vec3,
 } from "satisfactory-blueprint-viewer/model";
 import { RECIPES, isFluid, itemName, pieceOf, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
@@ -30,7 +33,8 @@ import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, arrange, spreadOf } from "./arrange";
 import { beltMark, canHaveRows, canStack, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, upgradesFor } from "./stack";
-import { ABOVE, DECK, chooseEnds, stretches, waysOf, type Join, type Overflow, type Skyway, type Split, type Way } from "./ways";
+import { ABOVE, DECK, chooseEnds, stretches, waysOf, type Join, type Overflow, type UtilityLine, type Split, type Way } from "./ways";
+import type { Vec2 } from "./router";
 import type { Strand } from "./strands";
 import {
   CARD,
@@ -217,7 +221,7 @@ let plan: Plan = { places: [], links: [] },
   result: Result,
   strands: Strand[] = [],
   ways = new Map<string, Way>(),
-  skyways: Skyway[] = [],
+  utilityLines: UtilityLine[] = [],
   joins: Join[] = [],
   overflows: Overflow[] = [],
   splits: Split[] = [],
@@ -264,7 +268,7 @@ function change(f: () => void, undo = true) {
     result = work(plan, sources);
   }
   chooseEnds(plan, sources, result);
-  ({ strands, ways, skyways, joins, overflows, splits } = waysOf(plan, sources, result));
+  ({ strands, ways, utilityLines, joins, overflows, splits } = waysOf(plan, sources, result));
   for (const o of [undefined, ...(plan.outposts ?? [])]) {
     const cards = cardsAt(plan, o?.id);
     if (!(o ?? plan).drawn || !cards.some((c) => c.node)) layout(plan, sources, result, o?.id);
@@ -336,7 +340,8 @@ async function fromFile(text: string) {
     () =>
       (plan = {
         places,
-        links: data.links.filter((l) => has.has(l.from) && has.has(l.to)),
+        // Older plans have another name for a utility line.
+        links: data.links.filter((l) => has.has(l.from) && has.has(l.to)).map((l) => ((l.way as string) === "skyway" ? { ...l, way: "utility" as const } : l)),
         manual: !!data.manual,
         ...(Number.isFinite(data.spread) && { spread: data.spread }),
         drawn: !!data.drawn,
@@ -961,9 +966,9 @@ function build(model: Model) {
       .find((b) => b.id === wire)
       ?.links.map((l) => l.id),
   );
-  for (const s of skyways) {
+  for (const s of utilityLines) {
     if (!s.links.every((id) => ((l) => groups.has(l.from) && groups.has(l.to))(strands.find((l) => l.id === id)!))) continue;
-    drawSkyway(
+    drawUtilityLine(
       model.root,
       s,
       s.links.some((id) => chosenLinks.has(strands.find((l) => l.id === id)!.of)),
@@ -978,10 +983,10 @@ function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
   if (pipe) model.pipe(model.root, path);
   else beltLine(model, model.root, path, { mark: beltMark(rate, false), moving: rate > 0.001 });
 }
-function drawSkyway(root: THREE.Object3D, s: Skyway, on: boolean) {
+function drawUtilityLine(root: THREE.Object3D, s: UtilityLine, on: boolean) {
   const g = new THREE.Group(),
     top = s.y + (s.decks - 1) * DECK.up,
-    half = s.wide / 2;
+    half = DECK.wide / 2;
   s.path.slice(1).forEach(([x1, z1], i) => {
     const [x0, z0] = s.path[i],
       along = z0 === z1,
@@ -995,7 +1000,7 @@ function drawSkyway(root: THREE.Object3D, s: Skyway, on: boolean) {
           ? box(g, { size: [long, h, w], at: [mid, y, z0 + side], material: m, edges: true })
           : box(g, { size: [w, h, long], at: [x0 + side, y, mid], material: m, edges: true });
     for (let d = 0; d < s.decks; d++) {
-      part(1, s.y + d * DECK.up, 0, s.wide, MAT.slab);
+      part(1, s.y + d * DECK.up, 0, DECK.wide, MAT.slab);
       for (const side of [0.5 - half, half - 0.5]) part(0.6, s.y + d * DECK.up + 1.2, side, 0.6, on ? MAT.light : MAT.orange);
     }
   });
@@ -1005,10 +1010,67 @@ function drawSkyway(root: THREE.Object3D, s: Skyway, on: boolean) {
   } of s.legs) {
     for (const side of [1 - half, half - 1])
       box(g, { size: [1, top, 1], at: [x + (along === "z" ? side : 0), top / 2, z + (along === "x" ? side : 0)], material: MAT.slate, edges: true });
-    box(g, { size: [along === "z" ? s.wide : 1.2, 0.8, along === "x" ? s.wide : 1.2], at: [x, s.y - 0.9, z], material: MAT.slate, edges: true });
+    box(g, { size: [along === "z" ? DECK.wide : 1.2, 0.8, along === "x" ? DECK.wide : 1.2], at: [x, s.y - 0.9, z], material: MAT.slate, edges: true });
   }
+  // The hypertube in the middle of the top deck, with its supports, and the power line at one side.
+  const y = top + DECK.tube,
+    posts = pointsAlong(s.path, SUPPORT),
+    poles = pointsAlong(s.path, POLE).map(({ at: [x, z], along }): Vec3 => [x + (along === "z" ? half - 0.5 : 0), top + 1.5, z + (along === "x" ? half - 0.5 : 0)]);
+  for (const {
+    at: [x, z],
+    along,
+  } of posts) {
+    const beam = (size: Vec3, [side, height]: [number, number]) =>
+      box(g, {
+        size: along === "x" ? size : [size[2], size[1], size[0]],
+        at: [x + (along === "z" ? side : 0), height, z + (along === "x" ? side : 0)],
+        material: MAT.slate,
+        edges: true,
+      });
+    for (const side of [0.5 - half, half - 0.5]) beam([0.6, DECK.tube - 1.7, 0.6], [side, top + 0.5 + (DECK.tube - 1.7) / 2]);
+    beam([0.6, 0.4, DECK.wide], [0, y - 1.2]);
+  }
+  for (const at of poles) powerPole(g, { at, height: 6 });
   merge(g);
+  poles.slice(1).forEach(([x, h, z], i) => powerLine(g, { from: [poles[i][0], poles[i][1] + 6, poles[i][2]], to: [x, h + 6, z] }));
+  hypertube(g, { points: [], path: tubeAlong(s.path, y) });
   root.add(g);
+}
+/** The space between two supports of a hypertube, and between two power poles. */
+const SUPPORT = 24,
+  POLE = 32;
+/** Points on the straight parts of a way, near its ends and at most this far apart. */
+function pointsAlong(path: Vec2[], apart: number): UtilityLine["legs"] {
+  return path.slice(1).flatMap((e, i) => {
+    const s = path[i],
+      along = e[1] === s[1] ? "x" : "z",
+      size = Math.abs(e[0] - s[0]) + Math.abs(e[1] - s[1]),
+      // Away from the corners, where the tube bends.
+      edge = Math.min(6, size / 2),
+      n = Math.max(1, Math.ceil((size - 2 * edge) / apart));
+    return Array.from({ length: size > 2 * edge ? n + 1 : 1 }, (_, k) => {
+      const t = (edge + ((size - 2 * edge) * k) / n) / size;
+      return { at: [s[0] + (e[0] - s[0]) * t, s[1] + (e[1] - s[1]) * t] as Vec2, along } as const;
+    });
+  });
+}
+/** The middle of the hypertube, with round corners. */
+function tubeAlong(path: Vec2[], y: number): THREE.CurvePath<THREE.Vector3> {
+  const curve = new THREE.CurvePath<THREE.Vector3>(),
+    points = path.map(([x, z]) => new THREE.Vector3(x, y, z));
+  let last = points[0];
+  points.slice(1).forEach((p, i) => {
+    const next = points[i + 2],
+      bend = next ? Math.min(4, p.distanceTo(points[i]) / 2, p.distanceTo(next) / 2) : 0,
+      end = p.clone().lerp(points[i], bend / p.distanceTo(points[i]));
+    curve.add(new THREE.LineCurve3(last, end));
+    last = end;
+    if (next) {
+      last = p.clone().lerp(next, bend / p.distanceTo(next));
+      curve.add(new THREE.QuadraticBezierCurve3(end, p, last));
+    }
+  });
+  return curve;
 }
 const percent = (v: number) => (v > 0.9995 ? "100%" : `${+(v * 100).toFixed(1)}%`);
 
@@ -1473,17 +1535,17 @@ function wayDetails(): Node[] {
         onchange: () =>
           change(() => {
             for (const l of b.links)
-              if (select.value) l.way = select.value as "belt" | "skyway";
+              if (select.value) l.way = select.value as "belt" | "utility";
               else delete l.way;
           }),
       },
-      el("option", { value: "", selected: !now }, "Automatic: a skyway if it is far"),
+      el("option", { value: "", selected: !now }, "Automatic: a utility line if it is far"),
       el("option", { value: "belt", selected: now === "belt" }, pipe ? "Pipe on the ground" : "Belt on the ground"),
-      el("option", { value: "skyway", selected: now === "skyway" }, "Skyway"),
+      el("option", { value: "utility", selected: now === "utility" }, "Utility line"),
     ),
     own = strandsIn(b),
     all = own.flatMap((l) => ways.get(l.id) ?? []),
-    skies = [...new Set(all.flatMap((w) => w.sky ?? []))],
+    linesUsed = [...new Set(all.flatMap((w) => w.utilityLine ?? []))],
     parts: Node[] = [
       el("h2", {}, itemName(b.item)),
       el("p", { className: "big" }, number(flow) + unit(b.item)),
@@ -1510,8 +1572,9 @@ function wayDetails(): Node[] {
       el("h3", {}, "Only what is left over"),
       el("p", { className: "soft" }, "Put a Smart Splitter where the two belts part. Set its output to the sink to Overflow, and the other one to Any."),
     );
-  for (const s of skies) parts.push(fold("Skyway parts", ul(skywayParts(s))));
-  if (now === "skyway" && all.some((w) => !w.sky)) parts.push(el("p", { className: "warn" }, "The two are too near for a skyway. Drag one of them away in the 3D view."));
+  for (const s of linesUsed) parts.push(fold("Utility line parts", ul(utilityLineParts(s))));
+  if (now === "utility" && all.some((w) => !w.utilityLine))
+    parts.push(el("p", { className: "warn" }, "The two are too near for a utility line. Drag one of them away in the 3D view."));
   parts.push(
     el(
       "div",
@@ -1521,12 +1584,14 @@ function wayDetails(): Node[] {
   );
   return parts;
 }
-const skywayParts = (s: Skyway): [Child, string][] => [
+const utilityLineParts = (s: UtilityLine): [Child, string][] => [
   ["Length", `${Math.round(s.length)} m`],
   ["Belts and pipes on it", String(s.lines)],
   ...(s.decks > 1 ? [["Decks, one above the other", String(s.decks)] as [Child, string]] : []),
-  ["Foundations", String(Math.ceil(s.length / 8) * (s.wide / DECK.wide) * s.decks)],
+  ["Foundations", String(Math.ceil(s.length / 8) * s.decks)],
   ["Pairs of legs", String(s.legs.length)],
+  ["Hypertube", `${Math.round(s.length)} m`],
+  ["Power poles", String(pointsAlong(s.path, POLE).length)],
 ];
 /** What the person opened. It stays open for the next blueprint too. */
 const unfolded = new Set<string>();
@@ -2034,8 +2099,13 @@ function total(): Node[] {
     ...lineList(metresIn(plan.places), metresOf(strands)),
     ...toBuild("Blueprints to build", (p) => !isSingle(p)),
     ...toBuild("Machines to build", isSingle),
-    ...(skyways.length
-      ? [fold("Skyways to build", ul(skyways.map((s) => [`${nameOf(s.from)} to ${nameOf(s.to)}`, `${Math.round(s.length)} m, ${s.lines === 1 ? "1 line" : s.lines + " lines"}`])))]
+    ...(utilityLines.length
+      ? [
+          fold(
+            "Utility lines to build",
+            ul(utilityLines.map((s) => [`${nameOf(s.from)} to ${nameOf(s.to)}`, `${Math.round(s.length)} m, ${s.lines === 1 ? "1 line" : s.lines + " lines"}`])),
+          ),
+        ]
       : []),
   ];
 }

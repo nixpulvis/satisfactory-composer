@@ -32,7 +32,7 @@ import { check, finish, looks, near } from "./looks.mjs";
     fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
     for (const way of [undefined, "belt"])
       for (let spread = SPREAD.least; spread <= SPREAD.most; spread++) {
-        const name = `${rate} of ${start}, ${way ?? "with skyways"}, step ${spread}`;
+        const name = `${rate} of ${start}, ${way ?? "with utility lines"}, step ${spread}`;
         plan.spread = spread;
         for (const l of plan.links) l.way = way;
         arrange(plan, all, work(plan, all));

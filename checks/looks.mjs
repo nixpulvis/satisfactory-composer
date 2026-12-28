@@ -3,7 +3,7 @@ import { clashes, isFluid, itemName } from "satisfactory-blueprint-viewer/plan";
 import { meets } from "../src/router.ts";
 import { space, stackOf } from "../src/stack.ts";
 import { sameEnd, sameStart } from "../src/strands.ts";
-import { stretches, waysOf } from "../src/ways.ts";
+import { DECK, stretches, waysOf } from "../src/ways.ts";
 
 const problems = [];
 export const check = (ok, what) => ok || problems.push(what),
@@ -21,10 +21,19 @@ export function finish(text) {
 /** A belt on the ground never turns back on itself, and it goes around the blueprints. Only its two ends can be in one. */
 export function looks(plan, sources, r, name) {
   const boxes = plan.places.map((p) => space(p, sources.get(p.source), r.copies[p.id].copies));
-  const { ways, splits, joins, overflows, strands } = waysOf(plan, sources, r),
+  const { ways, utilityLines, splits, joins, overflows, strands } = waysOf(plan, sources, r),
     // All straight parts of a belt or a pipe, with its lifts.
     partsOf = (id) => ways.get(id).path.slice(1).map((q, i) => [ways.get(id).path[i], q]), // prettier-ignore
     room = (l) => (isFluid(l.item) ? 0.65 : 1);
+  // A deck of a utility line is one foundation wide, with three belts and pipes at the most, as in the guide.
+  for (const u of utilityLines)
+    for (let d = 0; d < u.decks; d++) {
+      const [s, e] = u.path,
+        across = s[0] === e[0] ? 0 : 1,
+        starts = u.links.map((id) => ways.get(id).path.find((p) => p[1] === u.y + d * DECK.up + 1 && Math.abs(p[across * 2] - s[across]) < 40)),
+        lanes = [...new Set(starts.filter(Boolean).map((p) => p[across * 2] - s[across]))].sort((a, b) => a - b);
+      check(lanes.length > 0 && lanes.length <= 3 && lanes.every((v) => Math.abs(v) <= DECK.wide / 2 - 2), `${name}: the lanes of a deck are ${lanes}`);
+    }
   // Two of them never share a place, except where they use the same opening.
   strands.forEach((a, i) =>
     strands.slice(i + 1).forEach((b) => {
@@ -49,10 +58,10 @@ export function looks(plan, sources, r, name) {
     nodesOf = (pipe) => [...nodes.filter((n) => n.pipe === pipe).map((n) => n.at), ...feeds.filter((f) => f.port.pipe === pipe).flatMap((f) => f.joints)];
   for (const c of clashes({ belts: pathsOf(false), pipes: pathsOf(true), splitters: nodesOf(false), junctions: nodesOf(true) }))
     check(false, `${name}: ${c.what} in one place, at ${c.at.map((v) => +v.toFixed(1))}`);
-  // Two that use the same opening part on level ground, where a splitter or a merger fits. No lift of a skyway stands in or near the other one.
+  // Two that use the same opening part on level ground, where a splitter or a merger fits. No lift of a utility line stands in or near the other one.
   for (const a of strands)
     for (const b of strands) {
-      if (a === b || !(sameStart(a, b) || sameEnd(a, b)) || (a.of === b.of && sameStart(a, b)) || !ways.get(a.id)?.sky || !ways.has(b.id)) continue;
+      if (a === b || !(sameStart(a, b) || sameEnd(a, b)) || (a.of === b.of && sameStart(a, b)) || !ways.get(a.id)?.utilityLine || !ways.has(b.id)) continue;
       const deck = Math.min(...ways.get(a.id).main.map((q) => q[1]));
       for (const [p, q] of partsOf(a.id).filter((l) => l[0][1] !== l[1][1] && Math.max(l[0][1], l[1][1]) === deck))
         for (const [s, t] of partsOf(b.id)) {
@@ -72,7 +81,7 @@ export function looks(plan, sources, r, name) {
           `${name}: a splitter at a lift: ${JSON.stringify([at, p, q])}`,
         );
   for (const [id, w] of ways) {
-    const all = w.sky ? [] : w.flat;
+    const all = w.utilityLine ? [] : w.flat;
     for (const l of all)
       for (let i = 1; i < l.length - 1; i++) {
         const [a, b] = [0, 2].map((k) => (l[i][k] - l[i - 1][k]) * (l[i + 1][k] - l[i][k]));
