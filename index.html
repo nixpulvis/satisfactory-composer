@@ -6,8 +6,8 @@
 <meta name="description" content="Plan a Satisfactory factory with your own blueprints. It works out the ratios and shows the factory in 3D. Your files stay on your computer.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="./icon.svg">
-  <script type="module" crossorigin src="./assets/index-BFfd1sNq.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DowSGH5Z.css">
+  <script type="module" crossorigin src="./assets/index-BN8uMwho.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-Cts2G0bF.css">
 </head>
 <body>
 <main class="stage" id="stage">
@@ -16,7 +16,8 @@
 <nav class="way" id="way" aria-label="Open outpost" hidden></nav>
 <p class="bare-outpost" id="bare-outpost" hidden>This outpost is empty. Double-click to add something.</p>
 <div class="tools"><button id="tidy" title="Put the cards in order again">Tidy up</button><button id="fit">Show all</button></div></div>
-<div class="pane model-pane"><div id="view"></div>
+<div class="pane model-pane" id="model"><div id="view"></div>
+<div class="working" id="working" role="status" hidden><i></i>Arranging</div>
 <div class="tools" id="controls"><label id="spread-field" title="How close the blueprints stand: the least space, or each chain in a lane of its own">Compact<input type="range" id="spread" aria-label="Space between the blueprints, from compact to one lane for each chain">Chains</label><button id="arrange" title="Put the blueprints in order again">Reflow</button><button data-a="top">Top</button><button data-a="reset">Reset view</button><button data-a="labels">Hide labels</button></div></div>
 <div class="empty" id="empty"><h1>Build a factory</h1>
 <p>Add a blueprint or a machine, then drag from its inputs and outputs to add the next.</p>
