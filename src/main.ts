@@ -453,10 +453,11 @@ interface Visit {
   look: () => void;
 }
 const isEmpty = () => !plan.places.length && !plan.outposts?.length,
-  tabs = createTabs<Visit>($("plans"), $("reopen"), KEY, LIVE, {
+  tabs = createTabs<Visit>($("plans"), KEY, LIVE, {
     text: () => toFile(),
     empty: () => isEmpty(),
     fail: (message) => fail(message),
+    undoes: () => showUndo(),
     leave() {
       const all = [JSON.stringify(plan), ...past, ...next];
       return {
@@ -1297,6 +1298,7 @@ function showModel() {
     height: () => 6,
   });
 }
+const showUndo = () => ($("undo").hidden = !past.length && !tabs.canUnclose());
 function show() {
   showModel();
   showGraph();
@@ -1307,7 +1309,7 @@ function show() {
       el("button", { type: "button", ariaCurrent: o?.id === open ? "true" : null, onclick: () => enter(o?.id) }, o?.name ?? "Factory"),
     ),
   );
-  $("undo").hidden = !past.length;
+  showUndo();
   $("redo").hidden = !next.length;
   $("arrange").hidden = plan.places.length < 2;
   $("spread-field").hidden = plan.places.length < 2;
@@ -2400,6 +2402,7 @@ $("summary").onclick = () => {
 $("close").onclick = () => pressOn([]);
 $("menu").onclick = () => $("menu").hidePopover();
 $("undo").onclick = () => {
+  if (tabs.canUnclose()) return tabs.unclose();
   const last = past.pop();
   joining = undefined;
   if (!last) return;

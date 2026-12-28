@@ -514,7 +514,11 @@ await Promise.all([
   }),
   // Only Reflow, the slider and Tidy up put things in order. Nobody moved anything here, and still all of it stays.
   visit("stays", "", {}, async (page) => {
-    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+    const saved = () =>
+        page.evaluate(() => {
+          const { open } = JSON.parse(localStorage["satisfactory-composer plans"]);
+          return JSON.parse(localStorage["satisfactory-composer" + (open && " plan " + open)]);
+        }),
       spots = ({ places }, n = 11) => places.slice(0, n).map((p) => [p.id, p.x, p.y, p.z, p.turn, p.stack?.rows, p.stack?.floors].join(" ")).join("\n"), // prettier-ignore
       nodes = ({ places }, n = 11) => places.slice(0, n).map((p) => p.node.join(" ")).join("\n"), // prettier-ignore
       open = (name) => page.locator(".card .name", { hasText: name }).click(),
@@ -600,10 +604,10 @@ await Promise.all([
     delete older.drawn;
     older.places[0].z -= 80;
     await page.setInputFiles("#open", { name: "older.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(older)) });
-    await page.waitForFunction((z) => JSON.parse(localStorage["satisfactory-composer"]).places[0].z === z, older.places[0].z);
+    await page.waitForFunction(() => document.querySelectorAll(".tab").length === 2);
     await placed(page);
     check(`stays: an older file keeps its layout: ${await moved(older, 99)}`, !(await moved(older, 99)));
-    await page.click("#undo");
+    await page.click(".tab .close:visible");
     await placed(page);
     await page.click("#tidy");
     await placed(page);
@@ -802,31 +806,22 @@ await Promise.all([
       check("tabs: undo works after coming back", (await page.locator("#empty").isVisible()) && (await stored()) === first);
       await page.click("#redo");
 
-      await page.locator(".tab .plan-name", { hasText: "Plan 2" }).dblclick();
+      await page.locator(".tab .plan-name", { hasText: "Plan 2" }).click();
       await page.keyboard.type("Motors");
       await page.keyboard.press("Enter");
       await page.reload();
       await cards(11);
       check("tabs: a reload keeps the names and the open plan", (await names()) === "Plan 1,Motors" && (await page.locator(".tab [aria-current]").innerText()) === "Motors");
 
-      // Close it, and take that back at once, and after a reload.
-      const reopened = async (what) => {
-        await cards(11);
-        check(`tabs: a closed plan comes back ${what}`, (await names()) === "Plan 1,Motors" && spots(await second()) === spots(before));
-      };
+      // Close it, and take that back.
       await placed(page);
       await page.click("[aria-label='Close Motors']");
       await cards(1);
-      check("tabs: closes a plan", (await names()) === "Plan 1");
-      await page.click(".plans .reopen");
-      await reopened("at once");
-      await page.click("[aria-label='Close Motors']");
-      await cards(1);
-      await page.reload();
-      await cards(1);
-      await page.click("#menu-button");
-      await page.click("#reopen");
-      await reopened("after a reload");
+      check("tabs: closes a plan", (await names()) === "Plan 1" && !(await stored(" plan " + (await list()).tabs[1]?.id)));
+      await page.click("#undo");
+      await cards(11);
+      check("tabs: undo brings back a closed plan", (await names()) === "Plan 1,Motors" && spots(await second()) === spots(before));
+      check("tabs: undo is then for the plan again", !(await page.locator("#undo").isVisible()));
 
       // A file opens beside the others. One that is not a plan changes nothing.
       const file = (name, text) => page.setInputFiles("#open", { name, mimeType: "application/json", buffer: Buffer.from(text) });
@@ -859,7 +854,16 @@ await Promise.all([
       await page.waitForSelector("#error:visible");
       check("tabs: a plan that can't open stays in the browser", (await stored(" plan other")) === "broken" && (await stored()) === first);
       for (let i = 4; i--;) await page.locator(".tab .close:visible").last().click();
-      check("tabs: there is always one plan", (await page.locator(".tab").count()) === 1 && (await page.locator("#empty").isVisible()));
+      check("tabs: there is always one plan", (await names()) === "Plan 1" && (await page.locator("#empty").isVisible()));
+
+      // The only plan makes place for a new one with the first name, and undo takes that back too.
+      await page.click("#example");
+      await cards(11);
+      await page.click(".tab .close");
+      check("tabs: a new Plan 1 comes after the old one", (await names()) === "Plan 1" && (await page.locator("#empty").isVisible()));
+      await page.keyboard.press("Control+z");
+      await cards(11);
+      check("tabs: undo brings back the only plan", (await names()) === "Plan 1" && (await list()).tabs.length === 1);
     },
   ),
   visit(
@@ -870,7 +874,7 @@ await Promise.all([
         const plan = JSON.stringify({ planner: 1, places: [{ id: "p1", source: "example:motor:2", x: 0, y: 0, z: 0, turn: 0 }], links: [] });
         localStorage["satisfactory-composer"] ??= plan;
         localStorage["satisfactory-composer plan b"] ??= plan;
-        localStorage["satisfactory-composer plans"] ??= JSON.stringify({ open: "b", tabs: [{ id: "", name: "A" }, { id: "b", name: "B" }], closed: [] }); // prettier-ignore
+        localStorage["satisfactory-composer plans"] ??= JSON.stringify({ open: "b", tabs: [{ id: "", name: "A" }, { id: "b", name: "B" }] }); // prettier-ignore
       },
     },
     async (page) => {

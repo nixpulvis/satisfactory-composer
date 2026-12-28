@@ -18,18 +18,16 @@ export interface TabActions<Visit> {
   text(): string;
   empty(): boolean;
   fail(message: string): void;
+  /** Undo can take back a close now, or not any more. */
+  undoes(): void;
 }
 
-/** So many closed plans can come back. */
-const CLOSED = 5;
-
 /** key is the storage of this page. With from, the page starts with a copy of what another page has there. */
-export function createTabs<Visit>(box: HTMLElement, reopen: HTMLElement, key: string, from: string, page: TabActions<Visit>) {
+export function createTabs<Visit>(box: HTMLElement, key: string, from: string, page: TabActions<Visit>) {
   let tabs: Tab<Visit>[] = [],
-    closed: Tab<Visit>[] = [],
     now: Tab<Visit> | undefined,
-    /** The person closed a plan, and did nothing else after that. */
-    recent = false,
+    /** The plan that the person closed, if they did nothing else after that. Undo brings it back. */
+    gone: { t: Tab<Visit>; at: number; text: string | null; fresh?: Tab<Visit> } | undefined,
     renaming = false,
     /** The browser did not keep the plan, and the person knows it. */
     told = false;
@@ -64,20 +62,20 @@ export function createTabs<Visit>(box: HTMLElement, reopen: HTMLElement, key: st
       }
     },
     textOf = (id: string) => get(nameOf(key, id)) ?? get(nameOf(from, id)) ?? (id ? null : get("satisfactory-planner")),
-    readList = (text: string | null): { open?: string; tabs: Names; closed: Names } => {
+    readList = (text: string | null): { open?: string; tabs: Names } => {
       try {
-        const { open, tabs, closed } = JSON.parse(text ?? "{}"),
-          names = (l: unknown): Names => (Array.isArray(l) ? l.filter((t) => typeof t?.id === "string" && typeof t.name === "string").map(({ id, name }) => ({ id, name })) : []),
-          shown = names(tabs);
-        return { open, tabs: shown, closed: names(closed).filter((c) => !shown.some((t) => t.id === c.id)) };
+        const { open, tabs } = JSON.parse(text ?? "{}");
+        return {
+          open,
+          tabs: Array.isArray(tabs) ? tabs.filter((t) => typeof t?.id === "string" && typeof t.name === "string").map(({ id, name }) => ({ id, name })) : [],
+        };
       } catch {
-        return { tabs: [], closed: [] };
+        return { tabs: [] };
       }
     },
     save = () => now && keep(nameOf(key, now.id), page.text()),
     saveList = () => {
-      const names = (l: Tab<Visit>[]) => l.map(({ id, name }) => ({ id, name }));
-      keep(listOf(key), JSON.stringify({ open: now?.id, tabs: names(tabs), closed: names(closed) }));
+      keep(listOf(key), JSON.stringify({ open: now?.id, tabs: tabs.map(({ id, name }) => ({ id, name })) }));
       show();
     };
 
@@ -85,16 +83,13 @@ export function createTabs<Visit>(box: HTMLElement, reopen: HTMLElement, key: st
   addEventListener("storage", (e) => {
     if (!now) return;
     if (e.key === listOf(key) && e.newValue) {
-      const list = readList(e.newValue),
-        known = [...tabs, ...closed],
-        same = (l: Names) => l.map((t) => Object.assign(known.find((k) => k.id === t.id) ?? { id: t.id }, { name: t.name }) as Tab<Visit>);
-      tabs = same(list.tabs);
+      const known = tabs;
+      tabs = readList(e.newValue).tabs.map((t) => Object.assign(known.find((k) => k.id === t.id) ?? { id: t.id }, { name: t.name }));
       // The plan that shows here stays, also if the other window closed it.
       if (!tabs.includes(now)) tabs.push(now);
-      closed = same(list.closed).filter((t) => t !== now);
       show();
     }
-    for (const t of [...tabs, ...closed]) if (t !== now && e.key === nameOf(key, t.id)) delete t.visit;
+    for (const t of tabs) if (t !== now && e.key === nameOf(key, t.id)) delete t.visit;
   });
 
   // ---- The plans ----
@@ -116,16 +111,15 @@ export function createTabs<Visit>(box: HTMLElement, reopen: HTMLElement, key: st
       return false;
     }
     delete to.visit;
-    recent = false;
+    gone = undefined;
     return true;
   }
-  const make = (name?: string): Tab<Visit> => {
-      const used = [...tabs, ...closed];
+  const make = (name?: string, others = tabs): Tab<Visit> => {
       let id: string,
         n = 1;
       do id = Math.random().toString(36).slice(2, 10);
-      while (used.some((t) => t.id === id));
-      while (tabs.some((t) => t.name === "Plan " + n)) n++;
+      while (tabs.some((t) => t.id === id));
+      while (others.some((t) => t.name === "Plan " + n)) n++;
       return { id, name: name || "Plan " + n };
     },
     cannot = (t: Tab<Visit>) => {
@@ -139,11 +133,11 @@ export function createTabs<Visit>(box: HTMLElement, reopen: HTMLElement, key: st
     const old = now,
       bare = text !== undefined && page.empty(),
       t = make(name);
-    if (!old || !(await open(t, text))) return false;
-    if (bare) {
-      tabs[tabs.indexOf(old)] = t;
-      drop(old.id);
-    } else tabs.push(t);
+    if (!old) return false;
+    if (bare) t.id = old.id;
+    if (!(await open(t, text))) return false;
+    if (bare) tabs[tabs.indexOf(old)] = t;
+    else tabs.push(t);
     saveList();
     return true;
   }
@@ -157,41 +151,48 @@ export function createTabs<Visit>(box: HTMLElement, reopen: HTMLElement, key: st
     const at = tabs.indexOf(t),
       bare = t === now && page.empty(),
       rest = tabs.filter((q) => q !== t);
+    let fresh: Tab<Visit> | undefined;
     if (t === now) {
       const next = [...rest.slice(at), ...rest.slice(0, at).reverse()].find((q) => !q.bad);
       if (!next || !(await open(next))) {
-        const other = make();
-        await open(other);
-        rest.splice(at, 0, other);
+        fresh = make(undefined, rest);
+        await open(fresh);
+        rest.splice(at, 0, fresh);
       }
     }
     tabs = rest;
-    if (bare) drop(t.id);
-    else closed.push(t);
-    for (const q of closed.splice(0, closed.length - CLOSED)) drop(q.id);
-    recent = !bare;
+    gone = bare ? undefined : { t, at, text: textOf(t.id), fresh };
+    drop(t.id);
     saveList();
+    page.undoes();
     current()?.focus();
   }
-  reopen.onclick = async () => {
-    const t = closed.at(-1);
-    if (!now || !t) return;
-    if (!(await open(t))) return cannot(t);
-    closed = closed.filter((c) => c !== t);
-    tabs.push(t);
+  /** Bring back the plan that the person just closed. */
+  async function unclose() {
+    if (!now || !gone) return;
+    const { t, at, text, fresh } = gone;
+    if (text !== null) keep(nameOf(key, t.id), text);
+    if (!t.bad && !(await open(t))) return cannot(t);
+    gone = undefined;
+    // The new plan that came in its place is still empty.
+    if (fresh) {
+      tabs = tabs.filter((q) => q !== fresh);
+      drop(fresh.id);
+    }
+    tabs.splice(at, 0, t);
     saveList();
-  };
+    page.undoes();
+  }
 
   // ---- What shows ----
   const nodes = new Map<string, HTMLElement>(),
-    back = el("button", { type: "button", className: "reopen", onclick: () => reopen.click() }),
     more = el("button", { type: "button", id: "new-plan", className: "icon", title: "New plan", ariaLabel: "New plan", onclick: () => add() });
   more.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>';
   const current = () => now && nodes.get(now.id)?.querySelector<HTMLElement>(".plan-name");
   function nodeOf(t: Tab<Visit>) {
     let n = nodes.get(t.id);
     if (!n) {
-      const x = el("button", { type: "button", className: "icon close", onclick: () => close(t) });
+      const x = el("button", { type: "button", className: "icon close" });
       x.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8"/></svg>';
       n = el("div", { className: "tab" }, el("button", { type: "button", className: "plan-name" }), x);
       nodes.set(t.id, n);
@@ -200,25 +201,21 @@ export function createTabs<Visit>(box: HTMLElement, reopen: HTMLElement, key: st
   }
   function show() {
     if (renaming) return;
-    const list = [...tabs.map(nodeOf), ...(recent && closed.length ? [back] : []), more];
-    // The elements stay, because the second press of a double-click must find the same one.
+    const list = [...tabs.map(nodeOf), more];
+    // The elements stay, so that a press that also ends a rename still finds its button.
     if (list.length !== box.children.length || list.some((n, i) => n !== box.children[i])) box.replaceChildren(...list);
     for (const id of nodes.keys()) if (!tabs.some((t) => t.id === id)) nodes.delete(id);
     for (const t of tabs) {
       const [name, x] = nodeOf(t).children as unknown as [HTMLButtonElement, HTMLButtonElement],
         on = t === now;
       name.textContent = t.name;
-      name.title = on ? "Double-click to rename" : "";
+      name.title = on ? "Rename" : "";
       name.ariaCurrent = on ? "true" : null;
-      name.onclick = () => choose(t);
-      name.ondblclick = () => rename(t);
-      name.onkeydown = (e) => e.key === "F2" && rename(t);
+      name.onclick = () => (t === now ? rename(t) : choose(t));
+      x.onclick = () => close(t);
       x.title = x.ariaLabel = "Close " + t.name;
       x.hidden = !on && !t.bad;
     }
-    const last = closed.at(-1);
-    reopen.hidden = !last;
-    reopen.textContent = back.textContent = last ? "Reopen " + last.name : "";
     if (now) nodes.get(now.id)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   function rename(t: Tab<Visit>) {
@@ -246,7 +243,6 @@ export function createTabs<Visit>(box: HTMLElement, reopen: HTMLElement, key: st
   // A page that starts with a copy has no list of its own yet.
   const list = readList(get(listOf(key)) ?? (get(key) === null ? get(listOf(from)) : null));
   tabs = list.tabs.length ? list.tabs : [{ id: "", name: "Plan 1" }];
-  closed = list.closed;
   show();
 
   return {
@@ -255,12 +251,10 @@ export function createTabs<Visit>(box: HTMLElement, reopen: HTMLElement, key: st
     /** The plan that shows. */
     id: () => now?.id,
     name: () => now?.name ?? "",
-    /** The person changed the plan, thus the button to take back a close goes away. The menu still has it. */
-    edited() {
-      if (!recent) return;
-      recent = false;
-      show();
-    },
+    canUnclose: () => !!gone,
+    unclose,
+    /** The person changed the plan, thus Undo is for that now. */
+    edited: () => (gone = undefined),
     /** Show the plan that was open the last time. Until then, the page keeps nothing, thus it can't lose a plan. */
     async start() {
       const t = tabs.find((t) => t.id === list.open) ?? tabs[0];
