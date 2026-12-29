@@ -21,6 +21,8 @@ export interface Card {
   y: number;
   h: number;
   count: string;
+  /** How fast its copies are. The count is then only their number, and the person can set it. */
+  speed?: string;
   limit?: number;
   /** Why the limit is too low. */
   held?: string;
@@ -348,7 +350,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         min: "0",
         step: "any",
         inputMode: "decimal",
-        placeholder: "∞",
+        placeholder: c.count,
         value: c.limit === undefined ? "" : String(c.limit),
         ariaInvalid: c.held ? "true" : null,
         title: c.held ?? "",
@@ -371,12 +373,10 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
               el(
                 "div",
                 { className: "foot" },
-                el("b", {}, c.count),
-                c.kind === "outpost"
-                  ? el("button", { type: "button", className: "open", onclick: () => act.open(c.id) }, "Open")
-                  : c.kind === "sink"
-                    ? ""
-                    : el("label", { title: "The most copies that you build. The whole factory keeps to it." }, "Max", limit),
+                ...(c.speed === undefined
+                  ? [el("b", {}, c.count)]
+                  : [el("label", { title: "How many there are. Leave it empty to take as many as needed." }, limit, "×"), el("span", { className: "speed" }, c.speed)]),
+                ...(c.kind === "outpost" ? [el("button", { type: "button", className: "open", onclick: () => act.open(c.id) }, "Open")] : []),
               ),
             ]),
       );

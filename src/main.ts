@@ -1605,7 +1605,8 @@ function showGraph() {
       kind: "blueprint",
       title: s.name,
       h: cardHeight(plan, sources, result, c.id),
-      count: copies ? `${copies} × at ${percent(speed)}` : "Not used",
+      count: number(copies),
+      speed: copies ? `at ${percent(speed)}` : "Not used",
       limit: c.limit,
       held: heldText(c.id),
       warn: problems([c.id]),
@@ -2448,8 +2449,8 @@ function placeDetails(p: Place): Node[] {
       el(
         "p",
         { className: "big" },
-        copies ? `${copies} ${copyWord(p, copies)} at ${percent(speed)}` : made.length ? "Not used" : "Makes nothing",
-        ...(copies && size ? [" ", el("small", {}, size)] : []),
+        // The count and the clock speed are in the fields.
+        copies ? size : made.length ? "Not used" : "Makes nothing",
       ),
       // What a limit holds back shows at the fields.
       ...warnings(result.problems.filter((q) => q.place === p.id && !q.short)),
@@ -2470,15 +2471,9 @@ function placeDetails(p: Place): Node[] {
   }
   // Without a number of the person, the field shows what it makes for the others.
   const feeds = feedsOthers(plan, sources, p.id),
-    leave = `Leave it empty to make as much as ${feeds ? "the others need" : "the limits permit"}`,
+    leave = `Leave it empty to make as much as ${feeds ? "the others need" : "possible"}`,
     // What an empty field means.
-    note = !p.goal
-      ? "As much as the others need."
-      : !p.goal.most
-        ? ""
-        : p.id in result.most
-          ? "As much as the limits permit."
-          : `One ${copyWord(p, 1)}, because nothing has a limit.`,
+    note = !p.goal ? "As much as the others need." : !p.goal.most ? "" : p.id in result.most ? "As much as possible." : `One ${copyWord(p, 1)}, because no count is set.`,
     goal =
       made.length &&
       field(
@@ -2505,23 +2500,26 @@ function placeDetails(p: Place): Node[] {
         true,
       ),
     limit = field(
-      "Limit",
+      "Count",
       withUnit(
         numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), {
-          props: { placeholder: "None", title: "The most that you build. The whole factory keeps to it." },
+          props: { placeholder: number(copies), title: "Leave it empty to take as many as needed. The whole factory keeps to what you set." },
         }),
         copyWord(p, 2),
       ),
     ),
     top = topSpeed(s),
     clock = field(
-      "Highest clock",
+      "Clock",
       withUnit(
         numberInput("clock", p.clock && +(p.clock * 100).toFixed(4), (v) => (v ? (p.clock = v / 100) : delete p.clock), {
           min: 1,
           max: +(top * 100).toFixed(2),
           why: top < MOST_CLOCK ? "Faster than that, one of its machines, belts or pipes can't keep up." : undefined,
-          props: { placeholder: m && p.limit !== undefined ? "250" : "100", title: "The highest clock speed that the page may use" },
+          props: {
+            placeholder: String(+((copies ? speed : 1) * 100).toFixed(1)),
+            title: "The highest clock speed. Leave it empty to take what is needed, up to 100%, or up to 250% for the nodes that you have.",
+          },
         }),
         "%",
       ),
@@ -2551,7 +2549,11 @@ function placeDetails(p: Place): Node[] {
       ...(made.length && most.speed <= top ? [" ", button(`Overclock to ${percent(faster)}`, () => change(() => (p.clock = faster)), { id: "overclock" })] : []),
     );
   }
-  if (speed > 1.00001) settings.push(el("p", { className: "soft", id: "shards" }, counted(pieceShards(s.piece, speed) * copies, "Power Shard")));
+  const about = [
+    ...(p.clock !== undefined && copies && speed < p.clock * 0.9995 ? [`Only ${percent(speed)} is needed.`] : []),
+    ...(speed > 1.00001 ? [counted(pieceShards(s.piece, speed) * copies, "Power Shard")] : []),
+  ];
+  if (about.length) settings.push(el("p", { className: "soft", id: "shards" }, about.join(" ")));
   if (m) settings.push(el("div", { className: "fields" }, ...mineFields(p, m)));
   if (restOf(plan, result, p))
     settings.push(

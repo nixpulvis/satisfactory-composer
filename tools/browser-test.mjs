@@ -74,6 +74,8 @@ const holdWorker = () => {
     list.forEach((f) => f());
   };
 };
+/** The count and the clock speed in the details, also if the page works them out: "3 at 87.5%". */
+const sizeOf = (page) => page.evaluate(() => ["limit", "clock"].map((id) => ((i) => i.value || i.placeholder)(document.getElementById(id))).join(" at ") + "%");
 /** The details have two halves: "Plan" and "Build". */
 const half = (page, name) => page.click(`#half-${name}`);
 /** Wait until the page has drawn after a change of size. The views follow their size only with a frame, and a busy computer can need long for one. */
@@ -215,7 +217,7 @@ await Promise.all([
     await half(page, "Plan");
     const tops = await page.locator(".actions button").evaluateAll((l) => l.map((b) => b.offsetTop));
     check(`details: the buttons are in one line: ${tops}`, tops.length === 3 && new Set(tops).size === 1);
-    check("details: tell the machines and the power", /9 copies at 92\.6% 54 machines, 158\.4 MW/.test(await text("#chosen")));
+    check("details: tell the machines and the power", (await sizeOf(page)) === "9 at 92.6%" && /54 machines, 158\.4 MW/.test(await text("#chosen")));
     // The keys on the buttons.
     await page.keyboard.press("b");
     check("keys: B opens Build", await page.isVisible("#joining"));
@@ -381,15 +383,19 @@ await Promise.all([
     await page.keyboard.type("iron rod constructor x4");
     await page.keyboard.press("Enter");
     // A limit on the first blueprint makes nothing larger. On a press, all that comes after it grows until it uses all ingots.
-    const before3 = await total();
+    const rates = async () => (await total()).match(/[\d.,]+\/min/g).join(),
+      before3 = await rates();
     await smelter.locator("input").fill("3");
     await smelter.locator("input").press("Tab");
-    check("graph: a limit makes nothing larger", (await total()) === before3);
+    check("graph: a limit makes nothing larger", (await rates()) === before3);
     await smelter.locator(".name").click();
     await page.click("#use-all");
     check(
       "graph: a press uses all that a limit permits",
-      /3 × at 100%/.test(await smelter.innerText()) && /Iron Rod\s+120\/min/.test(await total()) && /Iron Plate\s+160\/min/.test(await total()),
+      (await smelter.locator(".foot input").getAttribute("placeholder")) === "3" &&
+        /at 100%/.test(await smelter.innerText()) &&
+        /Iron Rod\s+120\/min/.test(await total()) &&
+        /Iron Plate\s+160\/min/.test(await total()),
     );
     // Connect and disconnect two cards that are there.
     const plates = await card("Iron Plate Constructor x4").locator(".name").boundingBox();
@@ -469,9 +475,9 @@ await Promise.all([
     check("mines: the example has three", (await page.locator(".name", { hasText: / Mine$/ }).count()) === 3 && !(await sums()).includes("Needs from outside"));
     check("utility lines: join the mines", (await lines()) === 4 && /Utility lines[^]*Coal Mine to Steel Ingot Foundry\s+\d+ m/.test(await total()));
     await card("Iron Ore Mine").locator(".name").click();
-    check("mines: count their nodes", /3 nodes at 87\.5%/.test(await text("#chosen")));
+    check("mines: count their nodes", (await sizeOf(page)) === "3 at 87.5%");
     await page.selectOption("#node", "pure");
-    check("mines: a pure node makes the double", /2 nodes at 65\.6%/.test(await text("#chosen")) && (await lines()) === 4);
+    check("mines: a pure node makes the double", (await sizeOf(page)) === "2 at 65.6%" && (await lines()) === 4);
     await page.locator('.hit[data-wire$="Desc_Coal"]').dispatchEvent("pointerdown", { button: 0 });
     await more();
     check("utility lines: say what to build", /Foundations\s+\d+/.test(await text("#chosen")));
@@ -790,8 +796,8 @@ await Promise.all([
     await open("Motor Assembler");
     const before = await saved();
     for (const [id, v, text] of [
-      ["#goal", 0, "This must be more than 0. Leave it empty to make as much as the limits permit."],
-      ["#goal", -5, "This must be more than 0. Leave it empty to make as much as the limits permit."],
+      ["#goal", 0, "This must be more than 0. Leave it empty to make as much as possible."],
+      ["#goal", -5, "This must be more than 0. Leave it empty to make as much as possible."],
       ["#limit", -1, "This must be 0 or more."],
       ["#clock", 400, "This must be from 1 to 250."],
     ]) {
@@ -813,7 +819,7 @@ await Promise.all([
       "impossible: a higher clock speed repairs it",
       !(await page.locator("#details .error").count()) &&
         (await page.inputValue("#clock")) === "150" &&
-        /^2 copies at 150%/.test(await page.locator("#chosen .big").innerText()) &&
+        (await page.inputValue("#limit")) === "2" &&
         (await page.locator("#shards").innerText()) === "4 Power Shards",
     );
     // A limit at another blueprint: both say so, with the way to the other one.
@@ -830,23 +836,32 @@ await Promise.all([
     await put("#goal", "");
     check(
       `impossible: an empty rate is as much as possible: ${await rate()}`,
-      (await rate()) === "|4.8|Output|As much as the limits permit." && !(await page.locator("#details .error").count()),
+      (await rate()) === "|4.8|Output|As much as possible." && !(await page.locator("#details .error").count()),
     );
     await open("Rotor Assembler");
     await put("#limit", 8);
     await open("Motor Assembler");
-    check(`impossible: it follows the limit: ${await rate()}`, (await rate()) === "|9.6|Output|As much as the limits permit.");
+    check(`impossible: it follows the limit: ${await rate()}`, (await rate()) === "|9.6|Output|As much as possible.");
     await page.reload();
     await page.waitForSelector(".card");
     await open("Rotor Assembler");
     await put("#limit", "");
     await open("Motor Assembler");
-    check(`impossible: its own limit counts too: ${await rate()}`, (await rate()) === "|30|Output|As much as the limits permit.");
+    check(`impossible: its own limit counts too: ${await rate()}`, (await rate()) === "|30|Output|As much as possible.");
     await put("#limit", "");
     // Its highest clock is still 150%.
-    check(`impossible: without a limit, it is one copy at its highest clock: ${await rate()}`, (await rate()) === "|15|Output|One copy, because nothing has a limit.");
+    check(`impossible: without a limit, it is one copy at its highest clock: ${await rate()}`, (await rate()) === "|15|Output|One copy, because no count is set.");
     await put("#clock", 250);
-    check(`impossible: one copy follows the clock: ${await rate()}`, (await rate()).startsWith("|25|") && /^1 copy at 250%/.test(await page.locator("#chosen .big").innerText()));
+    check(`impossible: one copy follows the clock: ${await rate()}`, (await rate()).startsWith("|25|") && (await page.getAttribute("#limit", "placeholder")) === "1");
+    // What the person sets is what there is. The page works out the rest.
+    await put("#goal", 15);
+    await put("#clock", "");
+    await put("#limit", 3);
+    check("impossible: all copies share the work", (await page.getAttribute("#clock", "placeholder")) === "50" && (await page.locator(".card.on .speed").innerText()) === "at 50%");
+    await put("#clock", 200);
+    check("impossible: says that less speed is enough", (await page.locator("#shards").innerText()) === "Only 50% is needed.");
+    await put("#limit", "");
+    await put("#goal", "");
     await put("#clock", "");
     check(`impossible: and back: ${await rate()}`, (await rate()).startsWith("|10|"));
     // The field on the card.
@@ -1326,16 +1341,21 @@ await Promise.all([
       .locator(".choices button:visible", { hasText: /^Iron Plate/ })
       .first()
       .click();
-    check("machines: adds one with its recipe", /^Constructor: Iron Plate\s+1 machine at 100%/.test(await chosen()));
+    check("machines: adds one with its recipe", /^Constructor: Iron Plate\s/.test(await chosen()) && (await sizeOf(page)) === "1 at 100%");
     await page.fill("#goal", "90");
     await page.press("#goal", "Tab");
-    check("machines: as many as the rate needs", /5 machines at 90%/.test(await chosen()) && /Iron Ingot\s[^/]*\s135\/min/.test(await chosen()));
+    check("machines: as many as the rate needs", (await sizeOf(page)) === "5 at 90%" && /Iron Ingot\s[^/]*\s135\/min/.test(await chosen()));
     // An input offers machines before blueprints.
     await card("Constructor: Iron Plate").locator(".end.in").click();
     const groups = await page.locator(".choices h3").allInnerTexts();
     check(`machines: come first for a machine: ${groups}`, groups[0] === "Machines" && groups.includes("From the example"));
     await page.keyboard.press("Enter");
-    check("machines: a pull adds the next one", (await saved()).links.length === 1 && /5 × at 90%/.test(await card("Smelter: Iron Ingot").innerText()));
+    check(
+      "machines: a pull adds the next one",
+      (await saved()).links.length === 1 &&
+        /at 90%/.test(await card("Smelter: Iron Ingot").innerText()) &&
+        (await card("Smelter: Iron Ingot").locator(".foot input").getAttribute("placeholder")) === "5",
+    );
     // All that a machine needs comes from machines and mines.
     await page.locator("#chosen .primary", { hasText: "Add all" }).click();
     check("machines: get their ore from a mine", (await saved()).places.at(-1).source.startsWith("mine:Desc_OreIron"));

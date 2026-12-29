@@ -547,7 +547,7 @@ button.icon {
 .card.on {
   box-shadow: 0 0 0 3px var(--or);
 }
-.card.warned .foot b::before {
+.card.warned .foot::before {
   content: "!";
   display: inline-block;
   width: 20px;
@@ -644,6 +644,9 @@ button.end.out {
   border-color: #fff;
   scale: 1.35;
 }
+.speed {
+  padding-inline-end: 6px;
+}
 .foot {
   display: flex;
   align-items: center;
@@ -716,21 +719,34 @@ button.open {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 14px;
+  margin-inline: -7px auto;
 }
-/* A limit shows on its card. The field for one shows when it is of use. */
-.foot label {
-  opacity: 0;
-}
-.card:is(:hover, .on, .limited, :focus-within) .foot label {
-  opacity: 1;
-}
+/* The count looks like a text until it is of use as a field. It is gray if the page works it out. */
 .foot label input:not([type="file"]) {
-  width: 66px;
+  width: 58px;
   min-height: 32px;
   padding: 0 6px;
+  font-weight: 600;
   appearance: textfield;
+  background: none;
+  border-color: transparent;
+  min-width: 32px;
+  max-width: 84px;
+  &::placeholder {
+    color: #a9acb6;
+    opacity: 1;
+  }
+  @supports (field-sizing: content) {
+    field-sizing: content;
+    width: auto;
+  }
+}
+.card:is(:hover, .on, .limited, :focus-within) .foot label input {
   background: #1b1c20;
+  border-color: #5b5e69;
+  &[aria-invalid="true"] {
+    border-color: var(--bad);
+  }
 }
 
 /* The list where a person lets go of a connection */
