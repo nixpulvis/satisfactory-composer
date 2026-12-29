@@ -21,6 +21,8 @@ export interface Box {
 const STUB = 14,
   CLEAR = 9,
   ROOM = 9,
+  /** How far beside another line a line turns. */
+  BESIDE = 12,
   /** A bend starts this far before its corner. */
   CORNER = 12;
 /** The height of a text, how far the square of an input or an output stands out of its card, and the least space around a text. */
@@ -118,6 +120,8 @@ export function wiresOf(runs: Run[], boxes: Box[], kept = new Map<string, Vec2[]
       const short = path.length > 2 ? Math.max(0, a[0] - path[1][0]) + Math.max(0, path.at(-2)![0] - b[0]) : 0;
       return { hits, price: long + 2 * short + HIT * hits };
     },
+    /** No way is shorter than this. */
+    least = (r: Run) => Math.abs(r.to[0] - r.from[0]) + Math.abs(r.to[1] - r.from[1]),
     tight = (r: Run) => r.to[0] > r.from[0] && r.to[0] - r.from[0] <= 2 * STUB,
     /** Takes each place for a turn that makes the line cheaper. */
     tryAll = (r: Run, start: number[], others: Other[], fits: (v: number, i: number) => number = (v) => v) => {
@@ -136,13 +140,26 @@ export function wiresOf(runs: Run[], boxes: Box[], kept = new Map<string, Vec2[]
           },
           /** Two bends need room for their curves. Without it, the step between two parts goes away, if there is enough space beside it. So does a larger one that makes the line much longer. */
           even() {
+            const tryAt = (i: number, v: number, gain: number) => {
+              if (v === at[i]) return;
+              // The cheap test first: the length alone.
+              const p = pathOf(r.from, r.to, at.with(i, fits(v, i)));
+              if (p.slice(1).reduce((n, q, j) => n + Math.abs(q[0] - p[j][0]) + Math.abs(q[1] - p[j][1]), -2 * STUB) >= result.best.price - gain) return;
+              const now = look(at.with(i, fits(v, i))),
+                hits = (path: Vec2[]) => priceOf(r, path, others, 0).hits;
+              if (now.price < result.best.price - gain && hits(now.path) <= hits(result.best.path)) ((result.best = now), (at = now.at));
+            };
             for (let i = 0; i < at.length; i++)
-              for (const v of [[r.from[1], ...at][i - 1], [...at, r.to[1]][i + 2]]) {
-                if (v === undefined || v === at[i]) continue;
-                const now = look(at.with(i, fits(v, i))),
-                  hits = (path: Vec2[]) => priceOf(r, path, others, 0).hits;
-                if (now.price < result.best.price - (Math.abs(v - at[i]) < 2 * CORNER ? 0 : GAIN) && hits(now.path) <= hits(result.best.path)) ((result.best = now), (at = now.at));
-              }
+              for (const v of [[r.from[1], ...at][i - 1], [...at, r.to[1]][i + 2]]) if (v !== undefined) tryAt(i, v, Math.abs(v - at[i]) < 2 * CORNER ? 0 : GAIN);
+            // A line that makes a detour can turn earlier or later, beside any card or line. The router does not know all of these places, and it finds no way through a gap that is only just wide enough.
+            for (let i = 0; i < at.length && result.best.price > least(r) + GAIN; i++) {
+              const k = i % 2;
+              const places = new Set([
+                ...areas.flatMap(({ min, max }) => [min[k] - STUB, max[k] + STUB]),
+                ...others.flatMap(({ from, to }) => [Math.min(from[2 * k], to[2 * k]) - BESIDE, Math.max(from[2 * k], to[2 * k]) + BESIDE]),
+              ]);
+              for (const v of places) tryAt(i, v, GAIN);
+            }
           },
         };
       return result;
@@ -213,8 +230,7 @@ export function wiresOf(runs: Run[], boxes: Box[], kept = new Map<string, Vec2[]
         all.set(r.id, path);
         last.turns.set(r.id, { from: r.from, to: r.to, at });
       };
-    // No way is shorter than the straight distance.
-    if (old && (tight(r) || (!old.hits && old.price <= Math.abs(r.to[0] - r.from[0]) + Math.abs(r.to[1] - r.from[1]) + GAIN))) {
+    if (old && (tight(r) || (!old.hits && old.price <= least(r) + GAIN))) {
       set(old.path, old.at);
       continue;
     }

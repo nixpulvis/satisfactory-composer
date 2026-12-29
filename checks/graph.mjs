@@ -1,6 +1,6 @@
 // The texts of the connections in the graph: none covers a card, an input, an output or another text, and it is clear whose text each one is.
 import { CARD } from "../src/plan.ts";
-import { labelsOf, wideOf, wiresOf } from "../src/wires.ts";
+import { labelsOf, memory, settle, wideOf, wiresOf } from "../src/wires.ts";
 import { productionLines } from "./lines.mjs";
 import { check, finish } from "./looks.mjs";
 
@@ -43,6 +43,25 @@ for (const gap of [CARD.gap, 110])
     const turned = ({ from, to, id, wide }) => ({ id, wide, into: "a", out: id, from: [-to[0], to[1]], to: [-from[0], from[1]] });
     texts(`two outputs, ${dy} lower, ${gap} apart`, [turned(run("near", boxes[1])), turned(run("far", boxes[2]))], boxes.map((b) => ({ ...b, x: -b.x - b.w }))); // prettier-ignore
   }
+
+// Two lines go through a narrow gap above a card after a drag. The lower one turns up right beside the other one, and does not first go around the card.
+{
+  const boxes = [[370, 52, 168], [79, 257, 170], [458, 287, 140]].map(([x, y, h]) => ({ x, y, w: 274, h })), // prettier-ignore
+    runs = [
+      { id: "pipe", out: "c", into: "a1", from: [732, 347], to: [370, 112] },
+      { id: "wire", out: "w", into: "a2", from: [700, 520], to: [370, 153], wide: 38 },
+    ],
+    last = memory();
+  wiresOf(runs, boxes, undefined, last);
+  last.turns.get("wire").at = [757, 243, 333];
+  last.turns.get("pipe").at = [746, 250, 74];
+  const left = Math.min(
+    ...settle(runs, boxes, last)
+      .get("pipe")
+      .map(([x]) => x),
+  );
+  check(left > 300, `a line in a narrow gap goes out to ${left}`);
+}
 
 // Whole production lines, after Tidy up.
 for (const { name, runs, boxes } of productionLines()) texts(name, runs, boxes);
