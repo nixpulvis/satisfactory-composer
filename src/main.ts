@@ -1030,9 +1030,10 @@ function shapesOf(p: Place) {
     return machineShapeOf(s, marks, !column, column === stack.columns - 1 || i === n - 1);
   };
 }
-/** What to build: everything, and what a person adds to the blueprints by hand. */
+/** What to build: everything, what the blueprints bring, and what a person adds to them by hand. */
 interface PartList {
   all: Parts;
+  inside: Parts;
   added: Parts;
 }
 /** The parts of some places, and of the connections and the utility lines between them. */
@@ -1078,7 +1079,7 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
   }
   const all = new Map(inside);
   for (const [key, n] of added) addPart(all, key, n);
-  return { all, added };
+  return { all, inside, added };
 }
 /** A part of a belt or a pipe between the places. */
 interface Stretch {
@@ -1119,22 +1120,35 @@ const partName = (key: string): Child => {
   return el("span", {}, swatch, key);
 };
 const isLine = (key: string) => /^(Belt|Pipe) Mk\.\d$/.test(key);
-function partRows(id: string, title: string, parts: Parts): Node[] {
+function partRows(id: string, parts: Parts, hidden = false): Node {
   const rows = [...parts].filter(([, n]) => n > 0.5).sort(([a], [b]) => rankOf(a) - rankOf(b) || a.localeCompare(b));
-  if (!rows.length) return [];
+  return el(
+    "div",
+    { id, className: "lines", hidden },
+    rows.length ? ul(rows.map(([key, n]) => [partName(key), number(Math.round(n)) + (isLine(key) || key === "Hypertube" ? " m" : "")])) : el("p", { className: "soft" }, "None."),
+  );
+}
+/** Which buildings the list has. The choice stays for the next blueprint too. */
+const GROUPS = ["All", "Blueprints", "By hand"] as const;
+let group: (typeof GROUPS)[number] = "All";
+/** All buildings, those in the blueprints, and the others. Without a blueprint, a person builds all of them by hand. */
+function partLists(places: Place[], own?: Strand[]): Node[] {
+  const { all, inside, added } = partsFor(places, own);
+  if (!all.size) return [];
+  const title = el("h3", {}, "Buildings");
+  if (!places.some((p) => !isSingle(p) && result.copies[p.id].copies)) return [title, partRows("all-buildings", all)];
   return [
-    el("h3", {}, title),
-    el("div", { id, className: "lines" }, ul(rows.map(([key, n]) => [partName(key), number(Math.round(n)) + (isLine(key) || key === "Hypertube" ? " m" : "")]))),
+    title,
+    el(
+      "div",
+      { className: "halves small", role: "group", ariaLabel: "Which buildings" },
+      ...GROUPS.map((name, i) => button(name, () => ((group = name), showDetails()), { id: `group-${i}`, ariaPressed: String(group === name) })),
+    ),
+    partRows("all-buildings", all, group !== "All"),
+    partRows("in-blueprints", inside, group !== "Blueprints"),
+    partRows("by-hand", added, group !== "By hand"),
   ];
 }
-/** All parts, and then those that no blueprint brings. Without a blueprint, the two are the same. */
-const partLists = (places: Place[], own?: Strand[]): Node[] => {
-  const { all, added } = partsFor(places, own);
-  return [
-    ...partRows("parts", "All parts", all),
-    ...(places.some((p) => !isSingle(p) && result.copies[p.id].copies) ? partRows("added", "In addition to the blueprints", added) : []),
-  ];
-};
 const GROUND = new THREE.LineBasicMaterial({ color: 0x3a3c45 }),
   PICKED = new THREE.LineBasicMaterial({ color: 0xfa9549 }),
   mark = (color: number) => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }),

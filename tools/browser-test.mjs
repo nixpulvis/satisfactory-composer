@@ -557,7 +557,7 @@ await Promise.all([
     );
     await half(page, "Build");
     const lines = await page
-      .locator("#parts li:has(.swatch)")
+      .locator("#all-buildings li:has(.swatch)")
       .evaluateAll((l) => l.map((e) => [e.innerText.replace(/\s+/g, " "), getComputedStyle(e.querySelector(".swatch")).backgroundColor]));
     check(
       `row: lists its belts with their colors: ${JSON.stringify(lines)}`,
@@ -595,8 +595,8 @@ await Promise.all([
     // The ingots leave on belts that part later: the list has the belt that carries them all, as in the model.
     await page.locator('.hit[data-wire$="Desc_IronIngot"]').dispatchEvent("pointerdown", { button: 0 });
     await placed(page);
-    await page.waitForSelector("#parts li:has(.swatch)");
-    const list = (await page.locator("#parts li:has(.swatch)").allInnerTexts()).map((t) => t.split(/\n/)[0].trim());
+    await page.waitForSelector("#all-buildings li:has(.swatch)");
+    const list = (await page.locator("#all-buildings li:has(.swatch)").allInnerTexts()).map((t) => t.split(/\n/)[0].trim());
     check(`shared: a connection lists the belts of the model, each one once: ${list}`, list.includes("Belt Mk.6") && new Set(list).size === list.length);
   }),
   // The numbers that the person set, several blueprints at once, and the lists for the game.
@@ -654,10 +654,19 @@ await Promise.all([
     await put("#clock", 150);
     await half(page, "Build");
     const place = await list("#place"),
-      parts = await list("#parts"),
-      added = await list("#added");
+      parts = await list("#all-buildings"),
+      added = await list("#by-hand");
     check(`details: says what to place: ${JSON.stringify(place)}`, /^2/.test(place.Copies) && place["Clock of each machine"] === "150%" && place["Power Shards"] === "4");
-    check(`details: all parts, and what the blueprints do not have: ${JSON.stringify(added)}`, parts.Assembler === "4" && !added.Assembler && added["Power Shard"] === "4");
+    check(`details: all buildings, and what the blueprints do not have: ${JSON.stringify(added)}`, parts.Assembler === "4" && !added.Assembler && added["Power Shard"] === "4");
+    const inside = await list("#in-blueprints"),
+      count = (l, key) => +(l[key] ?? "0").replace(/[^\d.]/g, "");
+    check(
+      `details: the blueprints and the rest are all: ${JSON.stringify(inside)}`,
+      inside.Assembler === "4" && Object.keys(parts).every((key) => Math.abs(count(inside, key) + count(added, key) - count(parts, key)) <= 1),
+    );
+    await page.getByRole("button", { name: "By hand" }).click();
+    check("details: shows one group of buildings", (await page.isVisible("#by-hand")) && !(await page.isVisible("#all-buildings")) && !(await page.isVisible("#in-blueprints")));
+    await page.getByRole("button", { name: "All", exact: true }).click();
     await page.getByLabel("Stator Assembler x2: built").check();
     check("details: the card shows what is built", (await card("Stator Assembler").locator(".is-built").count()) === 1);
     await half(page, "Plan");
@@ -680,7 +689,7 @@ await Promise.all([
       "details: one copy has the same buttons",
       (await page.locator(".to-build .steps").count()) === (await page.locator(".to-build li").count()) && /0 of 1/.test(await page.locator(".to-build").first().innerText()),
     );
-    const whole = await list("#added");
+    const whole = await list("#by-hand");
     check(
       `details: the factory has all that is added: ${JSON.stringify(whole)}`,
       whole["Miner Mk.2"] && whole.Hypertube && whole["Power Shard"] === "6" && (await page.locator("#to-change li").count()) > 0,
@@ -688,7 +697,7 @@ await Promise.all([
     // Single machines are in no blueprint, thus there is one list.
     await page.locator("#close").click();
     await open("Iron Ore Mine");
-    check("details: a mine has one list of parts", (await page.locator("#parts").count()) === 1 && !(await page.locator("#added").count()));
+    check("details: a mine has one list of buildings", (await page.locator("#all-buildings").count()) === 1 && !(await page.locator("#by-hand").count()));
   }),
   // Two blueprints share a belt of ingots. One of them needs few, thus its belts are slower than in its file, inside and outside.
   visit("slow", "", {}, async (page) => {
@@ -710,8 +719,8 @@ await Promise.all([
     await page.waitForSelector(".card");
     await placed(page);
     const lines = async () => {
-        await page.waitForSelector("#parts li:has(.swatch)");
-        return (await page.locator("#parts li:has(.swatch)").allInnerTexts()).map((t) => t.split(/\n/)[0].trim()).join();
+        await page.waitForSelector("#all-buildings li:has(.swatch)");
+        return (await page.locator("#all-buildings li:has(.swatch)").allInnerTexts()).map((t) => t.split(/\n/)[0].trim()).join();
       },
       inside = async (name) => {
         await page.locator(".card .name", { hasText: name }).click();

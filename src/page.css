@@ -958,6 +958,14 @@ button.open {
   min-height: 36px;
   border-color: transparent;
 }
+.halves.small {
+  margin: 6px 0 4px;
+}
+.halves.small button {
+  min-height: 30px;
+  padding: 0 4px;
+  font-size: 14px;
+}
 .halves [aria-pressed="true"] {
   background: #43454f;
 }
