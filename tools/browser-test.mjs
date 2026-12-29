@@ -149,10 +149,19 @@ await Promise.all([
     const sum = await total();
     // The details take a part of the page, and all cards are still in sight.
     await press("Motor Assembler");
-    await page.waitForTimeout(200);
-    const side = await page.locator("#details").boundingBox(),
-      last = await page.locator(".card.on").boundingBox();
-    check("app: the details cover nothing", last.x + last.width <= side.x && (await page.locator(".panes").boundingBox()).width <= side.x + 1);
+    // The views get their new size a moment after the details open, and on a busy computer later.
+    const free = await page
+      .waitForFunction(
+        () => {
+          const box = (q) => document.querySelector(q).getBoundingClientRect(),
+            side = box("#details").left;
+          return box(".card.on").right <= side && box(".panes").width <= side + 1;
+        },
+        undefined,
+        { timeout: 5000 },
+      )
+      .catch(() => {});
+    check("app: the details cover nothing", !!free);
     check(
       "app: the example has the right numbers",
       [/19 blueprints/, /Motor\s+10\/min/, /Iron Ore\s+315\/min/, /Copper Ore\s+80\/min/, /Coal\s+90\/min/, /Rotor Assembler\s+9 at 92\.6%/].every((r) => r.test(sum)),
