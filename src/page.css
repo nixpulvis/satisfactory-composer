@@ -550,16 +550,38 @@ button.icon {
   color: #ededf0;
   background: #2a2c33;
   border-radius: 8px;
-  box-shadow: 0 0 0 1px #4d505c;
   /* A click opens the details. */
   cursor: pointer;
 }
-/* Blueprints stand out from single machines. */
-.card.blueprint {
-  box-shadow: 0 0 0 2px #4a78a8;
+/* The line around a card. graph.ts has its size and the widths. */
+.edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
 }
-.card.on {
-  box-shadow: 0 0 0 3px var(--or);
+.edge rect {
+  --line: var(--edge-1);
+  x: calc(var(--line) / -2);
+  y: calc(var(--line) / -2);
+  width: calc(var(--w) + var(--line));
+  height: calc(var(--h) + var(--line));
+  rx: 8px;
+  fill: none;
+  stroke: #4d505c;
+  stroke-width: var(--line);
+}
+/* Blueprints stand out from single machines. */
+.card.blueprint .edge rect {
+  --line: var(--edge-2);
+  stroke: #4a78a8;
+}
+.card.on .edge rect:not(.outer) {
+  --line: var(--edge-3);
+  stroke: var(--or);
 }
 .card.warned .foot::before {
   content: "!";
@@ -572,8 +594,9 @@ button.icon {
   background: var(--or);
   color: var(--dk);
 }
-.card.over {
-  box-shadow: 0 0 0 4px #fff;
+.card.over .edge rect:not(.outer) {
+  --line: var(--edge-4);
+  stroke: #fff;
 }
 .card.no {
   opacity: 0.35;
@@ -696,8 +719,16 @@ button.open {
 }
 .card.outpost {
   background: #2f3140;
-  outline: 2px solid #6d7189;
-  outline-offset: 4px;
+}
+.edge .outer {
+  --line: var(--edge-2);
+  --far: calc(var(--edge-4) + var(--line) / 2);
+  x: calc(-1 * var(--far));
+  y: calc(-1 * var(--far));
+  width: calc(var(--w) + 2 * var(--far));
+  height: calc(var(--h) + 2 * var(--far));
+  rx: 12px;
+  stroke: #6d7189;
 }
 .card.outpost .name {
   background: #474b63;
@@ -707,9 +738,20 @@ button.open {
   cursor: default;
 }
 .card.gate .name {
+  height: 30px;
   background: none;
+  font-size: 15px;
   color: #b3b5be;
   cursor: default;
+}
+.card.gate:has(.out) .name {
+  text-align: end;
+}
+.card.gate .ends {
+  grid-template-columns: 1fr;
+}
+.card.gate .ends > :empty {
+  display: none;
 }
 .card.moves {
   z-index: 1;
