@@ -21,9 +21,8 @@ export interface Card {
   y: number;
   h: number;
   count: string;
-  /** How fast its copies are. The count is then only their number, and the person can set it. */
+  /** How fast its copies are. */
   speed?: string;
-  limit?: number;
   /** Why the limit is too low. */
   held?: string;
   warn?: string;
@@ -60,7 +59,6 @@ export interface GraphActions {
   /** The person let go of cards on an outpost. */
   into(ids: string[], outpost: string): void;
   open(id: string): void;
-  limit(id: string, value: number | undefined): void;
   /** The person let go of a connection on a card. */
   join(end: End, id: string): void;
   /** The person let go of a connection where nothing is, or pressed an input or an output. */
@@ -344,27 +342,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         b.onpointerdown = (p) => pull(p, e);
         return b;
       },
-      limit = el("input", {
-        id: "max-" + c.id,
-        type: "number",
-        min: "0",
-        step: "any",
-        inputMode: "decimal",
-        placeholder: c.count,
-        value: c.limit === undefined ? "" : String(c.limit),
-        ariaInvalid: c.held ? "true" : null,
-        title: c.held ?? "",
-        onchange() {
-          const v = limit.value.trim(),
-            wrong = limit.validity.badInput || +v < 0;
-          limit.ariaInvalid = wrong ? "true" : null;
-          limit.title = wrong ? "This must be 0 or more." : "";
-          if (!wrong) act.limit(c.id, v ? +v : undefined);
-        },
-      }),
       n = el(
         "div",
-        { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : "") + (c.limit === undefined ? "" : " limited"), title: c.warn ?? "" },
+        { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : ""), title: c.warn ?? "" },
         el("button", { type: "button", className: "name", title: c.title, onclick: (e: MouseEvent) => e.detail || pick(c.id, e) }, c.title),
         el("div", { className: "ends" }, el("div", {}, ...c.inputs.map((s) => end(s, false))), el("div", {}, ...c.outputs.map((s) => end(s, true)))),
         ...(c.kind === "gate"
@@ -373,9 +353,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
               el(
                 "div",
                 { className: "foot" },
-                ...(c.speed === undefined
-                  ? [el("b", {}, c.count)]
-                  : [el("label", { title: "How many there are. Leave it empty to take as many as needed." }, limit, "×"), el("span", { className: "speed" }, c.speed)]),
+                el("b", { className: c.held ? "held" : "", title: c.held ?? "" }, c.count),
+                ...(c.speed ? [el("span", { className: "speed" }, c.speed)] : []),
                 ...(c.kind === "outpost" ? [el("button", { type: "button", className: "open", onclick: () => act.open(c.id) }, "Open")] : []),
               ),
             ]),

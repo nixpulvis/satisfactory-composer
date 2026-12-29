@@ -88,12 +88,10 @@ import {
   rowsHeight,
   snap,
   takes,
-  restOf,
   putCards,
   toFree,
   toSink,
   unit,
-  useAll,
   work,
   type Outpost,
   type Place,
@@ -1517,7 +1515,6 @@ const graph = createGraph($("graph"), {
   },
   into: (ids, outpost) => moveTo(ids, outpost, false),
   open: enter,
-  limit: (id, v) => change(() => (v === undefined ? delete byId(id).limit : (byId(id).limit = v))),
   join: joinCards,
   pull: (end, { at, to }) => askFor([end], at, { node: to }),
   add: ({ at, to }) => askAny(at, to),
@@ -1605,9 +1602,8 @@ function showGraph() {
       kind: "blueprint",
       title: s.name,
       h: cardHeight(plan, sources, result, c.id),
-      count: number(copies),
-      speed: copies ? `at ${percent(speed)}` : "Not used",
-      limit: c.limit,
+      count: copies ? `${number(copies)} ×` : "Not used",
+      speed: copies ? `at ${percent(speed)}` : undefined,
       held: heldText(c.id),
       warn: problems([c.id]),
       inputs: net(false),
@@ -2555,14 +2551,6 @@ function placeDetails(p: Place): Node[] {
   ];
   if (about.length) settings.push(el("p", { className: "soft", id: "shards" }, about.join(" ")));
   if (m) settings.push(el("div", { className: "fields" }, ...mineFields(p, m)));
-  if (restOf(plan, result, p))
-    settings.push(
-      el(
-        "div",
-        { className: "files" },
-        button("Use all of it", () => change(() => useAll(plan, result, p)), { id: "use-all", title: "Make as much as this limit permits" }),
-      ),
-    );
   if (copies > 1 && canStack(s)) settings.push(...stackFields(p, s, copies));
 
   const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)),
@@ -2783,7 +2771,7 @@ $("example").onclick = async () => {
   await loadExample();
   const s = fromExample("motor:2")!;
   change(() => {
-    const p: Place = { id: "p1", source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item: "Desc_Motor", rate: 10 } };
+    const p: Place = { id: "p1", source: s.key, x: 0, y: 0, z: 0, turn: 0 };
     plan = { places: [snap(p, s)], links: [] };
     fill(plan, sources, p, standardBlueprint);
   });

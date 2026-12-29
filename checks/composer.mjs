@@ -8,7 +8,7 @@ import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
-import { connect, fill, giveWork, layout, makersOf, restOf, topSpeed, useAll, mendLinks, work } from "../src/plan.ts";
+import { connect, fill, giveWork, layout, makersOf, topSpeed, mendLinks, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
@@ -513,13 +513,13 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   // Each second one has the rows and floors of the person.
   check(small[0] < 0.75 * small[1], `Reflow takes ${small[0]} m² with its own stacks, and ${small[1]} m² with those of the person`);
 }
-// Fewer or more nodes change nothing after the mine. The nodes that are left go faster, and only a press uses more of them.
+// With a rate of the person, fewer or more nodes change nothing after the mine: the nodes go faster. Without a rate, the factory uses all of them.
 {
   const all = new Map(["Desc_SteelPipe", "Desc_SteelPlate", "Desc_SteelIngot"].map((i) => machineSource(machineKey(usualRecipe(i)))).map((s) => [s.key, s])),
     key = (item) => machineKey(usualRecipe(item)),
     coal = mineSource(mineKey("Desc_Coal")),
     at = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
-    plan = { places: [at("coal", coal.key), at("steel", key("Desc_SteelIngot")), at("pipe", key("Desc_SteelPipe"), { goal: { item: "Desc_SteelPipe", rate: 160, auto: true } }), at("beam", key("Desc_SteelPlate"))], links: [] }, // prettier-ignore
+    plan = { places: [at("coal", coal.key), at("steel", key("Desc_SteelIngot")), at("pipe", key("Desc_SteelPipe"), { goal: { item: "Desc_SteelPipe", rate: 160 } }), at("beam", key("Desc_SteelPlate"), { goal: { item: "Desc_SteelPlate", rate: 15 } })], links: [] }, // prettier-ignore
     of = (id) => plan.places.find((p) => p.id === id),
     size = () => {
       giveWork(plan, all);
@@ -539,10 +539,17 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
     check(after(r) === after(free), `mines: a limit of ${limit} changes ${after(free)} to ${after(r)}`);
     check(near(r.copies.coal.copies * r.copies.coal.speed * 120, need) && r.copies.coal.copies <= limit, `mines: ${JSON.stringify(r.copies.coal)} with ${limit} nodes`);
   }
-  const rest = restOf(plan, size(), of("coal"));
-  useAll(plan, size(), of("coal"));
-  const full = size();
-  check(rest > 1 && near(full.runs.coal, 6) && near(full.runs.pipe / full.runs.beam, free.runs.pipe / free.runs.beam), `mines: ${JSON.stringify(full.runs)} do not use all`);
+  // The second end has no rate, thus it takes all that is left.
+  delete of("beam").goal;
+  const two = size();
+  check(near(two.runs.coal, 6 * 2.5) && near(two.runs.pipe, free.runs.pipe), `mines: ${JSON.stringify(two.runs)} do not use all`);
+  // A number that the page chose in a plan from before stays, if the factory would change without it.
+  of("beam").goal = { item: "Desc_SteelPlate", rate: 15, auto: true };
+  const old = size();
+  check(after(old) === after(free) && !of("beam").goal.most, `mines: a plan from before changes to ${after(old)}`);
+  delete of("coal").limit;
+  check(after(size()) === after(free) && of("beam").goal.most, "mines: without a limit, the number of a plan from before must go");
+  of("beam").goal = { item: "Desc_SteelPlate", rate: 15 };
   // Without more speed, there is less, and the page says so.
   Object.assign(of("coal"), { limit: 1, clock: 1 });
   const less = size();

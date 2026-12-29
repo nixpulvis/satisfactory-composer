@@ -61,7 +61,8 @@ export interface Place {
   clock?: number;
   /**
    * What it must make. auto is a goal of the page itself, for a blueprint that feeds nothing. It goes away when the person connects it.
-   * most is an end without a number: it makes as much as the limits permit, or one copy if there is no limit.
+   * most is an end without a number: it makes as much as the limits permit, or one copy if there is no limit. All goals of the page have it, but
+   * plans from before can have a number.
    */
   goal?: Goal & { auto?: boolean };
   /** The corner of its card in the graph. */
@@ -210,7 +211,7 @@ export function work(plan: Plan, sources: Sources): Result {
       left = s.spare[p.id],
       made = Object.keys(piece.net).filter((i) => piece.net[i] > 0),
       inLoop = plan.links.some((l) => l.to === p.id && comesAfter(plan, p.id, l.from));
-    if (p.goal?.auto && inLoop && s.reached[p.id] < 0.001 && !places.some((q) => q.limit === 0))
+    if (p.goal?.auto && inLoop && s.runs[p.id] < 0.001 && !places.some((q) => q.limit === 0))
       problems.push({ place: p.id, text: `${name} is in a loop that uses more than it makes, so it can't run. Connect another source for one of its inputs.` });
     // A machine with two products stops when one of them has no place to go.
     for (const i of made) {
@@ -336,18 +337,19 @@ export function connect(plan: Plan, sources: Sources, from: Place, to: Place, it
 export function mainItem({ piece: { machines, net } }: Source): string | undefined {
   return machines.map((g) => RECIPES[g.recipe].out[0][0]).find((i) => net[i] > 0) ?? Object.keys(net).find((i) => net[i] > 0);
 }
-/**
- * Each blueprint that feeds nothing has work of its own: one copy, until the person says how much it should make. It then keeps that work. A limit
- * makes nothing larger, because then one change would change the whole factory (useAll).
- */
 /** If a place makes something for others. What only comes back, such as water, is not what the blueprint is for. A sink takes only what is left, thus it gives no work. */
 export const feedsOthers = (plan: Plan, sources: Sources, id: string) => plan.links.some((l) => l.from === id && !comesBack(plan, sources, l) && !toSink(plan, sources, l));
+/** Each blueprint that feeds nothing has work of its own: as much as the limits permit, until the person says how much it should make. */
 export function giveWork(plan: Plan, sources: Sources) {
   const old = new Map(plan.places.map((p) => [p.id, p.goal])),
-    /** What the page chose before, if the blueprint still makes it. */
+    /** The page keeps the item, if the blueprint still makes it. A number in a plan from before stays only where the factory would change without it. */
     workOf = (p: Place, s: Source, item: string): Place["goal"] => {
       const was = old.get(p.id);
-      return was?.auto && s.piece.net[was.item] > 0 ? was : { item, rate: s.piece.net[item], auto: true };
+      if (was?.auto && s.piece.net[was.item] > 0) item = was.item;
+      const rate = s.piece.net[item],
+        held = p.clock !== undefined || plan.places.some((q) => q.limit !== undefined && comesAfter(plan, q.id, p.id));
+      if (was?.auto && !was.most && s.piece.net[was.item] > 0 && (held || Math.abs(was.rate - rate) > 1e-3)) return was;
+      return { item, rate, auto: true, most: true };
     };
   for (const p of plan.places) {
     const s = sources.get(p.source),
@@ -364,17 +366,6 @@ export function giveWork(plan: Plan, sources: Sources) {
     if (item && !plan.places.some((q) => q.goal && comesAfter(plan, p.id, q.id))) p.goal = workOf(p, s, item);
   }
 }
-/** How much larger all that comes after a place with a limit can be, until it uses all of it. Without a value, the place is in use, or the person chose what to make. */
-export function restOf(plan: Plan, { runs }: Pick<Result, "runs">, { id, limit }: Place): number | undefined {
-  const ends = plan.places.filter((p) => p.goal && comesAfter(plan, id, p.id));
-  if (limit && runs[id] > 1e-6 && runs[id] < limit * 0.999 && ends.every((p) => p.goal!.auto && !p.goal!.most)) return limit / runs[id];
-}
-/** Make as much as a place with a limit permits. All that it feeds grows by the same part. */
-export function useAll(plan: Plan, result: Pick<Result, "runs">, place: Place) {
-  const by = restOf(plan, result, place);
-  if (by) for (const p of plan.places) if (p.goal && comesAfter(plan, place.id, p.id)) p.goal.rate = Math.floor(p.goal.rate * by * 1e4 + 1e-3) / 1e4;
-}
-
 /** The places that only feed this one, directly or through others. A place with a goal of the person has a use of its own. */
 export function onlyFor(plan: Plan, sources: Sources, id: string): Place[] {
   const gone = new Set([id]);

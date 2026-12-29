@@ -189,11 +189,11 @@ await Promise.all([
       "app: the example has the right numbers",
       [/19 blueprints/, /Motor\s+10\/min/, /Iron Ore\s+315\/min/, /Copper Ore\s+80\/min/, /Coal\s+90\/min/, /Rotor Assembler\s+9 at 92\.6%/].every((r) => r.test(sum)),
     );
-    // A limit makes less, and the page says so.
+    // A limit makes less.
     await press("Rotor Assembler");
     await page.fill("#limit", "3");
     await page.press("#limit", "Tab");
-    check("app: a limit makes less", /makes only 3\.6 of 10 Motor/.test(await total()));
+    check("app: a limit makes less", /Motor\s+3\.6\/min/.test(await total()));
     await page.click("#undo");
     check("app: undo", (await total()).includes("Iron Ore\n315/min"));
     // Remove with the keyboard, but not while the person types. And remove what only feeds a blueprint.
@@ -382,21 +382,16 @@ await Promise.all([
     await pull(smelter.locator(".end.out i"), graph.x + graph.width / 2, graph.y + graph.height - 70);
     await page.keyboard.type("iron rod constructor x4");
     await page.keyboard.press("Enter");
-    // A limit on the first blueprint makes nothing larger. On a press, all that comes after it grows until it uses all ingots.
-    const rates = async () => (await total()).match(/[\d.,]+\/min/g).join(),
-      before3 = await rates();
-    await smelter.locator("input").fill("3");
-    await smelter.locator("input").press("Tab");
-    check("graph: a limit makes nothing larger", (await rates()) === before3);
+    // Neither end has a rate, so both grow with a limit on the first blueprint, until they use all ingots.
     await smelter.locator(".name").click();
-    await page.click("#use-all");
+    await page.fill("#limit", "3");
+    await page.press("#limit", "Tab");
+    const made = await total();
     check(
-      "graph: a press uses all that a limit permits",
-      (await smelter.locator(".foot input").getAttribute("placeholder")) === "3" &&
-        /at 100%/.test(await smelter.innerText()) &&
-        /Iron Rod\s+120\/min/.test(await total()) &&
-        /Iron Plate\s+160\/min/.test(await total()),
+      `graph: the ends use all that a limit permits: ${made}`,
+      /at 100%/.test(await smelter.innerText()) && /Iron Rod\s+120\/min/.test(made) && /Iron Plate\s+160\/min/.test(made),
     );
+    check("graph: a card has nothing to type in", !(await page.locator(".card input").count()));
     // Connect and disconnect two cards that are there.
     const plates = await card("Iron Plate Constructor x4").locator(".name").boundingBox();
     await pull(smelter.locator(".end.out i"), plates.x + 60, plates.y + 10);
@@ -545,7 +540,6 @@ await Promise.all([
     const upgrades = async (copies) => {
       await page.fill("#limit", String(copies));
       await page.press("#limit", "Tab");
-      await page.click("#use-all");
       await page.fill("#rows", "1");
       await page.press("#rows", "Tab");
       await placed(page);
@@ -794,6 +788,12 @@ await Promise.all([
     await page.click("#example");
     await placed(page);
     await open("Motor Assembler");
+    check(
+      "impossible: a new factory starts with an empty rate",
+      (await page.inputValue("#goal")) === "" &&
+        (await page.getAttribute("#goal", "placeholder")) === "10" &&
+        /^Output/.test(await page.locator("label", { has: page.locator("#goal") }).innerText()),
+    );
     const before = await saved();
     for (const [id, v, text] of [
       ["#goal", 0, "This must be more than 0. Leave it empty to make as much as possible."],
@@ -826,7 +826,7 @@ await Promise.all([
     await open("Rotor Assembler");
     await put("#limit", 4);
     check(`impossible: a limit says who needs more: ${await field("#limit")}`, /^4: Motor Assembler x2 needs \d+ copies here\./.test(await field("#limit")));
-    check("impossible: the limit is red in the graph too", (await page.locator('.card .foot input[aria-invalid="true"]').count()) === 1);
+    check("impossible: the limit is red in the graph too", (await page.locator(".card .foot .held").count()) === 1);
     await page.locator("#limit-error button").first().click();
     check(`impossible: the rate names the limit: ${await field("#goal")}`, /is possible\. Rotor Assembler is limited to 4 copies\.$/.test(await field("#goal")));
     // Without a rate, the end of the line makes what the limit permits, and follows it.
@@ -864,12 +864,6 @@ await Promise.all([
     await put("#goal", "");
     await put("#clock", "");
     check(`impossible: and back: ${await rate()}`, (await rate()).startsWith("|10|"));
-    // The field on the card.
-    const max = page.locator(".card", { hasText: "Coal Mine" }).locator(".foot input");
-    await page.locator(".card", { hasText: "Coal Mine" }).hover();
-    await max.fill("-1");
-    await max.press("Tab");
-    check("impossible: a card keeps the number too", (await max.inputValue()) === "-1" && (await max.getAttribute("aria-invalid")) === "true");
   }),
   visit("layout", "", {}, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
@@ -1354,7 +1348,7 @@ await Promise.all([
       "machines: a pull adds the next one",
       (await saved()).links.length === 1 &&
         /at 90%/.test(await card("Smelter: Iron Ingot").innerText()) &&
-        (await card("Smelter: Iron Ingot").locator(".foot input").getAttribute("placeholder")) === "5",
+        (await card("Smelter: Iron Ingot").locator(".foot b").innerText()) === "5 ×",
     );
     // All that a machine needs comes from machines and mines.
     await page.locator("#chosen .primary", { hasText: "Add all" }).click();

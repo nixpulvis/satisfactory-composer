@@ -5,7 +5,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Add blueprint files of the game (`.sbp`), or use the example blueprints.
 - Add single machines with a recipe, to think a production line through before you make a blueprint for it.
 - Drag from an input or an output to add the next blueprint or machine, or to connect two.
-- Set a rate, and the rest of the factory follows. Gray numbers are worked out, and the ones that you type are fixed. A count that you set makes nothing larger, until you press Use all of it. At the end of a line, leave the rate empty to make as much as possible.
+- Set a rate, and the rest of the factory follows. Gray numbers are worked out, and the ones that you type are fixed. At the end of a line, the rate starts empty: it makes as much as the counts that you set permit, or one copy if you set none.
 - A number that is not possible stays in its field, in red, and the field says why. If a count holds something back, the page names it.
 - Give a blueprint or a machine a higher clock speed, and it needs fewer copies. The page counts the Power Shards.
 - Say how many nodes you have. If they are not enough, the miners get a higher clock speed, up to the one that you permit.
