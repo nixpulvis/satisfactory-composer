@@ -1,6 +1,7 @@
 // Opens the built app in a real browser. With words after the command, only the visits with one of them in their name run.
 //
 //   npm run build && node tools/browser-test.mjs phone
+import os from "node:os";
 import path from "node:path";
 import { folder, launch, open } from "./browser.mjs";
 
@@ -30,10 +31,25 @@ const drawsModel = async (page) => {
 };
 const browser = await launch();
 const only = process.argv.slice(2);
+/** Each page draws 3D without a graphics card. If too many are open at the same time, one of them can wait so long that its test gives up. */
+const MOST = Math.max(2, os.availableParallelism());
+let free = MOST;
+const waiting = [];
 const visit = async (what, address, options, f) => {
   if (only.length && !only.some((w) => what.includes(w))) return;
+  if (free) free--;
+  else await new Promise((go) => waiting.push(go));
+  try {
+    await visitNow(what, address, options, f);
+  } finally {
+    // The place goes to the next one.
+    if (waiting.length) waiting.shift()();
+    else free++;
+  }
+};
+const visitNow = async (what, address, options, f) => {
   const s = await open(browser, files, { address: "http://site.test/" + address, ...options });
-  // All visits run at the same time, and on a slow computer a page can need more than the usual 30 seconds.
+  // Only a page that hangs needs this long. The usual 30 seconds can be too few on a slow computer.
   s.page.setDefaultTimeout(90000);
   try {
     await f(s.page);
@@ -65,36 +81,58 @@ const drawn = async (page, time) => {
   await page.waitForTimeout(time);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
 };
+/** What several visits do with the page of the app. */
+const toolsOf = (page) => {
+  const text = (id) => page.locator(id).innerText(),
+    // The numbers show on a press, and only if nothing is chosen. This reads all of them, and closes them again.
+    total = async () => {
+      await shut();
+      await page.click("#summary");
+      await page.evaluate(() => document.querySelectorAll("#total details").forEach((d) => (d.open = true)));
+      const t = await text("#total");
+      await shut();
+      return t;
+    },
+    shut = async () => {
+      while (await page.locator("#close").isVisible()) await page.click("#close");
+      await page.waitForTimeout(100);
+    },
+    // Add a blueprint with the button.
+    add = async (name) => {
+      await page.click("#add");
+      await page.keyboard.type(name);
+      await page.locator(".choices button", { hasText: new RegExp(`^${name}$`) }).click();
+    },
+    clear = async () => {
+      await page.click("#menu-button");
+      await page.click("#clear");
+    },
+    press = (name) => page.locator(".card .name", { hasText: name }).click(),
+    more = () => page.evaluate(() => document.querySelectorAll("#chosen details").forEach((d) => (d.open = true))),
+    saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+    card = (name) => page.locator(".card", { hasText: name }),
+    pull = async (from, x, y) => {
+      // The views get another size when the details open.
+      await drawn(page, 100);
+      const q = await from.boundingBox();
+      await page.mouse.move(q.x + q.width / 2, q.y + q.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(x, y, { steps: 5 });
+      await page.mouse.up();
+    },
+    sums = async () => (await total()).split(/^(?:Belts|Blueprints to build)/m)[0].split(/^Makes$/m)[1],
+    drop = async (from, to) => {
+      await drawn(page, 100);
+      const q = await to.boundingBox();
+      await pull(from, q.x + 60, q.y + 10);
+    };
+  return { text, total, shut, add, clear, press, more, saved, card, pull, sums, drop };
+};
 const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
 await Promise.all([
   visit("app", "", {}, async (page) => {
-    const text = (id) => page.locator(id).innerText(),
-      // The numbers show on a press, and only if nothing is chosen. This reads all of them, and closes them again.
-      total = async () => {
-        await shut();
-        await page.click("#summary");
-        await page.evaluate(() => document.querySelectorAll("#total details").forEach((d) => (d.open = true)));
-        const t = await text("#total");
-        await shut();
-        return t;
-      },
-      shut = async () => {
-        while (await page.locator("#close").isVisible()) await page.click("#close");
-        await page.waitForTimeout(100);
-      },
-      // Add a blueprint with the button.
-      add = async (name) => {
-        await page.click("#add");
-        await page.keyboard.type(name);
-        await page.locator(".choices button", { hasText: new RegExp(`^${name}$`) }).click();
-      },
-      clear = async () => {
-        await page.click("#menu-button");
-        await page.click("#clear");
-      },
-      press = (name) => page.locator(".card .name", { hasText: name }).click(),
-      more = () => page.evaluate(() => document.querySelectorAll("#chosen details").forEach((d) => (d.open = true)));
+    const { text, total, shut, add, clear, press, more } = toolsOf(page);
     await page.click("#add");
     await page.waitForFunction(() => document.querySelectorAll(".choices details button").length > 50);
     check("app: the list starts short", (await page.locator(".choices button:visible").count()) < 3);
@@ -144,7 +182,7 @@ await Promise.all([
       d = await far();
     await page.locator("#view canvas").hover();
     await page.mouse.wheel(0, -300);
-    await page.waitForTimeout(200);
+    for (let i = 0; i < 50 && (await far()) >= d; i++) await page.waitForTimeout(100);
     check("app: the wheel zooms", (await far()) < d);
     await page.click("[data-a=reset]");
     check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /Motor 10\/min\s+401\.7 MW/.test(await text("#summary")));
@@ -213,6 +251,10 @@ await Promise.all([
     await page.locator("[id='connect-Desc_IronIngot']").click();
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).first().click();
     check("app: a connection feeds the plates", /Iron Ore\s+240\/min/.test(await total()) && /Iron Ingot Smelter\s+2 at 100%/.test(await total()));
+  }),
+  visit("graph", "", {}, async (page) => {
+    const { total, add, clear, saved, card, pull } = toolsOf(page);
+    await add("Iron Ingot Smelter");
     // The dots of the graph keep their places among the cards at each size: the middle of each dot is where the view says.
     const dotsOff = () =>
         page.evaluate(() => {
@@ -250,18 +292,7 @@ await Promise.all([
     check(`graph: the dots stay in place while zooming: ${Math.max(...offs).toFixed(2)} pixels`, Math.max(...offs) < 0.35);
 
     // The graph: pull an input to an empty place, choose a blueprint, and give it a limit.
-    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
-      card = (name) => page.locator(".card", { hasText: name }),
-      pull = async (from, x, y) => {
-        // The views get another size when the details open.
-        await page.waitForTimeout(100);
-        const q = await from.boundingBox();
-        await page.mouse.move(q.x + q.width / 2, q.y + q.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(x, y, { steps: 5 });
-        await page.mouse.up();
-      },
-      graph = await page.locator("#graph").boundingBox();
+    const graph = await page.locator("#graph").boundingBox();
     await clear();
     await page.locator("#empty h1").dblclick();
     await page.keyboard.type("iron plate constructor x4");
@@ -312,18 +343,13 @@ await Promise.all([
     check("graph: a drag opens no details", !(await page.locator("#chosen").isVisible()));
     await card("Iron Plate Constructor x4").locator(".name").click();
     check("graph: a click opens the details", await page.locator("#chosen").isVisible());
-
+  }),
+  visit("outposts", "", {}, async (page) => {
+    const { more, saved, card, sums, drop } = toolsOf(page);
     // Outposts: group two blueprints, look inside, put one more in, and connect the outpost.
-    await clear();
     await page.click("#example");
-    await page.waitForTimeout(300);
-    const sums = async () => (await total()).split(/^(?:Belts|Blueprints to build)/m)[0].split(/^Makes$/m)[1],
-      numbers = await sums(),
-      drop = async (from, to) => {
-        await page.waitForTimeout(100);
-        const q = await to.boundingBox();
-        await pull(from, q.x + 60, q.y + 10);
-      },
+    await placed(page);
+    const numbers = await sums(),
       inside = async () => (await saved()).places.filter((q) => q.in === "o1").length;
     await card("Steel Ingot Foundry").locator(".name").click();
     await card("Steel Pipe Constructor")
@@ -361,11 +387,12 @@ await Promise.all([
     await more();
     await page.locator("#chosen button", { hasText: "Take apart" }).click();
     check("outposts: take one apart", (await works.count()) === 0 && (await page.locator(".card").count()) === 11 && (await sums()) === numbers);
-
+  }),
+  visit("mines", "", {}, async (page) => {
+    const { text, total, shut, add, clear, more, saved, card, sums } = toolsOf(page);
     // Mines and utility lines: the example has both. A mine changes with its node, and a connection can go on the ground.
-    await clear();
     await page.click("#example");
-    await page.waitForTimeout(300);
+    await placed(page);
     const lines = async () => [...(await total()).matchAll(/ m, (\d+) lines?/g)].reduce((sum, m) => sum + +m[1], 0);
     check("mines: the example has three", (await page.locator(".name", { hasText: / Mine$/ }).count()) === 3 && !(await sums()).includes("Needs from outside"));
     check("utility lines: join the mines", (await lines()) === 4 && /Utility lines to build[^]*Coal Mine to Steel Ingot Foundry\s+\d+ m/.test(await total()));
@@ -385,9 +412,11 @@ await Promise.all([
     await page.click("#summary");
     await page.click("#add-mines");
     check("mines: a button adds them for the raw items", (await saved()).places[1].source === "mine:Desc_OreIron normal MinerMk2" && (await saved()).links.length === 1);
-
-    // The same in the 3D view: pull the blue ball of an input to an empty place.
-    await clear();
+  }),
+  visit("model", "", {}, async (page) => {
+    const { add, saved, pull } = toolsOf(page),
+      graph = await page.locator("#graph").boundingBox();
+    // As in the graph: pull the blue ball of an input to an empty place.
     await add("Iron Plate Constructor x4");
     await page.click("#views [value=model]");
     await placed(page);
@@ -405,8 +434,8 @@ await Promise.all([
       ball = await found.jsonValue();
     await pull({ boundingBox: async () => ({ ...ball, width: 0, height: 0 }) }, graph.x + 30, graph.y + 400);
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).click();
-    p = await saved();
-    check("app: a pull in the 3D view adds and connects", p.places.length === 2 && p.links.length === 1 && p.links[0].from === "p2");
+    const p = await saved();
+    check("model: a pull in the 3D view adds and connects", p.places.length === 2 && p.links.length === 1 && p.links[0].from === "p2");
 
     // Move the plates with the mouse. The middle of the view is on the model after Reset view.
     const at = () =>
@@ -428,8 +457,8 @@ await Promise.all([
       await page.mouse.move(box.x + box.width / 2 + 200, box.y + box.height / 2 + dy, { steps: 4 });
       await page.mouse.up();
     }
-    check("app: moves a blueprint on the grid", (await at()) !== before);
-    check("app: a drag in the 3D view opens no details", !(await page.locator("#chosen").isVisible()));
+    check("model: moves a blueprint on the grid", (await at()) !== before);
+    check("model: a drag in the 3D view opens no details", !(await page.locator("#chosen").isVisible()));
   }),
   // A long row: the belts near its opening are faster than those of the file, and the details say which ones.
   visit("row", "", {}, async (page) => {
@@ -532,15 +561,18 @@ await Promise.all([
         await page.reload();
         // The page loads the plan after its files.
         await page.waitForSelector(".card");
+        await placed(page);
       },
       warned = () => page.locator(".card.warned").count();
     await page.click("#example");
+    await placed(page);
     // The person moved something, thus the page keeps all places.
     await put({ ...(await plan()), manual: true });
     await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
     const old = (await plan()).places;
     await page.locator("#chosen input").first().fill("60");
     await page.keyboard.press("Enter");
+    await placed(page);
     const now = await plan();
     check("room: a blueprint that grows moves the others away", now.manual && !(await warned()) && now.places.some((p, i) => p.z !== old[i].z));
     // Two in the same space, as after a drag.
@@ -553,6 +585,7 @@ await Promise.all([
       .first()
       .click({ position: { x: 20, y: 10 } });
     await page.getByRole("button", { name: "Make room" }).first().click();
+    await placed(page);
     check("room: one press moves them apart", !(await warned()));
   }),
   // Only Reflow, the slider and Tidy up put things in order. Nobody moved anything here, and still all of it stays.
@@ -1177,13 +1210,7 @@ await Promise.all([
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
     check("machines: a reload keeps them", JSON.stringify((await saved()).places) === before);
-    // The first picture comes a moment after the cards.
-    let drawn = 0;
-    for (let i = 0; i < 20 && drawn <= 20; i++) {
-      drawn = await colors(page, "#view canvas");
-      await page.waitForTimeout(100);
-    }
-    check("machines: draws them", drawn > 20);
+    check("machines: draws them", await drawsModel(page));
     await page.click("#summary");
     const sum = await page.locator("#total").innerText();
     check("machines: do not count as blueprints", /Machines to build/.test(sum) && !/blueprint/i.test(sum));
