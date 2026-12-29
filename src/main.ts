@@ -1735,9 +1735,17 @@ $("tidy").onclick = () => {
 };
 $("fit").onclick = graph.fit;
 
-/** With both views, they stand side by side, or the graph above the 3D model. It is a setting of the app, and not of a plan. */
-const SIDE = LIVE + " both";
-let side = setting(SIDE) === "side";
+/** With both views, they stand side by side, or the graph above the 3D model. The window decides, until the person chooses. That is a setting of the app, and not of a plan. */
+const SIDE = LIVE + " both",
+  // A square window is not landscape.
+  landscape = matchMedia("(orientation: landscape)");
+let sideChosen = setting(SIDE),
+  side = sideChosen ? sideChosen === "side" : landscape.matches;
+landscape.onchange = () => {
+  if (sideChosen) return;
+  side = landscape.matches;
+  views($("stage").dataset.views!);
+};
 /** Which views show: the graph, the 3D model, or both. */
 function views(what: string) {
   $("stage").dataset.views = what;
@@ -1754,7 +1762,7 @@ $("views").onclick = (e) => {
   // Both, when it already shows, turns the views.
   if (b.value === "both" && b.ariaPressed === "true") {
     side = !side;
-    keepSetting(SIDE, side ? "side" : "above");
+    keepSetting(SIDE, (sideChosen = side ? "side" : "above"));
   }
   views(b.value);
 };
