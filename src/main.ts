@@ -541,6 +541,15 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
   tabs = createTabs<Visit>($("plans"), KEY, LIVE, {
     text: () => toFile(),
     empty: () => isEmpty(),
+    emptyText(text) {
+      try {
+        const { places, outposts } = JSON.parse(text);
+        return Array.isArray(places) && !places.length && !outposts?.length;
+      } catch {
+        // The page can't read it, but the person can have something in it.
+        return false;
+      }
+    },
     fail: (message) => fail(message),
     undoes: () => showUndo(),
     leave() {
@@ -648,9 +657,9 @@ async function pasteText(text: string, node?: [number, number]) {
     }),
   );
 }
-/** If the person writes in a field or marked a text, the browser copies and pastes that. */
+/** If the person writes in a field, marked a text or has a question open, the browser copies and pastes by itself. */
 const FIELDS = "input:not([type=checkbox], [type=range]), select",
-  isText = (e: Event) => !!(e.target as Element).closest?.(`${FIELDS}, .chooser`) || !!getSelection()?.toString();
+  isText = (e: Event) => !!document.querySelector("dialog[open]") || !!(e.target as Element).closest?.(`${FIELDS}, .chooser`) || !!getSelection()?.toString();
 addEventListener("copy", (e) => {
   const text = isText(e) ? undefined : copyChosen();
   if (!text) return;
@@ -3288,6 +3297,8 @@ $("example").onclick = async () => {
   whenPlaced(resetView);
 };
 addEventListener("keydown", (e) => {
+  // The question before a plan closes has its own keys.
+  if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") {
     if (joining) stopJoining();
     else pressOn([]);

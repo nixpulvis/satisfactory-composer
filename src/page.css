@@ -110,6 +110,10 @@ select {
 }
 .tab button.close {
   width: 36px;
+  color: #b3b5be;
+}
+.tab:has([aria-current], input) button.close {
+  color: inherit;
 }
 .tab input {
   field-sizing: content;
@@ -871,6 +875,34 @@ button.open {
 /* A field with a worked out number has it as the placeholder. */
 .fields:not(.stack) input[type="number"][placeholder]:not([placeholder=""], :placeholder-shown, [aria-invalid="true"]) {
   color: var(--set);
+}
+
+/* The question before a plan closes. The space around it belongs to the form, so that a press on the dialog itself is one beside it. */
+.sure {
+  width: min(380px, 100vw - 32px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: inherit;
+  background: light-dark(#fff, #202126);
+  box-shadow: 0 10px 40px #0008;
+}
+.sure::backdrop {
+  background: #0009;
+}
+.sure form {
+  padding: 18px;
+}
+.sure h2 {
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+.sure p {
+  margin: 8px 0 0;
+}
+.sure .row {
+  justify-content: flex-end;
+  margin-top: 18px;
 }
 
 /* The list where a person lets go of a connection */
