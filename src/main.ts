@@ -27,6 +27,7 @@ import {
   hypertube,
   merge,
   repeat,
+  pipeMaterial,
   pipelineJunction,
   portsAt,
   powerPole,
@@ -1159,7 +1160,7 @@ const partName = (key: string): Child => {
   if (!isLine(key)) return key;
   const mark = +key.slice(-1),
     swatch = el("i", { className: "swatch" });
-  swatch.style.background = cssColor((key.startsWith("Pipe") ? MAT.pipe : beltMaterial(mark)).color.getHex());
+  swatch.style.background = cssColor((key.startsWith("Pipe") ? pipeMaterial : beltMaterial)(mark).color.getHex());
   return el("span", {}, swatch, key);
 };
 const isLine = (key: string) => /^(Belt|Pipe) Mk\.\d$/.test(key);
@@ -1333,8 +1334,9 @@ function build(model: Model) {
     const between: Vec3[][] = [];
     for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) {
       const v = rate.get(port)! * behind;
-      if (port.pipe) model.pipe(model.root, path);
-      else model.belt(model.root, path, { mark: beltMark(v, false) });
+      const mark = beltMark(v, port.pipe);
+      if (port.pipe) model.pipe(model.root, path, { mark });
+      else model.belt(model.root, path, { mark });
       if (!port.pipe && v > 0.001) between.push(path);
     }
     model.flow(model.root, between);
@@ -1374,7 +1376,7 @@ function build(model: Model) {
     const s = sourceOf(p);
     for (const { port, ...feed } of stackOf(p, s, result.copies[p.id].copies).feeds) {
       const rate = rateAt(plan, p, s, port, result);
-      branches(model, model.root, { ...feed, pipe: port.pipe, style: (share) => ({ mark: beltMark(rate * share, false), moving: rate * share > 0.001 }) });
+      branches(model, model.root, { ...feed, pipe: port.pipe, style: (share) => ({ mark: beltMark(rate * share, port.pipe), moving: rate * share > 0.001 }) });
     }
   }
   // The belts and the pipes between the blueprints. What two connections share is one belt that carries both.
@@ -1444,8 +1446,9 @@ const isOn = (path: Vec3[], at: THREE.Vector3) =>
   path.slice(1).some((q, i) => new THREE.Line3(new THREE.Vector3(...path[i]), new THREE.Vector3(...q)).closestPointToPoint(at, true, new THREE.Vector3()).distanceTo(at) < 0.05);
 /** A belt with its lifts, or a pipe. */
 function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
-  if (pipe) model.pipe(model.root, path);
-  else beltLine(model, model.root, path, { mark: beltMark(rate, false), moving: rate > 0.001 });
+  const mark = beltMark(rate, pipe);
+  if (pipe) model.pipe(model.root, path, { mark });
+  else beltLine(model, model.root, path, { mark, moving: rate > 0.001 });
 }
 /** The resource lines of the last model. Most changes leave them as they are. */
 let drawnLines = new Map<string, THREE.Object3D>();
