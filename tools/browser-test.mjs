@@ -866,11 +866,11 @@ await Promise.all([
     // A clock speed in the middle makes the end grow, if nothing else says how large the factory is.
     await put("#clock", "");
     await open("Stator Assembler");
-    await put("#clock", 150);
+    await put("#clock", 250);
     const chosen = page.locator(".card.on");
-    check(`impossible: a set clock is used: ${await chosen.innerText()}`, /2 ×\s+at 150%/.test(await chosen.innerText()) && !(await page.locator("#unused").count()));
+    check(`impossible: a set clock is used: ${await chosen.innerText()}`, /1 ×\s+at 250%/.test(await chosen.innerText()) && !(await page.locator("#unused").count()));
     await open("Motor Assembler");
-    check("impossible: the end grows with it", (await page.getAttribute("#goal", "placeholder")) === "15" && !(await page.locator("#goal-note").count()));
+    check("impossible: the end grows with it", (await page.getAttribute("#goal", "placeholder")) === "12.5" && !(await page.locator("#goal-note").count()));
     // An output in the middle is the most that it makes in all, and the end follows it.
     await open("Stator Assembler");
     await put("#goal", 12);
@@ -901,7 +901,7 @@ await Promise.all([
     await page.locator("#goal-error button").click();
     check(`impossible: says who needs more: ${await field("#goal")}`, (await field("#goal")) === "12: Motor Assembler x2 needs 40/min here.");
     await put("#goal", "");
-    await put("#clock", 150);
+    await put("#clock", 250);
     await open("Motor Assembler");
     await put("#goal", "");
     // Two clock speeds: the page says which one sets the size, and the other one can take over.
@@ -910,7 +910,7 @@ await Promise.all([
     const unused = () => page.locator("#unused").innerText();
     check(
       `impossible: says which clock speed sets the size: ${await unused()}`,
-      /^Only [\d.]+% is needed, because Stator Assembler x2 at 150% sets the size of the factory\. Use 200% here instead$/.test(await unused()) &&
+      /^Only [\d.]+% is needed, because Stator Assembler x2 at 250% sets the size of the factory\. Use 200% here instead$/.test(await unused()) &&
         /at [\d.]+% of 200%/.test(await chosen.innerText()),
     );
     await page.click("#size-by");

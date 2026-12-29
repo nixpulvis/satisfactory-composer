@@ -2190,10 +2190,12 @@ function sizedBy(p: Place): Place | undefined {
   const ends = plan.places.filter((q) => q.goal?.most && comesAfter(plan, p.id, q.id)),
     grown = ends.map((q) => result.grown[q.id]).find((id) => id && id !== p.id);
   if (grown) return byId(grown);
-  return plan.places.find((q) => {
+  const held = plan.places.find((q) => {
     const at = result.copies[q.id];
     return q !== p && (makesAll(q) || (q.limit && at?.speed > (q.clock ?? 1) * 0.9995)) && ends.some((e) => e.id in result.most && comesAfter(plan, q.id, e.id));
   });
+  // If no end is open, an output at the end of the line decides.
+  return held ?? plan.places.find((q) => q !== p && makesAll(q) && comesAfter(plan, p.id, q.id));
 }
 /** Change what a mine is. All of them have the same opening, thus the connections stay. */
 function remake(p: Place, key: string) {
@@ -2507,7 +2509,7 @@ function placeDetails(p: Place): Node[] {
     // If a clock speed sets the size, the green numbers in the graph say enough.
     note = !p.goal
       ? "As much as the others need."
-      : !p.goal.most || result.grown[p.id]
+      : !p.goal.most || (result.grown[p.id] ?? p.id) !== p.id
         ? ""
         : p.id in result.most
           ? "As much as possible."
@@ -2556,7 +2558,7 @@ function placeDetails(p: Place): Node[] {
           why: top < MOST_CLOCK ? "Faster than that, one of its machines, belts or pipes can't keep up." : undefined,
           props: {
             placeholder: String(+((copies ? speed : 1) * 100).toFixed(1)),
-            title: "The highest clock speed. Leave it empty to take what is needed, up to 100%, or up to 250% for the nodes that you have.",
+            title: "The highest clock speed. Leave it empty to take what is needed, up to 100%. If the nodes that you have are not enough for a set output, it can be up to 250%.",
           },
         }),
         "%",

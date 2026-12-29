@@ -140,9 +140,10 @@ export function topSpeed({ key, blueprint }: Source): number {
   if (!speeds.has(blueprint)) speeds.set(blueprint, Math.floor(mostSpeed(blueprint) * 1e4 + 1e-6) / 1e4);
   return speeds.get(blueprint)!;
 }
-/** How fast a place can go. Only a mine is overclocked without a word of the person. */
-function mostClock(p: Place, s: Source) {
-  const clock = p.clock ?? (mineOf(p.source) && p.limit !== undefined ? MOST_CLOCK : 1);
+/** How fast a place can go. Only a mine is overclocked without a word of the person, and only if its nodes are not enough for an output that is set. */
+function mostClock(plan: Plan, p: Place, s: Source) {
+  const needed = () => plan.places.some((q) => q.goal && !q.goal.most && comesAfter(plan, p.id, q.id)),
+    clock = p.clock ?? (mineOf(p.source) && p.limit !== undefined && needed() ? MOST_CLOCK : 1);
   return clock > 1 ? Math.min(clock, topSpeed(s)) : clock;
 }
 
@@ -165,7 +166,7 @@ export function work(plan: Plan, sources: Sources): Result {
     back = goesAround(plan, sources),
     early = goesFirst(plan, sources),
     fresh = (l: Joint) => plan.links.some((q) => q.to === l.to && q.item === l.item && !back.has(q.id)),
-    clock = (p: Place) => mostClock(p, sources.get(p.source)!),
+    clock = (p: Place) => mostClock(plan, p, sources.get(p.source)!),
     output = (p: Place) => outputRun(p, sources.get(p.source)!) ?? Infinity,
     count = (p: Place) => (p.limit ?? Infinity) * (p.limit === 0 ? 1 : clock(p)),
     /** If the item of its goal goes to others. Then the goal is only a limit, and the ends after it say how much they need. */

@@ -9,7 +9,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "check": "node checks/composer.mjs && node checks/belts.mjs && node checks/graph.mjs",
+    "check": "node checks/composer.mjs && node checks/solver.mjs && node checks/belts.mjs && node checks/graph.mjs",
     "test": "npm run check && npm run build && node tools/browser-test.mjs",
     "example": "node tools/example.mjs",
     "update-library": "node tools/update-library.mjs",
@@ -19,7 +19,7 @@
   "dependencies": {
     "@fontsource/barlow": "^5.0.0",
     "@fontsource/barlow-semi-condensed": "^5.0.0",
-    "satisfactory-blueprint-viewer": "git+https://github.com/nixpulvis/satisfactory-blueprint-viewer.git#07f26fb1e6ffa0a916a817cafc19e7c94f088435",
+    "satisfactory-blueprint-viewer": "git+https://github.com/nixpulvis/satisfactory-blueprint-viewer.git#f747339b417abf730266bd49936dd809c9062830",
     "three": "^0.188.0"
   },
   "devDependencies": {

@@ -552,6 +552,14 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   delete of("coal").limit;
   check(after(size()) === after(free) && of("beam").goal.most, "mines: without a limit, the number of a plan from before must go");
   of("beam").goal = { item: "Desc_SteelPlate", rate: 15 };
+  // Without an output that is set, the nodes of a mine go no faster than 100%, as all other machines.
+  const set = ["pipe", "beam"].map((id) => of(id).goal);
+  for (const id of ["pipe", "beam"]) delete of(id).goal;
+  of("coal").limit = 6;
+  const calm = size();
+  check(calm.copies.coal.copies === 6 && near(calm.copies.coal.speed, 1), `mines: ${JSON.stringify(calm.copies.coal)} without an output`);
+  delete of("coal").limit;
+  ["pipe", "beam"].forEach((id, i) => (of(id).goal = set[i]));
   // Without more speed, there is less, and the page says so.
   Object.assign(of("coal"), { limit: 1, clock: 1 });
   const less = size();
