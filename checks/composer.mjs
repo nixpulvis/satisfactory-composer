@@ -8,7 +8,7 @@ import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { insideOf } from "../src/inside.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
-import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
+import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, makersOf, topSpeed, mendLinks, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
@@ -324,6 +324,25 @@ for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
   check(!same.length, `${name}: ${same.map((q) => q.text)}`);
   looks(plan, sources, work(plan, sources), name);
 }
+
+// The row of a mine moves its items to the end that it uses. There the output of each merger is, and everything else comes into it.
+for (const item of RAW)
+  for (const back of [false, true])
+    for (const first of [false, true]) {
+      const { blueprint } = mineSource(mineKey(item)),
+        W = blueprint.designer[0] * 8,
+        { buildings } = mineShape(blueprint, 1, { first, back }),
+        name = `${itemName(item)}${back ? ", the other end" : ""}${first ? ", first node" : ""}`,
+        joint = buildings.find((b) => /^(ConveyorAttachment|PipelineJunction)/.test(b.type)),
+        lines = buildings.filter((b) => b.path).map((b) => [b.position, b.position.map((v, k) => v + b.path.at(-1)[k])]),
+        leaves = lines.filter(([from]) => Math.abs(from[0] - joint.position[0]) < 2.1 && from[2] === joint.position[2]),
+        // The output of a merger is at its +x. It only turns around y.
+        way = 1 - 2 * joint.rotation[1] ** 2;
+      check(lines.length === (first ? 2 : 3), `${name}: ${lines.length} belts or pipes`);
+      check(leaves.length === 1 && leaves[0][1][0] === (back ? 0 : W), `${name}: the items do not go to the end of the row`);
+      check(Math.sign(leaves[0][1][0] - joint.position[0]) === way, `${name}: the output of the merger is not where the items go`);
+      check(first || lines.some(([from, to]) => from[0] === (back ? W : 0) && Math.abs(to[0] - joint.position[0]) < 2.1), `${name}: nothing comes from the node before it`);
+    }
 
 // Chained power: no blueprint of the app keeps a pole, and nothing but the poles and the power lines changes.
 for (const [name, b] of [

@@ -1048,8 +1048,10 @@ const shapes = new Map<string, THREE.Object3D>(),
 /** The models of a blueprint, with each set of marks, are made again when its file changes. */
 const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === source || k.startsWith(source + " ")).forEach((k) => shapes.delete(k));
 /** The model of a blueprint, for all copies with the same belts. A mine has the belt that its row needs, and nothing comes from before its first node. */
-const shapeOf = (s: Source, { belt, open, marks = new Map() }: { belt?: number; open?: "left" | "right"; marks?: Map<string, number> } = {}) =>
-  belt ? shapeAs([s.key, belt, open].join(" "), () => mineShape(s.blueprint, belt, open)) : shapeAs([s.key, ...marks].join(" "), () => withMarks(s.blueprint, marks));
+const shapeOf = (s: Source, { belt, first, back, marks = new Map() }: { belt?: number; first?: boolean; back?: boolean; marks?: Map<string, number> } = {}) =>
+  belt
+    ? shapeAs([s.key, belt, first, back].join(" "), () => mineShape(s.blueprint, belt, { first, back }))
+    : shapeAs([s.key, ...marks].join(" "), () => withMarks(s.blueprint, marks));
 /** Each opening of a machine has the belt or the pipe that its row needs. */
 const machineShapeOf = (s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
   shapeAs([s.key, ...Object.values(marks), first, last].join(" "), () => machineShape(s.blueprint, marks, first, last));
@@ -1098,7 +1100,7 @@ function shapesOf(p: Place) {
     /** If nothing comes to a node from another one of its row. */
     isFirst = (i: number) => (p.back ? i === n - 1 || i % stack.columns === stack.columns - 1 : i % stack.columns === 0);
   return (i: number) => {
-    if (belt) return shapeOf(s, { belt, open: mine && isFirst(i) ? (p.back ? "right" : "left") : undefined });
+    if (belt) return shapeOf(s, { belt, first: !!mine && isFirst(i), back: p.back });
     if (!machine) return shapeOf(s, { marks: new Map([...inner!, ...marksIn(s, stack, i, (port) => rate.get(port)!)]) });
     const column = i % stack.columns,
       marks = Object.fromEntries(s.piece.ports.map((q) => [q.id, beltMark(rate.get(q)! * stack.carries(q, i), q.pipe)]));
@@ -1357,11 +1359,7 @@ function build(model: Model) {
         [cx, cy, cz] = toWorld({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, [0, 0, 0], stack.spot(i));
       spots.set(shape.g, [...(spots.get(shape.g) ?? []), [cx, cy, cz]]);
       if (!copies) continue;
-      for (const path of shape.belts) {
-        const l = path.map(([x, y, z]): Vec3 => [x + cx, y + cy, z + cz]);
-        // A mine that uses its other end moves the items along the row the other way.
-        items.push(p.back && l[0][2] === l.at(-1)![2] ? l.reverse() : l);
-      }
+      for (const path of shape.belts) items.push(path.map(([x, y, z]): Vec3 => [x + cx, y + cy, z + cz]));
     }
     for (const [shape, at] of spots) repeat(g, shape, at);
     model.flow(g, items);

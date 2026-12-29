@@ -87,15 +87,22 @@ export function mineSource(key: string): Source | undefined {
   };
 }
 
-/** The model of a mine with the belts or the pipes of this mark. The first node of the way has no belt from one before it, thus open is the side where there is none. */
-export function mineShape(blueprint: Blueprint, mark: number, open?: "left" | "right"): Blueprint {
-  const ways = blueprint.buildings.filter((b) => b.path),
-    // The row goes along x. Its belts are the one from the left side to the middle, and the one from there to the right side.
-    left = ways.find((b) => b.position[0] === 0),
-    right = ways.find((b) => b.position[0] > 0 && b.path!.at(-1)![0] > 0),
-    loose = open && { left, right }[open];
+/** The model of a mine with the belts or the pipes of this mark. The first node of the row has no belt from one before it. back is for a row that sends its items out at the other end. */
+export function mineShape(blueprint: Blueprint, mark: number, { first = false, back = false } = {}): Blueprint {
+  const W = blueprint.designer[0] * 8,
+    /** The row goes along x, and what is on it: the belts or the pipes, and the merger or the junction. */
+    onRow = (b: Building) => b.path?.at(-1)![2] === 0,
+    isJoint = (b: Building) => /^(ConveyorAttachment|PipelineJunction)/.test(b.type);
   return {
     ...blueprint,
-    buildings: blueprint.buildings.filter((b) => b !== loose).map((b) => (ways.includes(b) ? { ...b, type: withMark(b.type, mark) } : b)),
+    buildings: blueprint.buildings
+      .filter((b) => !(first && onRow(b) && b.position[0] === 0))
+      .map((b) => (b.path ? { ...b, type: withMark(b.type, mark) } : b))
+      .map((b) => {
+        const [x, y, z] = b.position;
+        // The merger is in the middle, thus it only turns. All its sides but one are inputs, so the belt of the miner still goes into one.
+        if (back && isJoint(b)) return { ...b, rotation: [0, 1, 0, 0] };
+        return back && onRow(b) ? { ...b, position: [W - x, y, z], path: b.path!.map(([dx, dy, dz]) => [-dx, dy, dz]) } : b;
+      }),
   };
 }
