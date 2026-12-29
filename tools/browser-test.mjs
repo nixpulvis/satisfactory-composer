@@ -740,6 +740,8 @@ await Promise.all([
     await placed(page);
     check("layout: a reload keeps it", JSON.stringify((await saved()).places) === JSON.stringify(large.places) && (await page.inputValue("#spread")) === "4");
     await page.evaluate(() => (document.querySelector("#arrange").hidden = false));
+    // Beside the graph, the 3D view has no space between the layout on the left and the camera on the right.
+    await page.click("#views [value=model]");
     const [slider, reflow, top] = await Promise.all(["#spread-field", "#arrange", "[data-a=top]"].map((q) => page.locator(q).boundingBox()));
     check("layout: Reflow is next to the slider", reflow.y === slider.y && reflow.x - slider.x - slider.width < 20 && top.x - reflow.x - reflow.width > 100);
     check("layout: draws it", await drawsModel(page));
@@ -970,9 +972,16 @@ await Promise.all([
             Math.min(g.width, g.height, m.width, m.height) > 250 && cards.every((c) => c.x >= g.x && c.x + c.width <= g.x + g.width + 1 && c.y + c.height <= g.y + g.height + 1);
         return (good ? "" : "bad ") + (g.x + g.width <= m.x + 1 ? "side" : g.y + g.height <= m.y + 1 ? "above" : "over");
       };
-    check("both views: the graph starts above", (await stand()) === "above");
+    check("both views: side by side in a landscape window", (await stand()) === "side" && (await fits(page)));
+    await page.setViewportSize({ width: 1100, height: 1100 });
+    check("both views: the graph is above in a square window", (await stand()) === "above");
+    await page.setViewportSize({ width: 1100, height: 1400 });
+    await page.reload();
+    await page.waitForSelector(".card");
+    check("both views: the graph starts above in a portrait window", (await stand()) === "above");
     await both.click();
     check("both views: a second press puts them side by side", (await stand()) === "side" && (await fits(page)));
+    await page.setViewportSize({ width: 1400, height: 900 });
     check("both views: draws the model at the side", await drawsModel(page));
     await page.click("#views [value=graph]");
     check("both views: the graph alone takes all", !(await page.locator("#view").isVisible()) && (await page.locator("#graph").boundingBox()).width > 1390);
@@ -1006,6 +1015,9 @@ await Promise.all([
     check("both views: the browser remembers all of it", (await stand()) === "side" && Math.abs((await graph()) - 800) < 3);
     await both.click();
     check("both views: another press puts the graph above again", (await stand()) === "above");
+    await page.reload();
+    await page.waitForSelector(".card");
+    check("both views: what the person chose counts more than the window", (await stand()) === "above");
     const high = await drag(700, 300),
       top = (await page.locator(".panes").boundingBox()).y;
     check(`both views: the line moves up and down too: ${high}`, Math.abs(high + top - 300) < 3);
