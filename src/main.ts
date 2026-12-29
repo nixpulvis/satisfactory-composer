@@ -78,6 +78,7 @@ import {
 } from "./outposts";
 import { INSIDE, insideOf, type Inside } from "./inside";
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
+import { ALTERNATES, BLUEPRINTS, MACHINERY, groupsOf, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, spreadOf, stackFor } from "./arrange";
@@ -279,53 +280,42 @@ const sourceFacts = (s: Source): Facts => {
     return factsOf(Object.fromEntries([...needs.map(([i, v]) => [i, -v]), ...out]), out[0][0], powerOf(RECIPES[recipe]));
   },
   sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${SINK_POWER} MW` });
-interface Entries {
-  part: string;
-  title: string;
-  list: { name: string; facts: () => Facts; source: () => Source }[];
-}
-const BLUEPRINTS = "Blueprints",
-  MACHINERY = "Machines",
-  ALTERNATES = "Machines, with alternate recipes";
-/** What a person can add, with a text in its name or its products: blueprints, and single machines. */
-function entries(q: string): Entries[] {
-  return (
-    [
-      [
-        BLUEPRINTS,
-        "Your blueprints",
-        [...sources.values()]
-          .filter((s) => s.key.startsWith("file:") && (s.name + makes(s)).toLowerCase().includes(q))
-          .map((s) => ({ name: s.name, facts: () => sourceFacts(s), source: () => s })),
-      ],
-      [
-        BLUEPRINTS,
-        "Example: the blueprint guide",
-        (example?.EXAMPLES ?? [])
-          .filter((g) => (q ? g.name.toLowerCase().includes(q) : g.full && !g.alt))
-          .sort((a, b) => +!!b.full - +!!a.full)
-          .map((g) => ({ name: g.name, facts: () => sourceFacts(fromExample(g.id)!), source: () => fromExample(g.id)! })),
-      ],
-      ...[false, true].flatMap((alternate) =>
-        MACHINES.map(({ name, recipes }) => [
-          alternate ? ALTERNATES : MACHINERY,
-          name,
-          recipes
-            .filter((r) => isAlternate(r) === alternate && [name, RECIPES[r].name, ...RECIPES[r].out.map(([i]) => itemName(i))].join("\n").toLowerCase().includes(q))
-            .map((r) => ({ name: shortName(r), facts: () => recipeFacts(r), source: () => machine(machineKey(r))! })),
-        ]),
-      ),
-      [
-        MACHINERY,
-        "Mines, pumps and sinks",
-        [
-          ...RAW.map((i) => ({ name: mineName(i), facts: () => sourceFacts(mine(mineKey(i))!), source: () => mine(mineKey(i))! })),
-          { name: SINK_NAME, facts: () => sinkFacts(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"), source: sink },
-        ].filter((c) => c.name.toLowerCase().includes(q)),
-      ],
-    ] as [string, string, Entries["list"]][]
-  ).map(([part, title, list]) => ({ part, title, list }));
-}
+// What the lists offer. Each kind of thing has one function for its row, and groupsOf has the order for all lists.
+const mineOffer = (item: string): Offer => {
+    // On a normal node. The details can change that.
+    const source = () => mine(mineKey(item))!;
+    return { kind: "mine", name: mineName(item), words: itemName(item), facts: () => sourceFacts(source()), source };
+  },
+  recipeOffer = (recipe: string, machineName: string): Offer => ({
+    kind: isAlternate(recipe) ? "alternate" : "machine",
+    name: shortName(recipe),
+    words: [machineName, RECIPES[recipe].name, ...RECIPES[recipe].out.map(([i]) => itemName(i))].join("\n"),
+    facts: () => recipeFacts(recipe),
+    source: () => machine(machineKey(recipe))!,
+  }),
+  sinkOffer = (needs: string, gives: string): Offer => ({ kind: "sink", name: SINK_NAME, words: "", facts: () => sinkFacts(needs, gives), source: sink }),
+  exampleOffer = (g: { id: string; name: string; alt?: unknown }): Offer => {
+    const source = () => fromExample(g.id)!;
+    return { kind: g.alt ? "exampleAlternate" : "example", name: g.name, words: "", facts: () => sourceFacts(source()), source };
+  },
+  /** The offer for a source that is there already: a mine, or a blueprint. */
+  offerOf = (s: Source): Offer => {
+    const m = mineOf(s.key),
+      g = example?.EXAMPLES.find((g) => "example:" + g.id === s.key);
+    return m ? mineOffer(m.item) : g ? exampleOffer(g) : { kind: "own", name: s.name, words: makes(s), facts: () => sourceFacts(s), source: () => s };
+  };
+/** All that a person can add. Without a search, the example only has its best blueprints. */
+const allOffers = (search: boolean): Offer[] => [
+  ...RAW.map(mineOffer),
+  // Add has a heading for each machine.
+  ...MACHINES.flatMap(({ name, recipes }) => recipes.map((r) => ({ ...recipeOffer(r, name), title: name }))),
+  sinkOffer(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"),
+  ...[...sources.values()].filter((s) => s.key.startsWith("file:")).map(offerOf),
+  ...(example?.EXAMPLES ?? [])
+    .filter((g) => search || (g.full && !g.alt))
+    .sort((a, b) => +!!b.full - +!!a.full)
+    .map(exampleOffer),
+];
 /** The settings of the app are not in a plan. Without storage, they only last for this visit. */
 function setting(key: string) {
   try {
@@ -846,7 +836,6 @@ function nameOutpost() {
   showDetails();
   $("outpost-name").focus();
 }
-const groupsOf = (l: [string, Choice[]][]) => l.map(([title, choices]) => ({ title, choices }));
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
   const { out } = ends[0],
@@ -856,54 +845,29 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
     out ? `Send ${names} to` : `Get ${names} from`,
     ...at,
     (text) => {
-      const own: Choice[] = [],
-        ground: Choice[] = [],
-        samples: Choice[] = [],
-        other: Choice[] = [],
-        machines: Choice[] = [],
-        alternates: Choice[] = [],
-        here: Choice[] = [],
-        rest: Choice[] = [];
+      const here: Choice[] = [],
+        offers: (Offer & { end: End })[] = [];
       for (const e of ends) {
-        const last = out && sinkPoints(e.item) && { name: SINK_NAME, facts: () => sinkFacts("Leftover parts", `${points(e.item)} each`) };
-        const fit = (c: Choice) => (c.name + (c.words ?? "")).toLowerCase().includes(text) && c;
-        for (const s of out ? users(e.item, true) : candidates(e.item)) {
-          const c = fit({ name: s.name, facts: () => sourceFacts(s), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) }),
-            alt = example?.EXAMPLES.find((g) => "example:" + g.id === s.key)?.alt;
-          if (c) (s.key.startsWith("file:") ? own : mineOf(s.key) ? ground : alt ? other : samples).push(c);
+        // A person can find these by all of their items, because the list has only what fits.
+        const add = (o: Offer) => offers.push({ ...o, end: e, words: [o.words, ...Object.keys(o.source().piece.net).map(itemName)].join("\n") });
+        for (const s of out ? users(e.item, true) : candidates(e.item)) add(offerOf(s));
+        for (const { recipe } of recipesFor(e.item, !out)) {
+          const net = machine(machineKey(recipe))!.piece.net[e.item] ?? 0,
+            { name } = MACHINES.find((m) => m.recipes.includes(recipe))!,
+            o = recipeOffer(recipe, name);
+          // Few of them fit, thus the machine is in the name and not in a heading.
+          if (out ? net < 0 : net > 0) add({ ...o, name: `${name}: ${o.name}` });
         }
-        for (const { recipe, alternate } of recipesFor(e.item, !out)) {
-          const s = machine(machineKey(recipe))!,
-            net = s.piece.net[e.item] ?? 0,
-            c = (out ? net < 0 : net > 0) && fit({ name: s.name, facts: () => sourceFacts(s), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) });
-          if (c) (alternate ? alternates : machines).push(c);
-        }
-        const awesome = last && fit({ ...last, run: () => addAt(sink(), e, drop) });
-        if (awesome) rest.push(awesome);
+        if (out && sinkPoints(e.item)) add(sinkOffer("Leftover parts", `${points(e.item)} each`));
         const self = shownAs(plan, e.id, open) ?? e.id;
         for (const card of cards) {
           if (card.id === self || !((out ? card.inputs : card.outputs).some((q) => q.item === e.item) || (out && card.accepts?.(e.item)))) continue;
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
-          const c = fit({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
-          if (c) here.push(c);
+          if (card.title.toLowerCase().includes(text))
+            here.push({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
         }
       }
-      const single: [string, Choice[]][] = [
-          [MACHINERY, machines],
-          [ALTERNATES, alternates],
-        ],
-        // Who builds with single machines gets those first.
-        first = ends.some((e) => recipeOf(byId(e.id)?.source ?? ""));
-      return groupsOf([
-        ["Connect to", here],
-        ["Get rid of the rest", rest],
-        ...(first ? single : []),
-        ["Your blueprints", own],
-        ["From the ground", ground],
-        ["From the example", samples],
-        ["From the example, with alternate recipes", other],
-        ...(first ? [] : single),
-      ]);
+      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, text, (o) => addAt(o.source(), o.end, drop))];
     },
     closed,
   );
@@ -929,11 +893,7 @@ function askAny(at: [number, number], node?: [number, number]) {
         ...(copied && "paste".includes(text)
           ? [{ part: "Copied", title: "", choices: [{ name: "Paste", facts: () => ({ needs: copiedText(copied!) }), run: () => void pasteText(copied!, node) }] }]
           : []),
-        ...entries(text).map(({ part, title, list }) => ({
-          part,
-          title,
-          choices: list.map(({ name, facts, source }) => ({ name, facts, run: () => place(source(), corner(65)) })),
-        })),
+        ...groupsOf(allOffers(!!text), text, (o) => place(o.source(), corner(65))),
         {
           part: "Outposts",
           title: "",
@@ -983,7 +943,8 @@ function removePlace(id: string, feeders: boolean) {
 }
 /** All blueprints that the plan can add for an item. */
 function candidates(item: string): Source[] {
-  const ground = RAW.includes(item) ? purities(item).map((p) => mine(mineKey(item, p))!) : [];
+  // On a normal node. The details can change that.
+  const ground = RAW.includes(item) ? [mine(mineKey(item))!] : [];
   const own = makersOf(
     item,
     [...sources.values()].filter((s) => s.key.startsWith("file:")),
@@ -991,7 +952,7 @@ function candidates(item: string): Source[] {
   const examples = (example?.EXAMPLES ?? []).filter((g) => g.full).map((g) => ({ g, s: fromExample(g.id)! }));
   return [
     ...own,
-    ...ground.sort((a, b) => +b.key.includes("normal") - +a.key.includes("normal")),
+    ...ground,
     ...makersOf(
       item,
       examples.filter(({ g }) => !g.alt).map(({ s }) => s),
@@ -1733,6 +1694,36 @@ const graph = createGraph($("graph"), {
 /** What the graph shows now. */
 let cards: Card[] = [],
   bundles: Bundle[] = [];
+/** The small cards beside the others for what comes from outside, and what goes there. An outpost and a blueprint have the same ones. */
+function addGates(side: (id: string, out: boolean) => Side[], fixed?: boolean) {
+  const xs = cards.map((c) => c.x),
+    top = Math.min(...cards.map((c) => c.y)),
+    head = 30;
+  for (const [id, title, out] of [
+    [GATE.in, "Input", true],
+    [GATE.out, "Output", false],
+  ] as const) {
+    const l = side(id, out);
+    if (!l.length) continue;
+    // As wide as its longest text.
+    const w = Math.min(CARD.w, Math.max(...l.flatMap((s) => [s.name, s.rate, title]).map((t) => 36 + 8 * t.length)));
+    cards.push({
+      id,
+      kind: "gate",
+      fixed,
+      title,
+      x: out ? Math.min(...xs) - w - CARD.gap : Math.max(...xs) + CARD.w + CARD.gap,
+      // Its first row is as high as the one of the first card, for a straight line.
+      y: top + CARD.head - head,
+      w,
+      head,
+      h: head + CARD.row * l.length + 4,
+      count: "",
+      inputs: out ? [] : l,
+      outputs: out ? l : [],
+    });
+  }
+}
 /** The machines in the open blueprint, and the connections between them. */
 function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeof openBlueprint>>) {
   bundles = bundlesAt(own, INSIDE);
@@ -1763,32 +1754,12 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
       outputs,
     };
   });
-  const xs = cards.map((c) => c.x),
-    y = Math.min(...cards.map((c) => c.y)),
-    { net } = s.piece;
-  for (const [id, title, out] of [
-    [GATE.in, "Comes in", true],
-    [GATE.out, "Goes out", false],
-  ] as const) {
+  const { net } = s.piece;
+  addGates((id, out) => {
     // What comes in is on the right side of its card, thus it is an output there.
-    const items = Object.fromEntries(
-        Object.entries(net).flatMap(([i, v]) => (v < 0 === out && bundles.some((b) => b.item === i && b[out ? "from" : "to"] === id) ? [[i, -v]] : [])),
-      ),
-      l = side(id, out, items);
-    if (l.length)
-      cards.push({
-        id,
-        kind: "gate",
-        fixed: true,
-        title,
-        x: out ? Math.min(...xs) - CARD.w - CARD.gap : Math.max(...xs) + CARD.w + CARD.gap,
-        y,
-        h: rowsHeight(l.length, 0) - CARD.foot,
-        count: "",
-        inputs: out ? [] : l,
-        outputs: out ? l : [],
-      });
-  }
+    const items = Object.entries(net).filter(([i, v]) => v < 0 === out && bundles.some((b) => b.item === i && b[out ? "from" : "to"] === id));
+    return side(id, out, Object.fromEntries(items.map(([i, v]) => [i, -v])));
+  }, true);
   // The cards have all rates. How the machines share a belt is not known for each pair of them.
   graph.show(cards, bundles.map((b): Wire => ({ id: b.id, from: b.from, to: b.to, item: b.item, text: "", idle: !speed })), part ? [part] : []); // prettier-ignore
   $("bare-outpost").hidden = cards.length > 0;
@@ -1889,27 +1860,11 @@ function showGraph() {
     };
   });
   // Inside an outpost: what comes from the rest of the factory, and what goes there.
-  const xs = cards.map((c) => c.x),
-    top = Math.min(...cards.map((c) => c.y));
-  for (const [id, title, out] of [
-    [GATE.in, "Comes in", true],
-    [GATE.out, "Goes out", false],
-  ] as const) {
+  addGates((id, out) => {
     const rates = new Map<string, number>();
     for (const b of bundles) if ((out ? b.from : b.to) === id) rates.set(b.item, (rates.get(b.item) ?? 0) + flow(b));
-    if (!rates.size) continue;
-    cards.push({
-      id,
-      kind: "gate",
-      title,
-      x: out ? Math.min(...xs) - CARD.w - CARD.gap : Math.max(...xs) + CARD.w + CARD.gap,
-      y: top,
-      h: rowsHeight(rates.size, 0) - CARD.foot,
-      count: "",
-      inputs: out ? [] : side(id, false, rates),
-      outputs: out ? side(id, true, rates) : [],
-    });
-  }
+    return side(id, out, rates);
+  });
   const around = goesAround(plan, sources);
   const wires = bundles.map((b): Wire => {
     const v = flow(b),

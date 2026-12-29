@@ -23,6 +23,9 @@ export interface Card {
   title: string;
   x: number;
   y: number;
+  /** The width of the card, and the height of its title. Without them, those of all cards. */
+  w?: number;
+  head?: number;
   h: number;
   count: string;
   /** How fast its copies are. */
@@ -77,7 +80,14 @@ export interface GraphActions {
   add(spot: Spot): void;
 }
 
-const inputY = (i: number) => CARD.head + CARD.row * (i + 0.5);
+/** The line around a card. An outpost has a second one around it. */
+const edge = (two: boolean) => {
+    const s = svg("svg", { class: "edge", "aria-hidden": "true" });
+    s.append(svg("rect", {}), ...(two ? [svg("rect", { class: "outer" })] : []));
+    return s;
+  },
+  inputY = (i: number, head = CARD.head) => head + CARD.row * (i + 0.5),
+  widthOf = (c: Card) => c.w ?? CARD.w;
 
 export function createGraph(box: HTMLElement, act: GraphActions) {
   const wires = svg("svg", { class: "wires" }),
@@ -96,12 +106,21 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   const nodes = new Map<string, HTMLElement>(),
     card = (id: string) => cards.find((c) => c.id === id)!;
 
+  /** Where the graph starts in its box, on a full pixel of the screen. The cards and the dots both start there. */
+  const start = () => {
+    const { left, top } = box.getBoundingClientRect(),
+      onPixel = (v: number, from: number) => Math.round((v + from) * devicePixelRatio) / devicePixelRatio - from;
+    return [onPixel(X, left), onPixel(Y, top)];
+  };
+  /** The zoom that the cards have now. */
+  let settled = "";
   /**
    * The dots keep their places among the cards. They are not a CSS background, because browsers move each tile of one to a full pixel.
    * With a smaller view, every second dot goes away little by little before the dots come too near to each other.
    */
   const drawDots = () => {
       const [w, h, d] = [box.clientWidth, box.clientHeight, devicePixelRatio],
+        [X, Y] = start(),
         [W, H] = [Math.round(w * d), Math.round(h * d)];
       if (dots.width !== W) dots.width = W;
       if (dots.height !== H) dots.height = H;
@@ -128,8 +147,33 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         g.fill();
       }
     },
+    /** The nearest length on the screen with full pixels, for a length in the graph. */
+    onScreen = (v: number) => Math.round(v * K * devicePixelRatio) / devicePixelRatio,
+    /**
+     * A card stands on full pixels of the screen, and so does its edge. Between two pixels, a thin line is blurred, or some of its sides go away.
+     * The browser rounds the size of a card before the zoom, but not a shape in SVG, thus the edge is one. All this moves a card by less than one
+     * pixel, and only on the screen.
+     */
+    settle = (c: Card) => {
+      const n = nodes.get(c.id)!,
+        [w, h] = [onScreen(widthOf(c)), onScreen(c.h)],
+        edge = n.querySelector<SVGElement>(".edge")!;
+      edge.style.setProperty("--w", w / K + "px");
+      edge.style.setProperty("--h", h / K + "px");
+      // The card itself ends below its edge.
+      n.style.width = Math.ceil(w / K - 1e-6) + "px";
+      n.style.height = Math.ceil(h / K - 1e-6) + "px";
+      n.style.translate = `${onScreen(c.x) / K}px ${onScreen(c.y) / K}px`;
+    },
     look = () => {
-      layer.style.transform = `translate(${X}px,${Y}px) scale(${K})`;
+      const d = devicePixelRatio,
+        [x, y] = start();
+      layer.style.transform = `translate(${x}px,${y}px) scale(${K})`;
+      if (settled !== `${K} ${d}`) {
+        settled = `${K} ${d}`;
+        for (const n of [1, 2, 3, 4]) layer.style.setProperty(`--edge-${n}`, Math.max(Math.round(d), Math.round(n * K * d)) / (K * d) + "px");
+        for (const c of cards) if (nodes.has(c.id)) settle(c);
+      }
       drawDots();
       box.dataset.whole = String(whole);
       box.dataset.look = [X, Y, K].map((v) => v.toFixed(3)).join();
@@ -152,7 +196,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       if (!cards.length || !box.clientWidth) return;
       const x0 = Math.min(...cards.map((c) => c.x)),
         y0 = Math.min(...cards.map((c) => c.y)),
-        w = Math.max(...cards.map((c) => c.x + CARD.w)) - x0,
+        w = Math.max(...cards.map((c) => c.x + widthOf(c))) - x0,
         h = Math.max(...cards.map((c) => c.y + c.h)) - y0,
         // Room for the buttons above and below the cards.
         [W, H] = [box.clientWidth, box.clientHeight - 104];
@@ -166,7 +210,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     const c = chosen.length === 1 && cards.find((q) => q.id === chosen[0]);
     if (!c || !box.clientWidth) return;
     const into = (at: number, size: number, from: number, to: number) => Math.max(from - at, Math.min(0, to - at - size));
-    X += into(X + c.x * K, CARD.w * K, 16, box.clientWidth - 16);
+    X += into(X + c.x * K, widthOf(c) * K, 16, box.clientWidth - 16);
     Y += into(Y + c.y * K, c.h * K, 52, box.clientHeight - 52);
     look();
   };
@@ -180,7 +224,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   function point({ id, item, out }: End): [number, number] {
     const c = card(id),
       i = (out ? c.outputs : c.inputs).findIndex((s) => s.item === item);
-    return [c.x + (out ? CARD.w : 0), c.y + inputY(Math.max(0, i))];
+    return [c.x + (out ? widthOf(c) : 0), c.y + inputY(Math.max(0, i), c.head)];
   }
   let chosenWire: string | undefined;
   let paths = new Map<string, [number, number][]>(),
@@ -198,7 +242,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         wide: l.text ? wideOf(l.text) : undefined,
         idle: l.idle,
       })),
-      boxes = cards.map(({ x, y, h }) => ({ x, y, w: CARD.w, h })),
+      boxes = cards.map((c) => ({ x: c.x, y: c.y, w: widthOf(c), h: c.h })),
       key = JSON.stringify([runs, boxes]);
     // The same in a drag and after it: the lines depend only on where the cards are.
     if (key !== drawn) paths = wiresOf(runs, boxes);
@@ -284,7 +328,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         for (const { q, x, y } of all) {
           q.x = Math.round(x + (p.clientX - e.clientX) / K);
           q.y = Math.round(y + (p.clientY - e.clientY) / K);
-          nodes.get(q.id)!.style.translate = `${q.x}px ${q.y}px`;
+          settle(q);
           nodes.get(q.id)!.classList.add("moves");
         }
         whole = false;
@@ -369,6 +413,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       n = el(
         "div",
         { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : ""), title: c.warn ?? "" },
+        edge(c.kind === "outpost"),
         el("button", { type: "button", className: "name", title: c.title, onclick: (e: MouseEvent) => e.detail || pick(c.id, e) }, c.title),
         el("div", { className: "ends" }, el("div", {}, ...c.inputs.map((s) => end(s, false))), el("div", {}, ...c.outputs.map((s) => end(s, true)))),
         ...(c.kind === "gate"
@@ -397,7 +442,6 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
             ]),
       );
     n.dataset.id = c.id;
-    n.style.cssText = `width:${CARD.w}px;height:${c.h}px;translate:${c.x}px ${c.y}px`;
     n.onpointerdown = (e) => drag(e, c);
     return n;
   }
@@ -474,6 +518,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       for (const q of cards) {
         const n = draw(q, chosen.includes(q.id));
         nodes.set(q.id, n);
+        settle(q);
         layer.append(n);
       }
       drawWires();

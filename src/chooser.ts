@@ -130,7 +130,7 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
         shown = !tabs ? groups : text ? groups.sort((a, b) => rank(a) - rank(b)) : groups.filter((g) => g.part === open);
       list.replaceChildren(
         ...shown.flatMap((g, i) => {
-          if (!text || !g.part || g.part === shown[i - 1]?.part) return show(g);
+          if (!tabs || !text || !g.part || g.part === shown[i - 1]?.part) return show(g);
           const n = shown.reduce((sum, o) => sum + (o.part === g.part ? o.choices.length : 0), 0);
           const heading = el("h3", { className: "part" }, g.part, el("small", {}, String(n)));
           heading.dataset.part = g.part;

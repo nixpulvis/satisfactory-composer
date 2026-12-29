@@ -1631,7 +1631,33 @@ await Promise.all([
     await drawn(page, 500);
     const texts = await page.locator(".card.part").allInnerTexts();
     check(`inside: shows both machines: ${texts}`, texts.length === 2 && texts.every((t) => /Assembler: Motor/.test(t) && /Rotor\s+10\/min/.test(t) && /100%, 15 MW/.test(t)));
-    check("inside: joins them to what comes in and goes out", (await page.locator(".card.gate").count()) === 2 && (await page.locator(".wires .hit").count()) === 6);
+    const gates = page.locator(".card.gate"),
+      names = await gates.locator(".name").allInnerTexts(),
+      wide = async (l) => (await l.boundingBox()).width;
+    check(
+      `inside: Input and Output are smaller than the machines: ${names}`,
+      names.join() === "Input,Output" && (await wide(gates.first())) < 0.75 * (await wide(page.locator(".card.part").first())),
+    );
+    // Between two pixels of the screen, a side of a thin line is blurred or goes away.
+    const box = await page.locator("#graph").boundingBox();
+    let between = 0;
+    for (let i = 0; i < 8; i++) {
+      await page.mouse.move(box.x + 200 + 13 * i, box.y + 200 + 7 * i);
+      await page.mouse.wheel(0, i < 5 ? 70 : -110);
+      await page.waitForTimeout(50);
+      between += await page.locator(".card").evaluateAll((l) => {
+        const off = (v) => Math.abs(v * devicePixelRatio - Math.round(v * devicePixelRatio)) > 0.02;
+        return l.filter((c) => {
+          const { left, top } = c.getBoundingClientRect(),
+            rect = c.querySelector(".edge rect"),
+            size = getComputedStyle(rect),
+            zoom = new DOMMatrix(getComputedStyle(c.parentElement).transform).a;
+          return [left, top, parseFloat(size.strokeWidth) * zoom, parseFloat(size.width) * zoom, parseFloat(size.height) * zoom].some(off);
+        }).length;
+      });
+    }
+    check(`inside: the edges of the cards are on full pixels at each zoom: ${between}`, between === 0);
+    check("inside: joins them to what comes in and goes out", (await gates.count()) === 2 && (await page.locator(".wires .hit").count()) === 6);
     check("inside: the way back has its name", (await page.locator("#way").innerText()).replace(/\s+/g, " ") === "Factory Motor Assembler x2");
     const model = await picture();
     check("inside: the 3D view shows only this blueprint", model !== factory);
@@ -1665,6 +1691,7 @@ await Promise.all([
       (await row(/^Iron Ore Mine/)) === "Iron Ore Mine 15 MW Miner Mk.2, normal node → 120/min Iron Ore",
     );
     check(`machines: the sink too: ${await row(/^AWESOME/)}`, /30 MW Up to 1,?200\/min .* → points/.test(await row(/^AWESOME/)));
+    check("machines: each mine is there once", (await choice(/^Iron Ore Mine/).count()) === 1);
     check("machines: alternate recipes are not between the others", !(await choice(/Alternate|^Stitched Iron Plate/).count()));
     await tab("Alternate").click();
     check(
@@ -1678,7 +1705,10 @@ await Promise.all([
     await tab("Base").click();
     check("machines: have a tab of their own", (await choice(/^AWESOME Sink/).count()) === 1 && !(await choice(/^Iron Plate Constructor x4/).count()));
     const titles = await page.locator(".choices h3").allInnerTexts();
-    check(`machines: stand below the name of their machine: ${titles}`, titles[0] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Mines, pumps and sinks");
+    check(
+      `machines: stand below the name of their machine, and mines are at the top: ${titles}`,
+      titles[0] === "Mines and pumps" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Sinks",
+    );
     const top = await page
       .locator(".choices")
       .first()
@@ -1741,10 +1771,19 @@ await Promise.all([
     await page.fill("#goal", "90");
     await page.press("#goal", "Tab");
     check("machines: as many as the rate needs", (await sizeOf(page)) === "5 at 90%" && /Iron Ingot\s[^/]*\s135\/min/.test(await chosen()));
-    // An input offers machines before blueprints.
+    // The list of an input has the order of Add: machines, alternate recipes, blueprints.
     await card("Constructor: Iron Plate").locator(".end.in .dot").click();
     const groups = await page.locator(".choices h3").allInnerTexts();
-    check(`machines: come first for a machine: ${groups}`, groups[0] === "Machines" && groups.includes("From the example"));
+    // Both lists come from the same place in the code. This compares what they show.
+    await page.keyboard.press("Escape");
+    await page.click("#add");
+    await page.fill(".chooser [type=search]", "iron ingot");
+    const sections = await page.locator(".choices .part").allInnerTexts(),
+      inAdd = [...sections.map((t) => t.replace(/\s*\d+$/, "")).slice(0, 2), ...(await page.locator(".choices h3").allInnerTexts()).filter((t) => t.startsWith("Example"))];
+    await page.keyboard.press("Escape");
+    check(`machines: the order is the one of Add: ${groups}`, groups.length === 4 && groups.join() === inAdd.join());
+    await card("Constructor: Iron Plate").locator(".end.in .dot").click();
+    check("machines: an alternate recipe says so only in the heading", !(await choice(/Alternate:/).count()));
     await page.keyboard.press("Enter");
     check(
       "machines: a pull adds the next one",
@@ -1755,6 +1794,11 @@ await Promise.all([
     // All that a machine needs comes from machines and mines.
     await page.locator("#chosen .primary", { hasText: "Add all" }).click();
     check("machines: get their ore from a mine", (await saved()).places.at(-1).source.startsWith("mine:Desc_OreIron"));
+    // The purity of the node is in the details, thus the list has one mine.
+    await card("Smelter: Iron Ingot").locator(".end.in .dot").click();
+    const mine = await page.locator(".choices button, .choices h3").allInnerTexts();
+    check(`machines: a mine is first for its ore, and there is one: ${mine.slice(0, 2)}`, mine[0] === "Mines and pumps" && mine.filter((t) => / Mine\b/.test(t)).length === 1);
+    await page.keyboard.press("Escape");
     // Another recipe keeps the connections for its items.
     await card("Constructor: Iron Plate").locator(".name").click();
     await page.selectOption("#recipe", { label: "Iron Rod" });
@@ -1777,7 +1821,7 @@ await Promise.all([
     await tab("Blueprints").click();
     await choice(/^Iron Rod Constructor x4/).click();
     await page.locator("#close").click();
-    const borders = await page.locator(".card").evaluateAll((l) => l.map((c) => getComputedStyle(c).boxShadow)),
+    const borders = await page.locator(".card .edge rect").evaluateAll((l) => l.map((c) => getComputedStyle(c).stroke)),
       blue = borders.filter((b) => b.includes("rgb(74, 120, 168)"));
     check(`machines: only the blueprint has a blue border: ${blue.length} of ${borders.length}`, blue.length === 1 && borders.length === 4);
     await page.click("#undo");
