@@ -52,6 +52,8 @@ export interface Ask {
   apart?: number;
   /** Puts a line on the grid, away from the area. */
   grid?: (v: number, away: -1 | 1) => number;
+  /** Where an earlier way was in the way of something else. */
+  faults?: Vec3[];
 }
 
 /** The price of a metre in the space of another belt, or of one that the way can share, of a lift, and of a metre for each metre above the lowest height. */
@@ -62,6 +64,8 @@ const MEETS = 12,
   BESIDE = 3,
   /** Lifts that are as near as this to an end of the way get lines beside them. */
   AROUND = 8,
+  /** A line that was in the way of another one can go past it at these distances. */
+  PASS = [2.5, 5],
   /** From the middle of a splitter to the middle of the next one. */
   WIDE = 4,
   HIGH = 0.02,
@@ -136,7 +140,7 @@ export function findWay(ask: Ask): Vec3[] {
 }
 
 function search(
-  { from, to, before, after, price, clear, beside, corner, others = [], shared = [], nodes = [], apart = MEETS, levels = [0], grid = (v) => v }: Ask,
+  { from, to, before, after, price, clear, beside, corner, others = [], shared = [], nodes = [], apart = MEETS, levels = [0], grid = (v) => v, faults = [] }: Ask,
   areas: Area[],
 ): Vec3[] {
   // The way can end at the height where it starts. That is one level and not two, because a change between the two would hide a turn.
@@ -147,6 +151,8 @@ function search(
       for (const a of areas) for (const d of beside) l.push(grid(a.min[k] - d, -1), grid(a.max[k] + d, 1));
       for (const o of shared) l.push(o.from[2 * k], o.to[2 * k]);
       if (others.length) for (const v of [from[k], to[k]]) for (const d of beside) l.push(grid(v - d, -1), grid(v + d, 1));
+      // Around the places where it was in the way before.
+      for (const p of faults) for (const d of PASS) l.push(p[2 * k] - d, p[2 * k] + d);
       // Beside the lifts that stand near one of the two ends.
       for (const o of others)
         if (o.from[1] !== o.to[1] && [from, to].some((p) => at(p, ...corners(o), AROUND))) l.push(grid(o.from[2 * k] - o.room, -1), grid(o.from[2 * k] + o.room, 1));

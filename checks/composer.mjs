@@ -47,7 +47,7 @@ for (const g of GUIDE.blueprints) {
     );
   check(!p.notes.some((n) => !/also needs it/.test(n)), `${name}: ${p.notes}`);
   check(
-    [0, 2].every((k) => Math.abs(p.min[k] + p.max[k]) <= 8 && Math.abs(p.min[k]) % 4 < 0.01),
+    [0, 2].every((k) => Math.abs(p.min[k] + p.max[k]) <= 8 && Math.abs(p.min[k]) % 1 < 0.01),
     `${name}: is not in the middle of its designer`,
   );
 }

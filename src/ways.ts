@@ -217,6 +217,8 @@ export function chooseEnds(plan: Plan, sources: Sources, result: Result) {
 
 /** tries is how many belts get another way at most, if some are in the way of each other. */
 export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRIES): Ways {
+  /** What the belt that gets another way must get around. */
+  let blocked: Vec3[] = [];
   const ways = new Map<string, Way>(),
     resourceLines: ResourceLine[] = [],
     joins: Join[] = [],
@@ -271,16 +273,18 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     wide = (l: Strand) => (isFluid(l.item) ? 0.65 : 1),
     /** The two connections share an opening, thus also the way in front of it. */
     joined = (l: Strand, o: Strand) => o !== l && (sameStart(l, o) || (sameEnd(l, o) && raised(l) === raised(o))),
+    /** It can share the way of the other one here. Not where two that left each other came together again, because one is in the way of the other there. */
+    shares = (l: Strand, { link: o, from, to }: { link: Strand; from: Vec3; to: Vec3 }) => joined(l, o) && !blocked.some((p) => reaches(from, to, p)),
     /** What a new belt has to stay away from. A pipe is not as wide as a belt. */
     others = (l: Strand): Other[] => [
       ...laid
-        .filter(({ link: o }) => o !== l && !joined(l, o))
+        .filter((o) => o.link !== l && !shares(l, o))
         .map(({ link: o, from, to }) => ({ from, to, room: wide(o) + wide(l), over: isFluid(o.item) || isFluid(l.item) ? 1.6 : 2 })),
       ...risers.filter(({ link: o }) => joined(l, o)).map(({ from, to }) => ({ from, to, room: PART, over: 1.6 })),
     ],
     /** The belts that it can share its way with, because they use the same opening. */
     trunk = (l: Strand, back = false): Shared[] =>
-      laid.filter(({ link: o }) => joined(l, o)).map(({ link: o, from, to }) => ({ from, to, room: PART, over: 1.6, begins: sameStart(l, o) !== back })),
+      laid.filter((o) => shares(l, o)).map(({ link: o, from, to }) => ({ from, to, room: PART, over: 1.6, begins: sameStart(l, o) !== back })),
     /** back: the way goes from the end of the connection to its beginning. */
     walk = (l: Strand, from: Vec2, to: Vec2, [ya, yb]: [number, number], before?: Vec2, after?: Vec2, back = false) => {
       const same = Math.abs(ya - yb) <= 0.3;
@@ -299,6 +303,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         others: others(l),
         nodes,
         shared: trunk(l, back),
+        faults: blocked,
       });
       lay(l, way);
       return way;
@@ -514,7 +519,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       ),
     ];
   }
-  /** Give some belts another way, now that all the others have theirs. A new one stays only if it is better. */
+  /** Give some belts another way, now that all the others have theirs. A new one stays if it is not worse. */
   function mend(): number {
     let now = faults(),
       tried = new Set<Strand>();
@@ -536,11 +541,14 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       keep(risers, risers.filter((o) => o.link !== next || o.start)); // prettier-ignore
       keep(nodes, nodes.filter((o) => !o.links.includes(next))); // prettier-ignore
       ways.delete(next.id);
+      blocked = now;
       again.get(next)!();
+      blocked = [];
       const then = faults();
-      if (then.length < now.length) {
+      // As many faults as before, in another place: perhaps the others can get around those.
+      if (then.length <= now.length) {
+        if (then.length < now.length) tried = new Set([next]);
         now = then;
-        tried = new Set([next]);
         continue;
       }
       (keep(laid, old.laid), keep(risers, old.risers), keep(nodes, old.nodes));
