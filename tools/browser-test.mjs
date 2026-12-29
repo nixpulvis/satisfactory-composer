@@ -1528,6 +1528,21 @@ await Promise.all([
     await page.locator(".chooser .shut").click();
     check("phone: closes the list", !(await page.locator(".chooser").count()));
   }),
+  visit("pipes", "", {}, async (page) => {
+    await page.click("#add");
+    await page.fill(".chooser [type=search]", "Alumina Solution");
+    await page.waitForTimeout(100);
+    await page.locator('.choices [data-part="Blueprints"] ~ button').first().click();
+    // Two copies need more water than one Mk.1 pipe brings, and each of them alone does not.
+    await page.fill("#limit", "2");
+    await page.press("#limit", "Tab");
+    await placed(page);
+    await half(page, "Build");
+    const pipes = await page
+      .locator("#all-buildings li:has(.swatch)", { hasText: "Pipe Mk." })
+      .evaluateAll((l) => l.map((e) => [e.textContent.slice(0, 9), getComputedStyle(e.querySelector(".swatch")).backgroundColor]));
+    check(`pipes: each mark has a color of its own: ${JSON.stringify(pipes)}`, pipes.map(([name]) => name).join() === "Pipe Mk.1,Pipe Mk.2" && pipes[0][1] !== pipes[1][1]);
+  }),
   visit("loop", "", { width: 1600, height: 900 }, async (page) => {
     await page.click("#add");
     await page.fill(".chooser [type=search]", "Aluminum Ingot");
