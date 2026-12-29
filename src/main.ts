@@ -734,9 +734,9 @@ function pick(...ids: string[]) {
   many = ids.length > 1 ? ids : [];
   wire = joining = undefined;
 }
-/** The person pressed something in a view. A press on nothing closes the details, and then the numbers. */
+/** The person pressed something in a view. A press on nothing closes the details. */
 function pressOn(ids: string[], way?: string) {
-  if (!ids.length && !way && !chosen && !many.length && !wire) summary = false;
+  summary = false;
   pick(...ids);
   wire = way;
   show();
@@ -1536,9 +1536,10 @@ function showDetails() {
     focus = at?.id,
     parts = details(),
     empty = isEmpty();
-  if (empty) summary = false;
+  // One takes the place of the other: the numbers do not come back when the person closes the details.
+  if (empty || parts.length) summary = false;
   $("chosen").replaceChildren(...parts);
-  $("total").replaceChildren(...(parts.length || !summary ? [] : total()));
+  $("total").replaceChildren(...(summary ? total() : []));
   $("details").hidden = !parts.length && !summary;
   $("summary").hidden = empty || !$("details").hidden;
   $("summary").replaceChildren(...summaryText());

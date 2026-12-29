@@ -430,10 +430,21 @@ await Promise.all([
     const old = (await saved()).places[0].node;
     await pull(card("Iron Plate Constructor x4").locator(".name"), plates.x + 40, plates.y + 60);
     p = await saved();
+    // Only the square starts a connection. The name of the item beside it is a part of the card.
+    const before = p.places[0].node;
+    await pull(card("Iron Plate Constructor x4").locator(".end.out span"), plates.x + 60, plates.y + 90);
+    check("graph: the name of an item moves the card", (await saved()).places[0].node.join() !== before.join() && !(await page.isVisible(".choices")));
     check("graph: moves a card", p.places[0].node.join() !== old.join() && p.drawn);
     check("graph: a drag opens no details", !(await page.locator("#chosen").isVisible()));
     await card("Iron Plate Constructor x4").locator(".name").click();
     check("graph: a click opens the details", await page.locator("#chosen").isVisible());
+    // The details of a blueprint take the place of those of the factory, and closing them does not bring those back.
+    await page.click("#close");
+    await page.click("#summary");
+    await card("Iron Plate Constructor x4").locator(".end.out span").click();
+    check("graph: a click on the name of an item opens the details", (await page.locator("#chosen h2").innerText()) === "Iron Plate Constructor x4");
+    await page.click("#close");
+    check("graph: closing them does not go back to the factory", !(await page.isVisible("#details")));
   }),
   visit("outposts", "", {}, async (page) => {
     const { more, saved, card, sums, drop } = toolsOf(page);
@@ -622,8 +633,7 @@ await Promise.all([
       saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       factory = async () => {
         await page.click("#close");
-        // If the factory was open before, it shows again.
-        if (await page.isVisible("#summary")) await page.click("#summary");
+        await page.click("#summary");
       };
     await page.click("#example");
     await placed(page);
@@ -1513,7 +1523,7 @@ await Promise.all([
           .click();
       },
       offers = async (name, item) => {
-        await card(name).locator(".end.out", { hasText: item }).click();
+        await card(name).locator(".end.out", { hasText: item }).locator(".dot").click();
         const all = await page.locator(".choices button").allInnerTexts();
         await page.keyboard.press("Escape");
         return all.some((t) => t.startsWith("AWESOME Sink"));
@@ -1569,7 +1579,7 @@ await Promise.all([
     await page.press("#goal", "Tab");
     check("machines: as many as the rate needs", (await sizeOf(page)) === "5 at 90%" && /Iron Ingot\s[^/]*\s135\/min/.test(await chosen()));
     // An input offers machines before blueprints.
-    await card("Constructor: Iron Plate").locator(".end.in").click();
+    await card("Constructor: Iron Plate").locator(".end.in .dot").click();
     const groups = await page.locator(".choices h3").allInnerTexts();
     check(`machines: come first for a machine: ${groups}`, groups[0] === "Machines" && groups.includes("From the example"));
     await page.keyboard.press("Enter");

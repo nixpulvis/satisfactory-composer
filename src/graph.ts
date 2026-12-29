@@ -269,7 +269,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   /** Choose one card, or with Shift or Ctrl one more or one less. */
   const pick = (id: string, e: MouseEvent) => act.choose(e.shiftKey || e.ctrlKey || e.metaKey ? (chosen.includes(id) ? chosen.filter((q) => q !== id) : [...chosen, id]) : [id]);
   function drag(e: PointerEvent, c: Card) {
-    if (e.button || (e.target as Element).closest("input, .end, .open")) return;
+    if (e.button || (e.target as Element).closest("input, .dot, .open")) return;
     e.stopPropagation();
     if (c.kind === "gate") return;
     pressed = { id: c.id, time: e.timeStamp, x: e.clientX, y: e.clientY };
@@ -328,12 +328,15 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   function draw(c: Card, on: boolean) {
     const end = (s: Side, out: boolean) => {
         const e: End = { id: c.id, item: s.item, out },
-          b = el(
+          title = out ? `Drag to choose where the ${s.name} goes` : `Drag to choose where the ${s.name} comes from`,
+          // Only the square starts a connection. The rest moves the card.
+          dot = el(
             "button",
             {
               type: "button",
-              className: ["end", out ? "out" : "in", s.fluid ? "fluid" : "", s.joined ? "joined" : ""].join(" "),
-              title: out ? `Drag to choose where the ${s.name} goes` : `Drag to choose where the ${s.name} comes from`,
+              className: "dot",
+              title,
+              ariaLabel: title,
               onclick() {
                 const q = box.getBoundingClientRect(),
                   [x, y] = point(e),
@@ -342,6 +345,11 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
               },
             },
             el("i"),
+          ),
+          b = el(
+            "div",
+            { className: ["end", out ? "out" : "in", s.fluid ? "fluid" : "", s.joined ? "joined" : ""].join(" ") },
+            dot,
             el("span", {}, s.name),
             el(
               "small",
@@ -352,7 +360,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
           );
         b.dataset.item = s.item;
         b.dataset.out = out ? "1" : "0";
-        b.onpointerdown = (p) => pull(p, e);
+        dot.onpointerdown = (p) => pull(p, e);
         return b;
       },
       n = el(

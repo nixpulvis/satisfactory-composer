@@ -589,7 +589,7 @@ button.name {
   display: grid;
   grid-template-columns: 1fr 1fr;
 }
-button.end {
+.end {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -597,15 +597,12 @@ button.end {
   align-items: start;
   width: 100%;
   height: 42px;
-  min-height: 0;
   padding: 0 4px 0 14px;
+  font-weight: 600;
   font-size: 14px;
   line-height: 1.2;
-  border: 0;
-  cursor: crosshair;
-  touch-action: none;
 }
-button.end.out {
+.end.out {
   align-items: end;
   padding: 0 14px 0 4px;
 }
@@ -620,9 +617,32 @@ button.end.out {
   font-weight: 400;
   color: #b3b5be;
 }
-.end i {
+button.dot {
   position: absolute;
   left: -9px;
+  width: 18px;
+  min-height: 0;
+  height: 18px;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+.end.out .dot {
+  left: auto;
+  right: -9px;
+}
+/* A finger is larger than the square. */
+@media (hover: none) {
+  .dot::after {
+    content: "";
+    position: absolute;
+    inset: -12px;
+  }
+}
+.end i {
+  flex: none;
   width: 18px;
   height: 18px;
   border: 3px solid #6fb1ff;
@@ -630,8 +650,6 @@ button.end.out {
   background: #1b1c20;
 }
 .end.out i {
-  left: auto;
-  right: -9px;
   border-color: var(--or);
 }
 .end.fluid i {
@@ -643,7 +661,7 @@ button.end.out {
 .end.out.joined i {
   background: var(--or);
 }
-.end:hover i,
+.dot:hover i,
 .end.fits i {
   border-color: #fff;
   scale: 1.35;
