@@ -1193,12 +1193,18 @@ await Promise.all([
       parts = async () => (await page.locator(".choices .part").allInnerTexts()).map((t) => t.replace(/\s*\d+$/, "")).join();
     await page.click("#add");
     const row = async (name) => (await choice(name).first().innerText()).replace(/\s+/g, " ");
-    check(`machines: a row has the rates and the power: ${await row(/^Iron Plate/)}`, (await row(/^Iron Plate/)) === "Iron Plate 20/min 30/min Iron Ingot 4 MW");
-    check(`machines: a miner says what it stands for: ${await row(/^Iron Ore Mine/)}`, (await row(/^Iron Ore Mine/)) === "Iron Ore Mine 120/min Miner Mk.2, normal node 15 MW");
-    check(`machines: the sink too: ${await row(/^AWESOME/)}`, /1,?200\/min .* 30 MW$/.test(await row(/^AWESOME/)));
+    check(`machines: a row has the rates and the power: ${await row(/^Iron Plate/)}`, (await row(/^Iron Plate/)) === "Iron Plate 4 MW 30/min Iron Ingot → 20/min Iron Plate");
+    check(
+      `machines: a miner says what it stands for: ${await row(/^Iron Ore Mine/)}`,
+      (await row(/^Iron Ore Mine/)) === "Iron Ore Mine 15 MW Miner Mk.2, normal node → 120/min Iron Ore",
+    );
+    check(`machines: the sink too: ${await row(/^AWESOME/)}`, /30 MW Up to 1,?200\/min .* → points/.test(await row(/^AWESOME/)));
     check("machines: alternate recipes are not between the others", !(await choice(/Alternate|^Stitched Iron Plate/).count()));
     await tab("Alternate").click();
-    check(`machines: they have a tab: ${await row(/^Stitched Iron Plate/)}`, /→ Reinforced Iron Plate 15 MW$/.test(await row(/^Stitched Iron Plate/)));
+    check(
+      `machines: they have a tab: ${await row(/Encased Industrial Pipe/)}`,
+      (await row(/Encased Industrial Pipe/)) === "Encased Industrial Pipe 15 MW 24/min Steel Pipe + 20/min Concrete → 4/min Encased Industrial Beam",
+    );
     check("machines: the switch is a part of the Machines tab", (await tab("Machines").getAttribute("aria-pressed")) === "true");
     await tab("Blueprints").click();
     await tab("Machines").click();
@@ -1220,7 +1226,7 @@ await Promise.all([
     const [files, first] = [await page.locator("#load").boundingBox(), await choice(/^Iron Plate Constructor x4/).boundingBox()];
     check(
       `machines: own files are above the list, and a blueprint has its rates: ${await row(/^Iron Plate Constructor x4/)}`,
-      files.y < first.y && /80\/min .*Iron Ingot/.test(await row(/^Iron Plate Constructor x4/)),
+      files.y < first.y && /Iron Ingot → 80\/min Iron Plate/.test(await row(/^Iron Plate Constructor x4/)),
     );
     check("machines: do not show beside the blueprints", (await choice(/^Iron Plate Constructor x4/).count()) === 1 && !(await choice(/^AWESOME Sink/).count()));
     check("machines: an outpost can be added from each tab", (await choice(/^New outpost/).count()) === 1);

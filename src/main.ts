@@ -221,30 +221,27 @@ const makes = (s: Source) =>
     .filter(([, v]) => v > 0)
     .map(([i, v]) => `${number(v)} ${itemName(i)}${unit(i)}`)
     .join(", ");
-/** What a row says about something that makes items: its main product at the right side, and what goes in below its name. */
-function factsOf(name: string, net: Record<string, number>, main: string | undefined, power: number): Facts {
-  const text = (i: string) => `${rateText(i, Math.abs(net[i]))} ${itemName(i)}`,
-    needs = Object.keys(net).filter((i) => net[i] < 0),
-    others = Object.keys(net).filter((i) => net[i] > 0 && i !== main),
-    // The name says most products already.
-    made = main && (others.length || !name.includes(itemName(main))) ? [itemName(main), ...others.map(text)].join(" + ") : "";
+/** What a row says about something that makes items: what goes in and what comes out, each with its rate, and its main product first. */
+function factsOf(net: Record<string, number>, main: string | undefined, power: number): Facts {
+  const text = (items: string[]) => items.map((i) => `${rateText(i, Math.abs(net[i]))} ${itemName(i)}`).join(" + "),
+    items = Object.keys(net);
   return {
-    rate: main && rateText(main, net[main]),
-    sub: [needs.map(text).join(" + "), made].filter(Boolean).join(" → ") || "Makes nothing",
+    needs: text(items.filter((i) => net[i] < 0)),
+    makes: text(items.filter((i) => net[i] > 0).sort((a, b) => +(b === main) - +(a === main))) || "nothing",
     power: power > 0 ? `${number(power)} MW` : undefined,
   };
 }
 const sourceFacts = (s: Source): Facts => {
     const m = mineOf(s.key),
-      facts = factsOf(s.name, s.piece.net, mainItem(s), piecePower(s.piece));
-    if (m) return { ...facts, sub: kindOf(m.machine).name + (m.item === "Desc_Water" ? "" : `, ${m.purity} node`) };
+      facts = factsOf(s.piece.net, mainItem(s), piecePower(s.piece));
+    if (m) return { ...facts, needs: kindOf(m.machine).name + (m.item === "Desc_Water" ? "" : `, ${m.purity} node`) };
     return facts;
   },
   recipeFacts = (recipe: string): Facts => {
     const { in: needs, out } = ratesOf(RECIPES[recipe]);
-    return factsOf(RECIPES[recipe].name, Object.fromEntries([...needs.map(([i, v]) => [i, -v]), ...out]), out[0][0], powerOf(RECIPES[recipe]));
+    return factsOf(Object.fromEntries([...needs.map(([i, v]) => [i, -v]), ...out]), out[0][0], powerOf(RECIPES[recipe]));
   },
-  sinkFacts = (rate: string): Facts => ({ rate, sub: "Leftover parts → points for coupons", power: `${SINK_POWER} MW` });
+  sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${SINK_POWER} MW` });
 interface Entries {
   part: string;
   title: string;
@@ -286,7 +283,7 @@ function entries(q: string): Entries[] {
         "Mines, pumps and sinks",
         [
           ...RAW.map((i) => ({ name: mineName(i), facts: () => sourceFacts(mine(mineKey(i))!), source: () => mine(mineKey(i))! })),
-          { name: SINK_NAME, facts: () => sinkFacts(`up to ${perMinute(BELTS.at(-1)!, false)}`), source: sink },
+          { name: SINK_NAME, facts: () => sinkFacts(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"), source: sink },
         ].filter((c) => c.name.toLowerCase().includes(q)),
       ],
     ] as [string, string, Entries["list"]][]
@@ -723,7 +720,7 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         here: Choice[] = [],
         rest: Choice[] = [];
       for (const e of ends) {
-        const last = out && sinkPoints(e.item) && { name: SINK_NAME, facts: () => sinkFacts(`${points(e.item)} each`) };
+        const last = out && sinkPoints(e.item) && { name: SINK_NAME, facts: () => sinkFacts("Leftover parts", `${points(e.item)} each`) };
         const fit = (c: Choice) => (c.name + (c.words ?? "")).toLowerCase().includes(text) && c;
         for (const s of out ? users(e.item, true) : candidates(e.item)) {
           const c = fit({ name: s.name, facts: () => sourceFacts(s), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) }),
@@ -742,7 +739,7 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         for (const card of cards) {
           if (card.id === self || !((out ? card.inputs : card.outputs).some((q) => q.item === e.item) || (out && card.accepts?.(e.item)))) continue;
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
-          const c = fit({ name: card.title, facts: () => ({ sub: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
+          const c = fit({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
           if (c) here.push(c);
         }
       }
@@ -791,7 +788,7 @@ function askAny(at: [number, number], node?: [number, number]) {
             ? [
                 {
                   name: "New outpost",
-                  facts: () => ({ sub: "A group with a name, for a part of the factory" }),
+                  facts: () => ({ needs: "A group with a name, for a part of the factory" }),
                   run() {
                     change(() => {
                       pick(addOutpost(plan, open, corner(CARD.head / 2)).id);

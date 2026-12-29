@@ -3,12 +3,11 @@ import { el, svg } from "./dom";
 
 /** What a row says about its choice, in as few words as possible. */
 export interface Facts {
-  /** At the right side of the name, such as what it makes in a minute. */
-  rate?: string;
-  /** Below the name, such as what it needs. */
-  sub?: string;
-  /** At the right side of that. */
+  /** At the right side of the name. */
   power?: string;
+  /** Below the name: what goes in, and after an arrow, what comes out. */
+  needs?: string;
+  makes?: string;
 }
 export interface Choice {
   name: string;
@@ -102,10 +101,10 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
     },
     outside = (e: Event) => box.contains(e.target as Node) || close(),
     button = (c: Choice) => {
-      const { rate, sub, power } = c.facts?.() ?? {},
-        line = (left: Node, right?: string) => el("span", { className: "line" }, left, ...(right ? [el("small", {}, right)] : [])),
-        b = el("button", { type: "button", onclick: () => (close(), c.run()) }, line(el("b", {}, c.name), rate));
-      if (sub || power) b.append(line(el("small", {}, sub ?? ""), power));
+      const { power, needs, makes } = c.facts?.() ?? {},
+        name = el("span", { className: "line" }, el("b", {}, c.name), ...(power ? [el("small", {}, power)] : [])),
+        b = el("button", { type: "button", onclick: () => (close(), c.run()) }, name);
+      if (needs || makes) b.append(el("small", {}, needs ?? "", ...(makes ? [needs ? " → " : "→ ", el("span", { className: "makes" }, makes)] : [])));
       return b;
     },
     show = (g: Group): Node[] => {
