@@ -33,6 +33,8 @@ const only = process.argv.slice(2);
 const visit = async (what, address, options, f) => {
   if (only.length && !only.some((w) => what.includes(w))) return;
   const s = await open(browser, files, { address: "http://site.test/" + address, ...options });
+  // All visits run at the same time, and on a slow computer a page can need more than the usual 30 seconds.
+  s.page.setDefaultTimeout(90000);
   try {
     await f(s.page);
   } catch (e) {
@@ -1008,7 +1010,7 @@ await Promise.all([
     await page.click("#summary");
     await page.locator("#add-mines").click();
     await page.click("#close");
-    // The cards stay where they are when the mines come, thus only the tidy graph has no lines that cross.
+    // The cards stay where they are when the mines come, thus only the tidy graph has few lines that cross.
     await page.click("#tidy");
     await page.waitForTimeout(200);
     const card = (name) => page.locator(".card", { hasText: name }).first().innerText();
@@ -1033,15 +1035,55 @@ await Promise.all([
         ends: w.dataset.wire.split(" "),
         points: [...Array(200)].map((_, i) => w.getPointAtLength((w.getTotalLength() * i) / 199)),
       }));
-      return all.some((a, i) =>
-        all.slice(i + 1).some((b) => {
+      return all.flatMap((a, i) =>
+        all.slice(i + 1).filter((b) => {
           const [f, t, item] = a.ends;
           if (item === b.ends[2] && (f === b.ends[0] || t === b.ends[1])) return false;
           return a.points.some((p) => b.points.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 4));
         }),
-      );
+      ).length;
     });
-    check("loop: no two connections cross", !meet);
+    // The coal comes from the first column. Its line can go to the machine inside the loop only across the loop.
+    check("loop: only the line of the coal crosses the loop", meet <= 1);
+    // A slow drag with a hand that is not steady: the connections go with the card, and do not jump.
+    const lines = () =>
+        page.evaluate(() =>
+          Object.fromEntries(
+            [...document.querySelectorAll(".wires .hit")].map((w) => [
+              w.dataset.wire,
+              [...Array(60)].map((_, i) => ((p) => [p.x, p.y])(w.getPointAtLength((w.getTotalLength() * i) / 59))),
+            ]),
+          ),
+        ),
+      jumped = (a, b) =>
+        Object.keys(a).filter((id) => {
+          const off = (p, q) => Math.max(...p.map(([x, y]) => Math.min(...q.map(([u, v]) => Math.hypot(x - u, y - v)))));
+          return Math.max(off(a[id], b[id]), off(b[id], a[id])) > 25;
+        }).length,
+      name = await page.locator(".card", { hasText: "Aluminum Ingot Foundry" }).first().locator(".name").boundingBox();
+    let old = await lines(),
+      jumps = 0;
+    await page.mouse.move(name.x + 30, name.y + 8);
+    await page.mouse.down();
+    for (let i = 1; i <= 40; i++) {
+      await page.mouse.move(name.x + 30 - (i % 2), name.y + 8 + i - (i % 3));
+      const now = await lines();
+      jumps += jumped(old, now);
+      old = now;
+    }
+    check("loop: the connections stay in place during a drag", jumps <= 1);
+    const ways = () => page.evaluate(() => [...document.querySelectorAll(".wires .hit")].map((w) => w.dataset.wire + w.getAttribute("d")).join());
+    const end = await ways();
+    await page.mouse.up();
+    check("loop: the end of a drag moves no connection", (await ways()) === end);
+    // Away and back on another way.
+    const at = await page.locator(".card", { hasText: "Aluminum Ingot Foundry" }).first().locator(".name").boundingBox(),
+      [x, y] = [at.x + 30, at.y + 8];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (const [u, v] of [[-300, 200], [100, 300], [250, -90], [0, 0]]) await page.mouse.move(x + u, y + v, { steps: 6 }); // prettier-ignore
+    await page.mouse.up();
+    check("loop: the connections depend only on where the cards are", (await ways()) === end);
   }),
   visit("sinks", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),

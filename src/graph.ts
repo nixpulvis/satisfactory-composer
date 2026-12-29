@@ -174,7 +174,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   let paths = new Map<string, [number, number][]>(),
     /** What the paths are for. */
     drawn = "";
-  function drawWires(moving?: string[]) {
+  function drawWires() {
     wires.replaceChildren();
     layer.querySelectorAll(".flow").forEach((e) => e.remove());
     const runs = links.map((l) => ({
@@ -184,13 +184,13 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         from: point({ id: l.from, item: l.item, out: true }),
         to: point({ id: l.to, item: l.item, out: false }),
         wide: l.text ? wideOf(l.text) : undefined,
+        idle: l.idle,
       })),
       boxes = cards.map(({ x, y, h }) => ({ x, y, w: CARD.w, h })),
       key = JSON.stringify([runs, boxes]);
-    // While cards move, only their own connections find a new way. At the end, all of them do.
-    if (moving) paths = wiresOf(runs, boxes, new Map(links.filter((l) => !moving.includes(l.from) && !moving.includes(l.to)).map((l) => [l.id, paths.get(l.id)!])));
-    else if (key !== drawn) paths = wiresOf(runs, boxes);
-    drawn = moving ? "" : key;
+    // The same in a drag and after it: the lines depend only on where the cards are.
+    if (key !== drawn) paths = wiresOf(runs, boxes);
+    drawn = key;
     const labels = labelsOf(paths, new Map(links.filter((l) => l.text).map((l) => [l.id, wideOf(l.text)])), boxes);
     for (const l of links) {
       const d = bent(paths.get(l.id)!),
@@ -270,13 +270,13 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       e,
       (p) => {
         for (const { q, x, y } of all) {
-          q.x = x + (p.clientX - e.clientX) / K;
-          q.y = y + (p.clientY - e.clientY) / K;
+          q.x = Math.round(x + (p.clientX - e.clientX) / K);
+          q.y = Math.round(y + (p.clientY - e.clientY) / K);
           nodes.get(q.id)!.style.translate = `${q.x}px ${q.y}px`;
           nodes.get(q.id)!.classList.add("moves");
         }
         whole = false;
-        drawWires(all.map(({ q }) => q.id));
+        drawWires();
         const [x, y] = spot(p.clientX, p.clientY).to;
         if (over) nodes.get(over)!.classList.remove("over");
         over = cards.find((o) => o.kind === "outpost" && !all.some(({ q }) => q === o) && x > o.x && x < o.x + CARD.w && y > o.y && y < o.y + o.h)?.id;
@@ -286,7 +286,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         const ids = all.map(({ q }) => q.id);
         if (!moved) pick(c.id, p);
         else if (over) act.into(ids, over);
-        else act.move(all.map(({ q }) => ({ id: q.id, x: Math.round(q.x), y: Math.round(q.y) })));
+        else act.move(all.map(({ q }) => ({ id: q.id, x: q.x, y: q.y })));
       },
     );
   }
