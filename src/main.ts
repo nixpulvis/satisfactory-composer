@@ -2481,7 +2481,7 @@ function placeDetails(p: Place): Node[] {
     goal =
       made.length &&
       field(
-        "Make",
+        "Output",
         withUnit(
           numberInput(
             "goal",
