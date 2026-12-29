@@ -1008,14 +1008,11 @@ const shapes = new Map<string, THREE.Object3D>(),
   partsOf = new Map<string, Parts>();
 /** The models of a blueprint, with each set of marks, are made again when its file changes. */
 const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === source || k.startsWith(source + " ")).forEach((k) => shapes.delete(k));
-/** The model of a blueprint, for all copies with the same belts. A mine has the belt that its row needs, and nothing comes from before its first node. */
-const shapeOf = (
-  s: Source,
-  { belt, first, back, front, marks = new Map() }: { belt?: number; first?: boolean; back?: boolean; front?: boolean; marks?: Map<string, number> } = {},
-) =>
-  belt
-    ? shapeAs([s.key, belt, first, back, front].join(" "), () => mineShape(s.blueprint, belt, { first, back, front }))
-    : shapeAs([s.key, ...marks].join(" "), () => withMarks(s.blueprint, marks));
+/** The model of a blueprint, for all copies with the same belts. */
+const shapeOf = (s: Source, marks: Map<string, number>) => shapeAs([s.key, ...marks].join(" "), () => withMarks(s.blueprint, marks));
+/** A mine has the belt that its row needs, and nothing comes from before its first node. */
+const mineShapeOf = (s: Source, mark: number, ends: { first: boolean; back: boolean; front: boolean }) =>
+  shapeAs([s.key, mark, ...Object.values(ends)].join(" "), () => mineShape(s.blueprint, mark, ends));
 /** Each opening of a machine has the belt or the pipe that its row needs. */
 const machineShapeOf = (s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
   shapeAs([s.key, ...Object.values(marks), first, last].join(" "), () => machineShape(s.blueprint, marks, first, last));
@@ -1052,20 +1049,25 @@ function shapesOf(p: Place) {
     { copies, speed } = result.copies[p.id],
     n = Math.max(1, copies),
     stack = stackOf(p, s, copies),
-    mine = mineOf(s.key),
-    belt = mine
-      ? beltMark(stack.columns * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item))
-      : s.key === SINK
-        ? beltMark((sunk(p.id) / n) * stack.columns, false)
-        : undefined,
     rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
-    machine = !!recipeOf(s.key),
-    inner = belt || machine ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed),
-    /** If nothing comes to a node from another one of its row. */
-    isFirst = (i: number) => (p.back ? i === n - 1 || i % stack.columns === stack.columns - 1 : i % stack.columns === 0);
+    mine = mineOf(s.key);
+  if (mine) {
+    const mark = beltMark(stack.columns * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)),
+      back = !!p.back,
+      isLast = (i: number) => i === n - 1 || (i + 1) % stack.columns === 0,
+      isFirst = (i: number) => i % stack.columns === 0;
+    // Nothing comes to the first node from another one of its row. At the other end, the row is the other way round.
+    return (i: number) => mineShapeOf(s, mark, { first: back ? isLast(i) : isFirst(i), back, front: inFront(p, n) && (back ? isFirst(i) : isLast(i)) });
+  }
+  if (s.key === SINK) {
+    const mark = beltMark((sunk(p.id) / n) * stack.columns, false),
+      shape = shapeOf(s, new Map(s.blueprint.buildings.flatMap((b) => (b.path ? [[b.id, mark]] : []))));
+    return () => shape;
+  }
+  const machine = !!recipeOf(s.key),
+    inner = machine ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed);
   return (i: number) => {
-    if (belt) return shapeOf(s, { belt, first: !!mine && isFirst(i), back: p.back, front: inFront(p, n) && i === (p.back ? 0 : n - 1) });
-    if (!machine) return shapeOf(s, { marks: new Map([...inner!, ...marksIn(s, stack, i, (port) => rate.get(port)!)]) });
+    if (inner) return shapeOf(s, new Map([...inner, ...marksIn(s, stack, i, (port) => rate.get(port)!)]));
     const column = i % stack.columns,
       marks = Object.fromEntries(s.piece.ports.map((q) => [q.id, beltMark(rate.get(q)! * stack.carries(q, i), q.pipe)]));
     return machineShapeOf(s, marks, !column, column === stack.columns - 1 || i === n - 1);

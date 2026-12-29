@@ -131,10 +131,7 @@ export function arrange(plan: Plan, sources: Sources, result: Pick<Result, "copi
     key = spread + all,
     old = found.get(key);
   if (old) return void plan.places.forEach((p, i) => Object.assign(p, old[i]));
-  for (const p of plan.places) {
-    delete p.back;
-    delete p.front;
-  }
+  for (const p of plan.places) p.back = p.front = undefined;
   level(plan, sources, result, spread, undefined, all);
   if (found.size > 20) found.delete(found.keys().next().value!);
   found.set(key, plan.places.map(({ id, x, y, z, turn, stack }) => ({ id, x, y, z, turn, stack }))); // prettier-ignore

@@ -108,35 +108,30 @@ export function withoutLoneMergers(buildings: Building[]): Building[] {
   return list;
 }
 
-/** The model of a mine with the belts or the pipes of this mark. The first node of the row has no belt from one before it, and no merger. back is for a row that sends its items out at the other end, and front for the last node of a row that sends them out in front of it. */
+/**
+ * The model of a mine with the belts or the pipes of this mark. The first node of the row has no belt from one before it, and no merger. back is
+ * for a row that sends its items out at the other end, and front for the last node of a row that sends them out in front of it.
+ */
 export function mineShape(blueprint: Blueprint, mark: number, { first = false, back = false, front = false } = {}): Blueprint {
   const [W, L] = blueprint.designer.map((v) => v * 8),
-    /** The row goes along x, and what is on it: the belts or the pipes, and the merger or the junction. */
-    onRow = (b: Building) => b.path?.at(-1)![2] === 0,
-    isJoint = (b: Building) => /^(ConveyorAttachment|PipelineJunction)/.test(b.type);
+    joint = blueprint.buildings.find((b) => /^(ConveyorAttachmentMerger|PipelineJunction)/.test(b.type))!,
+    [x, y, z] = joint.position,
+    /** The belts or the pipes along the row: to the merger or the junction, and from there. */
+    [before, after] = [true, false].map((is) => blueprint.buildings.find((b) => b.path?.at(-1)![2] === 0 && b.position[0] < x === is)!),
+    [enter, exit]: Vec3[] = [[back ? W : 0, y, z], front ? [x, y, L] : [back ? 0 : W, y, z]],
+    /** Where they touch the merger, on the side of a point. */
+    side = (p: Vec3) => joint.position.map((v, k) => v + Math.sign(p[k] - v) * (after.position[0] - x)) as Vec3,
+    line = (b: Building, from: Vec3, to: Vec3): Building => ({ ...b, position: from, path: [[0, 0, 0], to.map((v, k) => v - from[k]) as Vec3] }),
+    // The output of a merger is at its +x. All other sides are inputs, so the belt of the miner always goes into one.
+    rotation: Building["rotation"] = front ? [0, -Math.SQRT1_2, 0, Math.SQRT1_2] : back ? [0, 1, 0, 0] : joint.rotation,
+    place = (b: Building) => (b === joint ? { ...b, rotation } : b === before ? line(b, enter, side(enter)) : b === after ? line(b, side(exit), exit) : b);
   return {
     ...blueprint,
     buildings: withoutLoneMergers(
       blueprint.buildings
-        .filter((b) => !(first && onRow(b) && b.position[0] === 0))
-        .map((b) => (b.path ? { ...b, type: withMark(b.type, mark) } : b))
-        .map((b) => {
-          const [x, y, z] = b.position;
-          // The belt after the merger goes straight on from the miner, instead of along the row.
-          if (front && isJoint(b)) return { ...b, rotation: [0, -Math.SQRT1_2, 0, Math.SQRT1_2] };
-          if (front && onRow(b) && x > 0)
-            return {
-              ...b,
-              position: [W / 2, y, z + x - W / 2],
-              path: [
-                [0, 0, 0],
-                [0, 0, L - z - x + W / 2],
-              ],
-            };
-          // The merger is in the middle, thus it only turns. All its sides but one are inputs, so the belt of the miner still goes into one.
-          if (back && isJoint(b)) return { ...b, rotation: [0, 1, 0, 0] };
-          return back && onRow(b) ? { ...b, position: [W - x, y, z], path: b.path!.map(([dx, dy, dz]) => [-dx, dy, dz]) } : b;
-        }),
+        .filter((b) => !(first && b === before))
+        .map(place)
+        .map((b) => (b.path ? { ...b, type: withMark(b.type, mark) } : b)),
     ),
   };
 }
