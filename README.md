@@ -4,15 +4,20 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 
 - Add blueprint files of the game (`.sbp`), or use the example blueprints.
 - Add single machines with a recipe, to think a production line through before you make a blueprint for it.
-- Drag from an input or an output to add the next blueprint or machine, or to connect two.
-- Set a rate, and the rest of the factory follows. A limit makes nothing larger, until you press Use all of it.
+- Drag from the square of an input or an output to add the next blueprint or machine, or to connect two.
+- Set a rate, and the rest of the factory follows. The numbers that you set are green, in the graph too, and the others are worked out. A rate is the most that a blueprint makes in all, with what goes to the others. If they need less, it makes less, unless a sink takes the rest. At the end of a line, the rate starts empty. Then the numbers that you set say how large the factory is: it uses all of a set rate or count. With only clock speeds, it has the whole copies that are the nearest to what one copy at the end of the line needs. With nothing set, it is that one copy.
+- A number that is not possible stays in its field, in red, and the field says why. If a count holds something back, the page names it.
+- Give a blueprint or a machine a higher clock speed, and it needs fewer copies. The page counts the Power Shards.
 - Say how many nodes you have. If they are not enough, the miners get a higher clock speed, up to the one that you permit.
-- Add mines, pumps and outposts, and join them with belts, pipes and utility lines.
+- Add mines, pumps and outposts, and join them with belts, pipes and resource lines.
 - Stack the copies of a blueprint in rows, columns and floors. If one belt is not enough for a row, the copies stand in more rows, each with a belt of its own.
-- Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Press Reflow or Tidy up to put all in order again.
+- Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Press Reflow or Arrange to put all in order again.
 - Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own.
 - Send what is left over to an AWESOME Sink, if the game lets you sink it.
 - See the graph, the 3D view, or both. The two are side by side in a wide window, and one above the other in a tall one. Press Both again to change that, and drag the line between them to give one more space.
+- Press a blueprint to see its details. Plan has the rates and the settings, and Build says what to make in the game: what to place and at which clock speed, all buildings, with those in the blueprints apart from the others, and the belts to change in the blueprints. Mark there what is built. Press the name of the factory at the top right for the same two parts of all of it. Its Plan lists the numbers that you set. Choose several blueprints to give them one clock speed.
+- Use the keys that the buttons of the details show, such as R to rotate, Del to remove, and P and B for the two parts.
+- Copy and paste with the usual keys, also from one plan to another. A copy keeps the connections between the blueprints that you chose together.
 - Open a blueprint, as you open an outpost, to see its machines, what each one needs and makes, and one copy of it in 3D.
 - Keep several plans in tabs. Click the name of the open tab to rename it. Undo brings back a plan that you just closed.
 - Turn on Chained power in the menu to have the machines pass power on, without poles. It needs the research Upgraded Power Connectors. Your own blueprints stay as they are.
@@ -37,7 +42,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/arrange.ts` | Where the blueprints stand, from compact to one lane for each chain, and how many rows and floors their copies have |
 | `src/stack.ts` | The rows, columns and floors of the copies, with the lines between them |
 | `src/reflow.ts`, `src/worker.ts`, `src/background.ts` | All that takes long after a change. It runs in a worker, so that the page never waits for it |
-| `src/ways.ts`, `src/router.ts` | The belts, pipes and utility lines between the blueprints |
+| `src/ways.ts`, `src/router.ts` | The belts, pipes and resource lines between the blueprints |
 | `src/strands.ts` | How many belts or pipes a connection has, and which rows they join |
 | `src/machines.ts` | The single machines, each with the belts and pipes for its recipe |
 | `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts` | What else is not a blueprint of the game |

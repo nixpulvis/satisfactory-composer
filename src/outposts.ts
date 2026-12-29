@@ -27,9 +27,9 @@ export function pathTo(plan: Plan, level: Level): Outpost[] {
   return o ? [...pathTo(plan, o.in), o] : [];
 }
 
-/** The items that go in and out of an outpost, and how many in a minute. */
-export function tradeOf(plan: Plan, sources: Sources, result: Result, level: Level) {
-  const inside = new Set(placesIn(plan, level).map((p) => p.id)),
+/** The items that go in and out of an outpost, or of some blueprints by their ids, and how many in a minute. */
+export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Level | Set<string>) {
+  const inside = some instanceof Set ? some : new Set(placesIn(plan, some).map((p) => p.id)),
     all = { in: new Map<string, number>(), out: new Map<string, number>() };
   for (const p of plan.places) {
     if (!inside.has(p.id)) continue;
@@ -116,23 +116,45 @@ export function dissolve(plan: Plan, id: string) {
   moveInto(plan, [...plan.places, ...plan.outposts!].filter((q) => q.in === id).map((q) => q.id), o.in); // prettier-ignore
   plan.outposts = plan.outposts!.filter((q) => q !== o);
 }
-/** Copy an outpost with all that is in it. What comes from other parts of the factory comes to the copy too. */
-export function copyOutpost(plan: Plan, id: string, newId: (used: { id: string }[]) => string): Outpost {
-  const names = new Map<string, string>(),
-    places = placesIn(plan, id),
-    old = outpostOf(plan, id)!,
-    inner = outpostsIn(plan, id);
-  const top = addOutpost(plan, old.in);
-  top.name = `${old.name} copy`;
-  if (old.drawn) top.drawn = true;
-  names.set(id, top.id);
-  for (const o of inner) names.set(o.id, addOutpost(plan, undefined).id);
-  for (const o of inner) Object.assign(outpostOf(plan, names.get(o.id))!, structuredClone(o), { id: names.get(o.id), in: names.get(o.in!) });
+/** Blueprints and outposts that the person copied, with the connections between them. */
+export interface Clip {
+  places: Place[];
+  links: Joint[];
+  outposts: Outpost[];
+}
+/** Copy what the person chose. An outpost comes with all that is in it. */
+export function copyOf(plan: Plan, ids: string[]): Clip {
+  const inside = (id: string) => ids.some((q) => q === id || shownAs(plan, id, q)),
+    places = plan.places.filter((p) => inside(p.id)),
+    has = new Set(places.map((p) => p.id)),
+    // What the person chose is in no outpost of the copy.
+    out = <T extends Place | Outpost>(q: T): T => (ids.includes(q.id) ? { ...q, in: undefined } : q);
+  return {
+    // Nobody built the copy yet.
+    places: places.map((p) => ({ ...out(p), built: undefined })),
+    links: plan.links.filter((l) => has.has(l.from) && has.has(l.to)),
+    outposts: (plan.outposts ?? []).filter((o) => inside(o.id)).map(out),
+  };
+}
+/** Put a copy in a plan, on a level of it. All in it gets new names. This gives what is new on that level. */
+export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: string }[]) => string): (Place | Outpost)[] {
+  const { places, links, outposts } = structuredClone(clip),
+    names = new Map<string, string>(),
+    taken = new Set((plan.outposts ?? []).map((o) => o.name)),
+    top: (Place | Outpost)[] = [];
+  for (const o of outposts) names.set(o.id, addOutpost(plan, level).id);
+  const where = (q: Place | Outpost) => (q.in && names.get(q.in)) || level;
+  for (const o of outposts) {
+    const c = outpostOf(plan, names.get(o.id))!;
+    Object.assign(c, o, { id: c.id, in: where(o), name: !o.in && taken.has(o.name) ? `${o.name} copy` : o.name });
+    if (!o.in) top.push(c);
+  }
   for (const p of places) {
-    const c: Place = { ...structuredClone(p), id: newId(plan.places), in: names.get(p.in!) };
+    const c: Place = { ...p, id: newId(plan.places), in: where(p) };
     names.set(p.id, c.id);
     plan.places.push(c);
+    if (!p.in) top.push(c);
   }
-  for (const l of [...plan.links]) if (names.has(l.to)) plan.links.push({ ...l, id: newId(plan.links), from: names.get(l.from) ?? l.from, to: names.get(l.to)! });
+  for (const l of links) if (names.has(l.from) && names.has(l.to)) plan.links.push({ ...l, id: newId(plan.links), from: names.get(l.from)!, to: names.get(l.to)! });
   return top;
 }

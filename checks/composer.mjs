@@ -9,7 +9,7 @@ import { insideOf } from "../src/inside.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
-import { connect, fill, giveWork, layout, makersOf, restOf, useAll, mendLinks, work } from "../src/plan.ts";
+import { connect, fill, giveWork, layout, makersOf, topSpeed, mendLinks, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
@@ -274,7 +274,8 @@ for (const { id, name } of EXAMPLES) {
       const user = [...all.values()].find((u) => u.piece.net[item] < 0 && u !== s),
         place = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
         // More than the other one uses.
-        plan = { places: [place("a", s.key, { goal: { item, rate: made } }), place("s", SINK)], links: [] };
+        rate1 = made - (user?.piece.net[item] ?? 0),
+        plan = { places: [place("a", s.key, { goal: { item, rate: rate1 } }), place("s", SINK)], links: [] };
       if (user) {
         plan.places.push(place("b", user.key, { limit: 1 }));
         connect(plan, all, plan.places[0], plan.places[2], item);
@@ -286,9 +287,10 @@ for (const { id, name } of EXAMPLES) {
       if (bad) continue;
       const r = work(plan, all),
         flow = r.flows[plan.links.find((l) => l.to === "s").id];
-      check(near(r.runs.a, before.runs.a) && (!user || near(r.runs.b, before.runs.b)), `${s.name}: the sink changes what works`);
-      check(flow > 0 && near(flow, before.spare.a[item]) && !(r.spare.a[item] > 0.01), `${s.name}: the sink gets ${flow} of ${before.spare.a[item]}`);
-      check(near(r.power, before.power + 30), `${s.name}: the sink needs ${r.power - before.power} MW`);
+      const used = r.flows[plan.links.find((l) => l.to === "b")?.id] ?? 0;
+      check(near(r.runs.a, rate1 / made) && (!user || near(r.runs.b, before.runs.b)), `${s.name}: the sink changes what works`);
+      check(flow > 0 && near(flow, rate1 - used) && !(r.spare.a[item] > 0.01), `${s.name}: the sink gets ${flow} of ${rate1 - used}`);
+      if (!user) check(near(r.power, before.power + 30), `${s.name}: the sink needs ${r.power - before.power} MW`);
       check(
         sinkWithRoom(plan, all, r.flows, undefined, 1200 - flow + 1) === undefined && sinkWithRoom(plan, all, r.flows, undefined, 1200 - flow - 1)?.id === "s",
         `${s.name}: a full sink`,
@@ -535,13 +537,13 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   // Each second one has the rows and floors of the person.
   check(small[0] < 0.75 * small[1], `Reflow takes ${small[0]} m² with its own stacks, and ${small[1]} m² with those of the person`);
 }
-// Fewer or more nodes change nothing after the mine. The nodes that are left go faster, and only a press uses more of them.
+// With a rate of the person, fewer or more nodes change nothing after the mine: the nodes go faster. Without a rate, the factory uses all of them.
 {
   const all = new Map(["Desc_SteelPipe", "Desc_SteelPlate", "Desc_SteelIngot"].map((i) => machineSource(machineKey(usualRecipe(i)))).map((s) => [s.key, s])),
     key = (item) => machineKey(usualRecipe(item)),
     coal = mineSource(mineKey("Desc_Coal")),
     at = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
-    plan = { places: [at("coal", coal.key), at("steel", key("Desc_SteelIngot")), at("pipe", key("Desc_SteelPipe"), { goal: { item: "Desc_SteelPipe", rate: 160, auto: true } }), at("beam", key("Desc_SteelPlate"))], links: [] }, // prettier-ignore
+    plan = { places: [at("coal", coal.key), at("steel", key("Desc_SteelIngot")), at("pipe", key("Desc_SteelPipe"), { goal: { item: "Desc_SteelPipe", rate: 160 } }), at("beam", key("Desc_SteelPlate"), { goal: { item: "Desc_SteelPlate", rate: 15 } })], links: [] }, // prettier-ignore
     of = (id) => plan.places.find((p) => p.id === id),
     size = () => {
       giveWork(plan, all);
@@ -561,17 +563,131 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
     check(after(r) === after(free), `mines: a limit of ${limit} changes ${after(free)} to ${after(r)}`);
     check(near(r.copies.coal.copies * r.copies.coal.speed * 120, need) && r.copies.coal.copies <= limit, `mines: ${JSON.stringify(r.copies.coal)} with ${limit} nodes`);
   }
-  const rest = restOf(plan, size(), of("coal"));
-  useAll(plan, size(), of("coal"));
-  const full = size();
-  check(rest > 1 && near(full.runs.coal, 6) && near(full.runs.pipe / full.runs.beam, free.runs.pipe / free.runs.beam), `mines: ${JSON.stringify(full.runs)} do not use all`);
+  // The second end has no rate, thus it takes all that is left.
+  delete of("beam").goal;
+  const two = size();
+  check(near(two.runs.coal, 6 * 2.5) && near(two.runs.pipe, free.runs.pipe), `mines: ${JSON.stringify(two.runs)} do not use all`);
+  // A number that the page chose in a plan from before stays, if the factory would change without it.
+  of("beam").goal = { item: "Desc_SteelPlate", rate: 15, auto: true };
+  const old = size();
+  check(after(old) === after(free) && !of("beam").goal.most, `mines: a plan from before changes to ${after(old)}`);
+  delete of("coal").limit;
+  check(after(size()) === after(free) && of("beam").goal.most, "mines: without a limit, the number of a plan from before must go");
+  of("beam").goal = { item: "Desc_SteelPlate", rate: 15 };
+  // Without an output that is set, the nodes of a mine go no faster than 100%, as all other machines.
+  const set = ["pipe", "beam"].map((id) => of(id).goal);
+  for (const id of ["pipe", "beam"]) delete of(id).goal;
+  of("coal").limit = 6;
+  const calm = size();
+  check(calm.copies.coal.copies === 6 && near(calm.copies.coal.speed, 1), `mines: ${JSON.stringify(calm.copies.coal)} without an output`);
+  delete of("coal").limit;
+  ["pipe", "beam"].forEach((id, i) => (of(id).goal = set[i]));
   // Without more speed, there is less, and the page says so.
   Object.assign(of("coal"), { limit: 1, clock: 1 });
   const less = size();
-  check(less.copies.coal.speed === 1 && less.problems.some((q) => /because of a limit/.test(q.text)), "mines: too little coal is no problem");
+  check(less.copies.coal.speed === 1 && less.problems.some((q) => /because .* limited to 1 node at 100%/.test(q.text)), "mines: too little coal is no problem");
   // A clock speed without a limit needs fewer nodes.
   Object.assign(of("coal"), { limit: undefined, clock: 2.5 });
   const fast = size();
   check(near(fast.copies.coal.copies, Math.ceil(fast.runs.coal / 2.5)), `mines: ${JSON.stringify(fast.copies.coal)} at the highest speed`);
+
+  // An output is the most that a place makes in all, with what goes to the others.
+  {
+    const p = { places: [at("steel", key("Desc_SteelIngot"), { goal: { item: "Desc_SteelIngot", rate: 90 } }), at("pipe", key("Desc_SteelPipe"))], links: [] },
+      [ingot, pipe] = p.places,
+      ingots = (goal) => {
+        Object.assign(pipe, { goal });
+        giveWork(p, all);
+        const r = work(p, all);
+        return { r, made: r.runs.steel * all.get(ingot.source).piece.net.Desc_SteelIngot };
+      };
+    connect(p, all, ingot, pipe, "Desc_SteelIngot");
+    const open = ingots();
+    check(near(open.made, 90) && open.r.problems.every((q) => q.tight) && !(open.r.spare.steel.Desc_SteelIngot > 0.01), `output: an open end takes ${open.made} of 90`);
+    const less = ingots({ item: "Desc_SteelPipe", rate: 20 });
+    check(near(less.made, 30) && !less.r.short.length, `output: 20 pipes need 30 ingots, not ${less.made}`);
+    const more = ingots({ item: "Desc_SteelPipe", rate: 80 });
+    check(
+      near(more.made, 90) &&
+        near(more.r.short[0]?.can, 60) &&
+        near(more.r.short[0].by[0].rate, 120) &&
+        /limited to 90\/min of Steel Ingot/.test(more.r.problems.map((q) => q.text).join()),
+      `output: 80 pipes get ${more.made} ingots: ${JSON.stringify([more.r.short, more.r.problems])}`,
+    );
+  }
+  // Two refineries can make the plastic of a computer. All of the output that is set at one of them is used, although the other one has no limit.
+  {
+    const ids = ["Alternate_HeavyOilResidue", "Alternate_DilutedFuel", "Alternate_RecycledRubber", "Alternate_Plastic_1", "ResidualPlastic", "CircuitBoard", "Computer"],
+      from = new Map(ids.map((r) => machineSource(machineKey("Recipe_" + r))).map((s) => [s.key, s])),
+      p = { places: [...from.keys()].map((k, i) => at(ids[i], k)), links: [] },
+      [oil, fuel, rubber, recycled, residual, board, computer] = p.places;
+    for (const [a, b, item] of [
+      [oil, fuel, "HeavyOilResidue"],
+      [oil, residual, "PolymerResin"],
+      [fuel, rubber, "LiquidFuel"],
+      [fuel, recycled, "LiquidFuel"],
+      [rubber, recycled, "Rubber"],
+      [recycled, rubber, "Plastic"],
+      [recycled, board, "Plastic"],
+      [residual, rubber, "Plastic"],
+      [residual, board, "Plastic"],
+      [residual, computer, "Plastic"],
+      [board, computer, "CircuitBoard"],
+    ])
+      connect(p, from, a, b, `Desc_${item}`);
+    recycled.goal = { item: "Desc_Plastic", rate: 1000 };
+    giveWork(p, from);
+    const r = work(p, from),
+      made = r.runs[recycled.id] * from.get(recycled.source).piece.net.Desc_Plastic;
+    check(near(made, 1000) && r.grown[computer.id] === recycled.id && p.links.length === 11, `output: beside another source, it makes ${made} of 1000: ${JSON.stringify(r.runs)}`);
+  }
+  // Plastic and rubber that make each other: a clock speed that is set in the loop is used, and the end grows with it.
+  {
+    const loop = new Map(["Recipe_Alternate_Plastic_1", "Recipe_Alternate_RecycledRubber", "Recipe_CircuitBoard"].map((r) => machineSource(machineKey(r))).map((s) => [s.key, s])),
+      [plastic, rubber, board] = [...loop.keys()].map((k, i) => at("abc"[i], k)),
+      p = { places: [plastic, rubber, board], links: [] };
+    connect(p, loop, plastic, board, "Desc_Plastic");
+    connect(p, loop, plastic, rubber, "Desc_Plastic");
+    connect(p, loop, rubber, plastic, "Desc_Rubber");
+    giveWork(p, loop);
+    const usual = work(p, loop);
+    plastic.clock = 2;
+    const full = work(p, loop);
+    check(
+      full.copies.a.speed > 1.9999 && full.grown.c === "a" && near(full.runs.c / usual.runs.c, full.runs.a / usual.runs.a),
+      `clock: a loop gives ${JSON.stringify([usual.copies, full.copies, full.grown])}`,
+    );
+    plastic.goal = { item: "Desc_Plastic", rate: 1000 };
+    const made = () => work(p, loop).runs.a * loop.get(plastic.source).piece.net.Desc_Plastic;
+    check(near(made(), 1000), `output: a loop makes ${made()} of 1000`);
+    // Without another end, it makes all of it too.
+    p.places.pop();
+    p.links.shift();
+    giveWork(p, loop);
+    check(near(made(), 1000), `output: a loop without an end makes ${made()} of 1000`);
+  }
+
+  // Blueprints can go faster too. A limit that is too low says what is missing, and a speed that is high enough repairs it.
+  const goal = { item: "Desc_SteelIngot", rate: 450 },
+    steel = of("steel");
+  plan.links = plan.links.filter((l) => l.to === "steel");
+  plan.places = plan.places.filter((p) => ["coal", "steel"].includes(p.id));
+  Object.assign(steel, { goal, limit: undefined, clock: undefined });
+  const usual = size();
+  steel.clock = 2;
+  const over = size();
+  check(
+    topSpeed(all.get(steel.source)) >= 2 && over.copies.steel.copies === Math.ceil(usual.runs.steel / 2 - 1e-6),
+    `clock: ${JSON.stringify([usual.copies.steel, over.copies.steel])}`,
+  );
+  check(near(over.runs.steel, usual.runs.steel) && over.power > usual.power, "clock: the same steel must need more power");
+  Object.assign(steel, { limit: 1, clock: undefined });
+  const held = size();
+  check(
+    held.short.length === 1 && held.short[0].by.length === 1 && held.short[0].by[0].copies === usual.copies.steel.copies,
+    `clock: a limit of 1 gives ${JSON.stringify(held.short)}`,
+  );
+  steel.clock = held.short[0].by[0].speed;
+  check(steel.clock > topSpeed(all.get(steel.source)) || !size().short.length, "clock: the speed that the page offers is not enough");
 }
 finish(`${EXAMPLES.length} blueprints and ${GUIDE.designs.length} designs agree with the guide`);

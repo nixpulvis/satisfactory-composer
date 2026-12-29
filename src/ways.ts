@@ -1,4 +1,4 @@
-// The belts and the pipes between the blueprints: on the ground, or on a utility line. A utility line is a deck on legs, for places that are far apart.
+// The belts and the pipes between the blueprints: on the ground, or on a resource line. A resource line is a deck on legs, for places that are far apart.
 // The connections between the same two places share one, three on each deck.
 import { beltParts, cornersOf } from "satisfactory-blueprint-viewer/model";
 import { clashes, isFluid, type Gate, type Port } from "satisfactory-blueprint-viewer/plan";
@@ -18,9 +18,9 @@ export interface Way {
   /** All its points, from one opening to the other. */
   path: Vec3[];
   length: number;
-  utilityLine?: UtilityLine;
+  resourceLine?: ResourceLine;
 }
-export interface UtilityLine {
+export interface ResourceLine {
   /** The two places that it joins: a blueprint or an outpost. */
   from: string;
   to: string;
@@ -40,11 +40,11 @@ export interface UtilityLine {
 export const TRIES = 16;
 export const DECK = { y: 16, up: 4, wide: 8, lanes: [[0], [-2, 2], [-2, 0, 2]], tube: 5.3 };
 const LEG = 64,
-  /** The space between two places that gets a utility line by itself, and the shortest utility line. */
+  /** The space between two places that gets a resource line by itself, and the shortest resource line. */
   FAR = 64,
   LEAST = 24,
   ROOM = 12,
-  /** More of that space where belts part behind a utility line. */
+  /** More of that space where belts part behind a resource line. */
   SPLIT = 8,
   /** What it costs to use another lane than the one in the order of the openings, in metres. */
   AWRY = 10,
@@ -84,7 +84,7 @@ export interface Split {
 export interface Ways {
   strands: Strand[];
   ways: Map<string, Way>;
-  utilityLines: UtilityLine[];
+  resourceLines: ResourceLine[];
   joins: Join[];
   overflows: Overflow[];
   splits: Split[];
@@ -114,11 +114,11 @@ const PART = 3;
 const far = (p: Vec2[]) => p.slice(1).reduce((sum, q, i) => sum + Math.abs(q[0] - p[i][0]) + Math.abs(q[1] - p[i][1]), 0);
 export const long3 = (l: Vec3[]) => l.slice(1).reduce((sum, q, i) => sum + q.reduce((a, v, k) => a + Math.abs(v - l[i][k]), 0), 0);
 /** A way from all its points: the level parts, and the lifts between them. */
-function wayOf(points: Vec3[], utilityLine?: UtilityLine): Way {
+function wayOf(points: Vec3[], resourceLine?: ResourceLine): Way {
   const path = cornersOf(points),
     { level, lifts } = beltParts(path),
-    main = level.reduce((a, b) => ((utilityLine ? b[0][1] > a[0][1] : long3(b) > long3(a)) ? b : a), level[0] ?? path);
-  return { flat: level, lifts, main, path, length: long3(path), ...(utilityLine && { utilityLine }) };
+    main = level.reduce((a, b) => ((resourceLine ? b[0][1] > a[0][1] : long3(b) > long3(a)) ? b : a), level[0] ?? path);
+  return { flat: level, lifts, main, path, length: long3(path), ...(resourceLine && { resourceLine }) };
 }
 /** If a lift at a point comes too near to another belt. */
 const lifted = (o: Other, p: Vec2, y0: number, y1: number) =>
@@ -180,7 +180,7 @@ export function tangled(plan: Plan, sources: Sources, result: Result, { ways, st
   let n = tight;
   all.forEach(({ link: a, way, parts }, i) => {
     // The first and the last part are at the openings.
-    if (!way.utilityLine)
+    if (!way.resourceLine)
       for (const [p, q] of parts.slice(1, -1)) if (boxes.some((b) => [0, 1, 2].every((k) => Math.min(p[k], q[k]) < b.max[k] - 0.1 && Math.max(p[k], q[k]) > b.min[k] + 0.1))) n++;
     for (const { link: b, parts: others } of all.slice(i + 1)) {
       if (sameStart(a, b) || sameEnd(a, b)) continue;
@@ -208,7 +208,7 @@ export function chooseEnds(plan: Plan, sources: Sources, result: Result) {
 /** tries is how many belts get another way at most, if some are in the way of each other. */
 export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRIES): Ways {
   const ways = new Map<string, Way>(),
-    utilityLines: UtilityLine[] = [],
+    resourceLines: ResourceLine[] = [],
     joins: Join[] = [],
     strands = strandsOf(plan, sources, result),
     /** Some connections have more than one belt. */
@@ -243,9 +243,9 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     // The belts that have a way already, and the first metres of all others. They stay apart, except where they use the same opening.
     laid: { link: Strand; from: Vec3; to: Vec3; start?: boolean }[] = [],
     lay = (link: Strand, way: Vec3[], start?: boolean) => way.slice(1).forEach((q, i) => laid.push({ link, from: way[i], to: q, start })),
-    /** The lifts of the utility lines. Two connections of the same opening share their first metres, but each one has a lift of its own. */
+    /** The lifts of the resource lines. Two connections of the same opening share their first metres, but each one has a lift of its own. */
     risers: { link: Strand; from: Vec3; to: Vec3; start?: boolean }[] = [],
-    /** What finds a new way for a belt, or for its part behind a utility line. The parts with start stay. */
+    /** What finds a new way for a belt, or for its part behind a resource line. The parts with start stay. */
     again = new Map<Strand, () => void>(),
     /** The splitters and mergers so far. */
     nodes: (Node & { links: Strand[] })[] = [],
@@ -393,24 +393,24 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
   for (const [key, all] of groups) {
     const [from, to] = key.split("\n"),
       apart = !!mineOf(place.get(from)?.source ?? "") || !place.has(from) || !place.has(to),
-      links = all.filter((l) => l.way !== "belt" && (l.way === "utility" || apart) && ends(l)),
+      links = all.filter((l) => l.way !== "belt" && (l.way === "resource" || apart) && ends(l)),
       rest = all.filter((l) => !links.includes(l));
     if (links.length) asks.push({ from, to, links });
     low.push(...rest);
   }
-  // The lifts of a utility line stand at its two ends, thus the others do not go there.
+  // The lifts of a resource line stand at its two ends, thus the others do not go there.
   const gates = asks.map(({ from, to, links }) => gatesOf(from, to, links[0]));
   asks.forEach(({ from, to, links }, i) => {
     const near = gates.filter((_, k) => k !== i).flat();
-    if (!utilityLine(from, to, links, near)) low.push(...links);
+    if (!resourceLine(from, to, links, near)) low.push(...links);
   });
-  // The lifts of a utility line have their place, and the belts on the ground go around them.
+  // The lifts of a resource line have their place, and the belts on the ground go around them.
   for (const l of low) {
     ground(l);
     again.set(l, () => ground(l));
   }
   const tight = split ? mend() : 0;
-  return { ways, utilityLines, joins, ...meetings(), strands, tight };
+  return { ways, resourceLines, joins, ...meetings(), strands, tight };
 
   /** The splitters and mergers of all ways. */
   function meetings(): Pick<Ways, "overflows" | "splits"> {
@@ -510,7 +510,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     for (const k of [0, 1] as const) if (Math.abs(p[k] - q[k]) <= DECK.wide) q[k] = p[k];
     return [p, q];
   }
-  function utilityLine(from: string, to: string, links: Strand[], stands: Vec2[]): UtilityLine | undefined {
+  function resourceLine(from: string, to: string, links: Strand[], stands: Vec2[]): ResourceLine | undefined {
     // What leaves one opening for the same place goes on one belt, and parts behind the deck.
     const lines: Strand[][] = [];
     for (const l of links) {
@@ -529,7 +529,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     // The space between the two places.
     const [a, b] = [area(from), area(to)],
       space2 = [0, 1].reduce((sum, k) => sum + Math.max(0, a[k][0] - b[k][1], b[k][0] - a[k][1]), 0);
-    if (far([p, q]) < LEAST || (space2 < FAR && !links.some((l) => l.way === "utility"))) return;
+    if (far([p, q]) < LEAST || (space2 < FAR && !links.some((l) => l.way === "resource"))) return;
     const base = Math.max(0, ...links.flatMap((l) => [ends(l)!.from.at[1], ends(l)!.to.at[1]])),
       low0 = Math.max(DECK.y, Math.ceil((base + 8) / 4) * 4),
       // Around the blueprints if that is not much longer. A high one can't be below the deck.
@@ -547,7 +547,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         grid: (v, away) => (away > 0 ? Math.ceil((v - 4) / 8) : Math.floor((v - 4) / 8)) * 8 + 4,
       }).map(([x, , z]): Vec2 => [x, z]),
       long = far(path),
-      legs: UtilityLine["legs"] = [];
+      legs: ResourceLine["legs"] = [];
     path.slice(1).forEach((e, i) => {
       const s = path[i],
         along = e[0] === s[0] ? "z" : "x",
@@ -562,18 +562,18 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         if (!boxes.some((b) => at[0] + 4 > b.min[0] && at[0] - 4 < b.max[0] && at[1] + 4 > b.min[2] && at[1] - 4 < b.max[2])) legs.push({ at, along });
       }
     });
-    // Two utility lines that cross or share their way are one above the other.
+    // Two resource lines that cross or share their way are one above the other.
     const parts = (l: Vec2[]) => l.slice(1).map((e, i) => [0, 1].map((k) => [Math.min(e[k], l[i][k]) - wide / 2, Math.max(e[k], l[i][k]) + wide / 2])),
       mine = parts(path);
     const cross = (list: number[][][]) => list.some((a) => mine.some((b) => [0, 1].every((k) => a[k][0] < b[k][1] && b[k][0] < a[k][1]))),
-      // The lifts of another utility line go from the ground to its deck, thus a deck can't be lower there.
-      lifts = (o: UtilityLine) => o.links.flatMap((id) => ways.get(id)!.lifts.map(({ x, z }) => [[x - 1, x + 1], [z - 1, z + 1]])), // prettier-ignore
+      // The lifts of another resource line go from the ground to its deck, thus a deck can't be lower there.
+      lifts = (o: ResourceLine) => o.links.flatMap((id) => ways.get(id)!.lifts.map(({ x, z }) => [[x - 1, x + 1], [z - 1, z + 1]])), // prettier-ignore
       // The hypertube on the top deck needs the room of one more.
-      above = (o: UtilityLine) => o.y + (o.decks + 1) * DECK.up;
+      above = (o: ResourceLine) => o.y + (o.decks + 1) * DECK.up;
     let y = low0;
-    for (let hit; (hit = utilityLines.find((o) => y < above(o) && ((o.y < y + (decks + 1) * DECK.up && cross(parts(o.path))) || cross(lifts(o)))));) y = above(hit);
-    const built: UtilityLine = { from, to, links: links.map((l) => l.id), lines: lines.length, path, decks, y, legs, length: long };
-    utilityLines.push(built);
+    for (let hit; (hit = resourceLines.find((o) => y < above(o) && ((o.y < y + (decks + 1) * DECK.up && cross(parts(o.path))) || cross(lifts(o)))));) y = above(hit);
+    const built: ResourceLine = { from, to, links: links.map((l) => l.id), lines: lines.length, path, decks, y, legs, length: long };
+    resourceLines.push(built);
     const free = Array.from({ length: decks }, () => [...DECK.lanes[2]]),
       // The lanes in the order of the openings at both ends, so that the belts to the lifts do not cross.
       best = Array.from({ length: decks }, (_, d) => {
