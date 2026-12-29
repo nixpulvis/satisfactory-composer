@@ -14,8 +14,6 @@ export interface Group {
   /** Without a title, the choices show without a heading. */
   title: string;
   choices: Choice[];
-  /** Only the title shows until a person presses it. */
-  folded?: boolean;
 }
 
 function cross() {
@@ -77,7 +75,6 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
     },
     show = (g: Group): Node[] => {
       const choices = g.choices.map(button);
-      if (g.folded) return [el("details", {}, el("summary", {}, g.title, el("small", {}, String(choices.length))), ...choices)];
       return [...(g.title ? [el("h3", {}, g.title)] : []), ...choices];
     },
     fill = () => {
@@ -105,7 +102,7 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
         b.disabled = !!text && !groups.some((g) => g.part === tabs.parts[i]);
       });
     },
-    // The list keeps its place in the window when a group opens. On a phone, it stays above the keyboard.
+    // The list keeps its place in the window when its size changes. On a phone, it stays above the keyboard.
     put = () => {
       const { width, height } = box.getBoundingClientRect(),
         seen = visualViewport;
@@ -117,18 +114,8 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
     };
   let open = tabs?.open;
   input.oninput = () => (fill(), put(), (list.scrollTop = 0));
-  list.addEventListener(
-    "toggle",
-    (e) => {
-      put();
-      // A group that opens shows its first choices.
-      const group = e.target as HTMLDetailsElement;
-      if (group.open) list.scrollTop += group.getBoundingClientRect().top - list.getBoundingClientRect().top;
-    },
-    true,
-  );
   box.onkeydown = (e) => {
-    const buttons = [...box.querySelectorAll<HTMLElement>(".choices :is(button, summary)")].filter((b) => b.checkVisibility()),
+    const buttons = [...box.querySelectorAll<HTMLElement>(".choices button")],
       i = buttons.indexOf(document.activeElement as HTMLElement);
     if (e.key === "Escape") close();
     else if (e.key === "Enter" && document.activeElement === input) buttons[0]?.click();

@@ -763,14 +763,22 @@ button.open {
   font-size: 17px;
   color: inherit;
 }
-/* The name of a part stays in view while its results scroll. */
-.choices h3.part {
+/* The name of a group stays in view while its choices scroll, below the name of its part. */
+.choices h3 {
   position: sticky;
   z-index: 1;
   top: 0;
-  margin-top: 0;
-  padding-top: 8px;
+  margin: 0;
+  padding: 8px 0 4px;
   background: inherit;
+}
+.choices h3.part {
+  z-index: 2;
+  height: 36px;
+  margin: 0;
+}
+.choices .part ~ h3:not(.part) {
+  top: 36px;
 }
 .choices .part ~ .part {
   margin-top: 14px;
@@ -926,16 +934,11 @@ button.open {
   margin-top: 14px;
   border-top: 1px solid var(--line);
 }
-.fold summary,
-.choices summary {
+.fold summary {
   min-height: 40px;
   line-height: 40px;
   font-weight: 600;
   cursor: pointer;
-}
-.choices summary small {
-  display: inline;
-  margin-inline-start: 8px;
 }
 .load {
   display: flex;
@@ -1015,13 +1018,9 @@ button.open {
     font-size: 16px;
   }
   .choices button,
-  .choices summary,
   .halves button,
   .load span {
     min-height: 44px;
-  }
-  .choices summary {
-    line-height: 44px;
   }
   .chooser.tabbed {
     container-type: size;

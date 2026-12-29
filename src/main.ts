@@ -253,8 +253,13 @@ function entries(q: string): Entries[] {
           .filter((r) => [name, RECIPES[r].name, ...RECIPES[r].out.map(([i]) => itemName(i))].join("\n").toLowerCase().includes(q))
           .map((r) => ({ name: RECIPES[r].name, sub: recipeText(r), source: () => machine(machineKey(r))! })),
       ]),
-      [MACHINERY, "Mines and pumps", RAW.filter((i) => mineName(i).toLowerCase().includes(q)).map((i) => ({ name: mineName(i), sub: "", source: () => mine(mineKey(i))! }))],
-      [MACHINERY, "", SINK_NAME.toLowerCase().includes(q) ? [{ name: SINK_NAME, sub: "Takes what is left over", source: sink }] : []],
+      [
+        MACHINERY,
+        "Mines, pumps and sinks",
+        [...RAW.map((i) => ({ name: mineName(i), sub: "", source: () => mine(mineKey(i))! })), { name: SINK_NAME, sub: "Takes what is left over", source: sink }].filter((c) =>
+          c.name.toLowerCase().includes(q),
+        ),
+      ],
     ] as [string, string, Entries["list"]][]
   ).map(([part, title, list]) => ({ part, title, list }));
 }
@@ -733,14 +738,11 @@ function askAny(at: [number, number], node?: [number, number]) {
     "Add to the factory",
     ...at,
     (text) => {
-      const own = [...sources.keys()].some((k) => k.startsWith("file:")),
-        corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)];
+      const corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)];
       return [
-        ...entries(text).map(({ part, title, list }, i) => ({
+        ...entries(text).map(({ part, title, list }) => ({
           part,
           title,
-          // A machine shows its recipes on a press, and the example its blueprints, if the person has some.
-          folded: !text && !!title && (part === MACHINERY || (i > 0 && own)),
           choices: list.map(({ name, sub, source }) => ({ name, sub, run: () => place(source(), corner(65)) })),
         })),
         {

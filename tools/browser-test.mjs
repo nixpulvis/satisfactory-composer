@@ -96,8 +96,7 @@ await Promise.all([
       press = (name) => page.locator(".card .name", { hasText: name }).click(),
       more = () => page.evaluate(() => document.querySelectorAll("#chosen details").forEach((d) => (d.open = true)));
     await page.click("#add");
-    await page.waitForFunction(() => document.querySelectorAll(".choices details button").length > 50);
-    check("app: the list starts short", (await page.locator(".choices button:visible").count()) < 3);
+    await page.waitForFunction(() => document.querySelectorAll(".choices button").length > 50);
     await page.keyboard.press("Escape");
     await page.click("#example");
     await placed(page);
@@ -434,7 +433,7 @@ await Promise.all([
   // A long row: the belts near its opening are faster than those of the file, and the details say which ones.
   visit("row", "", {}, async (page) => {
     await page.click("#add");
-    await page.waitForFunction(() => document.querySelectorAll(".choices details button").length > 50);
+    await page.waitForFunction(() => document.querySelectorAll(".choices button").length > 50);
     await page.keyboard.type("Iron Rod Constructor x4");
     await page.keyboard.press("Enter");
     const upgrades = async (copies) => {
@@ -1162,6 +1161,17 @@ await Promise.all([
       parts = async () => (await page.locator(".choices .part").allInnerTexts()).map((t) => t.replace(/\s*\d+$/, "")).join();
     await page.click("#add");
     check("machines: have a tab of their own", (await choice(/^AWESOME Sink/).count()) === 1 && !(await choice(/^Iron Plate Constructor x4/).count()));
+    const titles = await page.locator(".choices h3").allInnerTexts();
+    check(`machines: stand below the name of their machine: ${titles}`, titles[0] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Mines, pumps and sinks");
+    const top = await page
+      .locator(".choices")
+      .first()
+      .evaluate((list) => {
+        const h = [...list.querySelectorAll("h3")].find((e) => e.textContent === "Assembler");
+        list.scrollTop = h.offsetTop + 600;
+        return h.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      });
+    check(`machines: the name of the machine stays in view: ${top}`, Math.abs(top) < 2);
     await tab("Blueprints").click();
     check("machines: do not show beside the blueprints", (await choice(/^Iron Plate Constructor x4/).count()) === 1 && !(await choice(/^AWESOME Sink/).count()));
     check("machines: an outpost can be added from each tab", (await choice(/^New outpost/).count()) === 1);
@@ -1177,7 +1187,6 @@ await Promise.all([
     await page.click("#add");
     check("machines: the list opens at the last tab", (await tab("Blueprints").getAttribute("aria-pressed")) === "true");
     await tab("Machines").click();
-    await page.locator(".choices summary", { hasText: "Constructor" }).click();
     await page
       .locator(".choices button:visible", { hasText: /^Iron Plate/ })
       .first()
