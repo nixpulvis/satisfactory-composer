@@ -2404,7 +2404,6 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
     { min, max } = space(p, s, copies),
     size = [0, 2, 1].map((k) => Math.round(max[k] - min[k])).join(" × ");
   return [
-    ...(auto ? [] : [button("Reset rows", () => change(free), { id: "reset-rows", className: "quiet", title: "Let Reflow choose the rows, columns and floors" })]),
     el(
       "div",
       { className: "fields stack", role: "group", ariaLabel: "Rows, columns and floors" },
@@ -2417,6 +2416,16 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
         `All ${copies} copies take ${size} m (width × depth × height).`,
         ...(p.most && longest(p) < copies ? [`One belt or pipe is enough for ${longest(p) === 1 ? "one copy" : longest(p) + " copies"}, thus no row is longer.`] : []),
       ]),
+      ...(auto
+        ? []
+        : [
+            el(
+              "p",
+              { className: "note all" },
+              "You chose these. ",
+              button("Let Reflow choose", () => change(free), { id: "reset-rows", title: "Reflow chooses the rows, columns and floors" }),
+            ),
+          ]),
     ),
   ];
 }
