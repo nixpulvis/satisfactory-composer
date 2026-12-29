@@ -860,9 +860,6 @@ button.open {
 .items .pair {
   gap: 6px;
 }
-.pair + .pair .joint {
-  padding-inline-start: 10px;
-}
 .big {
   margin-top: 2px;
   font-weight: 600;
