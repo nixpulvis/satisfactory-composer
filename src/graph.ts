@@ -80,8 +80,10 @@ export interface GraphActions {
   add(spot: Spot): void;
 }
 
-/** The line around a card. An outpost has a second one around it. */
-const edge = (two: boolean) => {
+/** Blueprints and outposts have something inside to open. Thus they have a second line around them, each kind in its color. */
+const opens = (c?: Card) => c?.kind === "outpost" || c?.kind === "blueprint",
+  /** The line around a card. */
+  edge = (two: boolean) => {
     const s = svg("svg", { class: "edge", "aria-hidden": "true" });
     s.append(svg("rect", {}), ...(two ? [svg("rect", { class: "outer" })] : []));
     return s;
@@ -346,8 +348,27 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       },
     );
   }
+  /**
+   * A right click on the background is ours, so the menu of the browser stays closed. On Windows it comes only when the button
+   * goes up, and then the list can be below the mouse already, or a card or a connection after a pull.
+   */
+  function noMenu() {
+    const done = new AbortController(),
+      once = { capture: true, signal: done.signal };
+    addEventListener(
+      "contextmenu",
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        done.abort();
+      },
+      once,
+    );
+    for (const type of ["pointerdown", "keydown"]) addEventListener(type, () => done.abort(), once);
+  }
   /** Pull a box around the cards to choose. */
   function lasso(e: PointerEvent) {
+    if (e.button === 2) noMenu();
     const box = el("div", { className: "lasso" }),
       a = spot(e.clientX, e.clientY).to,
       sides = (p: PointerEvent) => {
@@ -413,7 +434,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       n = el(
         "div",
         { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : ""), title: c.warn ?? "" },
-        edge(c.kind === "outpost"),
+        edge(opens(c)),
         el("button", { type: "button", className: "name", title: c.title, onclick: (e: MouseEvent) => e.detail || pick(c.id, e) }, c.title),
         el("div", { className: "ends" }, el("div", {}, ...c.inputs.map((s) => end(s, false))), el("div", {}, ...c.outputs.map((s) => end(s, true)))),
         ...(c.kind === "gate"
@@ -447,7 +468,6 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   }
 
   // The first press of a double click opens the details, and the cards move. The second one still means the same card.
-  const opens = (c?: Card) => c?.kind === "outpost" || c?.kind === "blueprint";
   let pressed: { id: string; time: number; x: number; y: number } | undefined;
   box.addEventListener(
     "pointerdown",

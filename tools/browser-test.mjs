@@ -1816,14 +1816,29 @@ await Promise.all([
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
     check("machines: a reload keeps them", JSON.stringify((await saved()).places) === before);
     check("machines: draws them", await drawsModel(page));
-    // Blueprints have a blue border. Machines and mines do not.
+    // On Windows, the menu of the browser comes when the right button goes up. By then, the list is below the mouse.
+    const menus = await page.evaluate(() => {
+      const r = document.getElementById("graph").getBoundingClientRect(),
+        [x, y] = [r.left + 60, r.bottom - 60],
+        send = (type, more) =>
+          document
+            .elementFromPoint(x, y)
+            .dispatchEvent(new (type === "contextmenu" ? MouseEvent : PointerEvent)(type, { clientX: x, clientY: y, button: 2, bubbles: true, cancelable: true, ...more }));
+      send("pointerdown", { pointerId: 1, buttons: 2 });
+      send("pointerup", { pointerId: 1 });
+      const list = !!document.elementFromPoint(x, y).closest(".chooser");
+      return { list, first: send("contextmenu"), next: send("contextmenu") };
+    });
+    check(`machines: a right click opens only our list: ${JSON.stringify(menus)}`, menus.list && !menus.first && menus.next);
+    await page.keyboard.press("Escape");
+    // Blueprints have a second line around them, as outposts have, but blue. Machines and mines do not.
     await page.click("#add");
     await tab("Blueprints").click();
     await choice(/^Iron Rod Constructor x4/).click();
     await page.locator("#close").click();
     const borders = await page.locator(".card .edge rect").evaluateAll((l) => l.map((c) => getComputedStyle(c).stroke)),
       blue = borders.filter((b) => b.includes("rgb(74, 120, 168)"));
-    check(`machines: only the blueprint has a blue border: ${blue.length} of ${borders.length}`, blue.length === 1 && borders.length === 4);
+    check(`machines: only the blueprint has a second line, a blue one: ${blue.length} of ${borders.length}`, blue.length === 1 && borders.length === 5);
     await page.click("#undo");
     await page.click("#summary");
     await half(page, "Build");
