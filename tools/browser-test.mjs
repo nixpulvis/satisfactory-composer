@@ -774,8 +774,8 @@ await Promise.all([
     await open("Motor Assembler");
     const before = await saved();
     for (const [id, v, text] of [
-      ["#goal", 0, "This must be more than 0. Leave it empty to make as much as the others need."],
-      ["#goal", -5, "This must be more than 0. Leave it empty to make as much as the others need."],
+      ["#goal", 0, "This must be more than 0. Leave it empty to make as much as the limits permit."],
+      ["#goal", -5, "This must be more than 0. Leave it empty to make as much as the limits permit."],
       ["#limit", -1, "This must be 0 or more."],
       ["#clock", 400, "This must be from 1 to 250."],
     ]) {
@@ -807,6 +807,26 @@ await Promise.all([
     check("impossible: the limit is red in the graph too", (await page.locator('.card .foot input[aria-invalid="true"]').count()) === 1);
     await page.locator("#limit-error button").first().click();
     check(`impossible: the rate names the limit: ${await field("#goal")}`, /is possible\. Rotor Assembler is limited to 4 copies\.$/.test(await field("#goal")));
+    // Without a rate, the end of the line makes what the limit permits, and follows it.
+    const label = () => page.locator("label", { has: page.locator("#goal") }).innerText(),
+      rate = async () => `${await page.inputValue("#goal")}|${await page.getAttribute("#goal", "placeholder")}|${(await label()).split("\n")[0]}`;
+    await put("#goal", "");
+    check(
+      `impossible: an empty rate is as much as possible: ${await rate()}`,
+      (await rate()) === "|4.8|Make as much as possible" && !(await page.locator("#details .error").count()),
+    );
+    await open("Rotor Assembler");
+    await put("#limit", 8);
+    await open("Motor Assembler");
+    check(`impossible: it follows the limit: ${await rate()}`, (await rate()) === "|9.6|Make as much as possible");
+    await page.reload();
+    await page.waitForSelector(".card");
+    await open("Rotor Assembler");
+    await put("#limit", "");
+    await open("Motor Assembler");
+    check(`impossible: its own limit counts too: ${await rate()}`, (await rate()) === "|30|Make as much as possible");
+    await put("#limit", "");
+    check(`impossible: without a limit, it is one copy: ${await rate()}`, (await rate()) === "|10|Make one copy, because nothing has a limit");
     // The field on the card.
     const max = page.locator(".card", { hasText: "Coal Mine" }).locator(".foot input");
     await page.locator(".card", { hasText: "Coal Mine" }).hover();

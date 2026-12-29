@@ -79,6 +79,7 @@ import {
   newId,
   number,
   copyWord,
+  feedsOthers,
   onlyFor,
   topSpeed,
   putCard,
@@ -2461,24 +2462,36 @@ function placeDetails(p: Place): Node[] {
   if (made.length > 1) {
     which = el(
       "select",
-      { id: "goal-item", onchange: () => p.goal && change(() => (p.goal!.item = which!.value)) },
+      { id: "goal-item", onchange: () => p.goal && change(() => Object.assign(p.goal!, { item: which!.value, ...(p.goal!.auto && { rate: s.piece.net[which!.value] }) })) },
       ...made.map((i) => el("option", { value: i, selected: i === item }, itemName(i))),
     );
     fields.append(field("Item", which, true));
   }
   // Without a number of the person, the field shows what it makes for the others.
-  const goal =
+  const feeds = feedsOthers(plan, sources, p.id),
+    leave = `Leave it empty to make as much as ${feeds ? "the others need" : "the limits permit"}`,
+    empty = !p.goal ? "as needed" : !p.goal.most ? "" : p.id in result.most ? "as much as possible" : "one copy, because nothing has a limit",
+    goal =
       made.length &&
       field(
-        el("span", {}, "Make", ...(p.goal ? [] : [el("small", {}, " as needed")])),
+        el("span", {}, "Make", ...(empty ? [el("small", {}, " " + empty)] : [])),
         withUnit(
-          numberInput("goal", p.goal?.rate, (v) => (v ? (p.goal = { item: which?.value ?? item, rate: v }) : delete p.goal), {
-            check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0. Leave it empty to make as much as the others need."),
-            props: {
-              placeholder: number(s.piece.net[item] * (result.runs[p.id] ?? 0)),
-              title: "Leave it empty to make as much as the others need",
+          numberInput(
+            "goal",
+            p.goal?.most ? undefined : p.goal?.rate,
+            (v) => {
+              const i = which?.value ?? item;
+              // At the end of a line, no other blueprint says how much is needed (giveWork takes this away in the middle of one).
+              p.goal = v ? { item: i, rate: v } : { item: i, rate: s.piece.net[i], auto: true, most: true };
             },
-          }),
+            {
+              check: (v) => (v > 0 || Number.isNaN(v) ? undefined : `This must be more than 0. ${leave}.`),
+              props: {
+                placeholder: number(s.piece.net[item] * (result.runs[p.id] ?? 0)),
+                title: leave,
+              },
+            },
+          ),
           unit(item).trim(),
         ),
         true,
