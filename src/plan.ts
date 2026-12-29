@@ -645,7 +645,7 @@ function pairsOf(links: { from: string; to: string }[]): Map<string, string> {
       other.set(from, to).set(to, from);
   return other;
 }
-/** Put all cards of a level in columns, the ore on the left. */
+/** Put all cards of a level in columns, all that needs nothing in the first one on the left. */
 export function layout(plan: Plan, sources: Sources, result: Result, level: Level) {
   const back = goesAround(plan, sources),
     // What comes back arrives over the top, thus what brings the rest of it is above the others.
@@ -661,6 +661,12 @@ export function layout(plan: Plan, sources: Sources, result: Result, level: Leve
       return other === undefined || goesOn(id) > goesOn(other) || (goesOn(id) === goesOn(other) && id < other) ? id : other;
     },
     height = (id: string) => cardHeight(plan, sources, result, id),
+    /** A mine, or another card that needs nothing. */
+    isSource = (id: string) => {
+      const p = plan.places.find((q) => q.id === id),
+        rates = p && Object.values(sources.get(p.source)!.piece.net);
+      return rates ? rates.length > 0 && rates.every((v) => v >= 0) : !tradeOf(plan, sources, result, id).in.size;
+    },
     put = (id: string, x: number, y: number) => (cards.find((q) => q.id === id)!.node = [x, Math.round(y)]);
   inOrder(
     cards.map((q) => q.id).filter((id) => first(id) === id),
@@ -672,7 +678,7 @@ export function layout(plan: Plan, sources: Sources, result: Result, level: Leve
       put(id, x, y);
       if (pairs.has(id)) put(pairs.get(id)!, x, y + height(id) + CARD.loop);
     },
-    undefined,
+    isSource,
     CARD.above,
   );
 }

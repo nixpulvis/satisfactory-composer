@@ -23,13 +23,17 @@ export interface Box {
 const STUB = 24,
   CLEAR = 24,
   LEAST = 10,
+  /** Nearer than this is too near to a card. It is a little less than the full distance, thus a line that has that distance does not jump when the hand shakes. */
+  FREE = CLEAR - 2,
   ROOM = 14,
   /** The price of a corner, and of a card that a line goes through. */
   TURN = 24,
   THROUGH = 1e5,
   /** The price of each unit that is nearer to a card than it should be, and on another line or on a card that covers one of its ends. */
   NEAR = 1,
-  COVERED = 4;
+  COVERED = 4,
+  /** The price of each unit around the box that two lines of one output or input draw, if they part and then cross. */
+  BOX = 0.1;
 /** The height of a text, how far the square of an input or an output stands out of its card, and the least space around a text. */
 const TEXT = 21,
   SQUARE = 9,
@@ -62,13 +66,31 @@ const onCard = ([ax, ay]: Vec2, [bx, by]: Vec2, { x, y, w, h }: Box, clear = 0):
     : Math.max(0, Math.min(Math.max(ax, bx), x + w) - Math.max(Math.min(ax, bx), x)) * (ay > y && ay < y + h ? 1 : 0) +
       Math.max(0, Math.min(Math.max(ay, by), y + h) - Math.max(Math.min(ay, by), y)) * (ax > x && ax < x + w ? 1 : 0);
 
+/** How far from the output or the input that two lines share they cross again. */
+const boxOf = (one: Vec2[], other: Vec2[], [x, y]: Vec2) => {
+  const [p, q] = [cornersOnly(one), cornersOnly(other)];
+  let far = 0;
+  const inside = (v: number, a: number, b: number) => v > Math.min(a, b) && v < Math.max(a, b);
+  for (let i = 1; i < p.length; i++)
+    for (let j = 1; j < q.length; j++)
+      for (const [a, b, c, d] of [
+        [p[i - 1], p[i], q[j - 1], q[j]],
+        [q[j - 1], q[j], p[i - 1], p[i]],
+      ])
+        // prettier-ignore
+        if (a[1] === b[1] && c[0] === d[0] && inside(c[0], a[0], b[0]) && inside(a[1], c[1], d[1])) far = Math.max(far, Math.abs(c[0] - x) + Math.abs(a[1] - y));
+  return far;
+};
+
 /**
  * The way of each line. It depends only on where the cards are now.
  * A line goes up or down right after its output and right before its input. Its only choice is the height of the part between the two.
  */
 export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
   const lines: { run: Run; path: Vec2[] }[] = [];
-  for (const r of runs) {
+  // Of the lines of one output, the shortest first. The others then go with it, without a box between them.
+  const long = (r: Run) => Math.abs(r.to[0] - r.from[0]);
+  for (const r of runs.flatMap((r, i) => (runs.findIndex((o) => o.out === r.out) === i ? runs.filter((o) => o.out === r.out).sort((a, b) => long(a) - long(b)) : []))) {
     const [[x0, y0], [x1, y1]] = [r.from, r.to],
       [splits, joins] = [runs.some((o) => o !== r && o.out === r.out), runs.some((o) => o !== r && o.into === r.into)],
       // Where lines share an output, each one has its text at its input, and the other way round.
@@ -82,7 +104,7 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
         [CLEAR, LEAST].flatMap((clear) =>
           (covers.length ? [others, boxes] : [boxes]).map((cards) => {
             let x = x0;
-            for (let c; (c = cards.find((c) => hits([x, from], [x, to], c, clear)));) x = side > 0 ? c.x + c.w + clear : c.x - clear;
+            for (let c; (c = cards.find((c) => hits([x, from], [x, to], c, Math.min(clear, FREE))));) x = side > 0 ? c.x + c.w + clear : c.x - clear;
             return x;
           }),
         ),
@@ -95,6 +117,7 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
         if (!fixed || Math.abs(p[1] - y) >= ROOM / 2) return n;
         return n + Math.max(0, Math.min(Math.max(a, b), Math.max(p[0], q[0])) - Math.max(Math.min(a, b), Math.min(p[0], q[0])));
       }, 0);
+    const same = lines.filter(({ run: o }) => o.out === r.out || o.into === r.into);
     let path: Vec2[] = [],
       least = Infinity;
     for (const y of [y0, y1, ...boxes.flatMap((c) => [CLEAR, LEAST].flatMap((d) => [c.y - d, c.y + c.h + d]))])
@@ -107,13 +130,15 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
               p.slice(1).reduce((n, q, i) => n + Math.abs(q[0] - p[i][0]) + Math.abs(q[1] - p[i][1]) + COVERED * covers.reduce((m, c) => m + onCard(p[i], q, c), 0), 0) +
               (x1 < x0 ? 1 : 0.01) * Math.abs(y - home) +
               COVERED * hides(y, a, b) +
+              BOX * same.reduce((n, { run: o, path: q }) => n + boxOf(p, q, o.out === r.out ? r.from : r.to), 0) +
               (y !== y0 ? TURN : 0) +
               (y !== y1 ? TURN : 0) +
-              others.reduce((n, c) => n + [1, 2, 3].reduce((m, i) => m + (hits(p[i], p[i + 1], c) ? THROUGH : NEAR * onCard(p[i], p[i + 1], c, CLEAR)), 0), 0);
+              others.reduce((n, c) => n + [1, 2, 3].reduce((m, i) => m + (hits(p[i], p[i + 1], c) ? THROUGH : NEAR * onCard(p[i], p[i + 1], c, FREE)), 0), 0);
           if (price < least) [path, least] = [p, price];
         }
     lines.push({ run: r, path });
   }
+  lines.sort((a, b) => runs.indexOf(a.run) - runs.indexOf(b.run));
   spread(lines, boxes);
   return new Map(lines.map(({ run, path }) => [run.id, cornersOnly(path)]));
 }
@@ -172,10 +197,18 @@ function spread(lines: { run: Run; path: Vec2[] }[], boxes: Box[]) {
       );
     const pairs = parts.flatMap((a, n) =>
       parts.slice(n + 1).flatMap((b) => {
-        if (a.path === b.path || a.place === b.place || related(a.run, b.run) || a.low >= b.high || b.low >= a.high) return [];
+        if (a.path === b.path || a.place === b.place || related(a.run, b.run) || a.low >= b.high + ROOM / 2 || b.low >= a.high + ROOM / 2) return [];
         const on = (v: number, o: Part) => (v > o.low && v < o.high ? 1 : 0),
-          /** How often they cross if the first one has the lower place. */
-          crossings = (p: Part, q: Part) => (p.lowUp ? on(p.low, q) : 0) + (p.highUp ? on(p.high, q) : 0) + (q.lowUp ? 0 : on(q.low, p)) + (q.highUp ? 0 : on(q.high, p)),
+          /** If the end of the first one would lie beside an end of the other one, too near to tell which is which. */
+          beside = (v: number, up: boolean, q: Part) => (up && !q.lowUp && Math.abs(v - q.low) < ROOM ? 1 : 0) + (up && !q.highUp && Math.abs(v - q.high) < ROOM ? 1 : 0),
+          /** How often they cross or lie beside each other if the first one has the lower place. */
+          crossings = (p: Part, q: Part) =>
+            beside(p.low, p.lowUp, q) +
+            beside(p.high, p.highUp, q) +
+            (p.lowUp ? on(p.low, q) : 0) +
+            (p.highUp ? on(p.high, q) : 0) +
+            (q.lowUp ? 0 : on(q.low, p)) +
+            (q.highUp ? 0 : on(q.high, p)),
           far = a.place.at - b.place.at,
           more = Math.abs(far) < 2 * ROOM ? crossings(a, b) - crossings(b, a) : 0;
         return [{ pair: (more || far) <= 0 ? [a.place, b.place] : [b.place, a.place], more: Math.abs(more) }];

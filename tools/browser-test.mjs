@@ -1008,7 +1008,7 @@ await Promise.all([
     await page.click("#summary");
     await page.locator("#add-mines").click();
     await page.click("#close");
-    // The cards stay where they are when the mines come, thus only the tidy graph has no lines that cross.
+    // The cards stay where they are when the mines come, thus only the tidy graph has few lines that cross.
     await page.click("#tidy");
     await page.waitForTimeout(200);
     const card = (name) => page.locator(".card", { hasText: name }).first().innerText();
@@ -1033,15 +1033,16 @@ await Promise.all([
         ends: w.dataset.wire.split(" "),
         points: [...Array(200)].map((_, i) => w.getPointAtLength((w.getTotalLength() * i) / 199)),
       }));
-      return all.some((a, i) =>
-        all.slice(i + 1).some((b) => {
+      return all.flatMap((a, i) =>
+        all.slice(i + 1).filter((b) => {
           const [f, t, item] = a.ends;
           if (item === b.ends[2] && (f === b.ends[0] || t === b.ends[1])) return false;
           return a.points.some((p) => b.points.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 4));
         }),
-      );
+      ).length;
     });
-    check("loop: no two connections cross", !meet);
+    // The coal comes from the first column. Its line can go to the machine inside the loop only across the loop.
+    check("loop: only the line of the coal crosses the loop", meet <= 1);
     // A slow drag with a hand that is not steady: the connections go with the card, and do not jump.
     const lines = () =>
         page.evaluate(() =>

@@ -110,9 +110,10 @@ for (const gap of [CARD.gap, 110])
       if (r.to[0] < r.from[0]) loops++;
       for (const o of runs.slice(i + 1)) {
         // Two lines of one output can go together, but not if only one of them brings something: the dashes of the other would not show.
-        if ((r.out === o.out || r.into === o.into) && r.idle === o.idle) continue;
+        const joined = r.out === o.out || r.into === o.into;
+        if (joined && r.idle === o.idle) continue;
         const most = Math.max(...paths.get(r.id).flatMap((p) => paths.get(o.id).map((q) => shared(p, q))));
-        check(most <= 40, `${name}: ${r.id} and ${o.id} lie on each other for ${Math.round(most)}`);
+        check(most <= (joined ? 60 : 40), `${name}: ${r.id} and ${o.id} lie on each other for ${Math.round(most)}`);
       }
     });
   }
@@ -124,12 +125,23 @@ for (const tidy of [false, true]) {
   const { name, runs, boxes, places } = computerPlan(tidy),
     paths = wiresOf(runs, boxes),
     [plastic, rubber, residual] = ["plastic", "rubber", "residual"].map((id) => boxes[places.indexOf(id)]);
-  if (tidy) check(plastic.x === rubber.x && rubber.y - plastic.y - plastic.h < 30, `${name}: the loop is not in one column`);
+  if (tidy) {
+    check(plastic.x === rubber.x && rubber.y - plastic.y - plastic.h < 30, `${name}: the loop is not in one column`);
+    const left = Math.min(...boxes.map((b) => b.x)),
+      first = places.filter((_, i) => boxes[i].x === left);
+    check(first.sort().join() === "oil,ore,pump", `${name}: the first column has ${first}`);
+  }
   check(
     paths.get("Rubber rubber to plastic").some(([, y]) => y < plastic.y) && paths.get("Plastic plastic to rubber").some(([, y]) => y > rubber.y + rubber.h),
     `${name}: the loop does not go around its machines`,
   );
-  const water = paths.get("Water pump to fuel");
+  const water = paths.get("Water pump to fuel"),
+    beside = paths.get("Water pump to residual").at(-1);
+  // The two lines of the pump go up together. If this one passed below the other input, the two would draw a large box.
+  check(
+    !water.slice(1).some(([x], i) => x === water[i][0] && x > boxes[places.indexOf("pump")].x + 400 && Math.max(water[i][1], water[i + 1][1]) > beside[1] + 1),
+    `${name}: the two lines of the pump draw a box`,
+  );
   water.slice(1).forEach(([x, y], i) => {
     const [top, end] = [Math.min(y, water[i][1]), Math.max(y, water[i][1])],
       gap = Math.max(residual.x - x, x - residual.x - residual.w);
