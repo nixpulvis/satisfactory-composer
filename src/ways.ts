@@ -91,7 +91,7 @@ export interface Ways {
   joins: Join[];
   overflows: Overflow[];
   splits: Split[];
-  /** How many times a belt, a splitter or a lift has no room. It counts only where connections have more than one belt. */
+  /** How many times a belt, a splitter or a lift has no room. */
   tight: number;
 }
 /** The last point that two ways share, from their start. All parts go along x, y or z. */
@@ -455,8 +455,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     ground(l);
     again.set(l, () => ground(l));
   }
-  const left = mend(),
-    tight = split ? left : 0;
+  const tight = mend();
   return { ways, resourceLines, joins, ...meetings(), strands, tight };
 
   /** The splitters and mergers of all ways. */
