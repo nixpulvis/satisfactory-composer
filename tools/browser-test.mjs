@@ -1175,6 +1175,7 @@ await Promise.all([
     // Nothing of the plan changes here.
     await page.keyboard.press("Delete");
     await page.locator(".wires .hit").first().dispatchEvent("contextmenu");
+    check("inside: the numbers of the factory do not cover the way back", !(await page.locator("#summary").isVisible()));
     check("inside: nobody can add or remove something", (await page.locator("#add").isDisabled()) && JSON.stringify(await saved()) === plan);
     await page.locator("#way button", { hasText: "Factory" }).click();
     check("inside: goes back to the factory", (await page.locator(".card").count()) === 11 && !(await page.locator("#way").isVisible()));

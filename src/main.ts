@@ -642,7 +642,10 @@ function goTo(id: string) {
 function enter(id: string | undefined) {
   const p = id ? byId(id) : undefined;
   inside = p?.id;
-  if (p) pick();
+  if (p) {
+    pick();
+    summary = false;
+  }
   open = p ? p.in : id;
   if (chosen && !shownAs(plan, chosen, open)) chosen = undefined;
   many = [];
@@ -1412,7 +1415,8 @@ function showDetails() {
   $("chosen").replaceChildren(...parts);
   $("total").replaceChildren(...(parts.length || !summary ? [] : total()));
   $("details").hidden = !parts.length && !summary;
-  $("summary").hidden = empty || !$("details").hidden;
+  // They are about the factory, and on a phone they would cover the way back.
+  $("summary").hidden = empty || !!inside || !$("details").hidden;
   $("summary").replaceChildren(...summaryText());
   if (focus && !at!.isConnected) document.getElementById(focus)?.focus();
 }
