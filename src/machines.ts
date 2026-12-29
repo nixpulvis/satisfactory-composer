@@ -9,7 +9,11 @@ const FIRST = ["SmelterMk1", "ConstructorMk1", "AssemblerMk1", "FoundryMk1", "Oi
   rank = (machine: string) => (FIRST.includes(machine) ? FIRST.indexOf(machine) : FIRST.length),
   // What comes out of the ground, and what a generator burns.
   isOther = (recipe: string) => /^(Extract|Burn) /.test(recipe),
-  isAlternate = (recipe: string) => RECIPES[recipe].name.startsWith("Alternate");
+  /** The game names them so. */
+  ALTERNATE = "Alternate: ";
+export const isAlternate = (recipe: string) => RECIPES[recipe].name.startsWith(ALTERNATE),
+  /** The name of a recipe in a list that has only alternate ones, or none. */
+  shortName = (recipe: string) => RECIPES[recipe].name.replace(ALTERNATE, "");
 /** The recipes of each machine, without what comes out of the ground (mines.ts) and without the generators. The alternate recipes are last. */
 export const MACHINES: { machine: string; name: string; recipes: string[] }[] = [
   ...new Set(

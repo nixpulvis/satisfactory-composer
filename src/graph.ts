@@ -14,8 +14,8 @@ export interface Side {
 }
 export interface Card {
   id: string;
-  /** A gate stands for what is outside the open outpost. It stays where it is. */
-  kind: "blueprint" | "outpost" | "gate" | "sink";
+  /** A mine is a machine too. A part is a machine in a blueprint: it only shows what is there. A gate stands for what is outside the open outpost. It stays where it is. */
+  kind: "blueprint" | "machine" | "part" | "outpost" | "gate" | "sink";
   title: string;
   x: number;
   y: number;
@@ -25,6 +25,8 @@ export interface Card {
   warn?: string;
   inputs: Side[];
   outputs: Side[];
+  /** Its connections come from a file, thus a person can't change them. */
+  fixed?: boolean;
   /** A sink also takes items that it does not have yet. */
   accepts?(item: string): boolean;
 }
@@ -322,8 +324,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
             "button",
             {
               type: "button",
+              disabled: !!c.fixed,
               className: ["end", out ? "out" : "in", s.fluid ? "fluid" : "", s.joined ? "joined" : ""].join(" "),
-              title: out ? `Drag to choose where the ${s.name} goes` : `Drag to choose where the ${s.name} comes from`,
+              title: c.fixed ? "" : out ? `Drag to choose where the ${s.name} goes` : `Drag to choose where the ${s.name} comes from`,
               onclick() {
                 const q = box.getBoundingClientRect(),
                   [x, y] = point(e),
@@ -362,11 +365,12 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
                 "div",
                 { className: "foot" },
                 el("b", {}, c.count),
-                c.kind === "outpost"
-                  ? el("button", { type: "button", className: "open", onclick: () => act.open(c.id) }, "Open")
-                  : c.kind === "sink"
-                    ? ""
-                    : el("label", { title: "The most copies that you build. The whole factory keeps to it." }, "Max", limit),
+                ...(c.kind === "outpost" || c.kind === "blueprint"
+                  ? [el("button", { type: "button", className: "open", ariaLabel: `Open ${c.title}`, onclick: () => act.open(c.id) }, "Open")]
+                  : []),
+                c.kind === "outpost" || c.kind === "sink" || c.kind === "part"
+                  ? ""
+                  : el("label", { title: "The most copies that you build. The whole factory keeps to it." }, "Max", limit),
               ),
             ]),
       );
@@ -376,14 +380,15 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     return n;
   }
 
-  // The first press of a double click opens the details, and the cards move. The second one still means the same outpost.
+  // The first press of a double click opens the details, and the cards move. The second one still means the same card.
+  const opens = (c?: Card) => c?.kind === "outpost" || c?.kind === "blueprint";
   let pressed: { id: string; time: number; x: number; y: number } | undefined;
   box.addEventListener(
     "pointerdown",
     (e) => {
       const p = pressed;
       pressed = undefined;
-      if (!p || e.button || e.timeStamp - p.time > 400 || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8 || card(p.id)?.kind !== "outpost") return;
+      if (!p || e.button || e.timeStamp - p.time > 400 || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8 || !opens(card(p.id))) return;
       e.stopPropagation();
       // The press must not reach what is there now.
       e.preventDefault();

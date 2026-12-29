@@ -13,6 +13,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own.
 - Send what is left over to an AWESOME Sink, if the game lets you sink it.
 - See the graph, the 3D view, or both. The two are side by side in a wide window, and one above the other in a tall one. Press Both again to change that, and drag the line between them to give one more space.
+- Open a blueprint, as you open an outpost, to see its machines, what each one needs and makes, and one copy of it in 3D.
 - Keep several plans in tabs. Click the name of the open tab to rename it. Undo brings back a plan that you just closed.
 - Turn on Chained power in the menu to have the machines pass power on, without poles. It needs the research Upgraded Power Connectors. Your own blueprints stay as they are.
 
@@ -40,6 +41,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/strands.ts` | How many belts or pipes a connection has, and which rows they join |
 | `src/machines.ts` | The single machines, each with the belts and pipes for its recipe |
 | `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts` | What else is not a blueprint of the game |
+| `src/inside.ts` | The machines in a blueprint, for when it is open |
 | `src/graph.ts`, `src/wires.ts` | The graph |
 | `src/tabs.ts` | The tabs with the plans, and where the browser keeps them |
 | `src/main.ts` | The page and the 3D view |

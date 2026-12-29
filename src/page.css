@@ -540,6 +540,10 @@ button.icon {
   box-shadow: 0 0 0 1px #4d505c;
   cursor: move;
 }
+/* Blueprints stand out from single machines. */
+.card.blueprint {
+  box-shadow: 0 0 0 2px #4a78a8;
+}
 .card.on {
   box-shadow: 0 0 0 3px var(--or);
 }
@@ -597,6 +601,10 @@ button.end {
   cursor: crosshair;
   touch-action: none;
 }
+button.end:disabled {
+  opacity: 1;
+  cursor: inherit;
+}
 button.end.out {
   align-items: end;
   padding: 0 14px 0 4px;
@@ -635,7 +643,7 @@ button.end.out {
 .end.out.joined i {
   background: var(--or);
 }
-.end:hover i,
+.end:not(:disabled):hover i,
 .end.fits i {
   border-color: #fff;
   scale: 1.35;
@@ -721,6 +729,13 @@ button.open {
 .card:is(:hover, .on, .limited, :focus-within) .foot label {
   opacity: 1;
 }
+/* There is no space for both. The details of a blueprint have Open too. */
+.card.blueprint:not(.on, .limited) .foot label,
+.card.blueprint:is(.on, .limited) .open {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
 .foot label input:not([type="file"]) {
   width: 66px;
   min-height: 32px;
@@ -759,9 +774,103 @@ button.open {
   font-size: 17px;
   color: inherit;
 }
+/* The name of a group stays in view while its choices scroll, below the name of its part. */
+.choices h3 {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  margin: 0;
+  padding: 8px 0 4px;
+  background: inherit;
+}
+.choices h3.part {
+  z-index: 2;
+  height: 36px;
+  margin: 0;
+}
+.choices .part ~ h3:not(.part) {
+  top: 36px;
+}
+.choices .part ~ .part {
+  margin-top: 14px;
+}
+.choices h3 small {
+  display: inline;
+  margin-inline-start: 8px;
+}
+.chooser.tabbed {
+  width: min(380px, 100vw - 16px);
+  height: min(560px, 100dvh - 16px);
+  max-height: none;
+}
+.chooser .shut {
+  display: none;
+}
+/* Tabs that share one line */
+.halves {
+  display: flex;
+  gap: 3px;
+  margin-top: 10px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--deep);
+}
+.halves button {
+  flex: 1;
+  justify-content: center;
+  min-height: 36px;
+  border-color: transparent;
+}
+.halves > [aria-pressed="true"],
+.halves > .open {
+  background: #43454f;
+}
+/* A tab with a switch in it: what it has, and which part of that shows */
+.split {
+  flex: 2.4;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline-end: 3px;
+  border-radius: 6px;
+}
+.split button {
+  flex: 1 1 auto;
+  padding: 0 8px;
+}
+.split button + button {
+  min-height: 30px;
+  padding: 0 9px;
+  font-size: 14px;
+  color: var(--soft);
+  background: #0003;
+  border-radius: 0 5px 5px 0;
+}
+.split button:nth-child(2) {
+  border-radius: 5px 0 0 5px;
+}
+.split button + [aria-pressed="true"] {
+  color: var(--dk);
+  background: var(--or);
+}
 .choices {
   overflow-y: auto;
+  /* The arrow keys bring no choice below the headings that stay in view. */
+  scroll-padding-top: 40px;
+  overscroll-behavior: contain;
   margin-top: 6px;
+  background: inherit;
+}
+.choices:has(.part) {
+  scroll-padding-top: 76px;
+}
+.tabbed .choices {
+  flex: 1;
+}
+.tabbed .choices.rest {
+  flex: none;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
 }
 .choices button {
   display: block;
@@ -776,6 +885,24 @@ button.open {
 .choices button:focus {
   border-color: var(--or);
   outline: none;
+}
+/* The name at the left side, and the power at the right side */
+.choices .line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.choices .line > :last-child:not(:first-child) {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.choices .makes {
+  color: var(--ink);
+}
+.choices b {
+  font-weight: 600;
 }
 .choices small {
   display: block;
@@ -870,25 +997,18 @@ button.open {
   margin-top: 14px;
   border-top: 1px solid var(--line);
 }
-.fold summary,
-.choices summary {
+.fold summary {
   min-height: 40px;
   line-height: 40px;
   font-weight: 600;
   cursor: pointer;
 }
-.choices summary small {
-  display: inline;
-  margin-inline-start: 8px;
-}
 .load {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 10px -14px -14px;
-  padding: 10px 14px;
+  margin-top: 8px;
   font-size: 15px;
-  border-top: 1px solid var(--line);
 }
 .load p {
   flex: 1;
@@ -919,6 +1039,71 @@ button.open {
     border-top: 1px solid #34363f;
   }
   #views [value="both"] {
+    display: none;
+  }
+}
+/* On a phone, the list comes up from the bottom, above the keyboard. */
+@media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
+  .chooser,
+  .chooser.tabbed {
+    inset: auto 0 var(--under, 0px) !important;
+    width: auto;
+    max-width: 700px;
+    margin: auto;
+    height: auto;
+    max-height: calc(var(--room, 100dvh) - 12px);
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 0 0 100vmax #0008;
+  }
+  .chooser.tabbed {
+    height: calc(var(--room, 100dvh) - 12px);
+  }
+  /* A finger that opened the list does not point at a choice. */
+  .choices button:hover:not(:focus-visible) {
+    border-color: transparent;
+  }
+  .chooser h2 {
+    padding-inline-end: 44px;
+  }
+  .chooser .shut {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    display: inline-flex;
+    border-color: transparent;
+  }
+  /* A phone zooms into a field with smaller text. */
+  .chooser input {
+    font-size: 16px;
+  }
+  .choices button,
+  .halves button,
+  .load span {
+    min-height: 44px;
+  }
+  .split button + button {
+    min-height: 38px;
+  }
+  .chooser.tabbed {
+    container-type: size;
+  }
+}
+/* A phone on its side has little space above the results. */
+@container (max-height: 420px) {
+  .chooser h2,
+  .rest small {
+    display: none;
+  }
+  .chooser input[type="search"] {
+    flex: none;
+    width: calc(100% - 44px);
+  }
+}
+/* With its keyboard open, it has space for the results only. */
+@container (max-height: 220px) {
+  .chooser .halves {
     display: none;
   }
 }
