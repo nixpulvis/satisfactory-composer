@@ -8,7 +8,7 @@ import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
-import { connect, fill, giveWork, layout, makersOf, restOf, useAll, mendLinks, work } from "../src/plan.ts";
+import { connect, fill, giveWork, layout, makersOf, restOf, topSpeed, useAll, mendLinks, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
@@ -546,10 +546,33 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   // Without more speed, there is less, and the page says so.
   Object.assign(of("coal"), { limit: 1, clock: 1 });
   const less = size();
-  check(less.copies.coal.speed === 1 && less.problems.some((q) => /because of a limit/.test(q.text)), "mines: too little coal is no problem");
+  check(less.copies.coal.speed === 1 && less.problems.some((q) => /because .* limited to 1 node at 100%/.test(q.text)), "mines: too little coal is no problem");
   // A clock speed without a limit needs fewer nodes.
   Object.assign(of("coal"), { limit: undefined, clock: 2.5 });
   const fast = size();
   check(near(fast.copies.coal.copies, Math.ceil(fast.runs.coal / 2.5)), `mines: ${JSON.stringify(fast.copies.coal)} at the highest speed`);
+
+  // Blueprints can go faster too. A limit that is too low says what is missing, and a speed that is high enough repairs it.
+  const goal = { item: "Desc_SteelIngot", rate: 450 },
+    steel = of("steel");
+  plan.links = plan.links.filter((l) => l.to === "steel");
+  plan.places = plan.places.filter((p) => ["coal", "steel"].includes(p.id));
+  Object.assign(steel, { goal, limit: undefined, clock: undefined });
+  const usual = size();
+  steel.clock = 2;
+  const over = size();
+  check(
+    topSpeed(all.get(steel.source)) >= 2 && over.copies.steel.copies === Math.ceil(usual.runs.steel / 2 - 1e-6),
+    `clock: ${JSON.stringify([usual.copies.steel, over.copies.steel])}`,
+  );
+  check(near(over.runs.steel, usual.runs.steel) && over.power > usual.power, "clock: the same steel must need more power");
+  Object.assign(steel, { limit: 1, clock: undefined });
+  const held = size();
+  check(
+    held.short.length === 1 && held.short[0].by.length === 1 && held.short[0].by[0].copies === usual.copies.steel.copies,
+    `clock: a limit of 1 gives ${JSON.stringify(held.short)}`,
+  );
+  steel.clock = held.short[0].by[0].speed;
+  check(steel.clock > topSpeed(all.get(steel.source)) || !size().short.length, "clock: the speed that the page offers is not enough");
 }
 finish(`${EXAMPLES.length} blueprints and ${GUIDE.designs.length} designs agree with the guide`);

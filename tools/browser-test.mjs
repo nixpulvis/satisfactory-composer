@@ -545,13 +545,16 @@ await Promise.all([
     );
     await half(page, "Plan");
     check("row: a faster belt is no problem", !/It needs a Mk|fast enough/.test(await page.locator("#chosen").innerText()));
-    // More than the fastest belt can carry: the copies stand in more rows, also if the person asks for one.
+    // More than the fastest belt can carry: the copies stand in more rows. One row is not possible, and the field says so.
     await upgrades(30);
     const rows = await Promise.all(["#rows", "#columns", "#floors"].map((id) => page.inputValue(id))),
       says = await page.locator("#chosen").innerText();
     check(
       `row: too much for one belt makes more rows: ${rows}`,
-      rows.join() === "2,15,1" && /enough for 20 copies/.test(await page.locator("#stack-needs").textContent()) && !/No belt is fast enough/.test(says),
+      rows.join() === "1,15,1" &&
+        /enough for 20 copies, so 1 row is not possible\. Try 2/.test(await page.locator("#rows-error").innerText()) &&
+        /enough for 20 copies/.test(await page.locator("#stack-needs").textContent()) &&
+        !/No belt is fast enough/.test(says),
     );
     // Four inputs: the screws are at the opening whose belts are made for them.
     await page.keyboard.press("Escape");
@@ -751,6 +754,65 @@ await Promise.all([
     await page.click("#tidy");
     await placed(page);
     check(`stays: Tidy up moves only the graph: ${await moved(order, n)}`, (await moved(order, n)) === "graph");
+  }),
+  visit("impossible", "", {}, async (page) => {
+    const open = (name) => page.locator(".card .name", { hasText: name }).click(),
+      put = async (id, v) => {
+        await page.fill(id, String(v));
+        await page.press(id, "Tab");
+        await placed(page);
+      },
+      saved = () => page.evaluate(() => localStorage["satisfactory-composer"]),
+      /** The number in a field, and what is wrong with it. */
+      field = async (id) => {
+        const error = page.locator(id + "-error"),
+          red = (await page.getAttribute(id, "aria-invalid")) === "true";
+        return [await page.inputValue(id), red ? await error.innerText() : (await error.count()) ? "not red" : ""].join(": ");
+      };
+    await page.click("#example");
+    await placed(page);
+    await open("Motor Assembler");
+    const before = await saved();
+    for (const [id, v, text] of [
+      ["#goal", 0, "This must be more than 0. Leave it empty to make as much as the others need."],
+      ["#goal", -5, "This must be more than 0. Leave it empty to make as much as the others need."],
+      ["#limit", -1, "This must be 0 or more."],
+      ["#clock", 400, "This must be from 1 to 250."],
+    ]) {
+      await put(id, v);
+      check(`impossible: ${v} stays in ${id} and changes nothing: ${await field(id)}`, (await field(id)) === `${v}: ${text}` && (await saved()) === before);
+    }
+    await put("#goal", 30);
+    check("impossible: a good number takes the errors away", !(await page.locator("#details .error").count()));
+    await put("#rows", 50);
+    check(`impossible: too many rows: ${await field("#rows")}`, (await field("#rows")) === "50: This must be from 1 to 3.");
+    await put("#limit", 2);
+    check(
+      `impossible: a limit is too low for the rate: ${await field("#goal")} ${await field("#limit")}`,
+      (await field("#goal")) === "30: Only 20/min is possible." && (await field("#limit")) === "2: 30/min needs 3 copies. Overclock to 150%",
+    );
+    await page.click("#overclock");
+    await placed(page);
+    check(
+      "impossible: a higher clock speed repairs it",
+      !(await page.locator("#details .error").count()) &&
+        (await page.inputValue("#clock")) === "150" &&
+        /^2 copies at 150%/.test(await page.locator("#chosen .big").innerText()) &&
+        /each copy needs 2 Power Shards, 4 in all/.test(await page.locator("#shards").innerText()),
+    );
+    // A limit at another blueprint: both say so, with the way to the other one.
+    await open("Rotor Assembler");
+    await put("#limit", 4);
+    check(`impossible: a limit says who needs more: ${await field("#limit")}`, /^4: Motor Assembler x2 needs \d+ copies here\./.test(await field("#limit")));
+    check("impossible: the limit is red in the graph too", (await page.locator('.card .foot input[aria-invalid="true"]').count()) === 1);
+    await page.locator("#limit-error button").first().click();
+    check(`impossible: the rate names the limit: ${await field("#goal")}`, /is possible\. Rotor Assembler is limited to 4 copies\.$/.test(await field("#goal")));
+    // The field on the card.
+    const max = page.locator(".card", { hasText: "Coal Mine" }).locator(".foot input");
+    await page.locator(".card", { hasText: "Coal Mine" }).hover();
+    await max.fill("-1");
+    await max.press("Tab");
+    check("impossible: a card keeps the number too", (await max.inputValue()) === "-1" && (await max.getAttribute("aria-invalid")) === "true");
   }),
   visit("layout", "", {}, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),

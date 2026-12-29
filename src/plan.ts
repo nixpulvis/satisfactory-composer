@@ -9,8 +9,10 @@ import {
   isFluid,
   itemName,
   markFor,
+  mostSpeed,
   number,
   piecePower,
+  shortfalls,
   sinkPoints,
   solve,
   unit,
@@ -18,6 +20,7 @@ import {
   type Port,
   type Solution,
 } from "satisfactory-blueprint-viewer/plan";
+import { recipeOf } from "./machines.ts";
 import { mineOf } from "./mines.ts";
 import { isSink, sunkAt, whyNotSunk } from "./sinks.ts";
 import { sizeOf, space } from "./stack.ts";
@@ -53,7 +56,7 @@ export interface Place {
   /** How many copies the fastest belt or pipe can serve, by the id of the opening, where it can't serve all. The page works it out. */
   most?: Record<string, number>;
   limit?: number;
-  /** Only for a mine: its highest clock speed, 1 for 100%. Without it, a mine goes faster than 100% only if its nodes are not enough. */
+  /** The highest clock speed, 1 for 100%. Without it, only a mine goes faster than 100%, and only if its nodes are not enough. */
   clock?: number;
   /** What it must make. auto is a goal of the page itself, for a blueprint that feeds nothing. It goes away when the person connects it. */
   goal?: { item: string; rate: number; auto?: boolean };
@@ -114,19 +117,36 @@ export interface Result extends Solution {
   /** The machines of each place, with the power that they need, and the power that its generators make. */
   load: Record<string, { power: number; makes: number; machines: number }>;
   /** sink is an item that can go to a sink, and then the problem is gone. */
-  problems: { place?: string; text: string; sink?: string; tight?: boolean }[];
+  problems: { place?: string; text: string; sink?: string; tight?: boolean; short?: boolean }[];
+  /** The goals that limits hold back: what is possible in a minute, and the places whose limits are too low, with the copies that they need and the speed that would do with the copies that they have. */
+  short: Short[];
+}
+export interface Short {
+  id: string;
+  can: number;
+  by: { id: string; copies: number; speed: number }[];
 }
 
-/** How fast a place can go. Only mines go faster than 100%. */
-const mostClock = (p: Place) => (mineOf(p.source) ? (p.clock ?? (p.limit === undefined ? 1 : MOST_CLOCK)) : 1);
-/** The copies to build for a run, and the speed of each. All nodes that the person has come first, and then the clock speed. */
-function sizeFor(p: Place, run: number): Result["copies"][string] {
-  const clock = mostClock(p),
-    usual = copiesOf(run);
-  if (clock === 1 || !usual.copies) return usual;
-  const copies = p.limit === undefined ? copiesOf(run / clock).copies : Math.min(usual.copies, Math.max(1, Math.ceil(p.limit)));
-  return { copies, speed: run / copies };
+const speeds = new WeakMap<Blueprint, number>();
+/** The highest clock speed of a source, before one of its machines, belts or pipes is at its end. A mine is one machine. */
+export function topSpeed({ key, blueprint }: Source): number {
+  if (mineOf(key)) return MOST_CLOCK;
+  if (!speeds.has(blueprint)) speeds.set(blueprint, Math.floor(mostSpeed(blueprint) * 1e4 + 1e-6) / 1e4);
+  return speeds.get(blueprint)!;
 }
+/** How fast a place can go. Only a mine is overclocked without a word of the person. */
+function mostClock(p: Place, s: Source) {
+  const clock = p.clock ?? (mineOf(p.source) && p.limit !== undefined ? MOST_CLOCK : 1);
+  return clock > 1 ? Math.min(clock, topSpeed(s)) : clock;
+}
+
+/** What the copies of a place are. */
+export const copyWord = ({ source }: Pick<Place, "source">, n: number) => {
+  const mine = mineOf(source),
+    one = mine ? (mine.item === "Desc_Water" ? "pump" : "node") : recipeOf(source) ? "machine" : "";
+  return one ? one + (n === 1 ? "" : "s") : n === 1 ? "copy" : "copies";
+};
+const limitText = (p: Place) => `${number(p.limit!)} ${copyWord(p, p.limit!)}` + (p.clock === undefined ? "" : ` at ${number(p.clock * 100)}%`);
 
 export function work(plan: Plan, sources: Sources): Result {
   const places = plan.places.filter((p) => sources.has(p.source)),
@@ -134,18 +154,30 @@ export function work(plan: Plan, sources: Sources): Result {
     back = goesAround(plan, sources),
     early = goesFirst(plan, sources),
     fresh = (l: Joint) => plan.links.some((q) => q.to === l.to && q.item === l.item && !back.has(q.id)),
-    s = solve(
-      places.map((p) => ({
-        id: p.id,
-        piece: sources.get(p.source)!.piece,
-        limit: p.limit === undefined ? undefined : p.limit * mostClock(p),
-        goal: p.goal,
-        // What comes back is not enough. If nothing else brings the item, the rest comes from outside the plan.
-        open: plan.links.filter((l) => l.to === p.id && comesBack(plan, sources, l) && !fresh(l)).map((l) => l.item),
-      })),
-      plan.links.map((l) => ({ ...l, first: early.has(l.id) })),
-    ),
-    copies = Object.fromEntries(places.map((p) => [p.id, sizeFor(p, s.runs[p.id])])),
+    clock = (p: Place) => mostClock(p, sources.get(p.source)!),
+    stops = places.map((p) => ({
+      id: p.id,
+      piece: sources.get(p.source)!.piece,
+      limit: p.limit === undefined ? undefined : p.limit * clock(p),
+      goal: p.goal,
+      // What comes back is not enough. If nothing else brings the item, the rest comes from outside the plan.
+      open: plan.links.filter((l) => l.to === p.id && comesBack(plan, sources, l) && !fresh(l)).map((l) => l.item),
+    })),
+    links = plan.links.map((l) => ({ ...l, first: early.has(l.id) })),
+    s = solve(stops, links),
+    // All nodes that the person has come first, and then the clock speed.
+    copies = Object.fromEntries(places.map((p) => [p.id, copiesOf(s.runs[p.id], { clock: clock(p), have: p.limit })])),
+    short = shortfalls(stops, links, s).map(({ id, by }): Short => {
+      const { rate } = places.find((p) => p.id === id)!.goal!;
+      return {
+        id,
+        can: s.reached[id] * rate,
+        by: by.map((q) => {
+          const p = places.find((o) => o.id === q.id)!;
+          return { id: q.id, copies: copiesOf(q.run, { clock: clock(p) }).copies, speed: p.limit ? q.run / p.limit : Infinity };
+        }),
+      };
+    }),
     load: Result["load"] = {},
     problems: Result["problems"] = [];
   let power = 0,
@@ -157,8 +189,15 @@ export function work(plan: Plan, sources: Sources): Result {
     power += load[p.id].power;
     machines += load[p.id].machines;
     if (p.goal && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
-      const can = s.reached[p.id] * p.goal.rate;
-      problems.push({ place: p.id, text: `${name} makes only ${number(can)} of ${number(p.goal.rate)} ${itemName(p.goal.item)}/min, because of a limit.` });
+      const by = short.find((q) => q.id === p.id)?.by ?? [],
+        why = by.map((q) => (q.id === p.id ? `it is limited to ${limitText(p)}` : `${of(q.id).name} is limited to ${limitText(plan.places.find((o) => o.id === q.id)!)}`));
+      problems.push({
+        place: p.id,
+        text:
+          `${name} makes only ${number(s.reached[p.id] * p.goal.rate)} of ${number(p.goal.rate)} ${itemName(p.goal.item)}/min` +
+          (why.length ? `, because ${why.join(" and ")}.` : "."),
+        short: by.length > 0,
+      });
     }
   }
   for (const p of places) {
@@ -202,7 +241,16 @@ export function work(plan: Plan, sources: Sources): Result {
   }
   for (const [a, b] of overlaps(boxesOf(plan, sources, copies)))
     problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} stand in the same space. One of them must move.`, tight: true });
-  return { ...s, copies, power, machines, load, problems };
+  return {
+    ...s,
+    copies,
+    power,
+    machines,
+    load,
+    problems,
+    // The others have no problem of their own, such as a limit of 0 that turns a part of the factory off.
+    short: short.filter((q) => problems.some((o) => o.short && o.place === q.id)),
+  };
 }
 
 export { number, unit };

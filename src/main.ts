@@ -24,21 +24,7 @@ import {
   type PortLine,
   type Vec3,
 } from "satisfactory-blueprint-viewer/model";
-import {
-  LEAST_CLOCK,
-  MOST_CLOCK,
-  RECIPES,
-  isFluid,
-  itemName,
-  pieceOf,
-  rateText,
-  ratesOf,
-  shardsFor,
-  sinkPoints,
-  wiringOf,
-  wiringSteps,
-  type Port,
-} from "satisfactory-blueprint-viewer/plan";
+import { MOST_CLOCK, RECIPES, isFluid, itemName, pieceOf, rateText, ratesOf, pieceShards, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
 import { openChooser, type Choice } from "./chooser";
 import { $, el, follow, pullLine, type Child } from "./dom";
@@ -92,7 +78,9 @@ import {
   makersOf,
   newId,
   number,
+  copyWord,
   onlyFor,
+  topSpeed,
   putCard,
   rateAt,
   remove,
@@ -1396,7 +1384,7 @@ function tubeAlong(path: Vec2[], y: number): THREE.CurvePath<THREE.Vector3> {
   });
   return curve;
 }
-const percent = (v: number) => (v > 0.9995 ? "100%" : `${+(v * 100).toFixed(1)}%`);
+const percent = (v: number) => (Math.abs(v - 1) < 5e-4 ? "100%" : `${+(v * 100).toFixed(1)}%`);
 
 const viewer = createViewer($("view"), { controls: $("controls"), onPress: press, wheel: "always" });
 // The graph beside the model has the names. In a small view, they would cover the model.
@@ -1484,6 +1472,8 @@ let typed = false;
 $("details").addEventListener("input", () => (typed = true));
 /** The layout is there. The details show the rows, the belts and what to build, thus they can be different now. */
 function refreshDetails() {
+  // A number that is not possible is not in the plan. It stays until the person changes something.
+  if ($("chosen").querySelector("[data-wrong]")) return;
   const now = (["chosen", "total"] as const).flatMap((id) => [...$(id).children]),
     fields = (l: Element[]) => l.flatMap((e) => [...e.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")]),
     values = (l: Element[]) => fields(l).map((e) => e.value).join("\n"), // prettier-ignore
@@ -1564,6 +1554,8 @@ function showGraph() {
         .filter((q) => q.place && ids.includes(q.place))
         .map((q) => q.text)
         .join("\n"),
+    /** What a limit is too low for. */
+    heldText = (id: string) => result.short.flatMap((q) => q.by.filter((b) => b.id === id).map((b) => `${sourceOf(byId(q.id)).name} needs ${b.copies}.`)).join(" "),
     flow = (b: Bundle) => b.links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0);
   cards = cardsAt(plan, open).map((c): Card => {
     const at = { id: c.id, x: c.node![0], y: c.node![1] };
@@ -1614,6 +1606,7 @@ function showGraph() {
       h: cardHeight(plan, sources, result, c.id),
       count: copies ? `${copies} × at ${percent(speed)}` : "Not used",
       limit: c.limit,
+      held: heldText(c.id),
       warn: problems([c.id]),
       inputs: net(false),
       outputs: net(true),
@@ -1910,20 +1903,63 @@ function pressPort(id: string, port: Port) {
 }
 
 // ---- The numbers ----
-function numberInput(id: string, value: number | undefined, set: (v: number | undefined) => void, props: Record<string, unknown> = {}, run = (f: () => void) => change(f)) {
-  return el("input", {
-    id,
-    type: "number",
-    min: "0",
-    step: "any",
-    inputMode: "decimal",
-    value: value === undefined ? "" : String(value),
-    ...props,
-    onchange(e: Event) {
-      const v = (e.target as HTMLInputElement).value.trim();
-      run(() => set(v === "" || !(+v >= 0) ? undefined : +v));
-    },
-  });
+/** Say at a field why its number is not possible. The number stays, so that the person can change it. */
+function showError(input: HTMLElement, ...text: Child[]) {
+  const label = input.closest("label")!,
+    id = input.id + "-error",
+    error = el("p", { id, className: "error all", role: "alert" }, ...text);
+  label.parentElement!.querySelector("#" + id)?.remove();
+  input.ariaInvalid = "true";
+  input.setAttribute("aria-describedby", id);
+  if (label.classList.contains("all")) label.after(error);
+  else label.parentElement!.append(error);
+}
+interface NumberOptions {
+  min?: number;
+  max?: number;
+  whole?: boolean;
+  /** Why a number is not possible, if the limits do not say it. */
+  check?: (v: number) => string | undefined;
+  /** What to add if the number is above max. */
+  why?: string;
+  props?: Record<string, unknown>;
+  run?: (f: () => void) => void;
+}
+/** What is wrong with a number, or nothing. */
+const wrongNumber = (v: number, { min = 0, max, whole }: NumberOptions) =>
+  Number.isNaN(v)
+    ? "This must be a number."
+    : v < min || v > (max ?? Infinity)
+      ? max === undefined
+        ? `This must be ${number(min)} or more.`
+        : min === max
+          ? `This can only be ${number(min)}.`
+          : `This must be from ${number(min)} to ${number(max)}.`
+      : whole && v % 1
+        ? "This must be a whole number."
+        : undefined;
+/** A number that is not possible changes nothing: the field keeps it and says what is wrong. */
+function numberInput(id: string, value: number | undefined, set: (v: number | undefined) => void, options: NumberOptions = {}) {
+  const { min = 0, max, whole, check, why, props, run = (f) => change(f) } = options,
+    input = el("input", {
+      id,
+      type: "number",
+      min: String(min),
+      ...(max !== undefined && { max: String(max) }),
+      step: whole ? "1" : "any",
+      inputMode: "decimal",
+      value: value === undefined ? "" : String(value),
+      ...props,
+      onchange() {
+        const text = input.value.trim(),
+          v = input.validity.badInput ? NaN : +text,
+          wrong = text || input.validity.badInput ? (check?.(v) ?? wrongNumber(v, options)) : undefined;
+        if (wrong) input.dataset.wrong = "";
+        if (wrong) return showError(input, wrong, ...(why && v > max! ? [" " + why] : []));
+        run(() => set(text ? v : undefined));
+      },
+    });
+  return input;
 }
 /** Where something is: in the factory, or in an outpost. */
 function whereSelect(ids: string[], now: string | undefined) {
@@ -2248,13 +2284,7 @@ const placeButtons = (p: Place) =>
 const heightField = (p: Place) =>
   field(
     "Height above ground (m)",
-    numberInput(
-      "height",
-      p.y,
-      (v) => (p.y = v ?? 0),
-      { step: "4" },
-      (f) => byHand(p, f),
-    ),
+    numberInput("height", p.y, (v) => (p.y = v ?? 0), { props: { step: "4" }, run: (f) => byHand(p, f) }),
   );
 /** Where it is. This changes no rate, thus it is apart from the settings that do. */
 const placement = (p: Place) => el("div", { className: "fields" }, heightField(p), whereSelect([p.id], p.in));
@@ -2292,8 +2322,34 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
   const { rows, columns, floors } = stackOf(p, s, copies),
     // What the person chooses stays, also if it is one row.
     put = (stack: { rows: number; floors: number }) => (p.stack = stack),
-    input = (id: string, value: number, f: (v: number) => void, off = false) => {
-      const i = numberInput(id, value, (v) => f(Math.max(1, Math.round(v ?? 1))), { min: "1", max: String(copies), step: "1" });
+    /** Each number, with the stack that has it. */
+    ways = {
+      rows: (v: number) => ({ rows: v, floors }),
+      // Fewer floors if the rows are so long that the copies do not fill them.
+      columns(v: number) {
+        const most = Math.min(floors, Math.ceil(copies / v));
+        return fixed ? { rows: 1, floors: Math.ceil(copies / v) } : { rows: Math.ceil(copies / v / most), floors: most };
+      },
+      // And fewer rows if there are too few copies for so many floors.
+      floors: (v: number) => ({ rows: v > 1 ? Math.min(rows, Math.max(1, Math.floor((copies - 1) / (v - 1)))) : rows, floors: v }),
+    },
+    gives = (id: keyof typeof ways, v: number) => stackOf({ ...p, stack: ways[id](v) }, s, copies)[id] === v,
+    input = (id: keyof typeof ways, value: number, off = false) => {
+      const i = numberInput(id, value, (v) => put(ways[id](v ?? 1)), {
+        min: 1,
+        max: copies,
+        whole: true,
+        check(v) {
+          if (!(v >= 1 && v <= copies) || v % 1 || gives(id, v)) return;
+          const all = Array.from({ length: copies }, (_, k) => k + 1).filter((n) => gives(id, n)),
+            near = [all.findLast((n) => n < v), all.find((n) => n > v)].filter((n) => n !== undefined);
+          return (
+            (longest(p) < copies ? `One belt or pipe is enough for ${longest(p) === 1 ? "one copy" : longest(p) + " copies"}, so ` : `With ${copies} copies, `) +
+            `${v} ${v === 1 ? id.slice(0, -1) : id} ${v === 1 ? "is" : "are"} not possible.` +
+            (near.length ? ` Try ${near.join(" or ")}.` : "")
+          );
+        },
+      });
       if (off) Object.assign(i, { disabled: true, title: "An opening is at the side where the next row would be." });
       return i;
     },
@@ -2311,22 +2367,9 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
     el(
       "div",
       { className: auto ? "fields stack auto" : "fields stack", role: "group", ariaLabel: "Rows, columns and floors" },
-      field(
-        "Rows",
-        input("rows", rows, (v) => put({ rows: v, floors }), fixed),
-      ),
-      field(
-        "Columns",
-        input("columns", columns, (v) => {
-          // Fewer floors if the rows are so long that the copies do not fill them.
-          const most = Math.min(floors, Math.ceil(copies / v));
-          put(fixed ? { rows: 1, floors: Math.ceil(copies / v) } : { rows: Math.ceil(copies / v / most), floors: most });
-        }),
-      ),
-      field(
-        "Floors",
-        input("floors", floors, (v) => put({ rows, floors: v })),
-      ),
+      field("Rows", input("rows", rows, fixed)),
+      field("Columns", input("columns", columns)),
+      field("Floors", input("floors", floors)),
       button("Auto", () => change(() => (auto ? put({ rows, floors }) : (delete p.stack, (p.stack = stackFor(p, s, copies, spreadOf(plan)))))), {
         id: "auto-stack",
         className: "auto-switch",
@@ -2403,14 +2446,11 @@ function placeDetails(p: Place): Node[] {
       el(
         "p",
         { className: "big" },
-        copies
-          ? `${copies} ${m ? (m.item === "Desc_Water" ? "pump" : "node") + (copies === 1 ? "" : "s") : recipe ? (copies === 1 ? "machine" : "machines") : copies === 1 ? "copy" : "copies"} at ${percent(speed)}`
-          : made.length
-            ? "Not used"
-            : "Makes nothing",
+        copies ? `${copies} ${copyWord(p, copies)} at ${percent(speed)}` : made.length ? "Not used" : "Makes nothing",
         ...(copies && size ? [" ", el("small", {}, size)] : []),
       ),
-      ...warnings(result.problems.filter((q) => q.place === p.id)),
+      // What a limit holds back shows at the fields.
+      ...warnings(result.problems.filter((q) => q.place === p.id && !q.short)),
     ];
   if (!copies && !made.length) head.push(el("p", { className: "soft" }, "It has no machine with a recipe, thus it does not count in the numbers."));
 
@@ -2433,41 +2473,70 @@ function placeDetails(p: Place): Node[] {
         el("span", {}, "Make", ...(p.goal ? [] : [el("small", {}, " as needed")])),
         withUnit(
           numberInput("goal", p.goal?.rate, (v) => (v ? (p.goal = { item: which?.value ?? item, rate: v }) : delete p.goal), {
-            placeholder: number(s.piece.net[item] * (result.runs[p.id] ?? 0)),
-            title: "Leave it empty to make as much as the others need",
+            check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0. Leave it empty to make as much as the others need."),
+            props: {
+              placeholder: number(s.piece.net[item] * (result.runs[p.id] ?? 0)),
+              title: "Leave it empty to make as much as the others need",
+            },
           }),
           unit(item).trim(),
         ),
+        true,
       ),
     limit = field(
       m ? (m.item === "Desc_Water" ? "Most pumps" : "Nodes you have") : recipe ? "Most machines" : "Most copies",
-      numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), { placeholder: "No limit" }),
-    );
-  fields.append(...(goal ? [goal] : []), limit);
-  const settings: Node[] = [fields];
-  if (m)
-    settings.push(
-      el(
-        "div",
-        { className: "fields three" },
-        ...mineFields(p, m),
-        field(
-          "Highest clock",
-          withUnit(
-            numberInput("clock", p.clock && +(p.clock * 100).toFixed(4), (v) => (v ? (p.clock = Math.min(MOST_CLOCK, Math.max(LEAST_CLOCK, v / 100))) : delete p.clock), {
-              placeholder: p.limit === undefined ? "100" : String(MOST_CLOCK * 100),
-              max: String(MOST_CLOCK * 100),
-              title: "The highest clock speed that the page may use",
-            }),
-            "%",
-          ),
-        ),
+      numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), { props: { placeholder: "No limit" } }),
+    ),
+    top = topSpeed(s),
+    clock = field(
+      "Highest clock",
+      withUnit(
+        numberInput("clock", p.clock && +(p.clock * 100).toFixed(4), (v) => (v ? (p.clock = v / 100) : delete p.clock), {
+          min: 1,
+          max: +(top * 100).toFixed(2),
+          why: top < MOST_CLOCK ? "Faster than that, one of its machines, belts or pipes can't keep up." : undefined,
+          props: { placeholder: m && p.limit !== undefined ? "250" : "100", title: "The highest clock speed that the page may use" },
+        }),
+        "%",
       ),
     );
-  if (m && speed > 1.00001) {
-    const shards = shardsFor(speed);
-    settings.push(el("p", { className: "soft", id: "shards" }, `Above 100%, each one needs ${counted(shards, "Power Shard")}.`));
+  fields.append(...(goal ? [goal] : []), limit, ...(made.length ? [clock] : []));
+  const settings: Node[] = [fields],
+    short = result.short.find((q) => q.id === p.id),
+    // The goals that this limit holds back, of this place or of others.
+    held = result.short.flatMap((q) => q.by.filter((b) => b.id === p.id).map((b) => ({ ...b, goal: q.id })));
+  if (goal && short) {
+    const others = short.by.filter((b) => b.id !== p.id).map((b) => byId(b.id));
+    showError(
+      goal.querySelector("input")!,
+      `Only ${rateText(p.goal!.item, short.can)} is possible.`,
+      ...others.flatMap((q) => [" ", button(sourceOf(q).name, () => goTo(q.id)), ` is limited to ${number(q.limit!)} ${copyWord(q, q.limit!)}.`]),
+    );
   }
+  if (held.length) {
+    const most = held.reduce((a, b) => (a.goal !== p.id && (b.goal === p.id || b.copies > a.copies) ? b : a)),
+      // Whole percents, if the speed permits it.
+      faster = Math.min(top, Math.ceil(most.speed * 100 - 1e-6) / 100);
+    showError(
+      limit.querySelector("input")!,
+      ...(most.goal === p.id
+        ? [`${rateText(p.goal!.item, p.goal!.rate)} needs ${most.copies} ${copyWord(p, most.copies)}.`]
+        : [button(sourceOf(byId(most.goal)).name, () => goTo(most.goal)), ` needs ${most.copies} ${copyWord(p, most.copies)} here.`]),
+      ...(made.length && most.speed <= top ? [" ", button(`Overclock to ${percent(faster)}`, () => change(() => (p.clock = faster)), { id: "overclock" })] : []),
+    );
+  }
+  if (speed > 1.00001) {
+    const each = pieceShards(s.piece, speed),
+      word = copyWord(p, 1);
+    settings.push(
+      el(
+        "p",
+        { className: "soft", id: "shards" },
+        `At ${percent(speed)}, each ${word} needs ${counted(each, "Power Shard")}` + (copies > 1 ? `, ${number(each * copies)} in all.` : "."),
+      ),
+    );
+  }
+  if (m) settings.push(el("div", { className: "fields" }, ...mineFields(p, m)));
   if (restOf(plan, result, p))
     settings.push(
       el(

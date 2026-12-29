@@ -6,6 +6,8 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Add single machines with a recipe, to think a production line through before you make a blueprint for it.
 - Drag from an input or an output to add the next blueprint or machine, or to connect two.
 - Set a rate, and the rest of the factory follows. A limit makes nothing larger, until you press Use all of it.
+- A number that is not possible stays in its field, in red, and the field says why. If a limit holds something back, the page names it.
+- Give a blueprint or a machine a higher clock speed, and it needs fewer copies. The page counts the Power Shards.
 - Say how many nodes you have. If they are not enough, the miners get a higher clock speed, up to the one that you permit.
 - Add mines, pumps and outposts, and join them with belts, pipes and utility lines.
 - Stack the copies of a blueprint in rows, columns and floors. If one belt is not enough for a row, the copies stand in more rows, each with a belt of its own.

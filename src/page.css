@@ -5,6 +5,7 @@
 /* The views are always dark, and so is all that lies on them. */
 :root {
   color-scheme: dark;
+  --bad: #ff8178;
 }
 .soft {
   color: var(--soft);
@@ -927,12 +928,40 @@ button.open {
 .fields :is(input, select) {
   min-height: 38px;
 }
+/* A number that is not possible. */
+input[aria-invalid="true"] {
+  border-color: var(--bad);
+  outline-color: var(--bad);
+  box-shadow: 0 0 0 1px var(--bad);
+}
+.error {
+  max-width: none;
+  margin: 0 0 4px;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--bad);
+}
+.error button {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-decoration: underline;
+}
 /* What the page chose is less bright than what the person did. */
 .fields ::placeholder {
   color: #8d909b;
 }
 .stack.auto input {
   color: #8d909b;
+}
+.stack.auto input[aria-invalid="true"] {
+  color: inherit;
+}
+#shards {
+  margin: 6px 0 0;
 }
 .unit {
   position: relative;

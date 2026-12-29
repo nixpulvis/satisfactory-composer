@@ -22,6 +22,8 @@ export interface Card {
   h: number;
   count: string;
   limit?: number;
+  /** Why the limit is too low. */
+  held?: string;
   warn?: string;
   inputs: Side[];
   outputs: Side[];
@@ -348,7 +350,15 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         inputMode: "decimal",
         placeholder: "∞",
         value: c.limit === undefined ? "" : String(c.limit),
-        onchange: () => act.limit(c.id, limit.value === "" || !(+limit.value >= 0) ? undefined : +limit.value),
+        ariaInvalid: c.held ? "true" : null,
+        title: c.held ?? "",
+        onchange() {
+          const v = limit.value.trim(),
+            wrong = limit.validity.badInput || +v < 0;
+          limit.ariaInvalid = wrong ? "true" : null;
+          limit.title = wrong ? "This must be 0 or more." : "";
+          if (!wrong) act.limit(c.id, v ? +v : undefined);
+        },
       }),
       n = el(
         "div",
