@@ -72,8 +72,8 @@ for (const { runs, boxes, places, links } of productionLines()) {
   });
 }
 check(steps > 50000, `only ${steps} steps`);
-check(jumps < steps / 150, `the connections jump ${jumps} times in ${steps} steps`);
-check(back < steps / 500, `the connections jump back and forth ${back} times in ${steps} steps`);
-check(corners < steps / 200, `the connections have ${corners} sharp corners in ${steps} steps`);
+check(jumps < steps / 300, `the connections jump ${jumps} times in ${steps} steps`);
+check(back < steps / 1000, `the connections jump back and forth ${back} times in ${steps} steps`);
+check(corners < steps / 400, `the connections have ${corners} sharp corners in ${steps} steps`);
 check(texts < steps / 100, `the rates jump ${texts} times in ${steps} steps`);
 finish(`The connections move with the cards: ${jumps} jumps in ${steps} steps of a drag, ${back} of them back. ${corners} sharp corners. ${texts} jumps of a rate.`);

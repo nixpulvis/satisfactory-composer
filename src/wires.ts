@@ -21,13 +21,11 @@ export interface Box {
 const STUB = 14,
   CLEAR = 10,
   ROOM = 10,
-  /** Another line can cross this near to a corner, because the two parts can still change places. */
-  TRIM = 30,
   /** The price of a corner, and of a place where two lines cross. */
   TURN = 24,
   CROSS = 800,
-  /** How far two lines in one place can move apart, and how far the end of a line goes on into its card. The first is no whole number, thus two lines are never exactly in one place then. */
-  NUDGE = 12.5,
+  /** Parts of two lines that are as near as this can change sides, and how far the end of a line goes on into its card. */
+  REACH = 2 * ROOM,
   DEEP = 50,
   /** A bend starts this far before its corner. */
   CORNER = 12;
@@ -49,51 +47,19 @@ const cornersOnly = (path: Vec2[]) => {
   }
   return l;
 };
-/** The parts that another line should not cross. Near a corner, the two can still move out of the way of each other. */
-const lay = (path: Vec2[], [from, to]: [Vec2, Vec2], trim = TRIM) =>
-  path.slice(1).flatMap((q, i): Other[] => {
-    const p = path[i],
-      last = i === path.length - 2,
-      k = p[0] === q[0] ? 1 : 0,
-      up = q[k] > p[k] ? 1 : -1;
-    let [a, b] = [i ? p[k] + up * trim : p[k], last ? q[k] : q[k] - up * trim];
-    // The first and the last part keep their least length.
-    if (!i) b = Math.max(b, Math.min(q[0], from[0]));
-    if (last) a = Math.min(a, Math.max(p[0], to[0]));
-    if ((b - a) * up <= 0) return [];
-    return [{ from: k ? [p[0], 0, a] : [a, 0, p[1]], to: k ? [p[0], 0, b] : [b, 0, p[1]], room: ROOM, over: 1 }];
-  });
+/** The parts of a line, for the router. */
+const lay = (path: Vec2[]) => path.slice(1).map((q, i): Other => ({ from: [path[i][0], 0, path[i][1]], to: [q[0], 0, q[1]], room: ROOM, over: 1 }));
 
-/** How often two lines cross. */
-const crossed = (a: Vec2[], b: Vec2[]) => {
-  const between = (v: number, p: number, q: number) => v > Math.min(p, q) && v < Math.max(p, q);
-  let n = 0;
-  for (let i = 1; i < a.length; i++)
-    for (let j = 1; j < b.length; j++) {
-      const [p, q, s, t] = [a[i - 1], a[i], b[j - 1], b[j]],
-        k = p[0] === q[0] ? 0 : 1;
-      if (s[k] !== t[k] && between(p[k], s[k], t[k]) && between(s[1 - k], p[1 - k], q[1 - k])) n++;
-    }
-  return n;
-};
-/** How often two lines must cross, wherever the first one goes when the lines in one place move apart. */
-const mustCross = (a: Vec2[], [from, to]: [Vec2, Vec2], b: Vec2[]) => {
-  let least = Infinity;
-  for (const x of [0.5, -NUDGE, NUDGE])
-    for (const y of a.length > 4 ? [0.5, -NUDGE, NUDGE] : [0]) {
-      if (!least) return 0;
-      // The ends of the line stay, and the first and the last part keep their least length.
-      const n = a.length - 1,
-        moved = a.map((p, i): Vec2 => {
-          if (!i || i === n) return p;
-          return [
-            i === 1 ? Math.max(p[0] + x, Math.min(p[0], from[0])) : i === n - 1 ? Math.min(p[0] + x, Math.max(p[0], to[0])) : p[0] + x,
-            i === 1 || i === n - 1 ? p[1] : p[1] + y,
-          ];
-        });
-      least = Math.min(least, crossed(moved, b));
-    }
-  return least;
+/** The line with all parts that can move a little to one side. The first and the last part keep their least length. */
+const aside = (path: Vec2[], [from, to]: [Vec2, Vec2], dx: number, dy: number) => {
+  const n = path.length - 1;
+  return path.map(([x, y], i): Vec2 => {
+    if (!i || i === n) return [x, y];
+    let at = x + dx;
+    if (i < 3) at = Math.max(at, Math.min(x, from[0]));
+    if (i > n - 3) at = Math.min(at, Math.max(x, to[0]));
+    return [at, i === 1 || i === n - 1 ? y : y + dy];
+  });
 };
 /** How far a part of a line can move to the side: up to the next cards, and to the ends of the line. */
 function limits(path: Vec2[], i: number, areas: Area[], [from, to]: [Vec2, Vec2]) {
@@ -111,6 +77,73 @@ function limits(path: Vec2[], i: number, areas: Area[], [from, to]: [Vec2, Vec2]
   return [min, max];
 }
 
+/** The places of the parts of a line, one after the other: x and y by turns. Before and after them are its two ends. Each part goes from the place before it to the place after it. */
+interface Way {
+  at: number[];
+  min: number[];
+  max: number[];
+}
+/** The ends go on into the cards, because no line can go around them there. */
+function wayOf(path: Vec2[], ends: [Vec2, Vec2], areas: Area[]): Way {
+  const n = path.length,
+    at = [path[0][0] - DEEP, ...path.slice(1).map((q, i) => q[i % 2 ? 0 : 1]), path[n - 1][0] + DEEP],
+    all = at.map((v, i) => (i < 2 || i > n - 2 ? [v, v] : limits(path, i - 1, areas, ends)));
+  return { at, min: all.map((l) => l[0]), max: all.map((l) => l[1]) };
+}
+/** A part that is only an end of a line, as long as its way is not known. */
+const endOf = (x0: number, x1: number, y: number): Way => ({ at: [x0, y, x1], min: [x0, y, x1], max: [x0, y, x1] });
+
+/**
+ * On which side of each other the parts of two lines go, so that the lines cross as rarely as possible. Only parts that are almost in one place can change sides.
+ * If it makes no difference, they stay on the side where they are. before says if a part of the first line has the lower place.
+ */
+function sidesOf(a: Way, b: Way) {
+  const [n, m] = [a.at.length, b.at.length],
+    before = new Uint8Array(n * m),
+    free: { key: number; far: number }[] = [];
+  for (let i = 0; i < n; i++)
+    for (let j = i % 2; j < m; j += 2) {
+      const d = a.at[i] - b.at[j],
+        key = i * m + j;
+      before[key] = d < 0 ? 1 : 0;
+      if (Math.abs(d) > REACH || !i || !j || i === n - 1 || j === m - 1) continue;
+      if (Math.max(a.at[i - 1], a.at[i + 1]) + ROOM <= Math.min(b.at[j - 1], b.at[j + 1]) || Math.max(b.at[j - 1], b.at[j + 1]) + ROOM <= Math.min(a.at[i - 1], a.at[i + 1]))
+        continue;
+      const [first, second] = [a.min[i] + ROOM / 2 <= b.max[j], b.min[j] + ROOM / 2 <= a.max[i]];
+      if (first && second) free.push({ key, far: Math.abs(d) });
+      else if (first || second) before[key] = first ? 1 : 0;
+    }
+  const count = () => {
+    let v = 0;
+    for (let i = 1; i < n - 1; i++)
+      for (let j = 1 + (i % 2); j < m - 1; j += 2) if (before[i * m + j - 1] !== before[i * m + j + 1] && before[(i - 1) * m + j] !== before[(i + 1) * m + j]) v++;
+    return v;
+  };
+  // The nearest ones first. More than these are never in one place.
+  free.sort((p, q) => p.far - q.far).splice(6);
+  const start = free.map(({ key }) => before[key]),
+    set = (k: number) => free.forEach(({ key }, i) => (before[key] = k & (1 << i) ? 1 - start[i] : start[i]));
+  let [best, crossings, least] = [0, count(), Infinity];
+  if (crossings) {
+    for (let k = 0; k < 1 << free.length; k++) {
+      set(k);
+      const now = count(),
+        far = free.reduce((v, f, i) => v + (k & (1 << i) ? f.far + 1 : 0), 0);
+      if (now < crossings || (now === crossings && far < least)) [best, crossings, least] = [k, now, far];
+    }
+    set(best);
+  }
+  /** How many more times they cross if these two change sides. */
+  const worth = (i: number, j: number) => {
+    const key = i * m + j;
+    before[key] = 1 - before[key];
+    const v = count() - crossings;
+    before[key] = 1 - before[key];
+    return v;
+  };
+  return { crossings, before: (i: number, j: number) => before[i * m + j] === 1, worth };
+}
+
 /**
  * The way of each line. It depends only on where the cards are now, and not on how they came there.
  * Thus a small move of a card must not change which way is the best one: no two ways have the same price, and the lines always come in the same order.
@@ -119,13 +152,12 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
   // With whole numbers, no rounding decides between two ways, and no two places are almost the same.
   const whole = ([x, y]: Vec2): Vec2 => [Math.round(x), Math.round(y)],
     areas = boxes.map(({ x, y, w, h }): Area => ({ min: whole([x, y]), max: whole([x + w, y + h]) })),
-    laid = new Map<Run, Other[]>(),
-    /** What no other line should cross. The ends go on into the cards, because no line can go around them there. */
-    solid = new Map<Run, Vec2[][]>(),
+    /** What no other line should cross. */
+    solid = new Map<Run, Way[]>(),
     paths = new Map<Run, Vec2[]>(),
     lines = runs.map((r): Run => ({ ...r, from: whole(r.from), to: whole(r.to) })),
     // Where lines share an output, each one has its text at its input, and the other way round. The line is straight there, as long as the text needs.
-    ends = (r: Run): [Vec2, Vec2] => {
+    endsOf = (r: Run): [Vec2, Vec2] => {
       const long = r.wide ? SQUARE + r.wide + 2 * AIR + CORNER : STUB,
         [splits, joins] = [runs.some((o) => o.id !== r.id && o.out === r.out), runs.some((o) => o.id !== r.id && o.into === r.into)],
         free = (x0: number, x1: number, y: number) => !boxes.some((b) => b.x < x1 + CLEAR && b.x + b.w > x0 - CLEAR && b.y < y + CLEAR && b.y + b.h > y - CLEAR),
@@ -138,6 +170,8 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
         [x1 - b, y1],
       ];
     },
+    allEnds = new Map(lines.map((r) => [r, endsOf(r)])),
+    ends = (r: Run) => allEnds.get(r)!,
     far = (r: Run) => Math.abs(r.to[0] - r.from[0]) + Math.abs(r.to[1] - r.from[1]) + (r.to[0] < r.from[0] ? 1e5 : 0),
     strange = (r: Run) => lines.filter((o) => o !== r && o.out !== r.out && o.into !== r.into),
     route = (r: Run, others: Other[]) => {
@@ -167,23 +201,27 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
     };
   for (const r of lines) {
     const [a, b] = ends(r);
-    laid.set(r, [...lay([r.from, a], [a, b], 0), ...lay([b, r.to], [a, b], 0)]);
-    solid.set(r, [
-      [[r.from[0] - DEEP, r.from[1]], a],
-      [b, [r.to[0] + DEEP, r.to[1]]],
-    ]);
+    solid.set(r, [endOf(r.from[0] - DEEP, a[0] - 0.5, a[1]), endOf(b[0] + 0.5, r.to[0] + DEEP, b[1])]);
   }
   // The short ones first, because the long ones have more ways to go. What goes back comes last.
   for (const r of [...lines].sort((a, b) => far(a) - far(b))) {
     const others = strange(r),
-      crossings = (p: Vec2[]) => others.reduce((n, o) => n + solid.get(o)!.reduce((m, q) => m + mustCross(p, ends(r), q), 0), 0),
+      crossings = (p: Vec2[]) => {
+        const way = wayOf(p, ends(r), areas);
+        return others.reduce((n, o) => n + solid.get(o)!.reduce((m, q) => m + sidesOf(way, q).crossings, 0), 0);
+      },
       price = (p: Vec2[]) => p.slice(1).reduce((n, q, i) => n + Math.abs(q[0] - p[i][0]) + Math.abs(q[1] - p[i][1]) + TURN, CROSS * crossings(p));
+    const seen = new Set<string>();
     let path: Vec2[] = [],
       least = Infinity;
-    // Near the corners of the others, all around them, and without a look at them.
-    for (const o of [others.flatMap((o) => laid.get(o)!), others.flatMap((o) => (paths.has(o) ? lay(paths.get(o)!, ends(o), 0) : laid.get(o)!)), []]) {
-      let p = cornersOnly(route(r, o)),
-        v = price(p);
+    // First without a look at the others, then around them. They can still move a little, thus the way around them is not the same on each side.
+    const around = (x: number, y: number) =>
+      others.flatMap((o) => (paths.has(o) ? lay(aside(paths.get(o)!, ends(o), x, y).map(whole)) : [lay([o.from, ends(o)[0]]), lay([ends(o)[1], o.to])].flat()));
+    for (const o of [[], around(-ROOM, -ROOM), around(-ROOM, ROOM), around(ROOM, -ROOM), around(ROOM, ROOM)]) {
+      let p = cornersOnly(route(r, o));
+      if (seen.has(p.join(" "))) continue;
+      seen.add(p.join(" "));
+      let v = price(p);
       // Each part goes as near to the middle as it can without a longer way or one more crossing. Thus the same way always has its parts in the same places.
       for (let i = 1; i < p.length - 2; i++) {
         const k = p[i][0] === p[i + 1][0] ? 0 : 1,
@@ -194,10 +232,11 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
         if (now <= v + 0.01) [p, v] = [moved, now];
       }
       if (v < least - 0.01) [path, least] = [cornersOnly(p), v];
+      // Without a crossing, no other way is much better.
+      if (!crossings(p)) break;
     }
     paths.set(r, path);
-    laid.set(r, lay(path, ends(r)));
-    solid.set(r, [path.map(([x, y], i) => [i ? (i === path.length - 1 ? x + DEEP : x) : x - DEEP, y])]);
+    solid.set(r, [wayOf(path, ends(r), areas)]);
   }
   return spread(
     lines.map((r) => ({ run: r, path: paths.get(r)!, ends: ends(r) })),
@@ -216,11 +255,9 @@ interface Part {
   at: number;
   min: number;
   max: number;
-  /** Where it begins and ends on the other axis, and if the parts next to it go to the larger side. */
+  /** Where it begins and ends on the other axis. */
   low: number;
   high: number;
-  lowUp: boolean;
-  highUp: boolean;
   fixed: boolean;
 }
 /**
@@ -228,39 +265,45 @@ interface Part {
  * Which one goes to which side depends on where they cross less.
  */
 function spread(lines: { run: Run; path: Vec2[]; ends: [Vec2, Vec2] }[], areas: Area[]): Map<string, Vec2[]> {
+  const ways = lines.map(({ path, ends }) => wayOf(path, ends, areas)),
+    known = new Map<number, ReturnType<typeof sidesOf>>(),
+    sides = (a: number, b: number) => {
+      const key = a * lines.length + b;
+      if (!known.has(key)) known.set(key, sidesOf(ways[a], ways[b]));
+      return known.get(key)!;
+    };
   for (const k of [0, 1] as const) {
     const parts = lines.flatMap(({ run, path, ends }, line) =>
       path.slice(1).flatMap((q, i): Part[] => {
         const p = path[i];
-        if (p[k] !== q[k]) return [];
+        if (i % 2 === k) return [];
         const last = path.length - 2,
           [a, b] = [p[1 - k], q[1 - k]],
-          [before, after] = [i ? path[i - 1][k] : p[k], i < last ? path[i + 2][k] : q[k]],
-          [low, high] = [Math.min(a, b), Math.max(a, b)],
-          fixed = !i || i === last;
-        const [min, max] = limits(path, i, areas, ends);
-        return [{ ...{ line, run, i, ideal: p[k], at: p[k], min, max, low, high, fixed }, lowUp: (a < b ? before : after) > p[k], highUp: (a < b ? after : before) > p[k] }];
+          [min, max] = limits(path, i, areas, ends);
+        return [{ line, run, i, ideal: p[k], at: p[k], min, max, low: Math.min(a, b), high: Math.max(a, b), fixed: !i || i === last }];
       }),
     );
-    const pairs: { a: Part; b: Part; room: number }[] = [];
+    const pairs: { a: Part; b: Part; room: number; weight: number }[] = [];
     parts.forEach((a, n) => {
       for (const b of parts.slice(n + 1)) {
         // The parts of one line keep their order, thus it never turns back.
         if (a.line === b.line && b.i - a.i === 2) {
           const [p, q] = a.ideal <= b.ideal ? [a, b] : [b, a];
-          pairs.push({ a: p, b: q, room: Math.min(ROOM, q.ideal - p.ideal) });
+          pairs.push({ a: p, b: q, room: Math.min(ROOM, q.ideal - p.ideal), weight: 9 });
         }
         if (a.run.out === b.run.out || a.run.into === b.run.into || (a.fixed && b.fixed)) continue;
-        if (a.low >= b.high + ROOM || b.low >= a.high + ROOM || Math.abs(a.ideal - b.ideal) > 8 * ROOM) continue;
-        /** How often they cross if the first one has the lower place. */
-        const crossings = (p: Part, q: Part) => {
-          const on = (v: number, o: Part) => (v > o.low - ROOM && v < o.high + ROOM ? 1 : 0);
-          return (p.lowUp ? on(p.low, q) : 0) + (p.highUp ? on(p.high, q) : 0) + (q.lowUp ? 0 : on(q.low, p)) + (q.highUp ? 0 : on(q.high, p));
-        };
-        const d = Math.abs(a.ideal - b.ideal) < ROOM ? crossings(a, b) - crossings(b, a) : 0;
-        pairs.push({ ...((d || a.ideal - b.ideal) <= 0 ? { a, b } : { a: b, b: a }), room: ROOM });
+        if (a.low >= b.high + ROOM || b.low >= a.high + ROOM) continue;
+        const s = sides(a.line, b.line);
+        pairs.push({ ...(s.before(a.i + 1, b.i + 1) ? { a, b } : { a: b, b: a }), room: ROOM, weight: s.worth(a.i + 1, b.i + 1) });
       }
     });
+    // Where not all orders are possible together, those that save the most crossings win.
+    const after = new Map<Part, Part[]>(),
+      leads = (p: Part, q: Part, seen = new Set<Part>()): boolean => p === q || (!seen.has(p) && !!seen.add(p) && (after.get(p) ?? []).some((o) => leads(o, q, seen)));
+    for (const pair of pairs.sort((p, q) => q.weight - p.weight)) {
+      if (leads(pair.b, pair.a)) [pair.a, pair.b] = [pair.b, pair.a];
+      after.set(pair.a, [...(after.get(pair.a) ?? []), pair.b]);
+    }
     for (let n = 0; n < 40; n++) {
       let most = 0;
       for (const { a, b, room } of pairs) {

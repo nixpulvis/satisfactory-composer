@@ -135,18 +135,24 @@ interface Near {
 }
 export function findWay(ask: Ask): Vec3[] {
   // Most areas are not in the way. Only those that the way hits take part.
-  let known: Area[] = [];
+  let known: Area[] = [],
+    // With a center, the same is true for the belts that it crosses.
+    crossed: Other[] = [];
   for (;;) {
-    const way = search(ask, known),
-      hit = ask.areas.filter((a) => !known.includes(a) && way.slice(1).some((q, i) => q[1] === way[i][1] && inside([way[i][0], way[i][2]], [q[0], q[2]], q[1], a, ask.clear) > 0));
-    if (!hit.length) return way;
+    const way = search(ask, known, crossed),
+      parts = way.slice(1).map((q, i) => [way[i], q] as const),
+      hit = ask.areas.filter((a) => !known.includes(a) && parts.some(([p, q]) => q[1] === p[1] && inside([p[0], p[2]], [q[0], q[2]], q[1], a, ask.clear) > 0)),
+      over = ask.center ? (ask.others ?? []).filter((o) => !crossed.includes(o) && parts.some(([p, q]) => (p[0] === q[0]) !== (o.from[0] === o.to[0]) && meets(p, q, o) > 0)) : [];
+    if (!hit.length && !over.length) return way;
     known = [...known, ...hit];
+    crossed = [...crossed, ...over];
   }
 }
 
 function search(
   { from, to, before, after, price, clear, beside, corner, others = [], shared = [], nodes = [], apart = MEETS, levels = [0], center, grid = (v) => v }: Ask,
   areas: Area[],
+  crossed: Other[],
 ): Vec3[] {
   // The way can end at the height where it starts. That is one level and not two, because a change between the two would hide a turn.
   const round = levels.length > 1 && levels.at(-1) === levels[0];
@@ -154,6 +160,7 @@ function search(
   const [xs, zs] = [0, 1].map((k) => {
       const l = [from[k], to[k], center ? center[k] : (from[k] + to[k]) / 2];
       for (const a of areas) for (const d of beside) l.push(grid(a.min[k] - d, -1), grid(a.max[k] + d, 1));
+      for (const o of crossed) l.push(Math.min(o.from[2 * k], o.to[2 * k]) - o.room, Math.max(o.from[2 * k], o.to[2 * k]) + o.room);
       for (const o of shared) l.push(o.from[2 * k], o.to[2 * k]);
       if (others.length && !center) for (const v of [from[k], to[k]]) for (const d of beside) l.push(grid(v - d, -1), grid(v + d, 1));
       // Beside the lifts that stand near one of the two ends.

@@ -55,6 +55,32 @@ for (const gap of [CARD.gap, 110])
   check(left > 300, `a line in a narrow gap goes out to ${left}`);
 }
 
+// The same two lines, while the card, or the one that makes the wire, is in many places. Without a crossing, only one of them can be the outer one, thus they never change places.
+{
+  let places = 0,
+    crossings = 0;
+  const parts = (path) => path.slice(1).map((q, i) => [0, 1].map((k) => [Math.min(q[k], path[i][k]), Math.max(q[k], path[i][k])])),
+    meet = (a, b) => [0, 1].every((k) => a[k][0] <= b[k][1] && a[k][1] >= b[k][0]);
+  for (const wire of [-60, 0, 25, 60])
+    for (const lower of [0, 150])
+      for (let x = 310; x <= 430; x += 20)
+        for (let y = -60; y <= 60; y += 3) {
+          const boxes = [[x, y, 168], [79, 257, 170], [458, 287, 140], [426 + wire, 460 + lower, 130]].map(([x, y, h]) => ({ x, y, w: 274, h })), // prettier-ignore
+            [pipe, other] = [
+              ...wiresOf(
+                [
+                  { id: "pipe", out: "c", into: "a1", from: [732, 347], to: [x, y + 60] },
+                  { id: "wire", out: "w", into: "a2", from: [700 + wire, 520 + lower], to: [x, y + 101], wide: 38 },
+                ],
+                boxes,
+              ).values(),
+            ].map(parts);
+          places++;
+          if (pipe.some((p) => other.some((q) => meet(p, q)))) crossings++;
+        }
+  check(!crossings, `two lines side by side cross in ${crossings} of ${places} places`);
+}
+
 // Whole production lines, after Tidy up.
 for (const { name, runs, boxes } of productionLines()) texts(name, runs, boxes);
 check(count > 40, `only ${count} texts`);
