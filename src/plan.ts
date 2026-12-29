@@ -163,7 +163,8 @@ export function work(plan: Plan, sources: Sources): Result {
       id: p.id,
       piece: sources.get(p.source)!.piece,
       limit: p.limit === undefined ? undefined : p.limit * clock(p),
-      goal: p.goal,
+      // Without a limit, it is one copy at its highest speed.
+      goal: p.goal?.most ? { ...p.goal, rate: p.goal.rate * clock(p) } : p.goal,
       // What comes back is not enough. If nothing else brings the item, the rest comes from outside the plan.
       open: plan.links.filter((l) => l.to === p.id && comesBack(plan, sources, l) && !fresh(l)).map((l) => l.item),
     })),

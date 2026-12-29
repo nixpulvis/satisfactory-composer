@@ -1982,7 +1982,7 @@ function whereSelect(ids: string[], now: string | undefined) {
         ),
       el("option", { value: "new" }, "New outpost"),
     );
-  return field("In outpost", select);
+  return field("Outpost", select, true);
 }
 /** A connection: what it carries, how it goes, and what to build. */
 function wayDetails(): Node[] {
@@ -2286,6 +2286,7 @@ const heightField = (p: Place) =>
   field(
     "Height above ground (m)",
     numberInput("height", p.y, (v) => (p.y = v ?? 0), { props: { step: "4" }, run: (f) => byHand(p, f) }),
+    true,
   );
 /** Where it is. This changes no rate, thus it is apart from the settings that do. */
 const placement = (p: Place) => el("div", { className: "fields" }, heightField(p), whereSelect([p.id], p.in));

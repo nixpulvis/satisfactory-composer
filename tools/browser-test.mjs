@@ -843,7 +843,12 @@ await Promise.all([
     await open("Motor Assembler");
     check(`impossible: its own limit counts too: ${await rate()}`, (await rate()) === "|30|Output|As much as the limits permit.");
     await put("#limit", "");
-    check(`impossible: without a limit, it is one copy: ${await rate()}`, (await rate()) === "|10|Output|One copy, because nothing has a limit.");
+    // Its highest clock is still 150%.
+    check(`impossible: without a limit, it is one copy at its highest clock: ${await rate()}`, (await rate()) === "|15|Output|One copy, because nothing has a limit.");
+    await put("#clock", 250);
+    check(`impossible: one copy follows the clock: ${await rate()}`, (await rate()).startsWith("|25|") && /^1 copy at 250%/.test(await page.locator("#chosen .big").innerText()));
+    await put("#clock", "");
+    check(`impossible: and back: ${await rate()}`, (await rate()).startsWith("|10|"));
     // The field on the card.
     const max = page.locator(".card", { hasText: "Coal Mine" }).locator(".foot input");
     await page.locator(".card", { hasText: "Coal Mine" }).hover();
