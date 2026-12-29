@@ -297,7 +297,7 @@ button.icon {
   color: var(--dk);
 }
 .details {
-  width: 330px;
+  width: 344px;
   padding: 16px;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -926,6 +926,9 @@ p + .fields {
   min-height: 36px;
   gap: 5px;
   padding: 0 8px;
+}
+.where {
+  margin: 12px 0 4px;
 }
 /* The key that presses a button */
 kbd {

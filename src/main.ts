@@ -43,7 +43,24 @@ import { createBackground } from "./background";
 import { openChooser, type Choice } from "./chooser";
 import { $, el, follow, pullLine, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
-import { GATE, addOutpost, bundlesAt, copyOutpost, dissolve, endsFor, moveInto, outpostOf, outpostsIn, pathTo, placesIn, shownAs, tradeOf, type Bundle } from "./outposts";
+import {
+  GATE,
+  addOutpost,
+  bundlesAt,
+  copyOf,
+  dissolve,
+  endsFor,
+  moveInto,
+  outpostOf,
+  outpostsIn,
+  paste,
+  pathTo,
+  placesIn,
+  shownAs,
+  tradeOf,
+  type Bundle,
+  type Clip,
+} from "./outposts";
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
@@ -83,6 +100,7 @@ import {
   snap,
   takes,
   restOf,
+  putCards,
   toFree,
   toSink,
   unit,
@@ -422,21 +440,27 @@ function newCard(c: Place | Outpost) {
 }
 /** The person put a card of the open level somewhere. Then the page does not put the cards there in order. */
 const drawn = () => ((outpostOf(plan, open) ?? plan).drawn = true);
-const toFile = () => {
-  const used = new Set(plan.places.map((p) => p.source));
-  return JSON.stringify({ planner: 1, ...plan, files: [...files].filter(([k]) => used.has(k)).map(([, f]) => f) });
+/** The files of the person that some places need. */
+const filesFor = (places: Place[]) => {
+  const used = new Set(places.map((p) => p.source));
+  return [...files].filter(([k]) => used.has(k)).map(([, f]) => f);
 };
+const toFile = () => JSON.stringify({ planner: 1, ...plan, files: filesFor(plan.places) });
+/** Get the blueprints, the machines and the mines that some places need. This gives the places that have theirs. */
+async function withSources(places: Place[], own: OwnFile[] = []) {
+  await loadExample();
+  own.forEach(addFile);
+  for (const p of places)
+    if (p.source.startsWith("example:")) fromExample(p.source.slice(8));
+    else if (p.source === SINK) sink();
+    else mine(p.source) ?? machine(p.source);
+  return places.filter((p) => sources.has(p.source));
+}
 async function fromFile(text: string) {
   // Older plans have another name for the example.
   const data = JSON.parse(text.replaceAll('"guide:', '"example:')) as Plan & { planner: number; files?: OwnFile[] };
   if (data.planner !== 1 || !Array.isArray(data.places) || !Array.isArray(data.links)) throw new Error("not a plan");
-  await loadExample();
-  data.files?.forEach(addFile);
-  for (const p of data.places)
-    if (p.source.startsWith("example:")) fromExample(p.source.slice(8));
-    else if (p.source === SINK) sink();
-    else mine(p.source) ?? machine(p.source);
-  const places = data.places.filter((p) => sources.has(p.source)),
+  const places = await withSources(data.places, data.files),
     has = new Set(places.map((p) => p.id));
   change(() => {
     plan = {
@@ -508,6 +532,100 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
       graph.fit();
     },
   });
+
+// ---- Copy and paste ----
+/** What is in the clipboard, as text. Thus it also goes to another plan, and to another window. */
+interface Copied extends Clip {
+  composer: 1;
+  files: OwnFile[];
+  /** The plan and the outpost that it is from. */
+  from: string;
+}
+const levelNow = () => `${tabs.id()} ${open ?? ""}`;
+/** The last copy of this page, for screens without keys. */
+let copied: string | undefined;
+const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform),
+  COPY = MAC ? "⌘C" : "Ctrl+C",
+  PASTE = MAC ? "⌘V" : "Ctrl+V";
+function copyChosen() {
+  const ids = chosen ? [chosen] : many;
+  if (!ids.length) return;
+  const clip = copyOf(plan, ids),
+    text: Copied = { composer: 1, from: levelNow(), ...clip, files: filesFor(clip.places) };
+  say(matchMedia("(hover: none)").matches ? "Copied. Press Add to paste it." : `Copied. ${PASTE} pastes it, also in another plan.`);
+  return (copied = JSON.stringify(text));
+}
+/** Tell something for a moment. */
+let told = 0;
+function say(text: string) {
+  $("hint").textContent = text;
+  $("hint").hidden = false;
+  clearTimeout(told);
+  told = window.setTimeout(() => {
+    told = 0;
+    $("hint").hidden = !joining;
+  }, 4000);
+}
+/** node is the middle of the new cards, if the person chose a place for them. */
+async function pasteText(text: string, node?: [number, number]) {
+  let data: Copied;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return;
+  }
+  // The clipboard has something else.
+  if (data?.composer !== 1 || ![data.places, data.links, data.outposts].every(Array.isArray)) return;
+  const places = await withSources(data.places, data.files);
+  if (!places.length && !data.outposts.length) return;
+  whenPlaced(() =>
+    change(() => {
+      const old = idsNow(),
+        top = paste(plan, { ...data, places }, open, newId),
+        some = plan.places.filter((p) => !old.has(p.id));
+      mendLinks(plan, sources);
+      giveWork(plan, sources);
+      toFree(plan, sources, work(plan, sources).copies, ...some);
+      if (top.every((c) => c.node)) {
+        if (node || data.from !== levelNow()) {
+          const [x, y] = node ?? graph.middle(),
+            middle = (k: 0 | 1, size: number) => (Math.min(...top.map((c) => c.node![k])) + Math.max(...top.map((c) => c.node![k])) + size) / 2,
+            [a, b] = [x - middle(0, CARD.w), y - middle(1, 130)];
+          for (const c of top) c.node = [c.node![0] + a, c.node![1] + b];
+        }
+        putCards(plan, sources, result, top);
+        drawn();
+      } else for (const c of top) delete c.node;
+      pick(...top.map((c) => c.id));
+    }),
+  );
+}
+/** If the person writes in a field or marked a text, the browser copies and pastes that. */
+const isText = (e: Event) => !!(e.target as Element).closest?.("input, select, .chooser") || !!getSelection()?.toString();
+addEventListener("copy", (e) => {
+  const text = isText(e) ? undefined : copyChosen();
+  if (!text) return;
+  e.clipboardData!.setData("text/plain", text);
+  e.preventDefault();
+});
+addEventListener("paste", (e) => {
+  if (!isText(e)) pasteText(e.clipboardData!.getData("text/plain"));
+});
+/** The button does the same as the keys. */
+const copyButton = () =>
+  keyed(
+    "Copy",
+    COPY,
+    () => {
+      getSelection()?.removeAllRanges();
+      copied = undefined;
+      document.execCommand("copy");
+      // A browser that copies nothing without a marked text.
+      const text = copied ? undefined : copyChosen();
+      if (text) navigator.clipboard?.writeText(text).catch(() => {});
+    },
+    { id: "copy" },
+  );
 
 /** Put a blueprint beside all others. node is the place of its card, if the person chose one. */
 function place(s: Source, node?: [number, number]) {
@@ -728,6 +846,11 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
     closed,
   );
 }
+/** The names of what the person copied. */
+const copiedText = (text: string) => {
+  const { places, outposts } = JSON.parse(text) as Copied;
+  return [...outposts, ...places].filter((q) => !q.in).map((q) => ("name" in q ? q.name : (sources.get(q.source)?.name ?? ""))).filter(Boolean).join(", "); // prettier-ignore
+};
 /** Ask what to add where the person pressed, or with no place for its card. */
 function askAny(at: [number, number], node?: [number, number]) {
   openChooser(
@@ -737,6 +860,9 @@ function askAny(at: [number, number], node?: [number, number]) {
       const own = [...sources.keys()].some((k) => k.startsWith("file:")),
         corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)];
       return [
+        ...(copied && "paste".includes(text)
+          ? [{ part: "Copied", title: "", choices: [{ name: "Paste", sub: copiedText(copied), run: () => void pasteText(copied!, node) }] }]
+          : []),
         ...entries(text).map(({ part, title, list }, i) => ({
           part,
           title,
@@ -1331,7 +1457,7 @@ function show() {
   $("spread-field").hidden = plan.places.length < 2;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan));
   $("tidy").hidden = cards.length < 2;
-  $("hint").hidden = !joining;
+  $("hint").hidden = !joining && !told;
   if (joining) $("hint").textContent = `A white opening connects to ${sourceOf(byId(joining.place)).name}. Drag to an empty place to add something there.`;
   showDetails();
 }
@@ -1803,7 +1929,7 @@ function whereSelect(ids: string[], now: string | undefined) {
     select = el(
       "select",
       { id: "where", onchange: () => moveTo(ids, select.value) },
-      el("option", { value: "", selected: !now }, "The factory"),
+      el("option", { value: "", selected: !now }, "None"),
       ...(plan.outposts ?? [])
         .filter((o) => !own.has(o.id))
         .map((o) =>
@@ -1815,9 +1941,9 @@ function whereSelect(ids: string[], now: string | undefined) {
               .join(" / "),
           ),
         ),
-      el("option", { value: "new" }, "A new outpost"),
+      el("option", { value: "new" }, "New outpost"),
     );
-  return field("Is in", select);
+  return el("div", { className: "fields where" }, field("In outpost", select));
 }
 /** A connection: what it carries, how it goes, and what to build. */
 function wayDetails(): Node[] {
@@ -1936,7 +2062,7 @@ function keyed(text: string, key: string, onclick: () => void, props: Record<str
   return b;
 }
 /** The names of the keys that are not a letter. */
-const KEYS: Record<string, string> = { Del: "Delete Backspace", Esc: "Escape" };
+const KEYS: Record<string, string> = { Del: "Delete Backspace", "⌘C": "Meta+C", "Ctrl+C": "Control+C" };
 const warnings = (l: Result["problems"]) =>
   l.map(({ place, text, sink: item, tight }) => {
     const w = el("p", { className: "warn" }, text);
@@ -2011,6 +2137,11 @@ function severalDetails(): Node[] {
       "div",
       { className: "files" },
       keyed("Make an outpost", "G", () => moveTo(many, "new"), { className: "primary", id: "group" }),
+    ),
+    el(
+      "div",
+      { className: "actions" },
+      copyButton(),
       keyed("Remove", "Del", () => removeAll(many)),
     ),
   ];
@@ -2040,21 +2171,15 @@ function outpostDetails(o: Outpost): Node[] {
       [
         ...tradeLists(tradeOf(plan, sources, result, o.id), "Needs"),
         el("h3", {}, "Settings"),
-        el("div", { className: "fields" }, field("Name", name), whereSelect([o.id], o.in)),
+        el("div", { className: "fields" }, field("Name", name)),
         el(
           "div",
           { className: "actions" },
           ...(o.id === open ? [] : [keyed("Open", "O", () => enter(o.id), { className: "primary" })]),
-          keyed("Copy", "C", () => {
-            change(() => {
-              const free = Math.ceil((all(plan.places).max.z - all(placesIn(plan, o.id)).min.z) / 8 + 5) * 8,
-                copy = copyOutpost(plan, o.id, newId);
-              for (const p of placesIn(plan, copy.id)) p.z += free;
-              pick(copy.id);
-            });
-          }),
+          copyButton(),
           keyed("Remove", "Del", () => removeAll([o.id]), { title: "This removes the blueprints in it too." }),
         ),
+        whereSelect([o.id], o.in),
         button("Take apart", () => change(() => dissolve(plan, o.id)), { className: "quiet", title: "Remove the outpost, but keep the blueprints" }),
       ],
       [...toBuild(places), ...insideLines(o.id)],
@@ -2118,20 +2243,13 @@ const placeButtons = (p: Place) =>
     "div",
     { className: "actions" },
     keyed("Rotate", "R", () => byHand(p, (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
-    keyed("Copy", "C", () =>
-      change(() => {
-        const c: Place = { ...structuredClone(p), id: newId(plan.places), z: p.z + sizeOf(sourceOf(p)).l + 8 };
-        plan.places.push(snap(c, sourceOf(p)));
-        toFree(plan, sources, work(plan, sources).copies, c);
-        pick(c.id);
-      }),
-    ),
+    copyButton(),
     keyed("Remove", "Del", () => removePlace(p.id, false), { id: "remove" }),
   );
-/** Where it stands: its height, and the outpost. */
-const placeFields = (p: Place) => [
+/** How high it stands. */
+const heightField = (p: Place) =>
   field(
-    "Height in m",
+    "Height above ground (m)",
     numberInput(
       "height",
       p.y,
@@ -2139,9 +2257,7 @@ const placeFields = (p: Place) => [
       { step: "4" },
       (f) => byHand(p, f),
     ),
-  ),
-  whereSelect([p.id], p.in),
-];
+  );
 /** What a sink takes, and from where. */
 function sinkDetails(p: Place): Node[] {
   const s = sourceOf(p),
@@ -2158,8 +2274,9 @@ function sinkDetails(p: Place): Node[] {
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(items.length ? [el("h3", {}, "Takes"), el("ul", {}, ...items.map((i) => itemRow(p, i, false, sunk(p.id, i), working ? points(i, sunk(p.id, i)) : undefined)))] : []),
     el("h3", {}, "Settings"),
-    el("div", { className: "fields" }, ...placeFields(p)),
+    el("div", { className: "fields" }, heightField(p)),
     placeButtons(p),
+    whereSelect([p.id], p.in),
   ];
 }
 /** The rows, the columns and the floors of the copies. The number of copies is known, thus the columns follow from the other two, or the rows from the columns. */
@@ -2329,7 +2446,7 @@ function placeDetails(p: Place): Node[] {
       ),
     );
   if (copies > 1 && canStack(s)) settings.push(...stackFields(p, s, copies));
-  settings.push(el("div", { className: "fields" }, ...placeFields(p)));
+  settings.push(el("div", { className: "fields" }, heightField(p)));
 
   const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)),
     rows = (title: string, l: string[], out: boolean) => (l.length ? [el("h3", {}, title), el("ul", {}, ...l.map((i) => row(i, out)))] : []);
@@ -2345,7 +2462,7 @@ function placeDetails(p: Place): Node[] {
   parts.push(...settings, placeButtons(p));
   if (feeders)
     parts.push(button(`Remove, with the ${feeders} that only ${feeders === 1 ? "feeds" : "feed"} it`, () => removePlace(p.id, true), { id: "remove-all", className: "quiet" }));
-  parts.push(...s.piece.notes.map((n) => el("p", { className: "soft" }, n)));
+  parts.push(whereSelect([p.id], p.in), ...s.piece.notes.map((n) => el("p", { className: "soft" }, n)));
   return [...head, ...tabbed(parts, [...changes(p, s, copies), ...wiring(p, s, copies), ...lineList(metresIn([p]))])];
 }
 /** The raw items that come from outside the plan. */
@@ -2569,8 +2686,12 @@ addEventListener("keydown", (e) => {
   }
   const key = e.key.toLowerCase();
   // The letters on the buttons of the details. They wait while a list or the menu is open.
-  if (/^[a-z]$/.test(key) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && !document.querySelector(".chooser, :popover-open"))
-    document.querySelector<HTMLButtonElement>(`#details [data-key="${key}"]`)?.click();
+  if (/^[a-z]$/.test(key) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && !document.querySelector(".chooser, :popover-open")) {
+    const b = document.querySelector<HTMLButtonElement>(`#details [data-key="${key}"]`);
+    // Without this, the letter goes in a field that the button opens.
+    if (b) e.preventDefault();
+    b?.click();
+  }
   if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
     e.preventDefault();
     $(key === "y" || e.shiftKey ? "redo" : "undo").click();

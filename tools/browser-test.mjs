@@ -202,11 +202,45 @@ await Promise.all([
     await placed(page);
     check("keys: R rotates", (await turns()) !== straight);
     await page.click("#undo");
+    // Copy and paste, with the clipboard of the computer. Only this visit uses it, because all of them share it.
+    const places = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.length),
+      reach = async (n) => {
+        for (let i = 0; i < 50 && (await places()) !== n; i++) await page.waitForTimeout(100);
+        return (await places()) === n;
+      };
     await page.keyboard.press("c");
-    check("keys: C copies", (await count()) === 12);
     await page.keyboard.press("Control+c");
-    check("keys: Ctrl+C is not C", (await count()) === 12);
-    await page.keyboard.press("Delete");
+    check("paste: a copy adds nothing", (await count()) === 11 && /Copied/.test(await text("#hint")));
+    await page.keyboard.press("Control+v");
+    check("paste: Ctrl+V adds the copy", (await reach(12)) && (await count()) === 12 && /Rotor Assembler/.test(await text("#chosen h2")));
+    await page.click("#undo");
+    // Two that are connected, with the button, into another plan.
+    await press("Coal Mine");
+    await page.locator(".card .name", { hasText: "Steel Ingot Foundry" }).click({ modifiers: ["Shift"] });
+    await page.click("#copy");
+    check("paste: the button adds nothing", (await count()) === 11);
+    await page.click("#new-plan");
+    await page.waitForFunction(() => !document.querySelector(".card"));
+    await page.keyboard.press("Control+v");
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
+    await placed(page);
+    check("paste: two go to another plan with their connection", (await page.locator(".hit").count()) === 1 && (await drawsModel(page)));
+    await page.keyboard.press("Control+v");
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 4);
+    await placed(page);
+    check("paste: the next ones stand in nothing else", !(await page.locator(".card.warned").count()) && (await page.locator(".hit").count()) === 2);
+    const boxes = await page.locator(".card").evaluateAll((l) => l.map((c) => c.getBoundingClientRect().toJSON()));
+    check(
+      "paste: no card covers another",
+      boxes.every((a, i) => boxes.slice(i + 1).every((b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)),
+    );
+    // In a field, the keys are for the text.
+    await page.click("#add");
+    await page.keyboard.press("Control+v");
+    check("paste: a field takes the text itself", (await page.locator(".card").count()) === 4 && /composer/.test(await page.locator(".chooser input").first().inputValue()));
+    await page.keyboard.press("Escape");
+    await page.locator(".tab .close:visible").click();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 11);
     await page.click("#add");
     await page.keyboard.type("cpt");
     await page.keyboard.press("Escape");
@@ -331,6 +365,7 @@ await Promise.all([
     await page.keyboard.type("Steel works");
     await page.keyboard.press("Enter");
     const works = page.locator(".card.outpost");
+    check("keys: G makes an outpost, and is not in its name", (await saved()).outposts[0].name === "Steel works");
     check(
       "outposts: groups two blueprints",
       (await inside()) === 2 && (await page.locator(".card").count()) === 10 && /Steel works[^]*Coal\s+90[^]*Steel Pipe\s+60/.test(await works.innerText()),
@@ -348,7 +383,9 @@ await Promise.all([
     await drop(works.locator(".end.out", { hasText: "Iron Ingot" }).locator("i"), card("Rotor Assembler"));
     check("outposts: a pull connects", (await saved()).links.length === 11 && (await sums()) === numbers);
     await works.locator(".name").click();
-    await page.locator("#chosen button", { hasText: "Copy" }).click();
+    await page.click("#copy");
+    await page.keyboard.press("Control+v");
+    await page.waitForFunction(() => document.querySelectorAll(".card.outpost").length === 2);
     check("outposts: copy", (await works.count()) === 2 && (await saved()).places.length === 14);
     await page.keyboard.press("Delete");
     check("outposts: the Delete key removes one with its content", (await works.count()) === 1 && (await saved()).places.length === 11 && (await sums()) === numbers);
@@ -591,7 +628,14 @@ await Promise.all([
     await page.locator(".choices button", { hasText: /^Computer/ }).first().click(); // prettier-ignore
     await placed(page);
     check(`stays: a new blueprint moves nothing: ${await moved(first)}`, (await saved()).places.length === 12 && !(await moved(first)));
-    await page.getByRole("button", { name: "Copy" }).click();
+    // Without the clipboard, because another test uses that at the same time.
+    await page.evaluate(() => {
+      const clipboardData = new DataTransfer(),
+        fire = (type) => document.body.dispatchEvent(new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true }));
+      fire("copy");
+      fire("paste");
+    });
+    await page.waitForFunction(() => JSON.parse(localStorage["satisfactory-composer"]).places.length === 13);
     await placed(page);
     check("stays: a copy stands in nothing else", (await saved()).places.length === 13 && !(await page.locator(".card.warned").count()) && !(await moved(first)));
     await page.getByRole("button", { name: "Add all that it needs" }).click();

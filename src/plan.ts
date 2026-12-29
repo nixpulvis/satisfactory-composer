@@ -354,15 +354,14 @@ export function beside(plan: Plan, sources: Sources, copies: Result["copies"], p
   snap(p, s);
   toFree(plan, sources, copies, p);
 }
-/** Move a new place to the front until it stands in nothing else. */
-export function toFree(plan: Plan, sources: Sources, copies: Result["copies"], p: Place) {
-  const s = sources.get(p.source)!,
-    n = (q: Place) => copies[q.id]?.copies ?? 1,
-    others = plan.places.filter((q) => q !== p).map((q) => space(q, sources.get(q.source)!, n(q)));
+/** Move new places to the front, all by the same, until they stand in nothing else. */
+export function toFree(plan: Plan, sources: Sources, copies: Result["copies"], ...some: Place[]) {
+  const boxOf = (q: Place) => space(q, sources.get(q.source)!, copies[q.id]?.copies ?? 1),
+    others = plan.places.filter((q) => !some.includes(q)).map(boxOf);
   for (let i = 0; i < 500; i++) {
-    const a = space(p, s, n(p));
-    if (!others.some((o) => [0, 1, 2].every((k) => a.min[k] < o.max[k] - 0.1 && o.min[k] < a.max[k] - 0.1))) return;
-    p.z += GRID;
+    const boxes = some.map(boxOf);
+    if (!boxes.some((a) => others.some((o) => [0, 1, 2].every((k) => a.min[k] < o.max[k] - 0.1 && o.min[k] < a.max[k] - 0.1)))) return;
+    for (const p of some) p.z += GRID;
   }
 }
 
@@ -631,13 +630,22 @@ export function layout(plan: Plan, sources: Sources, result: Result, level: Leve
 }
 /** Put a card at a point, or below it if another card is there. */
 export function putCard(plan: Plan, sources: Sources, result: Result, card: Place | Outpost, x: number, y: number) {
-  const height = (id: string) => cardHeight(plan, sources, result, id),
-    h = height(card.id),
-    others = cardsAt(plan, card.in)
-      .filter((q) => q !== card && q.node)
-      .map((q) => ({ x: q.node![0], y: q.node![1], h: height(q.id) }));
-  for (let hit; (hit = others.find((o) => Math.abs(o.x - x) < CARD.w + 10 && y < o.y + o.h + 10 && o.y < y + h + 10));) y = hit.y + hit.h + 16;
-  card.node = [Math.round(x), Math.round(y)];
+  card.node = [x, y];
+  putCards(plan, sources, result, [card]);
+}
+/** Move cards of one level down, all by the same, until they cover no other card. */
+export function putCards(plan: Plan, sources: Sources, result: Result, some: (Place | Outpost)[]) {
+  const boxOf = (q: Place | Outpost) => ({ x: q.node![0], y: q.node![1], h: cardHeight(plan, sources, result, q.id) }),
+    others = cardsAt(plan, some[0].in)
+      .filter((q) => !some.includes(q) && q.node)
+      .map(boxOf),
+    boxes = some.map(boxOf);
+  let down = 0;
+  const hit = () => {
+    for (const b of boxes) for (const o of others) if (Math.abs(o.x - b.x) < CARD.w + 10 && b.y + down < o.y + o.h + 10 && o.y < b.y + down + b.h + 10) return o.y + o.h + 16 - b.y;
+  };
+  for (let d; (d = hit()) !== undefined;) down = d;
+  for (const q of some) q.node = [Math.round(q.node![0]), Math.round(q.node![1] + down)];
 }
 /** How high the cards are, for makeRoomForCards. */
 export const heightsOf = (plan: Plan, sources: Sources, result: Result) =>
