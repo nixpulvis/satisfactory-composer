@@ -47,7 +47,7 @@ const GAIN = 60,
   /** A line that is there can be a little nearer to a card or to another line than a new one. Thus it does not go back and forth at the limit. */
   NEAR = 4;
 
-const crosses = (p: Vec2, q: Vec2, o: Other) => meets([p[0], 0, p[1]], [q[0], 0, q[1]], { ...o, room: ROOM - NEAR });
+const crosses = (p: Vec2, q: Vec2, o: Other, near = NEAR) => meets([p[0], 0, p[1]], [q[0], 0, q[1]], { ...o, room: ROOM - near });
 const lay = (path: Vec2[]) => path.slice(1).map(([x, y], i): Other => ({ from: [path[i][0], 0, path[i][1]], to: [x, 0, y], room: ROOM, over: 1 }));
 /** If two lines can't share their way. */
 const strange = (a: Run, b: Run) => a !== b && a.out !== b.out && a.into !== b.into;
@@ -71,8 +71,14 @@ const pathOf = (from: Vec2, to: Vec2, at: number[]) => {
   path.push(to);
   return path;
 };
-/** The places of the parts of a line. A straight one has none. */
-const turnsOf = (path: Vec2[]) => (path.length % 2 ? [] : path.slice(1, -2).map((p, i) => p[i % 2]));
+/** The places of the parts of a line, which can then get other ends. A straight line has one, if its new ends are not at the same height. */
+const turnsOf = (path: Vec2[], from: Vec2, to: Vec2) => {
+  const at = cornersOnly(path)
+    .slice(1, -1)
+    .map((p, i) => p[i % 2]);
+  if (at.length % 2 === 0) at.pop();
+  return at.length || from[1] === to[1] ? at : [(from[0] + to[0]) / 2];
+};
 
 /** The way of each line. Those in kept stay where they are, and the others stay near the places in the memory, which this brings up to date. */
 export function wiresOf(runs: Run[], boxes: Box[], kept = new Map<string, Vec2[]>(), last = memory()): Map<string, Vec2[]> {
@@ -97,7 +103,7 @@ export function wiresOf(runs: Run[], boxes: Box[], kept = new Map<string, Vec2[]
     far = (r: Run) => Math.abs(r.to[0] - r.from[0]) + Math.abs(r.to[1] - r.from[1]) + (r.to[0] < r.from[0] ? 1e5 : 0),
     all = new Map(kept),
     /** What a line costs as it is, and how much of that is because it is in a card or in another line. */
-    priceOf = (r: Run, path: Vec2[], others: Other[]) => {
+    priceOf = (r: Run, path: Vec2[], others: Other[], near = NEAR) => {
       const [a, b] = ends(r),
         // The first and the last part are always there, in the space of their own cards.
         inner = path.map(([x, y], i): Vec2 => (i ? (i === path.length - 1 ? [x - STUB, y] : [x, y]) : [x + STUB, y]));
@@ -105,16 +111,47 @@ export function wiresOf(runs: Run[], boxes: Box[], kept = new Map<string, Vec2[]
       for (let i = 1; i < inner.length; i++) {
         const [p, q] = [inner[i - 1], inner[i]];
         long += Math.abs(q[0] - p[0]) + Math.abs(q[1] - p[1]) + (i > 1 ? TURN : 0);
-        for (const c of areas) hits += within(p, q, c.min, c.max, CLEAR - NEAR);
-        for (const o of others) hits += crosses(p, q, o);
+        for (const c of areas) hits += within(p, q, c.min, c.max, CLEAR - near);
+        for (const o of others) hits += crosses(p, q, o, near);
       }
       // A text needs a long part at its end.
       const short = path.length > 2 ? Math.max(0, a[0] - path[1][0]) + Math.max(0, path.at(-2)![0] - b[0]) : 0;
       return { hits, price: long + 2 * short + HIT * hits };
     },
+    tight = (r: Run) => r.to[0] > r.from[0] && r.to[0] - r.from[0] <= 2 * STUB,
+    /** Takes each place for a turn that makes the line cheaper. */
+    tryAll = (r: Run, start: number[], others: Other[], fits: (v: number, i: number) => number = (v) => v) => {
+      let at = start;
+      const look = (at: number[]) => {
+          const path = cornersOnly(pathOf(r.from, r.to, at));
+          return { path, at, ...priceOf(r, path, others) };
+        },
+        result = {
+          best: look(at),
+          attempt(i: number, places: number[]) {
+            for (const v of places) {
+              const now = look(at.with(i, fits(v, i)));
+              if (now.price < result.best.price - 0.01) ((result.best = now), (at = now.at));
+            }
+          },
+          /** Two bends need room for their curves. Without it, the step between two parts goes away, if there is enough space beside it. So does a larger one that makes the line much longer. */
+          even() {
+            for (let i = 0; i < at.length; i++)
+              for (const v of [[r.from[1], ...at][i - 1], [...at, r.to[1]][i + 2]]) {
+                if (v === undefined || v === at[i]) continue;
+                const now = look(at.with(i, fits(v, i))),
+                  hits = (path: Vec2[]) => priceOf(r, path, others, 0).hits;
+                if (now.price < result.best.price - (Math.abs(v - at[i]) < 2 * CORNER ? 0 : GAIN) && hits(now.path) <= hits(result.best.path)) ((result.best = now), (at = now.at));
+              }
+          },
+        };
+      return result;
+    },
     /** The line with the turns that it had. A turn stays, goes with one of the two cards, or goes just out of the way of a card. */
     hold = (r: Run, others: Other[]) => {
       const was = last.turns.get(r.id);
+      // Between two cards that almost touch, there is only one place.
+      if (tight(r)) return tryAll(r, [(r.from[0] + r.to[0]) / 2], others).best;
       if (!was?.at.length) return;
       const moves = [r.from, r.to].map((p, i) => [p[0] - [was.from, was.to][i][0], p[1] - [was.from, was.to][i][1]]),
         [low, high] = [r.from[0] + STUB, r.to[0] - STUB],
@@ -127,36 +164,28 @@ export function wiresOf(runs: Run[], boxes: Box[], kept = new Map<string, Vec2[]
       if (n === 1 && low > high) return;
       // When both cards move together, so does the line.
       const same = Math.abs(moves[0][0] - moves[1][0]) + Math.abs(moves[0][1] - moves[1][1]) < 0.01,
-        at = was.at.map((v, i) => fits(same ? v + moves[0][i % 2] : v, i)),
-        look = () => {
-          const path = cornersOnly(pathOf(r.from, r.to, at));
-          return { path, at: [...at], ...priceOf(r, path, others) };
-        };
-      let best = look();
-      const attempt = (i: number, places: number[]) => {
-        for (const v of places) {
-          const old = at[i];
-          at[i] = fits(v, i);
-          const now = look();
-          if (now.price < best.price - 0.01) best = now;
-          else at[i] = old;
-        }
-      };
+        line = tryAll(
+          r,
+          was.at.map((v, i) => fits(same ? v + moves[0][i % 2] : v, i)),
+          others,
+          fits,
+        );
       for (let i = 0; i < n; i++)
-        attempt(
+        line.attempt(
           i,
           moves.map((m) => was.at[i] + m[i % 2]),
         );
-      if (best.hits)
+      if (line.best.hits)
         for (let i = 0; i < n; i++)
-          attempt(
+          line.attempt(
             i,
             areas.flatMap(({ min, max }) => {
-              const [k, v] = [i % 2, at[i]];
+              const [k, v] = [i % 2, line.best.at[i]];
               return v > min[k] - CLEAR && v < max[k] + CLEAR ? [min[k] - CLEAR, max[k] + CLEAR] : [];
             }),
           );
-      return best;
+      line.even();
+      return line.best;
     };
   for (const r of runs) {
     const [a, b] = ends(r);
@@ -185,14 +214,15 @@ export function wiresOf(runs: Run[], boxes: Box[], kept = new Map<string, Vec2[]
         last.turns.set(r.id, { from: r.from, to: r.to, at });
       };
     // No way is shorter than the straight distance.
-    if (old && !old.hits && old.price <= Math.abs(r.to[0] - r.from[0]) + Math.abs(r.to[1] - r.from[1]) + GAIN) {
+    if (old && (tight(r) || (!old.hits && old.price <= Math.abs(r.to[0] - r.from[0]) + Math.abs(r.to[1] - r.from[1]) + GAIN))) {
       set(old.path, old.at);
       continue;
     }
-    const [from, to] = ends(r),
+    // The router takes two places that are almost the same as one, and then a line is not quite straight. Thus it works with whole numbers, and the line gets its exact ends after it.
+    const [from, to] = ends(r).map(([x, y]): Vec2 => [Math.round(x), Math.round(y)]),
       way = findWay({
         ...{ from, to, before: [1, 0], after: [1, 0] },
-        areas,
+        areas: areas.map(({ min, max }) => ({ min: [Math.floor(min[0]), Math.floor(min[1])], max: [Math.ceil(max[0]), Math.ceil(max[1])] })),
         price: () => HIT,
         clear: CLEAR,
         beside: [STUB, STUB + 12, STUB + 24, STUB + 36],
@@ -201,15 +231,16 @@ export function wiresOf(runs: Run[], boxes: Box[], kept = new Map<string, Vec2[]
         others,
       }).map(([x, , y]): Vec2 => [x, y]),
       // The first and the last part belong to the line, thus a corner there is a corner of it.
-      path = cornersOnly([r.from, ...way, r.to]);
-    const now = priceOf(r, path, others);
+      line = tryAll(r, turnsOf([[from[0] - STUB, from[1]], ...way, [to[0] + STUB, to[1]]], r.from, r.to), others);
+    line.even();
+    const now = line.best;
     // Where no way is clear, for example between two cards that almost touch, a new one must be much better.
     if (old && old.price <= now.price + (now.hits ? 10 * GAIN : GAIN)) {
       set(old.path, old.at);
       continue;
     }
-    laid.set(r.id, [...lay([r.from, from]), ...lay([to, r.to]), ...lay(way)]);
-    set(path, turnsOf(path));
+    laid.set(r.id, lay(now.path));
+    set(now.path, now.at);
   }
   return all;
 }

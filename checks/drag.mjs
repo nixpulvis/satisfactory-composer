@@ -22,7 +22,21 @@ function apart(a, b) {
   return Math.max(off(a, b), off(b, a));
 }
 
+/** The corners that have no room for their curve on one side. A step between two long parts is no problem, because it is one smooth curve. */
+function sharp(path) {
+  const parts = path.slice(1).map((q, i) => [q[0] - path[i][0], q[1] - path[i][1]]),
+    long = parts.map(([x, y]) => Math.abs(x) + Math.abs(y));
+  return parts.filter(([x, y], i) => {
+    // Not straight along x or y.
+    if (x && y) return true;
+    if (!i || i === parts.length - 1 || long[i] > 23.9) return false;
+    const [[a, b], [c, d]] = [parts[i - 1], parts[i + 1]];
+    return a * c + b * d < 0 || (i > 1 && long[i - 1] < 23.9);
+  }).length;
+}
+
 let steps = 0,
+  corners = 0,
   jumps = 0,
   back = 0,
   texts = 0,
@@ -58,6 +72,7 @@ for (const { runs, boxes, places, links } of productionLines()) {
           text = labelsOf(paths, wide, now.boxes, last);
         for (const { id: i } of own) {
           steps++;
+          corners += sharp(paths.get(i));
           if (apart(old.get(i), paths.get(i)) > FAR) {
             jumps++;
             const was = been.get(i);
@@ -81,6 +96,9 @@ for (const { runs, boxes, places, links } of productionLines()) {
 check(steps > 5000, `only ${steps} steps`);
 check(jumps < steps / 200, `the connections jump ${jumps} times in ${steps} steps`);
 check(back <= steps / 10000, `the connections jump back and forth ${back} times in ${steps} steps`);
+check(corners <= steps / 1000, `the connections have ${corners} sharp corners in ${steps} steps`);
 check(texts < steps / 200, `the rates jump ${texts} times in ${steps} steps`);
 check(drops < drags / 3, `the connections jump at the end of ${drops} of ${drags} drags`);
-finish(`The connections stay in place: ${jumps} jumps in ${steps} steps of a drag, ${back} of them back. ${texts} jumps of a rate. ${drops} of ${drags} drags end with new ways.`);
+finish(
+  `The connections stay in place: ${jumps} jumps in ${steps} steps of a drag, ${back} of them back. ${corners} sharp corners. ${texts} jumps of a rate. ${drops} of ${drags} drags end with new ways.`,
+);
