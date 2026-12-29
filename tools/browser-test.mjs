@@ -1242,6 +1242,7 @@ await Promise.all([
       (await row(/^Iron Ore Mine/)) === "Iron Ore Mine 15 MW Miner Mk.2, normal node → 120/min Iron Ore",
     );
     check(`machines: the sink too: ${await row(/^AWESOME/)}`, /30 MW Up to 1,?200\/min .* → points/.test(await row(/^AWESOME/)));
+    check("machines: each mine is there once", (await choice(/^Iron Ore Mine/).count()) === 1);
     check("machines: alternate recipes are not between the others", !(await choice(/Alternate|^Stitched Iron Plate/).count()));
     await tab("Alternate").click();
     check(
@@ -1255,7 +1256,10 @@ await Promise.all([
     await tab("Base").click();
     check("machines: have a tab of their own", (await choice(/^AWESOME Sink/).count()) === 1 && !(await choice(/^Iron Plate Constructor x4/).count()));
     const titles = await page.locator(".choices h3").allInnerTexts();
-    check(`machines: stand below the name of their machine: ${titles}`, titles[0] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Mines, pumps and sinks");
+    check(
+      `machines: stand below the name of their machine, and mines are at the top: ${titles}`,
+      titles[0] === "Mines and pumps" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Sinks",
+    );
     const top = await page
       .locator(".choices")
       .first()
@@ -1327,6 +1331,11 @@ await Promise.all([
     // All that a machine needs comes from machines and mines.
     await page.locator("#chosen .primary", { hasText: "Add all" }).click();
     check("machines: get their ore from a mine", (await saved()).places.at(-1).source.startsWith("mine:Desc_OreIron"));
+    // The purity of the node is in the details, thus the list has one mine.
+    await card("Smelter: Iron Ingot").locator(".end.in").click();
+    const mine = await page.locator(".choices button, .choices h3").allInnerTexts();
+    check(`machines: a mine is first for its ore, and there is one: ${mine.slice(0, 2)}`, mine[0] === "From the ground" && mine.filter((t) => / Mine\b/.test(t)).length === 1);
+    await page.keyboard.press("Escape");
     // Another recipe keeps the connections for its items.
     await card("Constructor: Iron Plate").locator(".name").click();
     await page.selectOption("#recipe", { label: "Iron Rod" });

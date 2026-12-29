@@ -273,6 +273,12 @@ function entries(q: string): Entries[] {
           .sort((a, b) => +!!b.full - +!!a.full)
           .map((g) => ({ name: g.name, facts: () => sourceFacts(fromExample(g.id)!), source: () => fromExample(g.id)! })),
       ],
+      // A factory starts with these.
+      [
+        MACHINERY,
+        "Mines and pumps",
+        RAW.map((i) => ({ name: mineName(i), facts: () => sourceFacts(mine(mineKey(i))!), source: () => mine(mineKey(i))! })).filter((c) => c.name.toLowerCase().includes(q)),
+      ],
       ...[false, true].flatMap((alternate) =>
         MACHINES.map(({ name, recipes }) => [
           alternate ? ALTERNATES : MACHINERY,
@@ -284,11 +290,10 @@ function entries(q: string): Entries[] {
       ),
       [
         MACHINERY,
-        "Mines, pumps and sinks",
-        [
-          ...RAW.map((i) => ({ name: mineName(i), facts: () => sourceFacts(mine(mineKey(i))!), source: () => mine(mineKey(i))! })),
-          { name: SINK_NAME, facts: () => sinkFacts(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"), source: sink },
-        ].filter((c) => c.name.toLowerCase().includes(q)),
+        "Sinks",
+        [{ name: SINK_NAME, facts: () => sinkFacts(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"), source: sink }].filter((c) =>
+          c.name.toLowerCase().includes(q),
+        ),
       ],
     ] as [string, string, Entries["list"]][]
   ).map(([part, title, list]) => ({ part, title, list }));
@@ -755,10 +760,10 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         first = ends.some((e) => recipeOf(byId(e.id)?.source ?? ""));
       return groupsOf([
         ["Connect to", here],
+        ["From the ground", ground],
         ["Get rid of the rest", rest],
         ...(first ? single : []),
         ["Your blueprints", own],
-        ["From the ground", ground],
         ["From the example", samples],
         ["From the example, with alternate recipes", other],
         ...(first ? [] : single),
@@ -834,7 +839,8 @@ function removePlace(id: string, feeders: boolean) {
 }
 /** All blueprints that the plan can add for an item. */
 function candidates(item: string): Source[] {
-  const ground = RAW.includes(item) ? purities(item).map((p) => mine(mineKey(item, p))!) : [];
+  // On a normal node. The details can change that.
+  const ground = RAW.includes(item) ? [mine(mineKey(item))!] : [];
   const own = makersOf(
     item,
     [...sources.values()].filter((s) => s.key.startsWith("file:")),
@@ -842,7 +848,7 @@ function candidates(item: string): Source[] {
   const examples = (example?.EXAMPLES ?? []).filter((g) => g.full).map((g) => ({ g, s: fromExample(g.id)! }));
   return [
     ...own,
-    ...ground.sort((a, b) => +b.key.includes("normal") - +a.key.includes("normal")),
+    ...ground,
     ...makersOf(
       item,
       examples.filter(({ g }) => !g.alt).map(({ s }) => s),
