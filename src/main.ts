@@ -101,6 +101,7 @@ import {
   rateAt,
   remove,
   rowsHeight,
+  rowsOf,
   snap,
   takes,
   putCards,
@@ -1588,29 +1589,16 @@ let cards: Card[] = [],
   bundles: Bundle[] = [];
 function showGraph() {
   bundles = bundlesAt(plan, open);
-  const middle = (id: string) => (byId(id) ?? outpostOf(plan, id))?.node,
-    // The inputs and outputs of a card are in the order of what is at their other ends. Thus the connections cross less.
-    order = (id: string, out: boolean, item: string) => {
-      const [from, to]: ["from" | "to", "from" | "to"] = out ? ["from", "to"] : ["to", "from"],
-        here = middle(id),
-        there = bundles.filter((b) => b[from] === id && b.item === item).flatMap((b) => ((n) => (n ? [n] : []))(middle(b[to])));
-      if (!here || !there.length) return Infinity;
-      // What goes back goes around the cards, over the top.
-      if (there.every((n) => (out ? n[0] <= here[0] : n[0] >= here[0]))) return -1e6;
-      return there.reduce((sum, n) => sum + n[1], 0) / there.length;
+  const side = (id: string, out: boolean, all: Iterable<[item: string, rate: number]>): Side[] => {
+      const rates = new Map(all);
+      return rowsOf(plan, bundles, id, out, [...rates.keys()]).map((item) => ({
+        item,
+        name: itemName(item),
+        rate: rateText(item, rates.get(item)!),
+        fluid: isFluid(item),
+        joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
+      }));
     },
-    side = (id: string, out: boolean, all: Iterable<[item: string, rate: number]>): Side[] =>
-      [...all]
-        .map((q) => ({ q, at: order(id, out, q[0]) }))
-        .sort((a, b) => (a.at === b.at ? 0 : a.at - b.at))
-        .map(({ q }) => q)
-        .map(([item, v]) => ({
-          item,
-          name: itemName(item),
-          rate: rateText(item, v),
-          fluid: isFluid(item),
-          joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
-        })),
     problems = (ids: string[]) =>
       result.problems
         .filter((q) => q.place && ids.includes(q.place))
