@@ -9,6 +9,10 @@ export interface Side {
   name: string;
   /** The text of the rate. */
   rate: string;
+  /** The person set this rate. If it makes less than that, this is the text of what the person set. */
+  set?: boolean | string;
+  /** Why the rate that the person set is too low. */
+  held?: string;
   fluid: boolean;
   joined: boolean;
 }
@@ -21,7 +25,14 @@ export interface Card {
   y: number;
   h: number;
   count: string;
-  limit?: number;
+  /** How fast its copies are. */
+  speed?: string;
+  /** How much of it the person built. */
+  built?: string;
+  /** Which of the two the person set. If the copies don't need all of the speed that is set, it is a text of its own. */
+  set?: { count: boolean; speed: boolean | string };
+  /** Why the limit is too low. */
+  held?: string;
   warn?: string;
   inputs: Side[];
   outputs: Side[];
@@ -58,7 +69,6 @@ export interface GraphActions {
   /** The person let go of cards on an outpost. */
   into(ids: string[], outpost: string): void;
   open(id: string): void;
-  limit(id: string, value: number | undefined): void;
   /** The person let go of a connection on a card. */
   join(end: End, id: string): void;
   /** The person let go of a connection where nothing is, or pressed an input or an output. */
@@ -261,7 +271,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   /** Choose one card, or with Shift or Ctrl one more or one less. */
   const pick = (id: string, e: MouseEvent) => act.choose(e.shiftKey || e.ctrlKey || e.metaKey ? (chosen.includes(id) ? chosen.filter((q) => q !== id) : [...chosen, id]) : [id]);
   function drag(e: PointerEvent, c: Card) {
-    if (e.button || (e.target as Element).closest("input, .end, .open")) return;
+    if (e.button || (e.target as Element).closest("input, .dot, .open")) return;
     e.stopPropagation();
     if (c.kind === "gate") return;
     pressed = { id: c.id, time: e.timeStamp, x: e.clientX, y: e.clientY };
@@ -320,13 +330,16 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   function draw(c: Card, on: boolean) {
     const end = (s: Side, out: boolean) => {
         const e: End = { id: c.id, item: s.item, out },
-          b = el(
+          title = c.fixed ? s.name : out ? `Drag to choose where the ${s.name} goes` : `Drag to choose where the ${s.name} comes from`,
+          // Only the square starts a connection. The rest moves the card.
+          dot = el(
             "button",
             {
               type: "button",
               disabled: !!c.fixed,
-              className: ["end", out ? "out" : "in", s.fluid ? "fluid" : "", s.joined ? "joined" : ""].join(" "),
-              title: c.fixed ? "" : out ? `Drag to choose where the ${s.name} goes` : `Drag to choose where the ${s.name} comes from`,
+              className: "dot",
+              title,
+              ariaLabel: title,
               onclick() {
                 const q = box.getBoundingClientRect(),
                   [x, y] = point(e),
@@ -335,27 +348,27 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
               },
             },
             el("i"),
+          ),
+          b = el(
+            "div",
+            { className: ["end", out ? "out" : "in", s.fluid ? "fluid" : "", s.joined ? "joined" : ""].join(" ") },
+            dot,
             el("span", {}, s.name),
-            el("small", {}, s.rate),
+            el(
+              "small",
+              { className: s.held ? "held" : s.set === true ? "set" : "", title: s.held ?? "" },
+              s.rate,
+              ...(typeof s.set === "string" ? [" of ", el("span", { className: "set" }, s.set)] : []),
+            ),
           );
         b.dataset.item = s.item;
         b.dataset.out = out ? "1" : "0";
-        b.onpointerdown = (p) => pull(p, e);
+        dot.onpointerdown = (p) => pull(p, e);
         return b;
       },
-      limit = el("input", {
-        id: "max-" + c.id,
-        type: "number",
-        min: "0",
-        step: "any",
-        inputMode: "decimal",
-        placeholder: "∞",
-        value: c.limit === undefined ? "" : String(c.limit),
-        onchange: () => act.limit(c.id, limit.value === "" || !(+limit.value >= 0) ? undefined : +limit.value),
-      }),
       n = el(
         "div",
-        { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : "") + (c.limit === undefined ? "" : " limited"), title: c.warn ?? "" },
+        { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : ""), title: c.warn ?? "" },
         el("button", { type: "button", className: "name", title: c.title, onclick: (e: MouseEvent) => e.detail || pick(c.id, e) }, c.title),
         el("div", { className: "ends" }, el("div", {}, ...c.inputs.map((s) => end(s, false))), el("div", {}, ...c.outputs.map((s) => end(s, true)))),
         ...(c.kind === "gate"
@@ -364,13 +377,22 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
               el(
                 "div",
                 { className: "foot" },
-                el("b", {}, c.count),
-                ...(c.kind === "outpost" || c.kind === "blueprint"
+                el("b", { className: c.held ? "held" : c.set?.count ? "set" : "", title: c.held ?? "" }, c.count),
+                ...(c.built ? [el("span", { className: "is-built", title: "Built" }, c.built)] : []),
+                ...(c.speed
+                  ? [
+                      el(
+                        "span",
+                        { className: "speed" + (c.set?.speed === true ? " set" : "") },
+                        c.speed,
+                        ...(typeof c.set?.speed === "string" ? [" of ", el("span", { className: "set" }, c.set.speed)] : []),
+                      ),
+                    ]
+                  : []),
+                // A blueprint has Open in its details too, for when there is no space here.
+                ...(c.kind === "outpost" || (c.kind === "blueprint" && !c.built && typeof c.set?.speed !== "string")
                   ? [el("button", { type: "button", className: "open", ariaLabel: `Open ${c.title}`, onclick: () => act.open(c.id) }, "Open")]
                   : []),
-                c.kind === "outpost" || c.kind === "sink" || c.kind === "part"
-                  ? ""
-                  : el("label", { title: "The most copies that you build. The whole factory keeps to it." }, "Max", limit),
               ),
             ]),
       );
