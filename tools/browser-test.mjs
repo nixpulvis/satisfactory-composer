@@ -239,7 +239,8 @@ await Promise.all([
       await page.waitForTimeout(50);
       offs.push(await dotsOff());
     }
-    check(`graph: the dots stay in place while zooming: ${Math.max(...offs).toFixed(2)} pixels`, Math.max(...offs) < 0.2);
+    // Smooth edges make up to a quarter of a pixel, which depends on the computer. Dots on full pixels would be 0.7 off.
+    check(`graph: the dots stay in place while zooming: ${Math.max(...offs).toFixed(2)} pixels`, Math.max(...offs) < 0.35);
 
     // The graph: pull an input to an empty place, choose a blueprint, and give it a limit.
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
