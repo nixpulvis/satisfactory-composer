@@ -61,7 +61,7 @@ export interface Place {
   clock?: number;
   /**
    * What it must make. auto is a goal of the page itself, for a blueprint that feeds nothing. It goes away when the person connects it.
-   * most is an end without a number: it makes as much as the limits permit, or one copy if there is no limit. All goals of the page have it, but
+   * most is an end without a number: it makes as much as the limits permit, or what a clock speed needs, or one copy if there is neither. All goals of the page have it, but
    * plans from before can have a number.
    */
   goal?: Goal & { auto?: boolean };
@@ -164,6 +164,8 @@ export function work(plan: Plan, sources: Sources): Result {
       id: p.id,
       piece: sources.get(p.source)!.piece,
       limit: p.limit === undefined ? undefined : p.limit * clock(p),
+      // A clock speed that the person set is used, if nothing else says how large the factory is.
+      full: p.clock === undefined ? undefined : clock(p),
       // Without a limit, it is one copy at its highest speed.
       goal: p.goal?.most ? { ...p.goal, rate: p.goal.rate * clock(p) } : p.goal,
       // What comes back is not enough. If nothing else brings the item, the rest comes from outside the plan.

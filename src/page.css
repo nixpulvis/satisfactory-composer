@@ -933,7 +933,7 @@ input[aria-invalid="true"] {
   line-height: 1.35;
   color: var(--bad);
 }
-.error button {
+:is(.error, .note) button {
   display: inline;
   min-height: 0;
   padding: 0;

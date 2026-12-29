@@ -856,6 +856,17 @@ await Promise.all([
     check(`impossible: without a limit, it is one copy at its highest clock: ${await rate()}`, (await rate()) === "|15|Output|One copy, because no count is set.");
     await put("#clock", 250);
     check(`impossible: one copy follows the clock: ${await rate()}`, (await rate()).startsWith("|25|") && (await page.getAttribute("#limit", "placeholder")) === "1");
+    // A clock speed in the middle makes the end grow, if nothing else says how large the factory is.
+    await put("#clock", "");
+    await open("Stator Assembler");
+    await put("#clock", 150);
+    const stator = page.locator(".card.on");
+    check(`impossible: a set clock is used: ${await stator.innerText()}`, /2 ×\s+at 150%/.test(await stator.innerText()) && !(await page.innerText("#shards")).includes("needed"));
+    await open("Motor Assembler");
+    check(`impossible: the end says why: ${await rate()}`, (await rate()) === "|15|Output|Enough to run Stator Assembler x2 at 150%.");
+    await page.locator("#goal-note button").click();
+    await put("#clock", "");
+    await open("Motor Assembler");
     // What the person sets is what there is. The page works out the rest.
     await put("#goal", 15);
     await put("#clock", "");

@@ -559,6 +559,24 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   const fast = size();
   check(near(fast.copies.coal.copies, Math.ceil(fast.runs.coal / 2.5)), `mines: ${JSON.stringify(fast.copies.coal)} at the highest speed`);
 
+  // Plastic and rubber that make each other: a clock speed that is set in the loop is used, and the end grows with it.
+  {
+    const loop = new Map(["Recipe_Alternate_Plastic_1", "Recipe_Alternate_RecycledRubber", "Recipe_CircuitBoard"].map((r) => machineSource(machineKey(r))).map((s) => [s.key, s])),
+      [plastic, rubber, board] = [...loop.keys()].map((k, i) => at("abc"[i], k)),
+      p = { places: [plastic, rubber, board], links: [] };
+    connect(p, loop, plastic, board, "Desc_Plastic");
+    connect(p, loop, plastic, rubber, "Desc_Plastic");
+    connect(p, loop, rubber, plastic, "Desc_Rubber");
+    giveWork(p, loop);
+    const usual = work(p, loop);
+    plastic.clock = 2;
+    const full = work(p, loop);
+    check(
+      full.copies.a.speed > 1.9999 && full.grown.c === "a" && near(full.runs.c / usual.runs.c, full.runs.a / usual.runs.a),
+      `clock: a loop gives ${JSON.stringify([usual.copies, full.copies, full.grown])}`,
+    );
+  }
+
   // Blueprints can go faster too. A limit that is too low says what is missing, and a speed that is high enough repairs it.
   const goal = { item: "Desc_SteelIngot", rate: 450 },
     steel = of("steel");
