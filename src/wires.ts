@@ -125,15 +125,19 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
         for (let b of beside(x1 - STUB, y, y1, -1)) {
           // Between two cards that almost touch, there is only one place.
           if (x1 > x0 && x1 - x0 < 2 * STUB) a = b = (x0 + x1) / 2;
-          const p: Vec2[] = [r.from, [a, y0], [a, y], [b, y], [b, y1], r.to],
-            price =
-              p.slice(1).reduce((n, q, i) => n + Math.abs(q[0] - p[i][0]) + Math.abs(q[1] - p[i][1]) + COVERED * covers.reduce((m, c) => m + onCard(p[i], q, c), 0), 0) +
-              (x1 < x0 ? 1 : 0.01) * Math.abs(y - home) +
-              COVERED * hides(y, a, b) +
-              BOX * same.reduce((n, { run: o, path: q }) => n + boxOf(p, q, o.out === r.out ? r.from : r.to), 0) +
-              (y !== y0 ? TURN : 0) +
-              (y !== y1 ? TURN : 0) +
-              others.reduce((n, c) => n + [1, 2, 3].reduce((m, i) => m + (hits(p[i], p[i + 1], c) ? THROUGH : NEAR * onCard(p[i], p[i + 1], c, FREE)), 0), 0);
+          const p: Vec2[] = [r.from, [a, y0], [a, y], [b, y], [b, y1], r.to];
+          let price =
+            p.slice(1).reduce((n, q, i) => n + Math.abs(q[0] - p[i][0]) + Math.abs(q[1] - p[i][1]), 0) +
+            (x1 < x0 ? 1 : 0.01) * Math.abs(y - home) +
+            (y !== y0 ? TURN : 0) +
+            (y !== y1 ? TURN : 0);
+          // Most ways are already too long. The rest takes more time to work out.
+          if (price >= least) continue;
+          for (const i of [0, 1, 2, 3, 4]) for (const c of covers) price += COVERED * onCard(p[i], p[i + 1], c);
+          for (const i of [1, 2, 3]) for (const c of others) price += hits(p[i], p[i + 1], c) ? THROUGH : NEAR * onCard(p[i], p[i + 1], c, FREE);
+          if (price >= least) continue;
+          price += COVERED * hides(y, a, b);
+          for (const { run: o, path: q } of same) price += BOX * boxOf(p, q, o.out === r.out ? r.from : r.to);
           if (price < least) [path, least] = [p, price];
         }
     lines.push({ run: r, path });

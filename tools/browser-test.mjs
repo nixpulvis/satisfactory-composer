@@ -33,6 +33,8 @@ const only = process.argv.slice(2);
 const visit = async (what, address, options, f) => {
   if (only.length && !only.some((w) => what.includes(w))) return;
   const s = await open(browser, files, { address: "http://site.test/" + address, ...options });
+  // All visits run at the same time, and on a slow computer a page can need more than the usual 30 seconds.
+  s.page.setDefaultTimeout(90000);
   try {
     await f(s.page);
   } catch (e) {
