@@ -56,7 +56,16 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
     head = tabs?.head.element,
     home = head?.parentElement,
     known = (tabs?.list ?? []).flatMap((t) => t.parts.map((p) => p.part)),
-    go = (part: string) => ((open = part), tabs!.opened(part), fill(), put(), (list.scrollTop = 0)),
+    go = (part: string) => {
+      open = part;
+      tabs!.opened(part);
+      fill();
+      put();
+      list.scrollTop = 0;
+      // A search shows all parts, in one order. This goes to the one of the tab.
+      const top = [...list.querySelectorAll<HTMLElement>(".part")].find((h) => h.dataset.part === part);
+      if (top) list.scrollTop = top.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    },
     halves = (tabs?.list ?? []).map(({ title, parts }) => {
       let last = parts[0].part;
       const main = el("button", { type: "button", onclick: () => go(last) }, title),
@@ -114,23 +123,26 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
     fill = () => {
       const text = input.value.trim().toLowerCase(),
         groups = find(text).filter((g) => g.choices.length),
-        /** The open tab, the other ones, and then what has no tab. */
-        rank = (g: Group) => (g.part === open ? 0 : known.includes(g.part!) ? 1 : 2),
+        tabbed = (g: Group) => known.includes(g.part!),
+        /** The order of the tabs, and then what has no tab. */
+        rank = (g: Group) => (tabbed(g) ? known.indexOf(g.part!) : known.length),
         // Without a search, only the open tab shows.
-        shown = !tabs ? groups : text ? groups.sort((a, b) => rank(a) - rank(b)) : groups.filter((g) => !rank(g));
+        shown = !tabs ? groups : text ? groups.sort((a, b) => rank(a) - rank(b)) : groups.filter((g) => g.part === open);
       list.replaceChildren(
         ...shown.flatMap((g, i) => {
           if (!text || !g.part || g.part === shown[i - 1]?.part) return show(g);
           const n = shown.reduce((sum, o) => sum + (o.part === g.part ? o.choices.length : 0), 0);
-          return [el("h3", { className: "part" }, g.part, el("small", {}, String(n))), ...show(g)];
+          const heading = el("h3", { className: "part" }, g.part, el("small", {}, String(n)));
+          heading.dataset.part = g.part;
+          return [heading, ...show(g)];
         }),
       );
       if (!shown.length) list.append(el("p", { className: "soft" }, text ? "Nothing with this name." : "Nothing here fits."));
       if (!tabs) return;
-      rest.replaceChildren(...(text ? [] : groups.filter((g) => rank(g) === 2).flatMap(show)));
+      rest.replaceChildren(...(text ? [] : groups.filter((g) => !tabbed(g)).flatMap(show)));
       rest.hidden = !!text;
       head!.hidden = !!text || open !== tabs.head.part;
-      // A search shows all parts, so none is the open one. A press on one puts it first.
+      // A search shows all parts, so none is the open one.
       for (const h of halves) h.mark(text ? undefined : open, (part) => groups.some((g) => g.part === part));
     },
     // The list keeps its place in the window when its size changes. On a phone, it stays above the keyboard.

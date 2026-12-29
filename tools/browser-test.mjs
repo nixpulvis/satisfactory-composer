@@ -1059,10 +1059,9 @@ await Promise.all([
   }),
   visit("loop", "", { width: 1600, height: 900 }, async (page) => {
     await page.click("#add");
-    await page.locator(".halves button", { hasText: "Blueprints" }).click();
     await page.fill(".chooser [type=search]", "Aluminum Ingot");
     await page.waitForTimeout(100);
-    await page.keyboard.press("Enter");
+    await page.locator('.choices [data-part="Blueprints"] ~ button').first().click();
     await page.locator("#chosen .primary", { hasText: "Add all" }).click();
     await page.waitForTimeout(200);
     await page.locator("#close").click();
@@ -1274,9 +1273,20 @@ await Promise.all([
     check("machines: do not show beside the blueprints", (await choice(/^Iron Plate Constructor x4/).count()) === 1 && !(await choice(/^AWESOME Sink/).count()));
     check("machines: an outpost can be added from each tab", (await choice(/^New outpost/).count()) === 1);
     await page.fill(".chooser [type=search]", "iron plate");
-    check(`machines: a search finds both, the open tab first: ${await parts()}`, (await parts()) === "Blueprints,Machines,Machines, with alternate recipes");
-    await tab("Machines").click();
-    check(`machines: a press on a tab puts its results first: ${await parts()}`, (await parts()) === "Machines,Blueprints,Machines, with alternate recipes");
+    // The order is the same from each tab.
+    const order = "Machines,Machines, with alternate recipes,Blueprints";
+    check(`machines: a search finds all, base recipes first: ${await parts()}`, (await parts()) === order);
+    await tab("Blueprints").click();
+    const [list, group] = [await page.locator(".choices").first().boundingBox(), await page.locator('.choices [data-part="Blueprints"]').boundingBox()];
+    check(`machines: a press on a tab goes to its results: ${group.y - list.y}`, (await parts()) === order && Math.abs(group.y - list.y) < 2);
+    await tab("Base").click();
+    check(
+      "machines: and back to the first ones",
+      (await page
+        .locator(".choices")
+        .first()
+        .evaluate((l) => l.scrollTop)) === 0,
+    );
     await page.fill(".chooser [type=search]", "awesome sink");
     check("machines: a tab without results says so", await tab("Blueprints").isDisabled());
     await page.fill(".chooser [type=search]", "");
