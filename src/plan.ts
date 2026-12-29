@@ -526,7 +526,7 @@ export function goesAround(plan: Plan, sources: Sources): Set<string> {
   const loop = plan.links.filter((l) => comesAfter(plan, l.to, l.from));
   return new Set(loop.filter((l) => comesBack(plan, sources, l) || plan.links.some((q) => q.to === l.to && q.item === l.item && !loop.includes(q))).map((l) => l.id));
 }
-function comesAfter(plan: Plan, from: string, id: string, seen = new Set<string>()): boolean {
+export function comesAfter(plan: Plan, from: string, id: string, seen = new Set<string>()): boolean {
   if (from === id) return true;
   if (seen.has(from)) return false;
   seen.add(from);

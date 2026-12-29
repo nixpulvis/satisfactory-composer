@@ -25,8 +25,8 @@ export interface Card {
   count: string;
   /** How fast its copies are. */
   speed?: string;
-  /** Which of the two the person set. */
-  set?: { count: boolean; speed: boolean };
+  /** Which of the two the person set. If the copies don't need all of the speed that is set, it is a text of its own. */
+  set?: { count: boolean; speed: boolean | string };
   /** Why the limit is too low. */
   held?: string;
   warn?: string;
@@ -358,7 +358,16 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
                 "div",
                 { className: "foot" },
                 el("b", { className: c.held ? "held" : c.set?.count ? "set" : "", title: c.held ?? "" }, c.count),
-                ...(c.speed ? [el("span", { className: "speed" + (c.set?.speed ? " set" : "") }, c.speed)] : []),
+                ...(c.speed
+                  ? [
+                      el(
+                        "span",
+                        { className: "speed" + (c.set?.speed === true ? " set" : "") },
+                        c.speed,
+                        ...(typeof c.set?.speed === "string" ? [" of ", el("span", { className: "set" }, c.set.speed)] : []),
+                      ),
+                    ]
+                  : []),
                 ...(c.kind === "outpost" ? [el("button", { type: "button", className: "open", onclick: () => act.open(c.id) }, "Open")] : []),
               ),
             ]),

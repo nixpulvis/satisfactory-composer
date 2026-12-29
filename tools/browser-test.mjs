@@ -860,12 +860,28 @@ await Promise.all([
     await put("#clock", "");
     await open("Stator Assembler");
     await put("#clock", 150);
-    const stator = page.locator(".card.on");
-    check(`impossible: a set clock is used: ${await stator.innerText()}`, /2 ×\s+at 150%/.test(await stator.innerText()) && !(await page.innerText("#shards")).includes("needed"));
+    const chosen = page.locator(".card.on");
+    check(`impossible: a set clock is used: ${await chosen.innerText()}`, /2 ×\s+at 150%/.test(await chosen.innerText()) && !(await page.locator("#unused").count()));
     await open("Motor Assembler");
     check(`impossible: the end says why: ${await rate()}`, (await rate()) === "|15|Output|Enough to run Stator Assembler x2 at 150%.");
-    await page.locator("#goal-note button").click();
+    // Two clock speeds: the page says which one sets the size, and the other one can take over.
+    await open("Rotor Assembler");
+    await put("#clock", 200);
+    const unused = () => page.locator("#unused").innerText();
+    check(
+      `impossible: says which clock speed sets the size: ${await unused()}`,
+      /^Only [\d.]+% is needed, because Stator Assembler x2 at 150% sets the size of the factory\. Use 200% here instead$/.test(await unused()) &&
+        /at [\d.]+% of 200%/.test(await chosen.innerText()),
+    );
+    await page.click("#size-by");
+    await placed(page);
+    check(`impossible: the other one takes over: ${await chosen.innerText()}`, /\d+ ×\s+at 200%/.test(await chosen.innerText()) && !(await page.locator("#unused").count()));
+    await open("Stator Assembler");
+    check(`impossible: a count sets the size: ${await unused()}`, /^Only [\d.]+% is needed, because Rotor Assembler has a count of \d+\.$/.test(await unused()));
     await put("#clock", "");
+    await open("Rotor Assembler");
+    await put("#clock", "");
+    await put("#limit", "");
     await open("Motor Assembler");
     // What the person sets is what there is. The page works out the rest.
     await put("#goal", 15);
@@ -873,7 +889,10 @@ await Promise.all([
     await put("#limit", 3);
     check("impossible: all copies share the work", (await page.getAttribute("#clock", "placeholder")) === "50" && (await page.locator(".card.on .speed").innerText()) === "at 50%");
     await put("#clock", 200);
-    check("impossible: says that less speed is enough", (await page.locator("#shards").innerText()) === "Only 50% is needed.");
+    check(
+      "impossible: says that less speed is enough",
+      (await page.locator("#unused").innerText()) === "Only 50% is needed." && (await page.locator(".card.on .speed").innerText()) === "at 50% of 200%",
+    );
     await put("#limit", "");
     await put("#goal", "");
     await put("#clock", "");

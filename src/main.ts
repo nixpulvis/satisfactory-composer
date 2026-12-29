@@ -68,6 +68,7 @@ import {
   cardsAt,
   goesAround,
   common,
+  comesAfter,
   connect,
   fill,
   giveWork,
@@ -1604,8 +1605,8 @@ function showGraph() {
       h: cardHeight(plan, sources, result, c.id),
       count: copies ? `${number(copies)} ×` : "Not used",
       speed: copies ? `at ${percent(speed)}` : undefined,
-      // A clock speed is only the highest one. If less is enough, the speed is worked out.
-      set: { count: c.limit !== undefined, speed: c.clock !== undefined && speed > c.clock * 0.9995 },
+      // A clock speed is only the highest one. If less is enough, the card shows both.
+      set: { count: c.limit !== undefined, speed: c.clock !== undefined && (speed > c.clock * 0.9995 || percent(c.clock)) },
       held: heldText(c.id),
       warn: problems([c.id]),
       inputs: net(false),
@@ -2164,6 +2165,16 @@ function recipeField(p: Place, recipe: string) {
     );
   return field("Recipe", select, true);
 }
+/** The other place that says how large the factory after this one is: with its count, or without one with its clock speed. */
+function sizedBy(p: Place): Place | undefined {
+  const ends = plan.places.filter((q) => q.goal?.most && comesAfter(plan, p.id, q.id)),
+    grown = ends.map((q) => result.grown[q.id]).find((id) => id && id !== p.id);
+  if (grown) return byId(grown);
+  return plan.places.find((q) => {
+    const at = result.copies[q.id];
+    return q !== p && q.limit && at?.speed > (q.clock ?? 1) * 0.9995 && ends.some((e) => e.id in result.most && comesAfter(plan, q.id, e.id));
+  });
+}
 /** Change what a mine is. All of them have the same opening, thus the connections stay. */
 function remake(p: Place, key: string) {
   if (mine(key)) p.source = key;
@@ -2555,11 +2566,28 @@ function placeDetails(p: Place): Node[] {
       ...(made.length && most.speed <= top ? [" ", button(`Overclock to ${percent(faster)}`, () => change(() => (p.clock = faster)), { id: "overclock" })] : []),
     );
   }
-  const about = [
-    ...(p.clock !== undefined && copies && speed < p.clock * 0.9995 ? [`Only ${percent(speed)} is needed.`] : []),
-    ...(speed > 1.00001 ? [counted(pieceShards(s.piece, speed) * copies, "Power Shard")] : []),
-  ];
-  if (about.length) settings.push(el("p", { className: "soft", id: "shards" }, about.join(" ")));
+  if (p.clock !== undefined && copies && speed < p.clock * 0.9995) {
+    const why = sizedBy(p),
+      link = why && button(sourceOf(why).name, () => goTo(why.id));
+    settings.push(
+      el(
+        "p",
+        { className: "note", id: "unused" },
+        `Only ${percent(speed)} is needed` + (link ? ", because " : "."),
+        ...(link ? [link, why.limit === undefined ? ` at ${percent(why.clock!)} sets the size of the factory. ` : ` has a count of ${number(why.limit)}.`] : []),
+        // A count decides before all clock speeds.
+        ...(why && why.limit === undefined && p.limit === undefined
+          ? [
+              button(`Use ${percent(p.clock)} here instead`, () => change(() => (p.limit = copies)), {
+                id: "size-by",
+                title: `Set the count to ${number(copies)}, which then sets the size`,
+              }),
+            ]
+          : []),
+      ),
+    );
+  }
+  if (speed > 1.00001) settings.push(el("p", { className: "soft", id: "shards" }, counted(pieceShards(s.piece, speed) * copies, "Power Shard")));
   if (m) settings.push(el("div", { className: "fields" }, ...mineFields(p, m)));
   if (copies > 1 && canStack(s)) settings.push(...stackFields(p, s, copies));
 

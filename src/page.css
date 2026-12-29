@@ -949,6 +949,9 @@ input[aria-invalid="true"] {
   line-height: 1.35;
   color: var(--soft);
 }
+#unused {
+  margin: 8px 0;
+}
 /* What the page chose is less bright than what the person did. */
 .fields ::placeholder {
   color: #8d909b;
