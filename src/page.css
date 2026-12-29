@@ -574,11 +574,6 @@ button.icon {
   stroke: #4d505c;
   stroke-width: var(--line);
 }
-/* Blueprints stand out from single machines. */
-.card.blueprint .edge rect {
-  --line: var(--edge-2);
-  stroke: #4a78a8;
-}
 .card.on .edge rect:not(.outer) {
   --line: var(--edge-3);
   stroke: var(--or);
@@ -720,6 +715,7 @@ button.open {
 .card.outpost {
   background: #2f3140;
 }
+/* The second line of blueprints and outposts. */
 .edge .outer {
   --line: var(--edge-2);
   --far: calc(var(--edge-4) + var(--line) / 2);
@@ -729,6 +725,9 @@ button.open {
   height: calc(var(--h) + 2 * var(--far));
   rx: 12px;
   stroke: #6d7189;
+}
+.card.blueprint .outer {
+  stroke: #4a78a8;
 }
 .card.outpost .name {
   background: #474b63;
