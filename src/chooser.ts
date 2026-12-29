@@ -32,9 +32,10 @@ function cross() {
   return s;
 }
 
-/** Tabs above the list, one for each part. A search looks in all of them. */
+/** Tabs above the list. A search looks in all of them. */
 export interface Tabs {
-  parts: string[];
+  /** A tab with more than one part has a button for each, with a short name. A press on its title opens the one that was open last. */
+  list: { title: string; parts: { part: string; name: string }[] }[];
   open: string;
   /** The person opened another one. */
   opened(part: string): void;
@@ -55,14 +56,36 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
     rest = el("div", { className: "choices rest" }),
     head = tabs?.head.element,
     home = head?.parentElement,
-    halves = (tabs?.parts ?? []).map((part) => el("button", { type: "button", onclick: () => ((open = part), tabs!.opened(part), fill(), put(), (list.scrollTop = 0)) }, part)),
+    known = (tabs?.list ?? []).flatMap((t) => t.parts.map((p) => p.part)),
+    go = (part: string) => ((open = part), tabs!.opened(part), fill(), put(), (list.scrollTop = 0)),
+    halves = (tabs?.list ?? []).map(({ title, parts }) => {
+      let last = parts[0].part;
+      const main = el("button", { type: "button", onclick: () => go(last) }, title),
+        some = parts.length > 1 ? parts.map(({ part, name }) => ({ part, b: el("button", { type: "button", onclick: () => go(part) }, name) })) : [],
+        whole = some.length ? el("div", { className: "split", role: "group", ariaLabel: title }, main, ...some.map((s) => s.b)) : main;
+      return {
+        whole,
+        /** Without an open part, a search shows all of them, and found has those with results. */
+        mark(at: string | undefined, found: (part: string) => boolean) {
+          const here = parts.some((p) => p.part === at);
+          if (here) last = at!;
+          main.ariaPressed = String(here);
+          main.disabled = !at && !parts.some((p) => found(p.part));
+          whole.classList.toggle("open", here);
+          for (const { part, b } of some) {
+            b.ariaPressed = String(part === at);
+            b.disabled = !at && !found(part);
+          }
+        },
+      };
+    }),
     box = el(
       "div",
       { className: tabs ? "chooser tabbed" : "chooser", role: "dialog", ariaLabel: title },
       el("h2", {}, title),
       el("button", { type: "button", className: "icon shut", ariaLabel: "Close", onclick: () => close() }, cross()),
       input,
-      ...(tabs ? [el("div", { className: "halves", role: "group", ariaLabel: "What to add" }, ...halves), head!] : []),
+      ...(tabs ? [el("div", { className: "halves", role: "group", ariaLabel: "What to add" }, ...halves.map((h) => h.whole)), head!] : []),
       list,
       ...(tabs ? [rest] : []),
     ),
@@ -93,7 +116,7 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
       const text = input.value.trim().toLowerCase(),
         groups = find(text).filter((g) => g.choices.length),
         /** The open tab, the other ones, and then what has no tab. */
-        rank = (g: Group) => (g.part === open ? 0 : tabs?.parts.includes(g.part!) ? 1 : 2),
+        rank = (g: Group) => (g.part === open ? 0 : known.includes(g.part!) ? 1 : 2),
         // Without a search, only the open tab shows.
         shown = !tabs ? groups : text ? groups.sort((a, b) => rank(a) - rank(b)) : groups.filter((g) => !rank(g));
       list.replaceChildren(
@@ -109,10 +132,7 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
       rest.hidden = !!text;
       head!.hidden = !!text || open !== tabs.head.part;
       // A search shows all parts, so none is the open one. A press on one puts it first.
-      halves.forEach((b, i) => {
-        b.ariaPressed = String(!text && tabs.parts[i] === open);
-        b.disabled = !!text && !groups.some((g) => g.part === tabs.parts[i]);
-      });
+      for (const h of halves) h.mark(text ? undefined : open, (part) => groups.some((g) => g.part === part));
     },
     // The list keeps its place in the window when its size changes. On a phone, it stays above the keyboard.
     put = () => {

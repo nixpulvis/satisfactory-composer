@@ -821,8 +821,37 @@ button.open {
   min-height: 36px;
   border-color: transparent;
 }
-.halves [aria-pressed="true"] {
+.halves > [aria-pressed="true"],
+.halves > .open {
   background: #43454f;
+}
+/* A tab with a switch in it: what it has, and which part of that shows */
+.split {
+  flex: 2.4;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline-end: 3px;
+  border-radius: 6px;
+}
+.split button {
+  flex: 1 1 auto;
+  padding: 0 8px;
+}
+.split button + button {
+  min-height: 30px;
+  padding: 0 9px;
+  font-size: 14px;
+  color: var(--soft);
+  background: #0003;
+  border-radius: 0 5px 5px 0;
+}
+.split button:nth-child(2) {
+  border-radius: 5px 0 0 5px;
+}
+.split button + [aria-pressed="true"] {
+  color: var(--dk);
+  background: var(--or);
 }
 .choices {
   overflow-y: auto;
@@ -1048,6 +1077,9 @@ button.open {
   .halves button,
   .load span {
     min-height: 44px;
+  }
+  .split button + button {
+    min-height: 38px;
   }
   .chooser.tabbed {
     container-type: size;

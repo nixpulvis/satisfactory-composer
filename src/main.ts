@@ -252,7 +252,7 @@ interface Entries {
 }
 const BLUEPRINTS = "Blueprints",
   MACHINERY = "Machines",
-  ALTERNATES = "Alternates";
+  ALTERNATES = "Machines, with alternate recipes";
 /** What a person can add, with a text in its name or its products: blueprints, and single machines. */
 function entries(q: string): Entries[] {
   return (
@@ -747,8 +747,8 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         }
       }
       const single: [string, Choice[]][] = [
-          ["Machines", machines],
-          ["Machines, with alternate recipes", alternates],
+          [MACHINERY, machines],
+          [ALTERNATES, alternates],
         ],
         // Who builds with single machines gets those first.
         first = ends.some((e) => recipeOf(byId(e.id)?.source ?? ""));
@@ -768,8 +768,7 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
 }
 /** The tab of the list that was open last. The browser remembers it. */
 const ADD_TAB = LIVE + " add";
-const ADD_TABS = [MACHINERY, ALTERNATES, BLUEPRINTS];
-let addTab = ADD_TABS.find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
+let addTab = [MACHINERY, ALTERNATES, BLUEPRINTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
 /** Ask what to add where the person pressed, or with no place for its card. */
 function askAny(at: [number, number], node?: [number, number]) {
   // Nobody can add something to a blueprint.
@@ -808,7 +807,16 @@ function askAny(at: [number, number], node?: [number, number]) {
     },
     undefined,
     {
-      parts: ADD_TABS,
+      list: [
+        {
+          title: MACHINERY,
+          parts: [
+            { part: MACHINERY, name: "Base" },
+            { part: ALTERNATES, name: "Alternate" },
+          ],
+        },
+        { title: BLUEPRINTS, parts: [{ part: BLUEPRINTS, name: BLUEPRINTS }] },
+      ],
       open: addTab,
       opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
       head: { part: BLUEPRINTS, element: $("load") },

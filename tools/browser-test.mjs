@@ -1003,7 +1003,7 @@ await Promise.all([
       sheet = () => page.locator(".chooser").boundingBox(),
       s = await sheet();
     check("phone: the list fills the width, from the bottom", s.x === 0 && s.width === size.width && Math.abs(s.y + s.height - size.height) < 2 && s.y >= 0);
-    const low = await page.locator(".chooser :is(button, summary):visible").evaluateAll((l) => l.filter((b) => b.getBoundingClientRect().height < 43).map((b) => b.innerText));
+    const low = await page.locator(".chooser :is(button, summary):visible").evaluateAll((l) => l.filter((b) => b.getBoundingClientRect().height < 38).map((b) => b.innerText));
     check(`phone: all of the list is large enough for a finger ${low}`, !low.length);
     // On its side, with a keyboard, there is little space.
     await page.setViewportSize({ width: size.width, height: 170 });
@@ -1197,9 +1197,13 @@ await Promise.all([
     check(`machines: a miner says what it stands for: ${await row(/^Iron Ore Mine/)}`, (await row(/^Iron Ore Mine/)) === "Iron Ore Mine 120/min Miner Mk.2, normal node 15 MW");
     check(`machines: the sink too: ${await row(/^AWESOME/)}`, /1,?200\/min .* 30 MW$/.test(await row(/^AWESOME/)));
     check("machines: alternate recipes are not between the others", !(await choice(/Alternate|^Stitched Iron Plate/).count()));
-    await tab("Alternates").click();
+    await tab("Alternate").click();
     check(`machines: they have a tab: ${await row(/^Stitched Iron Plate/)}`, /→ Reinforced Iron Plate 15 MW$/.test(await row(/^Stitched Iron Plate/)));
+    check("machines: the switch is a part of the Machines tab", (await tab("Machines").getAttribute("aria-pressed")) === "true");
+    await tab("Blueprints").click();
     await tab("Machines").click();
+    check("machines: the tab opens where it was", (await tab("Alternate").getAttribute("aria-pressed")) === "true");
+    await tab("Base").click();
     check("machines: have a tab of their own", (await choice(/^AWESOME Sink/).count()) === 1 && !(await choice(/^Iron Plate Constructor x4/).count()));
     const titles = await page.locator(".choices h3").allInnerTexts();
     check(`machines: stand below the name of their machine: ${titles}`, titles[0] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Mines, pumps and sinks");
@@ -1221,9 +1225,9 @@ await Promise.all([
     check("machines: do not show beside the blueprints", (await choice(/^Iron Plate Constructor x4/).count()) === 1 && !(await choice(/^AWESOME Sink/).count()));
     check("machines: an outpost can be added from each tab", (await choice(/^New outpost/).count()) === 1);
     await page.fill(".chooser [type=search]", "iron plate");
-    check(`machines: a search finds both, the open tab first: ${await parts()}`, (await parts()) === "Blueprints,Machines,Alternates");
+    check(`machines: a search finds both, the open tab first: ${await parts()}`, (await parts()) === "Blueprints,Machines,Machines, with alternate recipes");
     await tab("Machines").click();
-    check(`machines: a press on a tab puts its results first: ${await parts()}`, (await parts()) === "Machines,Blueprints,Alternates");
+    check(`machines: a press on a tab puts its results first: ${await parts()}`, (await parts()) === "Machines,Blueprints,Machines, with alternate recipes");
     await page.fill(".chooser [type=search]", "awesome sink");
     check("machines: a tab without results says so", await tab("Blueprints").isDisabled());
     await page.fill(".chooser [type=search]", "");
