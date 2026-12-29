@@ -585,6 +585,32 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
       `output: 80 pipes get ${more.made} ingots: ${JSON.stringify([more.r.short, more.r.problems])}`,
     );
   }
+  // Two refineries can make the plastic of a computer. All of the output that is set at one of them is used, although the other one has no limit.
+  {
+    const ids = ["Alternate_HeavyOilResidue", "Alternate_DilutedFuel", "Alternate_RecycledRubber", "Alternate_Plastic_1", "ResidualPlastic", "CircuitBoard", "Computer"],
+      from = new Map(ids.map((r) => machineSource(machineKey("Recipe_" + r))).map((s) => [s.key, s])),
+      p = { places: [...from.keys()].map((k, i) => at(ids[i], k)), links: [] },
+      [oil, fuel, rubber, recycled, residual, board, computer] = p.places;
+    for (const [a, b, item] of [
+      [oil, fuel, "HeavyOilResidue"],
+      [oil, residual, "PolymerResin"],
+      [fuel, rubber, "LiquidFuel"],
+      [fuel, recycled, "LiquidFuel"],
+      [rubber, recycled, "Rubber"],
+      [recycled, rubber, "Plastic"],
+      [recycled, board, "Plastic"],
+      [residual, rubber, "Plastic"],
+      [residual, board, "Plastic"],
+      [residual, computer, "Plastic"],
+      [board, computer, "CircuitBoard"],
+    ])
+      connect(p, from, a, b, `Desc_${item}`);
+    recycled.goal = { item: "Desc_Plastic", rate: 1000 };
+    giveWork(p, from);
+    const r = work(p, from),
+      made = r.runs[recycled.id] * from.get(recycled.source).piece.net.Desc_Plastic;
+    check(near(made, 1000) && r.grown[computer.id] === recycled.id && p.links.length === 11, `output: beside another source, it makes ${made} of 1000: ${JSON.stringify(r.runs)}`);
+  }
   // Plastic and rubber that make each other: a clock speed that is set in the loop is used, and the end grows with it.
   {
     const loop = new Map(["Recipe_Alternate_Plastic_1", "Recipe_Alternate_RecycledRubber", "Recipe_CircuitBoard"].map((r) => machineSource(machineKey(r))).map((s) => [s.key, s])),
