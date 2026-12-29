@@ -19,7 +19,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Use the keys that the buttons of the details show, such as R to rotate, Del to remove, and P and B for the two parts.
 - Copy and paste with the usual keys, also from one plan to another. A copy keeps the connections between the blueprints that you chose together.
 - Open a blueprint, as you open an outpost, to see its machines, what each one needs and makes, and one copy of it in 3D.
-- Keep several plans in tabs. Click the name of the open tab to rename it. Undo brings back a plan that you just closed.
+- Keep several plans in tabs. Click the name of the open tab to rename it. Composer asks before a plan closes, unless it is empty, and Undo brings back one that you just closed.
 - Turn on Chained power in the menu to have the machines pass power on, without poles. It needs the research Upgraded Power Connectors. Your own blueprints stay as they are.
 
 ## Work on it
