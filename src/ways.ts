@@ -455,7 +455,8 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     ground(l);
     again.set(l, () => ground(l));
   }
-  const tight = split ? mend() : 0;
+  const left = mend(),
+    tight = split ? left : 0;
   return { ways, resourceLines, joins, ...meetings(), strands, tight };
 
   /** The splitters and mergers of all ways. */
