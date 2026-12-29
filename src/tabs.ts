@@ -17,6 +17,8 @@ export interface TabActions<Visit> {
   enter(visit?: Visit, text?: string): Promise<void>;
   text(): string;
   empty(): boolean;
+  /** If a plan that does not show has nothing in it. */
+  emptyText(text: string): boolean;
   fail(message: string): void;
   /** Undo can take back a close now, or not any more. */
   undoes(): void;
@@ -146,10 +148,14 @@ export function createTabs<Visit>(box: HTMLElement, key: string, from: string, p
     if (await open(t)) saveList();
     else cannot(t);
   }
+  /** Nothing is lost with an empty plan. All others close only when the person says so. */
   async function close(t: Tab<Visit>) {
-    if (!now) return;
+    const text = textOf(t.id),
+      bare = t === now ? page.empty() : !text || page.emptyText(text);
+    if (!now || (!bare && !(await sure(t.name)))) return;
+    // Another window can close the plan while the question is open.
+    if (!tabs.includes(t)) return;
     const at = tabs.indexOf(t),
-      bare = t === now && page.empty(),
       rest = tabs.filter((q) => q !== t);
     let fresh: Tab<Visit> | undefined;
     if (t === now) {
@@ -166,6 +172,31 @@ export function createTabs<Visit>(box: HTMLElement, key: string, from: string, p
     saveList();
     page.undoes();
     current()?.focus();
+  }
+  /** Ask before a plan closes. */
+  function sure(name: string) {
+    const title = el("h2", { id: "sure-title" }, `Close ${name}?`),
+      form = el(
+        "form",
+        { method: "dialog" },
+        title,
+        el("p", {}, "This removes the plan from your browser. Undo can bring it back only right after."),
+        el("div", { className: "row" }, el("button", { value: "", autofocus: true }, "Cancel"), el("button", { value: "close", className: "primary" }, "Close plan")),
+      ),
+      ask = el("dialog", { className: "sure" }, form);
+    ask.setAttribute("aria-labelledby", title.id);
+    // A press beside the question is a no.
+    ask.onclick = (e) => {
+      if (e.target === ask) ask.close();
+    };
+    document.body.append(ask);
+    ask.showModal();
+    return new Promise<boolean>((done) => {
+      ask.onclose = () => {
+        ask.remove();
+        done(ask.returnValue === "close");
+      };
+    });
   }
   /** Bring back the plan that the person just closed. */
   async function unclose() {
@@ -214,7 +245,6 @@ export function createTabs<Visit>(box: HTMLElement, key: string, from: string, p
       name.onclick = () => (t === now ? rename(t) : choose(t));
       x.onclick = () => close(t);
       x.title = x.ariaLabel = "Close " + t.name;
-      x.hidden = !on && !t.bad;
     }
     if (now) nodes.get(now.id)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
