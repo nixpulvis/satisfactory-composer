@@ -2550,17 +2550,7 @@ function placeDetails(p: Place): Node[] {
       ...(made.length && most.speed <= top ? [" ", button(`Overclock to ${percent(faster)}`, () => change(() => (p.clock = faster)), { id: "overclock" })] : []),
     );
   }
-  if (speed > 1.00001) {
-    const each = pieceShards(s.piece, speed),
-      word = copyWord(p, 1);
-    settings.push(
-      el(
-        "p",
-        { className: "soft", id: "shards" },
-        `At ${percent(speed)}, each ${word} needs ${counted(each, "Power Shard")}` + (copies > 1 ? `, ${number(each * copies)} in all.` : "."),
-      ),
-    );
-  }
+  if (speed > 1.00001) settings.push(el("p", { className: "soft", id: "shards" }, counted(pieceShards(s.piece, speed) * copies, "Power Shard")));
   if (m) settings.push(el("div", { className: "fields" }, ...mineFields(p, m)));
   if (restOf(plan, result, p))
     settings.push(

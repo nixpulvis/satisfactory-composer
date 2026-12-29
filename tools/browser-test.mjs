@@ -814,7 +814,7 @@ await Promise.all([
       !(await page.locator("#details .error").count()) &&
         (await page.inputValue("#clock")) === "150" &&
         /^2 copies at 150%/.test(await page.locator("#chosen .big").innerText()) &&
-        /each copy needs 2 Power Shards, 4 in all/.test(await page.locator("#shards").innerText()),
+        (await page.locator("#shards").innerText()) === "4 Power Shards",
     );
     // A limit at another blueprint: both say so, with the way to the other one.
     await open("Rotor Assembler");
