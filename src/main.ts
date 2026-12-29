@@ -1693,6 +1693,36 @@ const graph = createGraph($("graph"), {
 /** What the graph shows now. */
 let cards: Card[] = [],
   bundles: Bundle[] = [];
+/** The small cards beside the others for what comes from outside, and what goes there. An outpost and a blueprint have the same ones. */
+function addGates(side: (id: string, out: boolean) => Side[], fixed?: boolean) {
+  const xs = cards.map((c) => c.x),
+    top = Math.min(...cards.map((c) => c.y)),
+    head = 30;
+  for (const [id, title, out] of [
+    [GATE.in, "Input", true],
+    [GATE.out, "Output", false],
+  ] as const) {
+    const l = side(id, out);
+    if (!l.length) continue;
+    // As wide as its longest text.
+    const w = Math.min(CARD.w, Math.max(...l.flatMap((s) => [s.name, s.rate, title]).map((t) => 36 + 8 * t.length)));
+    cards.push({
+      id,
+      kind: "gate",
+      fixed,
+      title,
+      x: out ? Math.min(...xs) - w - CARD.gap : Math.max(...xs) + CARD.w + CARD.gap,
+      // Its first row is as high as the one of the first card, for a straight line.
+      y: top + CARD.head - head,
+      w,
+      head,
+      h: head + CARD.row * l.length + 4,
+      count: "",
+      inputs: out ? [] : l,
+      outputs: out ? l : [],
+    });
+  }
+}
 /** The machines in the open blueprint, and the connections between them. */
 function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeof openBlueprint>>) {
   bundles = bundlesAt(own, INSIDE);
@@ -1723,32 +1753,12 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
       outputs,
     };
   });
-  const xs = cards.map((c) => c.x),
-    y = Math.min(...cards.map((c) => c.y)),
-    { net } = s.piece;
-  for (const [id, title, out] of [
-    [GATE.in, "Comes in", true],
-    [GATE.out, "Goes out", false],
-  ] as const) {
+  const { net } = s.piece;
+  addGates((id, out) => {
     // What comes in is on the right side of its card, thus it is an output there.
-    const items = Object.fromEntries(
-        Object.entries(net).flatMap(([i, v]) => (v < 0 === out && bundles.some((b) => b.item === i && b[out ? "from" : "to"] === id) ? [[i, -v]] : [])),
-      ),
-      l = side(id, out, items);
-    if (l.length)
-      cards.push({
-        id,
-        kind: "gate",
-        fixed: true,
-        title,
-        x: out ? Math.min(...xs) - CARD.w - CARD.gap : Math.max(...xs) + CARD.w + CARD.gap,
-        y,
-        h: rowsHeight(l.length, 0) - CARD.foot,
-        count: "",
-        inputs: out ? [] : l,
-        outputs: out ? l : [],
-      });
-  }
+    const items = Object.entries(net).filter(([i, v]) => v < 0 === out && bundles.some((b) => b.item === i && b[out ? "from" : "to"] === id));
+    return side(id, out, Object.fromEntries(items.map(([i, v]) => [i, -v])));
+  }, true);
   // The cards have all rates. How the machines share a belt is not known for each pair of them.
   graph.show(cards, bundles.map((b): Wire => ({ id: b.id, from: b.from, to: b.to, item: b.item, text: "", idle: !speed })), part ? [part] : []); // prettier-ignore
   $("bare-outpost").hidden = cards.length > 0;
@@ -1849,27 +1859,11 @@ function showGraph() {
     };
   });
   // Inside an outpost: what comes from the rest of the factory, and what goes there.
-  const xs = cards.map((c) => c.x),
-    top = Math.min(...cards.map((c) => c.y));
-  for (const [id, title, out] of [
-    [GATE.in, "Comes in", true],
-    [GATE.out, "Goes out", false],
-  ] as const) {
+  addGates((id, out) => {
     const rates = new Map<string, number>();
     for (const b of bundles) if ((out ? b.from : b.to) === id) rates.set(b.item, (rates.get(b.item) ?? 0) + flow(b));
-    if (!rates.size) continue;
-    cards.push({
-      id,
-      kind: "gate",
-      title,
-      x: out ? Math.min(...xs) - CARD.w - CARD.gap : Math.max(...xs) + CARD.w + CARD.gap,
-      y: top,
-      h: rowsHeight(rates.size, 0) - CARD.foot,
-      count: "",
-      inputs: out ? [] : side(id, false, rates),
-      outputs: out ? side(id, true, rates) : [],
-    });
-  }
+    return side(id, out, rates);
+  });
   const around = goesAround(plan, sources);
   const wires = bundles.map((b): Wire => {
     const v = flow(b),

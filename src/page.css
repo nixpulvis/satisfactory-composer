@@ -550,13 +550,13 @@ button.icon {
   color: #ededf0;
   background: #2a2c33;
   border-radius: 8px;
-  box-shadow: 0 0 0 1px #4d505c;
+  box-shadow: 0 0 0 max(1px, var(--thin, 1px)) #4d505c;
   /* A click opens the details. */
   cursor: pointer;
 }
 /* Blueprints stand out from single machines. */
 .card.blueprint {
-  box-shadow: 0 0 0 2px #4a78a8;
+  box-shadow: 0 0 0 max(2px, var(--thin, 2px)) #4a78a8;
 }
 .card.on {
   box-shadow: 0 0 0 3px var(--or);
@@ -707,9 +707,20 @@ button.open {
   cursor: default;
 }
 .card.gate .name {
+  height: 30px;
   background: none;
+  font-size: 15px;
   color: #b3b5be;
   cursor: default;
+}
+.card.gate:has(.out) .name {
+  text-align: end;
+}
+.card.gate .ends {
+  grid-template-columns: 1fr;
+}
+.card.gate .ends > :empty {
+  display: none;
 }
 .card.moves {
   z-index: 1;

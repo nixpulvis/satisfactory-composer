@@ -1631,7 +1631,14 @@ await Promise.all([
     await drawn(page, 500);
     const texts = await page.locator(".card.part").allInnerTexts();
     check(`inside: shows both machines: ${texts}`, texts.length === 2 && texts.every((t) => /Assembler: Motor/.test(t) && /Rotor\s+10\/min/.test(t) && /100%, 15 MW/.test(t)));
-    check("inside: joins them to what comes in and goes out", (await page.locator(".card.gate").count()) === 2 && (await page.locator(".wires .hit").count()) === 6);
+    const gates = page.locator(".card.gate"),
+      names = await gates.locator(".name").allInnerTexts(),
+      wide = async (l) => (await l.boundingBox()).width;
+    check(
+      `inside: Input and Output are smaller than the machines: ${names}`,
+      names.join() === "Input,Output" && (await wide(gates.first())) < 0.75 * (await wide(page.locator(".card.part").first())),
+    );
+    check("inside: joins them to what comes in and goes out", (await gates.count()) === 2 && (await page.locator(".wires .hit").count()) === 6);
     check("inside: the way back has its name", (await page.locator("#way").innerText()).replace(/\s+/g, " ") === "Factory Motor Assembler x2");
     const model = await picture();
     check("inside: the 3D view shows only this blueprint", model !== factory);

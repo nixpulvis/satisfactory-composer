@@ -23,6 +23,9 @@ export interface Card {
   title: string;
   x: number;
   y: number;
+  /** The width of the card, and the height of its title. Without them, those of all cards. */
+  w?: number;
+  head?: number;
   h: number;
   count: string;
   /** How fast its copies are. */
@@ -77,7 +80,8 @@ export interface GraphActions {
   add(spot: Spot): void;
 }
 
-const inputY = (i: number) => CARD.head + CARD.row * (i + 0.5);
+const inputY = (i: number, head = CARD.head) => head + CARD.row * (i + 0.5),
+  widthOf = (c: Card) => c.w ?? CARD.w;
 
 export function createGraph(box: HTMLElement, act: GraphActions) {
   const wires = svg("svg", { class: "wires" }),
@@ -130,6 +134,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     },
     look = () => {
       layer.style.transform = `translate(${X}px,${Y}px) scale(${K})`;
+      // The edges of the cards are never thinner than a line on the screen.
+      layer.style.setProperty("--thin", 1.5 / K + "px");
       drawDots();
       box.dataset.whole = String(whole);
       box.dataset.look = [X, Y, K].map((v) => v.toFixed(3)).join();
@@ -152,7 +158,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       if (!cards.length || !box.clientWidth) return;
       const x0 = Math.min(...cards.map((c) => c.x)),
         y0 = Math.min(...cards.map((c) => c.y)),
-        w = Math.max(...cards.map((c) => c.x + CARD.w)) - x0,
+        w = Math.max(...cards.map((c) => c.x + widthOf(c))) - x0,
         h = Math.max(...cards.map((c) => c.y + c.h)) - y0,
         // Room for the buttons above and below the cards.
         [W, H] = [box.clientWidth, box.clientHeight - 104];
@@ -166,7 +172,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     const c = chosen.length === 1 && cards.find((q) => q.id === chosen[0]);
     if (!c || !box.clientWidth) return;
     const into = (at: number, size: number, from: number, to: number) => Math.max(from - at, Math.min(0, to - at - size));
-    X += into(X + c.x * K, CARD.w * K, 16, box.clientWidth - 16);
+    X += into(X + c.x * K, widthOf(c) * K, 16, box.clientWidth - 16);
     Y += into(Y + c.y * K, c.h * K, 52, box.clientHeight - 52);
     look();
   };
@@ -180,7 +186,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   function point({ id, item, out }: End): [number, number] {
     const c = card(id),
       i = (out ? c.outputs : c.inputs).findIndex((s) => s.item === item);
-    return [c.x + (out ? CARD.w : 0), c.y + inputY(Math.max(0, i))];
+    return [c.x + (out ? widthOf(c) : 0), c.y + inputY(Math.max(0, i), c.head)];
   }
   let chosenWire: string | undefined;
   let paths = new Map<string, [number, number][]>(),
@@ -198,7 +204,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         wide: l.text ? wideOf(l.text) : undefined,
         idle: l.idle,
       })),
-      boxes = cards.map(({ x, y, h }) => ({ x, y, w: CARD.w, h })),
+      boxes = cards.map((c) => ({ x: c.x, y: c.y, w: widthOf(c), h: c.h })),
       key = JSON.stringify([runs, boxes]);
     // The same in a drag and after it: the lines depend only on where the cards are.
     if (key !== drawn) paths = wiresOf(runs, boxes);
@@ -397,7 +403,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
             ]),
       );
     n.dataset.id = c.id;
-    n.style.cssText = `width:${CARD.w}px;height:${c.h}px;translate:${c.x}px ${c.y}px`;
+    n.style.cssText = `width:${widthOf(c)}px;height:${c.h}px;translate:${c.x}px ${c.y}px`;
     n.onpointerdown = (e) => drag(e, c);
     return n;
   }
