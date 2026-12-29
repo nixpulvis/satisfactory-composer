@@ -69,9 +69,10 @@ const inputY = (i: number) => CARD.head + CARD.row * (i + 0.5);
 
 export function createGraph(box: HTMLElement, act: GraphActions) {
   const wires = svg("svg", { class: "wires" }),
-    layer = el("div", { className: "layer" });
+    layer = el("div", { className: "layer" }),
+    dots = el("canvas", { className: "dots" });
   layer.append(wires);
-  box.append(layer);
+  box.append(dots, layer);
   let cards: Card[] = [],
     links: Wire[] = [],
     X = 0,
@@ -83,10 +84,41 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   const nodes = new Map<string, HTMLElement>(),
     card = (id: string) => cards.find((c) => c.id === id)!;
 
-  const look = () => {
+  /**
+   * The dots keep their places among the cards. They are not a CSS background, because browsers move each tile of one to a full pixel.
+   * With a smaller view, every second dot goes away little by little before the dots come too near to each other.
+   */
+  const drawDots = () => {
+      const [w, h, d] = [box.clientWidth, box.clientHeight, devicePixelRatio],
+        [W, H] = [Math.round(w * d), Math.round(h * d)];
+      if (dots.width !== W) dots.width = W;
+      if (dots.height !== H) dots.height = H;
+      if (!W || !H) return;
+      const g = dots.getContext("2d")!;
+      g.setTransform(d, 0, 0, d, 0, 0);
+      g.clearRect(0, 0, w, h);
+      g.fillStyle = getComputedStyle(dots).color;
+      let gap = 28 * K;
+      while (gap < 10) gap *= 2;
+      const [i0, j0] = [Math.floor(-X / gap), Math.floor(-Y / gap)],
+        [i1, j1] = [Math.ceil((w - X) / gap), Math.ceil((h - Y) / gap)];
+      // First the dots that also stay in a smaller view, then the ones between them.
+      for (const stay of [true, false]) {
+        g.globalAlpha = stay ? 1 : Math.min(1, gap / 5 - 2);
+        g.beginPath();
+        for (let j = j0; j <= j1; j++)
+          for (let i = i0; i <= i1; i++) {
+            if (!(i % 2 || j % 2) !== stay) continue;
+            const [x, y] = [X + i * gap, Y + j * gap];
+            g.moveTo(x + 1.25, y);
+            g.arc(x, y, 1.25, 0, 2 * Math.PI);
+          }
+        g.fill();
+      }
+    },
+    look = () => {
       layer.style.transform = `translate(${X}px,${Y}px) scale(${K})`;
-      box.style.backgroundSize = `${28 * K}px ${28 * K}px`;
-      box.style.backgroundPosition = `${X}px ${Y}px`;
+      drawDots();
       box.dataset.whole = String(whole);
       box.dataset.look = [X, Y, K].map((v) => v.toFixed(3)).join();
     },
@@ -126,7 +158,11 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     Y += into(Y + c.y * K, c.h * K, 52, box.clientHeight - 52);
     look();
   };
-  new ResizeObserver(() => (whole ? fit() : reveal())).observe(box);
+  new ResizeObserver(() => {
+    drawDots();
+    if (whole) fit();
+    else reveal();
+  }).observe(box);
 
   /** The point of an input or an output on the graph. */
   function point({ id, item, out }: End): [number, number] {
