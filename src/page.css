@@ -319,7 +319,9 @@ button.icon {
   margin: -8px -8px -12px 4px;
   background: #202126;
 }
+/* At least as high as the close button, which would cover the line below. */
 .details h2 {
+  min-height: 36px;
   font-size: 24px;
 }
 .details h3 {
