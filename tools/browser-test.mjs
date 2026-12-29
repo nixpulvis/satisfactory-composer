@@ -1760,7 +1760,7 @@ await Promise.all([
     await page.locator("#chosen .primary", { hasText: "Add all" }).click();
     check("machines: get their ore from a mine", (await saved()).places.at(-1).source.startsWith("mine:Desc_OreIron"));
     // The purity of the node is in the details, thus the list has one mine.
-    await card("Smelter: Iron Ingot").locator(".end.in").click();
+    await card("Smelter: Iron Ingot").locator(".end.in .dot").click();
     const mine = await page.locator(".choices button, .choices h3").allInnerTexts();
     check(`machines: a mine is first for its ore, and there is one: ${mine.slice(0, 2)}`, mine[0] === "From the ground" && mine.filter((t) => / Mine\b/.test(t)).length === 1);
     await page.keyboard.press("Escape");
