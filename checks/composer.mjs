@@ -9,7 +9,7 @@ import { insideOf } from "../src/inside.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
-import { connect, fill, giveWork, layout, makersOf, topSpeed, mendLinks, work } from "../src/plan.ts";
+import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
@@ -319,6 +319,77 @@ for (const { id, name } of EXAMPLES) {
         const x = (k) => plan.places.find((p) => p.id === k).node[0];
         check(x(pump) < x(alumina) && x(alumina) < x(scrap) && (!keys.includes(ingot) || x(scrap) < x(ingot)), `water, ${name}: the cards are not in the order of the flow`);
       }
+  }
+}
+
+// A loop that gives back less than it uses, and a machine whose second product decides how much it makes. The page says how much is missing.
+{
+  const refinery = (r) => machineSource(machineKey("Recipe_" + r)),
+    mine = (item) => mineSource(mineKey("Desc_" + item)),
+    from = {
+      solution: refinery("AluminaSolution"),
+      scrap: refinery("AluminumScrap"),
+      pump: mine("Water"),
+      coal: mine("Coal"),
+      ingot: refinery("IngotAluminum"),
+      casing: refinery("AluminumCasing"),
+      silica: refinery("Silica"),
+    },
+    all = new Map(Object.values(from).map((s) => [s.key, s])),
+    texts = (joints) => {
+      const ids = [...new Set(joints.flatMap(([a, b]) => [a, b]))],
+        plan = { places: ids.map((id, i) => ({ id, source: from[id].key, x: 200 * i, y: 0, z: 0, turn: 0 })), links: [] },
+        at = (id) => plan.places.find((p) => p.id === id);
+      for (const [a, b, item] of joints) connect(plan, all, at(a), at(b), "Desc_" + item);
+      giveWork(plan, all);
+      return work(plan, all).problems.map((q) => `${q.place}: ${q.text}`);
+    },
+    loop = [
+      ["solution", "scrap", "AluminaSolution"],
+      ["scrap", "solution", "Water"],
+    ],
+    pump = ["pump", "solution", "Water"],
+    line = [...loop, pump, ["coal", "scrap", "Coal"], ["scrap", "ingot", "AluminumScrap"], ["solution", "ingot", "Silica"], ["ingot", "casing", "AluminumIngot"]],
+    one = (l, start, ...parts) => l.length === 1 && l[0].startsWith(start) && parts.every((t) => l[0].includes(t));
+  let l = texts(loop);
+  check(one(l, "solution:", "needs 360 m³/min of Water", "only 120 m³/min comes back", "other 240 m³/min"), `water: a loop without a pump says ${JSON.stringify(l)}`);
+  l = texts([...loop, pump]);
+  check(!l.length, `water: a loop with a pump says ${JSON.stringify(l)}`);
+  l = texts(loop.slice(0, 1));
+  check(!l.length, `water: an input without a connection says ${JSON.stringify(l)}`);
+  l = texts(line);
+  check(one(l, "solution:", "180 m³/min of Alumina Solution left over", "get 75/min of the Silica"), `silica: a line with too little says ${JSON.stringify(l)}`);
+  l = texts([...line, ["silica", "ingot", "Silica"]]);
+  check(!l.length, `silica: a line with a second source says ${JSON.stringify(l)}`);
+  // "Add all that it needs" brings a pump too, and what comes back is still in use.
+  {
+    const end = { id: "end", source: from.scrap.key, x: 0, y: 0, z: 0, turn: 0 },
+      plan = { places: [end], links: [] };
+    fill(plan, all, end, (i) => Object.values(from).find((s) => mainItem(s) === i));
+    giveWork(plan, all);
+    const r = work(plan, all),
+      water = plan.links.filter((q) => q.item === "Desc_Water").map((q) => r.flows[q.id]);
+    check(water.length === 2 && near(Math.max(...water), 240) && near(Math.min(...water), 120), `water: all that a loop needs brings ${water}`);
+    check(!r.problems.some((q) => q.text.includes("comes back")), `water: all that a loop needs says ${JSON.stringify(r.problems)}`);
+  }
+  // With a sink for the scrap, all of the solution becomes scrap, and the casings stay the same. A count of the scrap refineries is a limit for that.
+  for (const count of [undefined, 1]) {
+    const joints = [...line, ["scrap", "sink", "AluminumScrap"]],
+      ids = [...new Set(joints.flatMap(([a, b]) => [a, b]))],
+      withSink = new Map([...all, [SINK, sinkSource()]]),
+      plan = { places: ids.map((id, i) => ({ id, source: from[id]?.key ?? SINK, x: 200 * i, y: 0, z: 0, turn: 0 })), links: [] },
+      at = (id) => plan.places.find((p) => p.id === id);
+    for (const [a, b, item] of joints) connect(plan, withSink, at(a), at(b), "Desc_" + item);
+    if (count) {
+      at("scrap").limit = count;
+      at("casing").goal = { item: "Desc_AluminumCasing", rate: 60 };
+    }
+    giveWork(plan, withSink);
+    const r = work(plan, withSink),
+      sunk = r.flows[plan.links.find((q) => q.to === "sink").id];
+    check(near(r.runs.casing, 1) && near(r.runs.solution, 2.25), `sink: scrap in a sink changes the casings: ${JSON.stringify(r.runs)}`);
+    check(near(sunk, count ? 225 : 270), `sink: ${sunk} scrap goes to the sink`);
+    check(r.problems.length === (count ? 1 : 0), `sink: scrap in a sink says ${JSON.stringify(r.problems)}`);
   }
 }
 

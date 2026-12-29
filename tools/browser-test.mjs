@@ -1552,9 +1552,9 @@ await Promise.all([
     await page.waitForTimeout(200);
     await page.locator("#close").click();
     await page.click("#summary");
-    await page.locator("#add-mines").click();
+    check("loop: all that it needs has the pump too", !(await page.locator("#add-mines").count()));
     await page.click("#close");
-    // The cards stay where they are when the mines come, thus only the tidy graph has few lines that cross.
+    // The cards stay where they are when new ones come, thus only the tidy graph has few lines that cross.
     await page.click("#tidy");
     await page.waitForTimeout(200);
     const card = (name) => page.locator(".card", { hasText: name }).first().innerText();
