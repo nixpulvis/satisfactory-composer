@@ -1129,7 +1129,7 @@ function partRows(id: string, parts: Parts, hidden = false): Node {
   );
 }
 /** Which buildings the list has. The choice stays for the next blueprint too. */
-const GROUPS = ["All", "Blueprints", "By hand"] as const;
+const GROUPS = ["All", "Blueprints", "Other"] as const;
 let group: (typeof GROUPS)[number] = "All";
 /** All buildings, those in the blueprints, and the others. Without a blueprint, a person builds all of them by hand. */
 function partLists(places: Place[], own?: Strand[]): Node[] {
@@ -1146,7 +1146,7 @@ function partLists(places: Place[], own?: Strand[]): Node[] {
     ),
     partRows("all-buildings", all, group !== "All"),
     partRows("in-blueprints", inside, group !== "Blueprints"),
-    partRows("by-hand", added, group !== "By hand"),
+    partRows("other-buildings", added, group !== "Other"),
   ];
 }
 const GROUND = new THREE.LineBasicMaterial({ color: 0x3a3c45 }),

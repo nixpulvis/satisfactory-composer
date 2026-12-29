@@ -655,7 +655,7 @@ await Promise.all([
     await half(page, "Build");
     const place = await list("#place"),
       parts = await list("#all-buildings"),
-      added = await list("#by-hand");
+      added = await list("#other-buildings");
     check(`details: says what to place: ${JSON.stringify(place)}`, /^2/.test(place.Copies) && place["Clock of each machine"] === "150%" && place["Power Shards"] === "4");
     check(`details: all buildings, and what the blueprints do not have: ${JSON.stringify(added)}`, parts.Assembler === "4" && !added.Assembler && added["Power Shard"] === "4");
     const inside = await list("#in-blueprints"),
@@ -664,8 +664,11 @@ await Promise.all([
       `details: the blueprints and the rest are all: ${JSON.stringify(inside)}`,
       inside.Assembler === "4" && Object.keys(parts).every((key) => Math.abs(count(inside, key) + count(added, key) - count(parts, key)) <= 1),
     );
-    await page.getByRole("button", { name: "By hand" }).click();
-    check("details: shows one group of buildings", (await page.isVisible("#by-hand")) && !(await page.isVisible("#all-buildings")) && !(await page.isVisible("#in-blueprints")));
+    await page.getByRole("button", { name: "Other", exact: true }).click();
+    check(
+      "details: shows one group of buildings",
+      (await page.isVisible("#other-buildings")) && !(await page.isVisible("#all-buildings")) && !(await page.isVisible("#in-blueprints")),
+    );
     await page.getByRole("button", { name: "All", exact: true }).click();
     await page.getByLabel("Stator Assembler x2: built").check();
     check("details: the card shows what is built", (await card("Stator Assembler").locator(".is-built").count()) === 1);
@@ -689,7 +692,7 @@ await Promise.all([
       "details: one copy has the same buttons",
       (await page.locator(".to-build .steps").count()) === (await page.locator(".to-build li").count()) && /0 of 1/.test(await page.locator(".to-build").first().innerText()),
     );
-    const whole = await list("#by-hand");
+    const whole = await list("#other-buildings");
     check(
       `details: the factory has all that is added: ${JSON.stringify(whole)}`,
       whole["Miner Mk.2"] && whole.Hypertube && whole["Power Shard"] === "6" && (await page.locator("#to-change li").count()) > 0,
@@ -697,7 +700,7 @@ await Promise.all([
     // Single machines are in no blueprint, thus there is one list.
     await page.locator("#close").click();
     await open("Iron Ore Mine");
-    check("details: a mine has one list of buildings", (await page.locator("#all-buildings").count()) === 1 && !(await page.locator("#by-hand").count()));
+    check("details: a mine has one list of buildings", (await page.locator("#all-buildings").count()) === 1 && !(await page.locator("#other-buildings").count()));
   }),
   // Two blueprints share a belt of ingots. One of them needs few, thus its belts are slower than in its file, inside and outside.
   visit("slow", "", {}, async (page) => {
@@ -767,7 +770,7 @@ await Promise.all([
     await page.getByRole("button", { name: "Make room" }).first().click();
     check("room: one press moves them apart", !(await warned()));
   }),
-  // Only Reflow, the slider and Tidy up put things in order. Nobody moved anything here, and still all of it stays.
+  // Only Reflow, the slider and Arrange put things in order. Nobody moved anything here, and still all of it stays.
   visit("stays", "", {}, async (page) => {
     const saved = () =>
         page.evaluate(() => {
@@ -873,7 +876,7 @@ await Promise.all([
     await placed(page);
     await page.click("#tidy");
     await placed(page);
-    check(`stays: Tidy up moves only the graph: ${await moved(order, n)}`, (await moved(order, n)) === "graph");
+    check(`stays: Arrange moves only the graph: ${await moved(order, n)}`, (await moved(order, n)) === "graph");
   }),
   visit("impossible", "", {}, async (page) => {
     const open = (name) => page.locator(".card .name", { hasText: name }).click(),

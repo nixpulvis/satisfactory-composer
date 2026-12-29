@@ -11,11 +11,11 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Say how many nodes you have. If they are not enough, the miners get a higher clock speed, up to the one that you permit.
 - Add mines, pumps and outposts, and join them with belts, pipes and utility lines.
 - Stack the copies of a blueprint in rows, columns and floors. If one belt is not enough for a row, the copies stand in more rows, each with a belt of its own.
-- Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Press Reflow or Tidy up to put all in order again.
+- Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Press Reflow or Arrange to put all in order again.
 - Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own.
 - Send what is left over to an AWESOME Sink, if the game lets you sink it.
 - See the graph, the 3D view, or both. Press Both again to put the two side by side, or one above the other, and drag the line between them to give one more space.
-- Press a blueprint to see its details. Plan has the rates and the settings, and Build says what to make in the game: what to place and at which clock speed, the belts to change, how to join the rows, and all buildings, with those in the blueprints apart from those that you build by hand. Mark there what is built. Press the name of the factory at the top right for the same two parts of all of it. Its Plan lists the numbers that you set. Choose several blueprints to give them one clock speed.
+- Press a blueprint to see its details. Plan has the rates and the settings, and Build says what to make in the game: what to place and at which clock speed, the belts to change, how to join the rows, and all buildings, with those in the blueprints apart from the others. Mark there what is built. Press the name of the factory at the top right for the same two parts of all of it. Its Plan lists the numbers that you set. Choose several blueprints to give them one clock speed.
 - Use the keys that the buttons of the details show, such as R to rotate, Del to remove, and P and B for the two parts.
 - Copy and paste with the usual keys, also from one plan to another. A copy keeps the connections between the blueprints that you chose together.
 - Keep several plans in tabs. Click the name of the open tab to rename it. Undo brings back a plan that you just closed.

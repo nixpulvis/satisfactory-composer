@@ -88,7 +88,7 @@ for (const gap of [CARD.gap, 110])
   check(path.length === 4, `the line off a card on another one has ${path.length - 2} corners`);
 }
 
-// After Tidy up, also with loops and in very large lines, no line hides another one. Where they are straight out of a card, a short piece can be shared.
+// After Arrange, also with loops and in very large lines, no line hides another one. Where they are straight out of a card, a short piece can be shared.
 {
   let loops = 0;
   const parts = (path) => path.slice(1).map((q, i) => [0, 1].map((k) => [Math.min(q[k], path[i][k]), Math.max(q[k], path[i][k])])),
@@ -120,7 +120,7 @@ for (const gap of [CARD.gap, 110])
   check(loops > 5, `only ${loops} loops`);
 }
 
-// A plan as a person put it, and after Tidy up. The loop goes around its two machines, and Tidy up puts them in one column. The water does not go close past another card.
+// A plan as a person put it, and after Arrange. The loop goes around its two machines, and Arrange puts them in one column. The water does not go close past another card.
 for (const tidy of [false, true]) {
   const { name, runs, boxes, places } = computerPlan(tidy),
     paths = wiresOf(runs, boxes),
@@ -150,7 +150,7 @@ for (const tidy of [false, true]) {
   texts(name, runs, boxes);
 }
 
-// Whole production lines, after Tidy up.
+// Whole production lines, after Arrange.
 for (const { name, runs, boxes } of productionLines()) texts(name, runs, boxes);
 check(count > 40, `only ${count} texts`);
 finish(`The ${count} texts in the graph are clear.`);

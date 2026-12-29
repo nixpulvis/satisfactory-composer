@@ -1,4 +1,4 @@
-// Whole production lines as cards and connections of the graph, from the blueprints of the example and from single machines, after Tidy up.
+// Whole production lines as cards and connections of the graph, from the blueprints of the example and from single machines, after Arrange.
 import { itemName, pieceOf } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
@@ -104,5 +104,5 @@ export function computerPlan(tidy) {
   }
   const r = work(plan, sources);
   if (tidy) layout(plan, sources, r, undefined);
-  return { name: `Computer ${tidy ? "after Tidy up" : "as a person put it"}`, ...graphOf(plan, sources, r), flows: r.flows };
+  return { name: `Computer ${tidy ? "after Arrange" : "as a person put it"}`, ...graphOf(plan, sources, r), flows: r.flows };
 }
