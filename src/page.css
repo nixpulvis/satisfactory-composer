@@ -728,7 +728,7 @@ button.open {
   color: var(--bad);
 }
 /* A field with a worked out number has it as the placeholder. */
-.fields input[type="number"][placeholder]:not([placeholder=""], :placeholder-shown, [aria-invalid="true"]) {
+.fields:not(.stack) input[type="number"][placeholder]:not([placeholder=""], :placeholder-shown, [aria-invalid="true"]) {
   color: var(--set);
 }
 
@@ -906,7 +906,7 @@ button.open {
 }
 .fields.stack {
   position: relative;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
 }
 .fields .all {
   grid-column: 1 / -1;
@@ -960,12 +960,6 @@ input[aria-invalid="true"] {
 .fields ::placeholder {
   color: #8d909b;
 }
-.stack.auto input {
-  color: #8d909b;
-}
-.stack.auto input[aria-invalid="true"] {
-  color: inherit;
-}
 #shards {
   margin: 6px 0 0;
 }
@@ -987,15 +981,22 @@ input[aria-invalid="true"] {
   color: var(--soft);
   pointer-events: none;
 }
-.auto-switch {
-  min-height: 38px;
-  padding: 0 9px;
-  color: var(--soft);
-  border-color: #4d505c;
+#layout {
+  position: relative;
 }
-.auto-switch[aria-pressed="true"] {
-  color: #fff;
-  background: #43454f;
+#layout h3 {
+  margin-bottom: 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+/* At the end of the line of the heading. */
+#reset-rows {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-height: 0;
+  padding: 0;
+  font-size: 15px;
 }
 .info > button {
   justify-content: center;

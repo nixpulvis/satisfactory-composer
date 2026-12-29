@@ -2322,7 +2322,9 @@ const heightField = (p: Place) =>
     true,
   );
 /** Where it is. This changes no rate, thus it is apart from the settings that do. */
-const placement = (p: Place) => el("div", { className: "fields" }, heightField(p), whereSelect([p.id], p.in));
+/** How the copies stand, and where. This changes no rate. */
+const layoutPart = (p: Place, rows: Node[] = []) =>
+  el("div", { id: "layout" }, el("h3", {}, "Layout"), ...rows, el("div", { className: "fields" }, heightField(p), whereSelect([p.id], p.in)));
 /** What a sink takes, and from where. */
 function sinkDetails(p: Place): Node[] {
   const s = sourceOf(p),
@@ -2340,8 +2342,8 @@ function sinkDetails(p: Place): Node[] {
     ...(items.length
       ? [el("h3", {}, "Takes"), el("ul", { className: "items" }, ...items.map((i) => itemRow(p, i, false, sunk(p.id, i), working ? points(i, sunk(p.id, i)) : undefined)))]
       : []),
+    layoutPart(p),
     placeButtons(p),
-    placement(p),
   ];
 }
 /** A sign that tells more while the pointer or the focus is on it. */
@@ -2357,6 +2359,8 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
   const { rows, columns, floors } = stackOf(p, s, copies),
     // What the person chooses stays, also if it is one row.
     put = (stack: { rows: number; floors: number }) => (p.stack = stack),
+    // An empty field: Reflow chooses all three.
+    free = () => (delete p.stack, (p.stack = stackFor(p, s, copies, spreadOf(plan)))),
     /** Each number, with the stack that has it. */
     ways = {
       rows: (v: number) => ({ rows: v, floors }),
@@ -2370,7 +2374,8 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
     },
     gives = (id: keyof typeof ways, v: number) => stackOf({ ...p, stack: ways[id](v) }, s, copies)[id] === v,
     input = (id: keyof typeof ways, value: number, off = false) => {
-      const i = numberInput(id, value, (v) => put(ways[id](v ?? 1)), {
+      const i = numberInput(id, auto ? undefined : value, (v) => (v === undefined ? free() : put(ways[id](v))), {
+        props: { placeholder: String(value) },
         min: 1,
         max: copies,
         whole: true,
@@ -2399,20 +2404,16 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
     { min, max } = space(p, s, copies),
     size = [0, 2, 1].map((k) => Math.round(max[k] - min[k])).join(" × ");
   return [
+    ...(auto ? [] : [button("Reset rows", () => change(free), { id: "reset-rows", className: "quiet", title: "Let Reflow choose the rows, columns and floors" })]),
     el(
       "div",
-      { className: auto ? "fields stack auto" : "fields stack", role: "group", ariaLabel: "Rows, columns and floors" },
+      { className: "fields stack", role: "group", ariaLabel: "Rows, columns and floors" },
       field("Rows", input("rows", rows, fixed)),
       field("Columns", input("columns", columns)),
       field("Floors", input("floors", floors)),
-      button("Auto", () => change(() => (auto ? put({ rows, floors }) : (delete p.stack, (p.stack = stackFor(p, s, copies, spreadOf(plan)))))), {
-        id: "auto-stack",
-        className: "auto-switch",
-        ariaPressed: String(auto),
-        title: auto ? "Reflow chooses these. Press to keep them as they are." : "Let Reflow choose these again",
-      }),
       info("stack-needs", [
         ...(needs.length ? [`A row of ${Math.min(columns, copies)} needs up to ${needs.join(" and ")}.`] : []),
+        auto ? "Reflow chooses the gray numbers." : "Empty a field to let Reflow choose all three.",
         `All ${copies} copies take ${size} m (width × depth × height).`,
         ...(p.most && longest(p) < copies ? [`One belt or pipe is enough for ${longest(p) === 1 ? "one copy" : longest(p) + " copies"}, thus no row is longer.`] : []),
       ]),
@@ -2643,7 +2644,6 @@ function placeDetails(p: Place): Node[] {
   }
   if (speed > 1.00001) settings.push(el("p", { className: "soft", id: "shards" }, counted(pieceShards(s.piece, speed) * copies, "Power Shard")));
   if (m) settings.push(el("div", { className: "fields" }, ...mineFields(p, m)));
-  if (copies > 1 && canStack(s)) settings.push(...stackFields(p, s, copies));
 
   const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)),
     rows = (title: string, l: string[], out: boolean) => (l.length ? [el("h3", {}, title), el("ul", { className: "items" }, ...l.map((i) => row(i, out)))] : []);
@@ -2656,10 +2656,11 @@ function placeDetails(p: Place): Node[] {
         button("Add all that it needs", () => buildChain(p), { className: "primary" }),
       ),
     );
+  parts.push(layoutPart(p, copies > 1 && canStack(s) ? stackFields(p, s, copies) : []));
   parts.push(placeButtons(p));
   if (feeders)
     parts.push(button(`Remove, with the ${feeders} that only ${feeders === 1 ? "feeds" : "feed"} it`, () => removePlace(p.id, true), { id: "remove-all", className: "quiet" }));
-  parts.push(placement(p), ...s.piece.notes.map((n) => el("p", { className: "soft" }, n)));
+  parts.push(...s.piece.notes.map((n) => el("p", { className: "soft" }, n)));
   return [...head, ...tabbed(parts, [...changes(p, s, copies), ...wiring(p, s, copies), ...lineList(metresIn([p]))])];
 }
 /** The raw items that come from outside the plan. */

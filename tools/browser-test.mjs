@@ -950,7 +950,9 @@ await Promise.all([
         await page.locator("#spread").fill(v);
         await placed(page);
       },
-      values = () => Promise.all(["#rows", "#columns", "#floors"].map((id) => page.inputValue(id)));
+      // What Reflow chose stands in an empty field.
+      values = () => page.locator(".stack input").evaluateAll((l) => l.map((i) => i.value || i.placeholder)),
+      chosen = () => page.locator(".stack input").evaluateAll((l) => l.some((i) => i.value));
     check("layout: no slider without a factory", !(await page.locator("#spread").isVisible()));
     await page.click("#example");
     await placed(page);
@@ -959,10 +961,12 @@ await Promise.all([
     const needs = () => page.locator("#stack-needs").textContent(),
       three = await needs();
     check("layout: the output comes first, and then the connections", (await page.locator("#goal").boundingBox()).y < (await page.locator(".items").first().boundingBox()).y);
+    check("layout: the rows are at Layout, below all rates", (await page.locator("#rows").boundingBox()).y > (await page.locator(".items").last().boundingBox()).y);
+    check("layout: nothing to reset at first", !(await chosen()) && !(await page.locator("#reset-rows").count()));
     check("layout: the note does not show at first", !(await page.locator("#stack-needs").isVisible()));
     await page.locator(".info button").hover();
     check("layout: the note shows under the pointer", await page.locator("#stack-needs").isVisible());
-    check(`layout: says what the rows need: ${three}`, /^A row of 3 needs up to Mk\.2 belts\. All 9 copies take \d+ × \d+ × \d+ m/.test(three));
+    check(`layout: says what the rows need: ${three}`, /^A row of 3 needs up to Mk\.2 belts\. Reflow chooses the gray numbers\. All 9 copies take \d+ × \d+ × \d+ m/.test(three));
     await put("#rows", 1);
     check(`layout: a longer row needs a faster belt: ${await needs()}`, /^A row of 9 needs up to Mk\.3 belts/.test(await needs()));
     await put("#rows", 3);
@@ -988,13 +992,14 @@ await Promise.all([
     const rotor = (p) => p.places.find((q) => q.stack && !q.stack.auto);
     check("layout: the slider keeps the rows of the person", rotor(small)?.stack.rows === 2 && rotor(large)?.stack.rows === 2);
     await slide("0");
-    await page.click("#auto-stack");
+    check("layout: shows what the person chose", await chosen());
+    await page.click("#reset-rows");
     await placed(page);
     const [rows, , floors] = await values();
-    check(
-      `layout: compact uses rows and floors: ${rows} and ${floors}`,
-      floors > 1 && !rotor(await saved()) && (await page.getAttribute("#auto-stack", "aria-pressed")) === "true",
-    );
+    check(`layout: compact uses rows and floors: ${rows} and ${floors}`, floors > 1 && !rotor(await saved()) && !(await chosen()));
+    await put("#rows", 3);
+    await put("#floors", "");
+    check("layout: an empty field gives all three back to Reflow", !rotor(await saved()) && !(await chosen()));
     await slide("4");
     check("layout: one row in chains", (await values()).join() === "1,9,1");
     large.places = (await saved()).places;
