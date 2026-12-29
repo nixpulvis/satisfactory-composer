@@ -601,6 +601,10 @@ button.end {
   cursor: crosshair;
   touch-action: none;
 }
+button.end:disabled {
+  opacity: 1;
+  cursor: inherit;
+}
 button.end.out {
   align-items: end;
   padding: 0 14px 0 4px;
@@ -639,7 +643,7 @@ button.end.out {
 .end.out.joined i {
   background: var(--or);
 }
-.end:hover i,
+.end:not(:disabled):hover i,
 .end.fits i {
   border-color: #fff;
   scale: 1.35;
@@ -724,6 +728,13 @@ button.open {
 }
 .card:is(:hover, .on, .limited, :focus-within) .foot label {
   opacity: 1;
+}
+/* There is no space for both. The details of a blueprint have Open too. */
+.card.blueprint:not(.on, .limited) .foot label,
+.card.blueprint:is(.on, .limited) .open {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
 }
 .foot label input:not([type="file"]) {
   width: 66px;

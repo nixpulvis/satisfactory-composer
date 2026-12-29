@@ -1151,6 +1151,37 @@ await Promise.all([
     await add("Alumina Solution");
     check("sinks: take no fluids", (await offers("Alumina Solution", "Silica")) && !(await offers("Alumina Solution", "Alumina Solution")));
   }),
+  // A blueprint opens like an outpost. It shows its machines, and nobody can change them there.
+  visit("inside", "", { width: 1400, height: 900 }, async (page) => {
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      picture = () => page.evaluate(() => document.querySelector("#view canvas").toDataURL()),
+      card = (name) => page.locator(".card", { hasText: name });
+    await page.click("#example");
+    await placed(page);
+    check("inside: only blueprints and outposts open", (await page.locator(".card .open").count()) === 8);
+    const plan = JSON.stringify(await saved()),
+      factory = await picture();
+    await card("Motor Assembler").getByRole("button", { name: "Open" }).click();
+    await drawn(page, 500);
+    const texts = await page.locator(".card.part").allInnerTexts();
+    check(`inside: shows both machines: ${texts}`, texts.length === 2 && texts.every((t) => /Assembler: Motor/.test(t) && /Rotor\s+10\/min/.test(t) && /100%, 15 MW/.test(t)));
+    check("inside: joins them to what comes in and goes out", (await page.locator(".card.gate").count()) === 2 && (await page.locator(".wires .hit").count()) === 6);
+    check("inside: the way back has its name", (await page.locator("#way").innerText()).replace(/\s+/g, " ") === "Factory Motor Assembler x2");
+    const model = await picture();
+    check("inside: the 3D view shows only this blueprint", model !== factory);
+    await page.locator(".card.part .name").first().click();
+    await drawn(page, 300);
+    check("inside: a machine is chosen in both views", (await page.locator(".card.part.on").count()) === 1 && (await picture()) !== model);
+    // Nothing of the plan changes here.
+    await page.keyboard.press("Delete");
+    await page.locator(".wires .hit").first().dispatchEvent("contextmenu");
+    check("inside: nobody can add or remove something", (await page.locator("#add").isDisabled()) && JSON.stringify(await saved()) === plan);
+    await page.locator("#way button", { hasText: "Factory" }).click();
+    check("inside: goes back to the factory", (await page.locator(".card").count()) === 11 && !(await page.locator("#way").isVisible()));
+    const { x, y } = await card("Rotor Assembler").locator(".name").boundingBox();
+    await page.mouse.dblclick(x + 30, y + 10);
+    check("inside: a double-click opens it too", /Rotor Assembler/.test(await page.locator("#way").innerText()));
+  }),
   visit("machines", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       card = (name) => page.locator(".card", { hasText: name }),

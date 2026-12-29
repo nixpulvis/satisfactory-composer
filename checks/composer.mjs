@@ -5,6 +5,7 @@ import path from "node:path";
 import { chainPower, markOf } from "satisfactory-blueprint-viewer/blueprint";
 import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
+import { insideOf } from "../src/inside.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
@@ -49,6 +50,23 @@ for (const g of GUIDE.blueprints) {
     [0, 2].every((k) => Math.abs(p.min[k] + p.max[k]) <= 8 && Math.abs(p.min[k]) % 4 < 0.01),
     `${name}: is not in the middle of its designer`,
   );
+}
+
+// Inside each blueprint, every machine gets all that it needs and has a place for all that it makes, and the openings carry what the plan counts.
+for (const g of EXAMPLES) {
+  const blueprint = exampleBlueprint(g.id),
+    piece = pieceOf(blueprint),
+    { plan, parts, sources } = insideOf({ key: g.id, name: g.name, blueprint, piece }),
+    joined = (id, item, out) => plan.links.some((l) => l.item === item && l[out ? "from" : "to"] === id);
+  check(parts.size === piece.machines.reduce((n, m) => n + m.count, piece.sinks), `${g.name}: ${parts.size} machines inside`);
+  for (const [id, { name, net }] of parts)
+    for (const [item, v] of Object.entries(net)) check(joined(id, item, v > 0), `${g.name}: ${itemName(item)} of the ${name} has no connection inside`);
+  for (const [item, v] of Object.entries(piece.net)) {
+    check(joined(v > 0 ? "outside out" : "outside in", item, v < 0), `${g.name}: ${itemName(item)} does not come through an opening`);
+    const sum = [...parts.values()].reduce((n, p) => n + (p.net[item] ?? 0), 0);
+    check(near(sum, v), `${g.name}: the machines inside make ${sum} ${itemName(item)}, and the blueprint ${v}`);
+  }
+  check(sources.size === plan.places.length, `${g.name}: a machine inside has no source`);
 }
 
 // A saved plan keeps its connections when a blueprint gets a new version with its openings at other places.
