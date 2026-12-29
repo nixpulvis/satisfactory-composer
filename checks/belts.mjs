@@ -37,7 +37,8 @@ import { check, finish, looks, near } from "./looks.mjs";
         for (const l of plan.links) l.way = way;
         arrange(plan, all, work(plan, all));
         const r = work(plan, all),
-          { strands } = waysOf(plan, all, r),
+          found = waysOf(plan, all, r),
+          { strands } = found,
           used = new Map();
         check(!r.problems.length, `${name}: ${JSON.stringify(r.problems)}`);
         for (const l of plan.links) {
@@ -55,7 +56,7 @@ import { check, finish, looks, near } from "./looks.mjs";
               used.set(key, { item: l.item, flow: (used.get(key)?.flow ?? 0) + q.flow });
         }
         for (const { item, flow } of used.values()) check(markFor(flow - 0.1, isFluid(item)), `${name}: ${flow} of ${itemName(item)} on one belt`);
-        looks(plan, all, r, name);
+        looks(plan, all, r, name, found);
       }
   }
   check(process.argv[2] || more > 50, `only ${more} connections have more than one belt`);

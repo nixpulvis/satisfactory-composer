@@ -763,9 +763,6 @@ await Promise.all([
             }
           }, list);
       await page.click("#example");
-      await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
-      await page.locator("#goal").fill("120");
-      await page.keyboard.press("Enter");
       await placed(page);
       await page.click("#arrange");
       await placed(page);
@@ -778,7 +775,7 @@ await Promise.all([
         }).observe(document.querySelector("#working"), { attributes: true }),
       );
       if (worker) await page.evaluate(() => (window.held = []));
-      // A large factory with short belts takes long.
+      // Short belts take the longest. The answer waits for the test, or the page works it out itself, thus the factory can be small.
       await slide(0);
       await page.waitForFunction(() => window.signed, undefined, { timeout: 60000 });
       if (worker) {
