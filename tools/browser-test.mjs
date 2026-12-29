@@ -555,7 +555,7 @@ await Promise.all([
     );
     await half(page, "Build");
     const lines = await page
-      .locator("#chosen .lines li")
+      .locator("#parts li:has(.swatch)")
       .evaluateAll((l) => l.map((e) => [e.innerText.replace(/\s+/g, " "), getComputedStyle(e.querySelector(".swatch")).backgroundColor]));
     check(
       `row: lists its belts with their colors: ${JSON.stringify(lines)}`,
@@ -593,9 +593,86 @@ await Promise.all([
     // The ingots leave on belts that part later: the list has the belt that carries them all, as in the model.
     await page.locator('.hit[data-wire$="Desc_IronIngot"]').dispatchEvent("pointerdown", { button: 0 });
     await placed(page);
-    await page.waitForSelector("#chosen .lines li");
-    const list = (await page.locator("#chosen .lines li").allInnerTexts()).map((t) => t.split(/\n/)[0].trim());
+    await page.waitForSelector("#parts li:has(.swatch)");
+    const list = (await page.locator("#parts li:has(.swatch)").allInnerTexts()).map((t) => t.split(/\n/)[0].trim());
     check(`shared: a connection lists the belts of the model, each one once: ${list}`, list.includes("Belt Mk.6") && new Set(list).size === list.length);
+  }),
+  // The numbers that the person set, several blueprints at once, and the lists for the game.
+  visit("details", "", {}, async (page) => {
+    const card = (name) => page.locator(".card", { hasText: name }).first(),
+      open = (name) => card(name).locator(".name").click(),
+      put = async (id, v) => {
+        await page.fill(id, String(v));
+        await page.press(id, "Tab");
+        await placed(page);
+      },
+      texts = async (q) => (await page.locator(q).allTextContents()).map((s) => s.trim()),
+      list = async (q) => Object.fromEntries(await page.locator(`${q} li .pair`).evaluateAll((l) => l.map((e) => [...e.children].map((c) => c.textContent)))),
+      saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      factory = async () => {
+        await page.click("#close");
+        // If the factory was open before, it shows again.
+        if (await page.isVisible("#summary")) await page.click("#summary");
+      };
+    await page.click("#example");
+    await placed(page);
+    await page.click("#summary");
+    check("details: no constraints at first", !(await page.locator("#constraints").count()));
+    await open("Stator Assembler");
+    await put("#limit", 2);
+    await put("#clock", 150);
+    await open("Rotor Assembler");
+    await put("#goal", 40);
+    await factory();
+    const all = await texts("#constraints li");
+    check(`details: the factory lists what is set: ${all}`, all.join().includes("2 copies, 150%") && all.join().includes("40/min") && all.length === 2);
+    await page.getByLabel("Clear Rotor Assembler").click();
+    check("details: clears one", (await texts("#constraints li")).length === 1 && !(await page.locator("#clear-all").count()));
+
+    await open("Steel Pipe Constructor");
+    await card("Wire Constructor")
+      .locator(".name")
+      .click({ modifiers: ["Shift"] });
+    await card("Stator Assembler")
+      .locator(".name")
+      .click({ modifiers: ["Shift"] });
+    const several = await page.locator("#chosen").innerText();
+    check(
+      `details: several blueprints: ${several.split("\n").slice(0, 3)}`,
+      /^3 chosen/.test(several) && /MW/.test(several) && /Makes\s+Stator/.test(several) && !/Steel Pipe\s/.test(several),
+    );
+    check("details: their clock speeds are different", (await page.getAttribute("#clock", "placeholder")) === "Different");
+    await put("#clock", 200);
+    check("details: one clock speed for all of them", (await saved()).places.filter((p) => p.clock === 2).length === 3 && (await page.inputValue("#clock")) === "200");
+    await page.click("#clear-all");
+    check("details: clears all", !(await saved()).places.some((p) => p.clock || p.limit) && !(await page.locator("#constraints").count()));
+
+    await open("Stator Assembler");
+    await put("#limit", 2);
+    await put("#clock", 150);
+    await half(page, "Build");
+    const place = await list("#place"),
+      parts = await list("#parts"),
+      added = await list("#added");
+    check(`details: says what to place: ${JSON.stringify(place)}`, /^2/.test(place.Copies) && place["Clock of each machine"] === "150%" && place["Power Shards"] === "4");
+    check(`details: all parts, and what the blueprints do not have: ${JSON.stringify(added)}`, parts.Assembler === "4" && !added.Assembler && added["Power Shard"] === "4");
+    await page.check("#built");
+    check("details: the card shows what is built", (await card("Stator Assembler").locator(".is-built").count()) === 1);
+    await half(page, "Plan");
+    await put("#limit", 3);
+    check("details: more copies are not built yet", !(await card("Stator Assembler").locator(".is-built").count()));
+    await half(page, "Build");
+    check("details: says how many are built", /2 of 3/.test(await page.locator("label.built").innerText()));
+    await factory();
+    const whole = await list("#added");
+    check(
+      `details: the factory has all that is added: ${JSON.stringify(whole)}`,
+      whole["Miner Mk.2"] && whole.Hypertube && whole["Power Shard"] === "6" && (await page.locator("#to-change li").count()) > 0,
+    );
+    // Single machines are in no blueprint, thus there is one list.
+    await page.locator("#close").click();
+    await open("Iron Ore Mine");
+    check("details: a mine has one list of parts", (await page.locator("#parts").count()) === 1 && !(await page.locator("#added").count()));
   }),
   // Two blueprints share a belt of ingots. One of them needs few, thus its belts are slower than in its file, inside and outside.
   visit("slow", "", {}, async (page) => {
@@ -617,8 +694,8 @@ await Promise.all([
     await page.waitForSelector(".card");
     await placed(page);
     const lines = async () => {
-        await page.waitForSelector("#chosen .lines li");
-        return (await page.locator("#chosen .lines li").allInnerTexts()).map((t) => t.split(/\n/)[0].trim()).join();
+        await page.waitForSelector("#parts li:has(.swatch)");
+        return (await page.locator("#parts li:has(.swatch)").allInnerTexts()).map((t) => t.split(/\n/)[0].trim()).join();
       },
       inside = async (name) => {
         await page.locator(".card .name", { hasText: name }).click();

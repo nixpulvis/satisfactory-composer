@@ -65,6 +65,8 @@ export interface Place {
    * plans from before can have a number.
    */
   goal?: Goal & { auto?: boolean };
+  /** How many copies there were when the person marked it as built. */
+  built?: number;
   /** The corner of its card in the graph. */
   node?: [x: number, y: number];
   /** The outpost that it is in. */

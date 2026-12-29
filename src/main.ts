@@ -1,7 +1,19 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
-import { BlueprintError, chainPower, drawBlueprint, fromDrop, fromInput, markOf, readBlueprint, type Added, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import {
+  BlueprintError,
+  LAYERS,
+  chainPower,
+  drawBlueprint,
+  fromDrop,
+  fromInput,
+  kindOf,
+  markOf,
+  readBlueprint,
+  type Added,
+  type Blueprint,
+} from "satisfactory-blueprint-viewer/blueprint";
 import {
   MAT,
   Model,
@@ -935,16 +947,28 @@ const standardMachine = (item: string) => {
 const standardFor = (p: Place) => (recipeOf(p.source) ? standardMachine : standardBlueprint);
 
 // ---- The 3D view ----
-/** How many metres of each belt and each pipe there are, by a key such as "Belt Mk.2". */
-type Metres = Map<string, number>;
+/** What to build, by its name: how many of each building, and how many metres of each belt and each pipe, such as "Belt Mk.2". */
+type Parts = Map<string, number>;
 const lineKey = (pipe: boolean, mark: number) => `${pipe ? "Pipe" : "Belt"} Mk.${mark}`,
-  addMetres = (to: Metres, key: string, length: number) => to.set(key, (to.get(key) ?? 0) + length),
+  addPart = (to: Parts, key: string, n: number) => to.set(key, (to.get(key) ?? 0) + n),
+  layers = Object.keys(LAYERS),
+  /** The place of each part in the lists: the machines first, and the floors and the walls last. */
+  ranks = new Map<string, number>([
+    ["Power Shard", 0.5],
+    ["Hypertube", 2.5],
+  ]),
+  rankOf = (key: string) => ranks.get(key) ?? (key.startsWith("Pipe Mk") ? 2 : 1),
+  addBuilding = (to: Parts, type: string, n = 1) => {
+    const { name, layer } = kindOf(type);
+    ranks.set(name, layers.indexOf(layer));
+    addPart(to, name, n);
+  },
   lengthOf = (path: Vec3[]) => path.slice(1).reduce((sum, q, i) => sum + Math.hypot(...q.map((v, k) => v - path[i][k])), 0);
 const shapes = new Map<string, THREE.Object3D>(),
   /** The belts in each shape, for the items on them. */
   belts = new Map<string, Vec3[][]>(),
-  /** The metres of belt and pipe in a shape, by their mark. */
-  metres = new Map<string, Metres>();
+  /** The parts of a shape. */
+  partsOf = new Map<string, Parts>();
 /** The models of a blueprint, with each set of marks, are made again when its file changes. */
 const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === source || k.startsWith(source + " ")).forEach((k) => shapes.delete(k));
 /** The model of a blueprint, for all copies with the same belts. A mine has the belt that its row needs, and nothing comes from before its first node. */
@@ -961,13 +985,14 @@ function shapeAs(key: string, blueprint: () => Blueprint) {
   if (!g) {
     const m = new Model(document.createElement("div"));
     const file = chained && !key.startsWith("file:") ? chainPower(blueprint()) : blueprint(),
-      own: Metres = new Map();
+      own: Parts = new Map();
     drawBlueprint(m, file);
     for (const b of file.buildings) {
       const path = b.path ?? (b.top && [[0, 0, 0] as Vec3, b.top]);
-      if (path && /^(Conveyor|Pipeline)/.test(b.type)) addMetres(own, lineKey(b.type.startsWith("Pipeline"), markOf(b)), lengthOf(path));
+      if (path && /^(Conveyor|Pipeline)/.test(b.type)) addPart(own, lineKey(b.type.startsWith("Pipeline"), markOf(b)), lengthOf(path));
+      else if (kindOf(b.type).shape.is !== "wire") addBuilding(own, b.type);
     }
-    metres.set(key, own);
+    partsOf.set(key, own);
     // The items of all copies are one part, thus they are not in the shape of one.
     m.items.forEach((i) => i.o.removeFromParent());
     belts.set(
@@ -977,7 +1002,7 @@ function shapeAs(key: string, blueprint: () => Blueprint) {
     g = m.root;
     shapes.set(key, g);
   }
-  return { g, belts: belts.get(key)!, metres: metres.get(key)! };
+  return { g, belts: belts.get(key)!, parts: partsOf.get(key)! };
 }
 /** The model of each copy of a place. Its belts are as fast as its place in the row needs. */
 function shapesOf(p: Place) {
@@ -1004,21 +1029,55 @@ function shapesOf(p: Place) {
     return machineShapeOf(s, marks, !column, column === stack.columns - 1 || i === n - 1);
   };
 }
-/** The belts and the pipes of some places: in the copies, between them, and in front of their rows. */
-function metresIn(places: Place[]): Metres {
-  const all: Metres = new Map();
+/** What to build: everything, and what a person adds to the blueprints by hand. */
+interface PartList {
+  all: Parts;
+  added: Parts;
+}
+/** The parts of some places, and of the connections and the utility lines between them. */
+function partsFor(places: Place[], own: Strand[] = []): PartList {
+  const inside: Parts = new Map(),
+    added: Parts = new Map(),
+    split = (pipe: boolean, type: string, n = 1) => addBuilding(added, pipe ? "PipelineJunction_Cross" : type, n);
   for (const p of places) {
-    const { copies } = result.copies[p.id];
+    const { copies, speed } = result.copies[p.id];
     if (!copies) continue;
     const s = sourceOf(p),
       stack = stackOf(p, s, copies),
       shapeAt = shapesOf(p),
-      rate = (port: Port) => rateAt(plan, p, s, port, result);
-    for (let i = 0; i < copies; i++) for (const [key, m] of shapeAt(i).metres) addMetres(all, key, m);
-    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) addMetres(all, lineKey(port.pipe, beltMark((rate(port) / copies) * behind, port.pipe)), lengthOf(path));
-    for (const { port, parts } of stack.feeds) for (const { path, share } of parts) addMetres(all, lineKey(port.pipe, beltMark(rate(port) * share, port.pipe)), lengthOf(path));
+      rate = (port: Port) => rateAt(plan, p, s, port, result),
+      shards = pieceShards(s.piece, speed) * copies,
+      { w, l } = sizeOf(s),
+      tiles = (m: number) => Math.ceil(m / 8 - 1e-6);
+    // A single machine is in no blueprint.
+    for (let i = 0; i < copies; i++) for (const [key, n] of shapeAt(i).parts) addPart(isSingle(p) ? added : inside, key, n);
+    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) addPart(added, lineKey(port.pipe, beltMark((rate(port) / copies) * behind, port.pipe)), lengthOf(path));
+    for (const { port, parts, joints, holes } of stack.feeds) {
+      for (const { path, share } of parts) addPart(added, lineKey(port.pipe, beltMark(rate(port) * share, port.pipe)), lengthOf(path));
+      if (joints.length) split(port.pipe, port.out ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter", joints.length);
+      if (holes.length) addBuilding(added, "FoundationPassthrough_Pipe", holes.length);
+    }
+    if (shards) addPart(added, "Power Shard", shards);
+    // The floor of a blueprint without one, and the part in front of its rows (wiringSteps).
+    const front = new Set(stack.feeds.filter((f) => f.line).map((f) => f.port.at[2] > (s.piece.min[2] + s.piece.max[2]) / 2)).size,
+      floor = tiles(w * stack.columns) * (front + (s.piece.slab ? tiles(l * stack.rows) : 0)) * stack.floors;
+    if (floor) addBuilding(added, "Foundation_8x1_01", floor);
   }
-  return all;
+  const ids = new Set(own.map((l) => l.id)),
+    ours = (links: string[]) => links.some((id) => ids.has(id));
+  for (const { path, pipe, rate } of linesBetween(own)) addPart(added, lineKey(pipe, beltMark(rate, pipe)), lengthOf(path));
+  for (const q of splits) if (ours(q.links)) split(isFluid(q.item), q.merges ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter");
+  for (const q of joins) if (ours([...q.first, ...q.rest])) split(q.pipe, "ConveyorAttachmentMergerPriority");
+  for (const q of overflows) if (ours([q.link])) addBuilding(added, "ConveyorAttachmentSplitterSmart");
+  for (const s of utilityLines) {
+    if (!ours(s.links)) continue;
+    addBuilding(added, "Foundation_8x1_01", foundationsOf(s));
+    addPart(added, "Hypertube", s.length);
+    addBuilding(added, "PowerPoleMk1", pointsAlong(s.path, POLE).length);
+  }
+  const all = new Map(inside);
+  for (const [key, n] of added) addPart(all, key, n);
+  return { all, added };
 }
 /** A part of a belt or a pipe between the places. */
 interface Stretch {
@@ -1050,28 +1109,31 @@ function linesBetween(own: Iterable<Strand>): Stretch[] {
   const ids = new Set([...own].map((l) => l.id));
   return stretched.list.filter(({ links }) => links.some((id) => ids.has(id)));
 }
-/** The belts and the pipes that some connections use. What two of them share counts once. */
-function metresOf(own: Strand[]): Metres {
-  const all: Metres = new Map();
-  for (const { path, pipe, rate } of linesBetween(own)) addMetres(all, lineKey(pipe, beltMark(rate, pipe)), lengthOf(path));
-  return all;
-}
-/** The name of a belt or a pipe, with its color in the 3D view. */
-const lineName = (key: string) => {
+/** The name of a part. A belt or a pipe has its color in the 3D view. */
+const partName = (key: string): Child => {
+  if (!isLine(key)) return key;
   const mark = +key.slice(-1),
     swatch = el("i", { className: "swatch" });
   swatch.style.background = cssColor((key.startsWith("Pipe") ? MAT.pipe : beltMaterial(mark)).color.getHex());
   return el("span", {}, swatch, key);
 };
-/** Which belts and pipes there are, and how long all of them are. */
-function lineList(...lists: Metres[]): Node[] {
-  const all: Metres = new Map();
-  for (const l of lists) for (const [key, m] of l) addMetres(all, key, m);
-  const rows = [...all].filter(([, m]) => m > 0.5).sort(([a], [b]) => a.localeCompare(b));
+const isLine = (key: string) => /^(Belt|Pipe) Mk\.\d$/.test(key);
+function partRows(id: string, title: string, parts: Parts): Node[] {
+  const rows = [...parts].filter(([, n]) => n > 0.5).sort(([a], [b]) => rankOf(a) - rankOf(b) || a.localeCompare(b));
   if (!rows.length) return [];
-  const title = ["Belt", "Pipe"].filter((k) => rows.some(([key]) => key.startsWith(k))).map((k) => k + "s").join(" and "); // prettier-ignore
-  return [el("h3", {}, title.replace("and P", "and p")), el("div", { className: "lines" }, ul(rows.map(([key, m]) => [lineName(key), `${number(Math.round(m))} m`])))];
+  return [
+    el("h3", {}, title),
+    el("div", { id, className: "lines" }, ul(rows.map(([key, n]) => [partName(key), number(Math.round(n)) + (isLine(key) || key === "Hypertube" ? " m" : "")]))),
+  ];
 }
+/** All parts, and then those that no blueprint brings. Without a blueprint, the two are the same. */
+const partLists = (places: Place[], own?: Strand[]): Node[] => {
+  const { all, added } = partsFor(places, own);
+  return [
+    ...partRows("parts", "All parts", all),
+    ...(places.some((p) => !isSingle(p) && result.copies[p.id].copies) ? partRows("added", "In addition to the blueprints", added) : []),
+  ];
+};
 const GROUND = new THREE.LineBasicMaterial({ color: 0x3a3c45 }),
   PICKED = new THREE.LineBasicMaterial({ color: 0xfa9549 }),
   mark = (color: number) => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }),
@@ -1610,6 +1672,7 @@ function showGraph() {
       count: copies ? `${number(copies)} ×` : "Not used",
       speed: copies ? `at ${percent(speed)}` : undefined,
       // A clock speed is only the highest one. If less is enough, the card shows both.
+      built: isBuilt(c),
       set: { count: c.limit !== undefined, speed: c.clock !== undefined && (speed > c.clock * 0.9995 || percent(c.clock)) },
       held: heldText(c.id, false),
       warn: problems([c.id]),
@@ -2026,7 +2089,7 @@ function wayDetails(): Node[] {
       el("p", { className: "big" }, rateText(b.item, flow)),
       el("p", { className: "soft" }, `${title(b.from)} to ${title(b.to)}`),
       el("div", { className: "fields" }, field("Goes on", select, true)),
-      ...lineList(metresOf(own)),
+      ...partLists([], own),
     ];
   const meet = joins.find((j) => own.some((l) => j.first.includes(l.id) || j.rest.includes(l.id)));
   if (meet) {
@@ -2059,11 +2122,12 @@ function wayDetails(): Node[] {
   );
   return parts;
 }
+const foundationsOf = (s: UtilityLine) => Math.ceil(s.length / 8) * s.decks;
 const utilityLineParts = (s: UtilityLine): [Child, string][] => [
   ["Length", `${Math.round(s.length)} m`],
   ["Belts and pipes on it", String(s.lines)],
   ...(s.decks > 1 ? [["Decks, one above the other", String(s.decks)] as [Child, string]] : []),
-  ["Foundations", String(Math.ceil(s.length / 8) * s.decks)],
+  ["Foundations", String(foundationsOf(s))],
   ["Pairs of legs", String(s.legs.length)],
   ["Hypertube", `${Math.round(s.length)} m`],
   ["Power poles", String(pointsAlong(s.path, POLE).length)],
@@ -2202,27 +2266,128 @@ function remake(p: Place, key: string) {
   if (mine(key)) p.source = key;
 }
 const button = (text: string, onclick: () => void, props: Record<string, unknown> = {}) => el("button", { type: "button", onclick, ...props }, text);
-function severalDetails(): Node[] {
+/** Take away the numbers that the person set. */
+function free(p: Place) {
+  delete p.limit;
+  delete p.clock;
+  if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: sourceOf(p).piece.net[p.goal.item], auto: true, most: true };
+}
+/** The outputs, the counts and the clock speeds that the person set. */
+function constraints(places: Place[]): Node[] {
+  const some = places.flatMap((p) => {
+    const texts = [
+      ...(p.goal && !p.goal.auto ? [rateText(p.goal.item, p.goal.rate)] : []),
+      ...(p.limit !== undefined ? [`${number(p.limit)} ${copyWord(p, p.limit)}`] : []),
+      ...(p.clock !== undefined ? [percent(p.clock)] : []),
+    ];
+    return texts.length ? [{ p, text: texts.join(", ") }] : [];
+  });
+  if (!some.length) return [];
+  const { short } = result;
   return [
-    el("h2", {}, `${many.length} chosen`),
+    el("h3", {}, "Constraints"),
     el(
-      "div",
-      { className: "files" },
-      keyed("Make an outpost", "G", () => moveTo(many, "new"), { className: "primary", id: "group" }),
+      "ul",
+      { id: "constraints" },
+      ...some.map(({ p, text }) => {
+        const { name } = sourceOf(p);
+        return el(
+          "li",
+          { className: "pair" },
+          button(name, () => goTo(p.id)),
+          el(
+            "span",
+            { className: short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)) ? "held" : "set" },
+            text,
+            button("×", () => change(() => free(p)), { className: "off", ariaLabel: `Clear ${name}`, title: "Clear" }),
+          ),
+        );
+      }),
     ),
+    ...(some.length > 1 ? [button("Clear all", () => change(() => some.forEach((q) => free(q.p))), { id: "clear-all", className: "quiet" })] : []),
+  ];
+}
+/** One clock speed for all that the person chose. */
+function sharedClock(places: Place[]): Node[] {
+  const some = places.filter((p) => Object.values(sourceOf(p).piece.net).some((v) => v > 0));
+  if (!some.length) return [];
+  const top = Math.min(...some.map((p) => topSpeed(sourceOf(p)))),
+    same = <T>(f: (p: Place) => T) => (some.every((p) => f(p) === f(some[0])) ? f(some[0]) : undefined),
+    now = same((p) => p.clock),
+    speed = same((p) => percent(result.copies[p.id].speed));
+  return [
     el(
       "div",
-      { className: "actions" },
-      copyButton(),
-      keyed("Remove", "Del", () => removeAll(many)),
+      { className: "fields" },
+      field(
+        "Clock",
+        withUnit(
+          numberInput(
+            "clock",
+            now && +(now * 100).toFixed(4),
+            (v) =>
+              some.forEach((p) => {
+                if (v) p.clock = v / 100;
+                else delete p.clock;
+              }),
+            {
+              min: 1,
+              max: +(top * 100).toFixed(2),
+              why: top < MOST_CLOCK ? "Faster than that, one of the machines, belts or pipes can't keep up." : undefined,
+              props: {
+                placeholder: some.some((p) => p.clock !== undefined) || !speed ? "Different" : speed.replace("%", ""),
+                title: "The highest clock speed of all that you chose. Leave it empty to take what is needed, up to 100%.",
+              },
+            },
+          ),
+          "%",
+        ),
+        true,
+      ),
     ),
   ];
 }
-/** The belts and the pipes in an outpost. */
-function insideLines(id: string) {
-  const places = placesIn(plan, id),
-    inside = (q: string) => places.some((p) => p.id === q);
-  return lineList(metresIn(places), metresOf(strands.filter((l) => inside(l.from) && inside(l.to))));
+function severalDetails(): Node[] {
+  const places = [...new Set(many.flatMap((id) => (byId(id) ? [byId(id)] : placesIn(plan, id))))];
+  return [
+    el("h2", {}, `${many.length} chosen`),
+    ...(places.length ? [sizeText(places)] : []),
+    ...tabbed(
+      [
+        ...sharedClock(places),
+        ...tradeLists(tradeOf(plan, sources, result, new Set(places.map((p) => p.id))), "Needs"),
+        ...constraints(places),
+        el(
+          "div",
+          { className: "files" },
+          keyed("Make an outpost", "G", () => moveTo(many, "new"), { className: "primary", id: "group" }),
+        ),
+        el(
+          "div",
+          { className: "actions" },
+          copyButton(),
+          keyed("Remove", "Del", () => removeAll(many)),
+        ),
+      ],
+      buildFor(places),
+    ),
+  ];
+}
+/** What to build for some places: the blueprints and the machines, what to change in them, and all parts. */
+function buildFor(places: Place[]): Node[] {
+  const has = new Set(places.map((p) => p.id)),
+    changed = places.flatMap((p): [Child, string][] => {
+      const { marks } = changesOf(p, sourceOf(p), result.copies[p.id].copies);
+      return marks.length ? [[button(sourceOf(p).name, () => goTo(p.id)), marks.join(", ")]] : [];
+    });
+  return [
+    ...toBuild(places),
+    ...(changed.length ? [el("h3", {}, "Belts and pipes to change"), el("div", { id: "to-change" }, ul(changed))] : []),
+    ...partLists(
+      places,
+      strands.filter((l) => has.has(l.from) && has.has(l.to)),
+    ),
+  ];
 }
 function outpostDetails(o: Outpost): Node[] {
   const name = el("input", {
@@ -2243,6 +2408,7 @@ function outpostDetails(o: Outpost): Node[] {
       [
         el("div", { className: "fields" }, field("Name", name, true)),
         ...tradeLists(tradeOf(plan, sources, result, o.id), "Needs"),
+        ...constraints(places),
         el(
           "div",
           { className: "actions" },
@@ -2253,7 +2419,7 @@ function outpostDetails(o: Outpost): Node[] {
         el("div", { className: "fields" }, whereSelect([o.id], o.in)),
         button("Take apart", () => change(() => dissolve(plan, o.id)), { className: "quiet", title: "Remove the outpost, but keep the blueprints" }),
       ],
-      [...toBuild(places), ...insideLines(o.id)],
+      buildFor(places),
     ),
   ];
 }
@@ -2321,7 +2487,6 @@ const heightField = (p: Place) =>
     numberInput("height", p.y, (v) => (p.y = v ?? 0), { props: { step: "4" }, run: (f) => byHand(p, f) }),
     true,
   );
-/** Where it is. This changes no rate, thus it is apart from the settings that do. */
 /** How the copies stand, and where. This changes no rate. */
 const layoutPart = (p: Place, rows: Node[] = []) =>
   el("div", { id: "layout" }, el("h3", {}, "Layout"), ...rows, el("div", { className: "fields" }, heightField(p), whereSelect([p.id], p.in)));
@@ -2428,14 +2593,65 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
     ),
   ];
 }
+/** If a person marked it as built. More copies than then are still to build. */
+const isBuilt = (p: Place) => !!p.built && p.built >= result.copies[p.id].copies;
+function builtBox(p: Place, props: Record<string, unknown> = {}) {
+  const { copies } = result.copies[p.id],
+    b = el("input", { type: "checkbox", checked: isBuilt(p), onchange: () => change(() => (b.checked ? (p.built = copies) : delete p.built)), ...props });
+  return b;
+}
+/** What to place in the game, and the settings of its machines. */
+function toPlace(p: Place, s: Source): Node[] {
+  const { copies, speed } = result.copies[p.id],
+    m = mineOf(p.source),
+    recipe = recipeOf(p.source);
+  if (!copies) return [];
+  const { rows, columns, floors } = stackOf(p, s, copies),
+    { machines } = s.piece,
+    clocks = new Set(machines.map((g) => g.clock)),
+    lines = [
+      ...(rows > 1 ? [`${rows} rows`] : []),
+      ...(rows > 1 || floors > 1 ? [`${rows > 1 ? "of " : "rows of "}${columns}`] : []),
+      ...(floors > 1 ? [`on ${floors} floors`] : []),
+    ].join(" "),
+    shards = pieceShards(s.piece, speed) * copies,
+    first = copyWord(p, 2);
+  return [
+    el("h3", {}, "What to place"),
+    el(
+      "div",
+      { id: "place" },
+      ul([
+        [first[0].toUpperCase() + first.slice(1), number(copies) + (m && purities(m.item).length > 1 ? `, ${m.purity}` : "") + (lines ? ` in ${lines}` : "")],
+        ...(recipe ? ([["Recipe", RECIPES[recipe].name]] as [Child, string][]) : []),
+        // The machines of a blueprint can have clock speeds of their own.
+        ...(clocks.size > 1
+          ? machines.map((g): [Child, string] => [`Clock of ${g.count} × ${RECIPES[g.recipe]?.name ?? "machine"}`, percent(g.clock * speed)])
+          : [["Clock of each machine", percent((machines[0]?.clock ?? 1) * speed)] as [Child, string]]),
+        ...(shards ? ([["Power Shards", number(shards)]] as [Child, string][]) : []),
+      ]),
+    ),
+    el(
+      "label",
+      { className: "built" },
+      builtBox(p, { id: "built" }),
+      "Built",
+      ...(p.built && !isBuilt(p) ? [el("span", { className: "soft" }, `${number(p.built)} of ${number(copies)}`)] : []),
+    ),
+  ];
+}
 /** The name of an opening, from the item that it has in this plan. */
 const portName = (p: Place, port: Port) => `${itemName(itemAt(plan, p, sourceOf(p), port) ?? "")} ${port.out ? "out" : "in"}: `;
-/** The belts and the pipes to upgrade or to downgrade in the blueprint, so that they are as in the 3D view. */
-function changes(p: Place, s: Source, copies: number): Node[] {
+/** The belts and the pipes to upgrade or to downgrade in the blueprint, so that they are as in the 3D view: the marks, and where they go. */
+function changesOf(p: Place, s: Source, copies: number): { marks: string[]; list: Node[] } {
+  const marks = new Set<string>();
   // The belts of single machines are not in a file, thus the model has the right ones.
-  if (!copies || !canStack(s) || recipeOf(s.key)) return [];
+  if (!copies || !canStack(s) || recipeOf(s.key)) return { marks: [], list: [] };
   const { columns } = stackOf(p, s, copies),
-    markText = (mark: number, down: boolean) => `${down ? "down to " : ""}Mk.${mark}`,
+    markText = (mark: number, down: boolean) => {
+      marks.add(`Mk.${mark}`);
+      return `${down ? "down to " : ""}Mk.${mark}`;
+    },
     say = (n: number, i: number, isNew: boolean) => {
       if (n === (isNew ? columns - 1 : columns)) return isNew ? " between the copies" : "";
       return ` ${isNew ? "after" : "in"} the ` + (i ? `next ${n > 1 ? n : "one"}` : n > 1 ? `first ${n} copies` : "first copy");
@@ -2451,6 +2667,11 @@ function changes(p: Place, s: Source, copies: number): Node[] {
       return mark && mark !== built ? [markText(mark, mark < built)] : [];
     });
   if (other.length) list.push(el("li", {}, el("b", {}, "At the machines: "), [...new Set(other)].sort().join(", ")));
+  return { marks: [...marks].sort(), list };
+}
+function changes(p: Place, s: Source, copies: number): Node[] {
+  const { list } = changesOf(p, s, copies),
+    { columns } = stackOf(p, s, copies);
   if (!list.length) return [];
   const how = "The 3D view shows these belts and pipes, and the blueprint has others." + (columns > 1 ? " The first copy is the one at the opening." : "");
   return [el("h3", {}, "What to change"), el("ul", { id: "changes" }, ...list), el("p", { className: "soft" }, how)];
@@ -2669,7 +2890,7 @@ function placeDetails(p: Place): Node[] {
   if (feeders)
     parts.push(button(`Remove, with the ${feeders} that only ${feeders === 1 ? "feeds" : "feed"} it`, () => removePlace(p.id, true), { id: "remove-all", className: "quiet" }));
   parts.push(...s.piece.notes.map((n) => el("p", { className: "soft" }, n)));
-  return [...head, ...tabbed(parts, [...changes(p, s, copies), ...wiring(p, s, copies), ...lineList(metresIn([p]))])];
+  return [...head, ...tabbed(parts, [...toPlace(p, s), ...changes(p, s, copies), ...wiring(p, s, copies), ...partLists([p])])];
 }
 /** The raw items that come from outside the plan. */
 const missing = () =>
@@ -2751,7 +2972,15 @@ function toBuild(places: Place[]): Node[] {
   const list = (title: string, some: Place[]) => {
     const rows = some.map((p): [Child, string] => {
       const { copies: n, speed } = result.copies[p.id];
-      return [button(sourceOf(p).name, () => goTo(p.id)), n ? `${n} at ${percent(speed)}` : "0"];
+      return [
+        el(
+          "span",
+          { className: "todo" },
+          builtBox(p, { ariaLabel: `${sourceOf(p).name}: built`, title: "Built", disabled: !n }),
+          button(sourceOf(p).name, () => goTo(p.id)),
+        ),
+        (p.built && !isBuilt(p) ? `${number(p.built)} of ` : "") + (n ? `${n} at ${percent(speed)}` : "0"),
+      ];
     });
     return rows.length ? [el("h3", {}, title), ul(rows)] : [];
   };
@@ -2780,18 +3009,18 @@ function total(): Node[] {
         ...(n ? [fold(`${n} thing${n === 1 ? "" : "s"} to look at`, ...problems)] : []),
         ...tradeLists(tradeOf(plan, sources, result, undefined), "Needs from outside"),
         ...(missing().length ? [el("div", { className: "files" }, button("Add mines for these", addMines, { id: "add-mines", className: "primary" }))] : []),
+        ...constraints(plan.places),
         ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
         ...(mined.size ? [el("h3", {}, "From the ground"), ul(rates(Object.fromEntries(mined)))] : []),
       ],
       [
-        ...toBuild(plan.places),
+        ...buildFor(plan.places),
         ...(utilityLines.length
           ? [
               el("h3", {}, "Utility lines"),
               ul(utilityLines.map((s) => [`${nameOf(s.from)} to ${nameOf(s.to)}`, `${Math.round(s.length)} m, ${s.lines === 1 ? "1 line" : s.lines + " lines"}`])),
             ]
           : []),
-        ...lineList(metresIn(plan.places), metresOf(strands)),
       ],
     ),
   ];

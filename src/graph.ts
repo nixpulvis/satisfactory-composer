@@ -27,6 +27,8 @@ export interface Card {
   count: string;
   /** How fast its copies are. */
   speed?: string;
+  /** The person marked it as built. */
+  built?: boolean;
   /** Which of the two the person set. If the copies don't need all of the speed that is set, it is a text of its own. */
   set?: { count: boolean; speed: boolean | string };
   /** Why the limit is too low. */
@@ -365,6 +367,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
                 "div",
                 { className: "foot" },
                 el("b", { className: c.held ? "held" : c.set?.count ? "set" : "", title: c.held ?? "" }, c.count),
+                ...(c.built ? [el("span", { className: "is-built", title: "Built" }, "✓")] : []),
                 ...(c.speed
                   ? [
                       el(

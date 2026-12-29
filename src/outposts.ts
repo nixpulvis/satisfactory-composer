@@ -27,9 +27,9 @@ export function pathTo(plan: Plan, level: Level): Outpost[] {
   return o ? [...pathTo(plan, o.in), o] : [];
 }
 
-/** The items that go in and out of an outpost, and how many in a minute. */
-export function tradeOf(plan: Plan, sources: Sources, result: Result, level: Level) {
-  const inside = new Set(placesIn(plan, level).map((p) => p.id)),
+/** The items that go in and out of an outpost, or of some blueprints by their ids, and how many in a minute. */
+export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Level | Set<string>) {
+  const inside = some instanceof Set ? some : new Set(placesIn(plan, some).map((p) => p.id)),
     all = { in: new Map<string, number>(), out: new Map<string, number>() };
   for (const p of plan.places) {
     if (!inside.has(p.id)) continue;
@@ -130,7 +130,8 @@ export function copyOf(plan: Plan, ids: string[]): Clip {
     // What the person chose is in no outpost of the copy.
     out = <T extends Place | Outpost>(q: T): T => (ids.includes(q.id) ? { ...q, in: undefined } : q);
   return {
-    places: places.map(out),
+    // Nobody built the copy yet.
+    places: places.map((p) => ({ ...out(p), built: undefined })),
     links: plan.links.filter((l) => has.has(l.from) && has.has(l.to)),
     outposts: (plan.outposts ?? []).filter((o) => inside(o.id)).map(out),
   };

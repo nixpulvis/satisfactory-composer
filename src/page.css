@@ -729,6 +729,50 @@ button.open {
 .card .held {
   color: var(--bad);
 }
+#constraints .set {
+  color: var(--set);
+}
+#constraints .held {
+  color: var(--bad);
+}
+#constraints button.off {
+  display: inline-flex;
+  justify-content: center;
+  width: 20px;
+  margin-inline: 2px -4px;
+  font-size: 18px;
+  text-decoration: none;
+  color: var(--soft);
+}
+.is-built {
+  margin-inline: 8px auto;
+  color: var(--soft);
+}
+.foot b:has(+ .is-built) {
+  margin-inline-end: 0;
+}
+.pair:has(.todo) {
+  align-items: center;
+}
+.todo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.built {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+:is(.todo, .built) input {
+  flex: none;
+  width: 16px;
+  min-height: 0;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--or);
+}
 /* A field with a worked out number has it as the placeholder. */
 .fields:not(.stack) input[type="number"][placeholder]:not([placeholder=""], :placeholder-shown, [aria-invalid="true"]) {
   color: var(--set);
