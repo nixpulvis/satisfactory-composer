@@ -240,6 +240,7 @@ await Promise.all([
     // A file of the game, two blueprints from the list, and a connection in the 3D view.
     await clear();
     await page.setInputFiles("#file", fixture("container-and-belts.sbp"));
+    check("app: a blueprint without machines says so", (await page.locator(".choices button", { hasText: "container-and-belts" }).innerText()).includes("Makes nothing"));
     await page.locator(".choices button", { hasText: "container-and-belts" }).click();
     check("app: places a blueprint of the game", (await text("#chosen")).includes("container-and-belts"));
     await clear();
@@ -1273,6 +1274,20 @@ await Promise.all([
     check("machines: do not show beside the blueprints", (await choice(/^Iron Plate Constructor x4/).count()) === 1 && !(await choice(/^AWESOME Sink/).count()));
     check("machines: an outpost can be added from each tab", (await choice(/^New outpost/).count()) === 1);
     await page.fill(".chooser [type=search]", "iron plate");
+    // The arrow keys bring no choice below a heading.
+    const seen = () =>
+      page.evaluate(() => {
+        const e = document.activeElement,
+          { left, top } = e.getBoundingClientRect();
+        return e.contains(document.elementFromPoint(left + 30, top + 6));
+      });
+    let covered = 0;
+    for (let i = 0; i < 14; i++) await page.keyboard.press("ArrowDown");
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press("ArrowUp");
+      covered += !(await seen());
+    }
+    check(`machines: no heading covers what the arrow keys choose: ${covered}`, covered === 0);
     // The order is the same from each tab.
     const order = "Machines,Machines, with alternate recipes,Blueprints";
     check(`machines: a search finds all, base recipes first: ${await parts()}`, (await parts()) === order);

@@ -855,9 +855,14 @@ button.open {
 }
 .choices {
   overflow-y: auto;
+  /* The arrow keys bring no choice below the headings that stay in view. */
+  scroll-padding-top: 40px;
   overscroll-behavior: contain;
   margin-top: 6px;
   background: inherit;
+}
+.choices:has(.part) {
+  scroll-padding-top: 76px;
 }
 .tabbed .choices {
   flex: 1;
@@ -1085,13 +1090,20 @@ button.open {
     container-type: size;
   }
 }
-/* A phone on its side, with its keyboard open, has space for the results only. */
-@container (max-height: 220px) {
-  .chooser :is(h2, .halves) {
+/* A phone on its side has little space above the results. */
+@container (max-height: 420px) {
+  .chooser h2,
+  .rest small {
     display: none;
   }
   .chooser input[type="search"] {
     flex: none;
     width: calc(100% - 44px);
+  }
+}
+/* With its keyboard open, it has space for the results only. */
+@container (max-height: 220px) {
+  .chooser .halves {
+    display: none;
   }
 }

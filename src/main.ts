@@ -227,13 +227,17 @@ function factsOf(net: Record<string, number>, main: string | undefined, power: n
     items = Object.keys(net);
   return {
     needs: text(items.filter((i) => net[i] < 0)),
-    makes: text(items.filter((i) => net[i] > 0).sort((a, b) => +(b === main) - +(a === main))) || "nothing",
+    makes: text(items.filter((i) => net[i] > 0).sort((a, b) => +(b === main) - +(a === main))),
     power: power > 0 ? `${number(power)} MW` : undefined,
   };
 }
 const sourceFacts = (s: Source): Facts => {
     const m = mineOf(s.key),
-      facts = factsOf(s.piece.net, mainItem(s), piecePower(s.piece));
+      { net, makes: watts, notes } = s.piece,
+      facts = factsOf(net, mainItem(s), piecePower(s.piece));
+    if (watts) facts.makes = [`${number(watts)} MW`, facts.makes].filter(Boolean).join(" + ");
+    // Without a recipe on its machines, a blueprint has no items. The notes say so.
+    if (!facts.needs && !facts.makes) facts.needs = notes.join(" ") || "Makes nothing";
     if (m) return { ...facts, needs: kindOf(m.machine).name + (m.item === "Desc_Water" ? "" : `, ${m.purity} node`) };
     return facts;
   },
