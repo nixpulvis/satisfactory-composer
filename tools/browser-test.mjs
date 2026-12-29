@@ -1638,6 +1638,25 @@ await Promise.all([
       `inside: Input and Output are smaller than the machines: ${names}`,
       names.join() === "Input,Output" && (await wide(gates.first())) < 0.75 * (await wide(page.locator(".card.part").first())),
     );
+    // Between two pixels of the screen, a side of a thin line is blurred or goes away.
+    const box = await page.locator("#graph").boundingBox();
+    let between = 0;
+    for (let i = 0; i < 8; i++) {
+      await page.mouse.move(box.x + 200 + 13 * i, box.y + 200 + 7 * i);
+      await page.mouse.wheel(0, i < 5 ? 70 : -110);
+      await page.waitForTimeout(50);
+      between += await page.locator(".card").evaluateAll((l) => {
+        const off = (v) => Math.abs(v * devicePixelRatio - Math.round(v * devicePixelRatio)) > 0.02;
+        return l.filter((c) => {
+          const { left, top } = c.getBoundingClientRect(),
+            rect = c.querySelector(".edge rect"),
+            size = getComputedStyle(rect),
+            zoom = new DOMMatrix(getComputedStyle(c.parentElement).transform).a;
+          return [left, top, parseFloat(size.strokeWidth) * zoom, parseFloat(size.width) * zoom, parseFloat(size.height) * zoom].some(off);
+        }).length;
+      });
+    }
+    check(`inside: the edges of the cards are on full pixels at each zoom: ${between}`, between === 0);
     check("inside: joins them to what comes in and goes out", (await gates.count()) === 2 && (await page.locator(".wires .hit").count()) === 6);
     check("inside: the way back has its name", (await page.locator("#way").innerText()).replace(/\s+/g, " ") === "Factory Motor Assembler x2");
     const model = await picture();
@@ -1802,7 +1821,7 @@ await Promise.all([
     await tab("Blueprints").click();
     await choice(/^Iron Rod Constructor x4/).click();
     await page.locator("#close").click();
-    const borders = await page.locator(".card").evaluateAll((l) => l.map((c) => getComputedStyle(c).boxShadow)),
+    const borders = await page.locator(".card .edge rect").evaluateAll((l) => l.map((c) => getComputedStyle(c).stroke)),
       blue = borders.filter((b) => b.includes("rgb(74, 120, 168)"));
     check(`machines: only the blueprint has a blue border: ${blue.length} of ${borders.length}`, blue.length === 1 && borders.length === 4);
     await page.click("#undo");
