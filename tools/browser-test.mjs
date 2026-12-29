@@ -58,6 +58,11 @@ const holdWorker = () => {
     list.forEach((f) => f());
   };
 };
+/** Wait until the page has drawn after a change of size. The views follow their size only with a frame, and a busy computer can need long for one. */
+const drawn = async (page, time) => {
+  await page.waitForTimeout(time);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
+};
 const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
 await Promise.all([
@@ -144,7 +149,7 @@ await Promise.all([
     const sum = await total();
     // The details take a part of the page, and all cards are still in sight.
     await press("Motor Assembler");
-    await page.waitForTimeout(200);
+    await drawn(page, 200);
     const side = await page.locator("#details").boundingBox(),
       last = await page.locator(".card.on").boundingBox();
     check("app: the details cover nothing", last.x + last.width <= side.x && (await page.locator(".panes").boundingBox()).width <= side.x + 1);
@@ -206,6 +211,42 @@ await Promise.all([
     await page.locator("[id='connect-Desc_IronIngot']").click();
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).first().click();
     check("app: a connection feeds the plates", /Iron Ore\s+240\/min/.test(await total()) && /Iron Ingot Smelter\s+2 at 100%/.test(await total()));
+    // The dots of the graph keep their places among the cards at each size: the middle of each dot is where the view says.
+    const dotsOff = () =>
+        page.evaluate(() => {
+          const c = document.querySelector("#graph .dots"),
+            [X, Y, K] = document
+              .querySelector("#graph .layer")
+              .style.transform.match(/-?[\d.]+(e-?\d+)?/g)
+              .map(Number),
+            { data } = c.getContext("2d").getImageData(0, 0, c.width, c.height);
+          let gap = 28 * K,
+            worst = 0,
+            count = 0;
+          while (gap < 28) gap *= 2;
+          for (let x = X + gap * Math.ceil((4 - X) / gap); x < c.width - 4; x += gap)
+            for (let y = Y + gap * Math.ceil((4 - Y) / gap); y < c.height - 4; y += gap) {
+              let [m, sx, sy] = [0, 0, 0];
+              for (let i = Math.round(x) - 4; i < Math.round(x) + 4; i++)
+                for (let j = Math.round(y) - 4; j < Math.round(y) + 4; j++) {
+                  const a = data[(j * c.width + i) * 4 + 3];
+                  [m, sx, sy] = [m + a, sx + a * (i + 0.5), sy + a * (j + 0.5)];
+                }
+              worst = m ? Math.max(worst, Math.hypot(sx / m - x, sy / m - y)) : Infinity;
+              count++;
+            }
+          return count > 20 ? worst : Infinity;
+        }),
+      offs = [];
+    await page.locator("#graph").hover();
+    for (const turn of [-100, -100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100]) {
+      await page.mouse.wheel(0, turn);
+      await page.waitForTimeout(50);
+      offs.push(await dotsOff());
+    }
+    // Smooth edges make up to a quarter of a pixel, which depends on the computer. Dots on full pixels would be 0.7 off.
+    check(`graph: the dots stay in place while zooming: ${Math.max(...offs).toFixed(2)} pixels`, Math.max(...offs) < 0.35);
+
     // The graph: pull an input to an empty place, choose a blueprint, and give it a limit.
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       card = (name) => page.locator(".card", { hasText: name }),
@@ -891,7 +932,7 @@ await Promise.all([
     const both = page.locator("#views [value=both]"),
       /** How the two views stand, and if both have a good size and all cards are in sight. */
       stand = async () => {
-        await page.waitForTimeout(300);
+        await drawn(page, 300);
         const [g, m] = [await page.locator("#graph").boundingBox(), await page.locator("#view canvas").boundingBox()],
           cards = await Promise.all((await page.locator(".card").all()).map((c) => c.boundingBox())),
           good =

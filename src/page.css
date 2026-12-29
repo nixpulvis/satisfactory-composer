@@ -463,7 +463,15 @@ button.icon {
   touch-action: none;
   user-select: none;
   cursor: grab;
-  background: #1b1c20 radial-gradient(circle at 1px 1px, #33353e 1px, #0000 1.5px);
+  background: #1b1c20;
+}
+.dots {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: #33353e;
+  pointer-events: none;
 }
 #graph:active {
   cursor: grabbing;
