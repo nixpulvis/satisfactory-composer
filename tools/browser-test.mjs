@@ -58,6 +58,11 @@ const holdWorker = () => {
     list.forEach((f) => f());
   };
 };
+/** Wait until the page has drawn after a change of size. The views follow their size only with a frame, and a busy computer can need long for one. */
+const drawn = async (page, time) => {
+  await page.waitForTimeout(time);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
+};
 const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
 await Promise.all([
@@ -144,7 +149,7 @@ await Promise.all([
     const sum = await total();
     // The details take a part of the page, and all cards are still in sight.
     await press("Motor Assembler");
-    await page.waitForTimeout(200);
+    await drawn(page, 200);
     const side = await page.locator("#details").boundingBox(),
       last = await page.locator(".card.on").boundingBox();
     check("app: the details cover nothing", last.x + last.width <= side.x && (await page.locator(".panes").boundingBox()).width <= side.x + 1);
@@ -927,7 +932,7 @@ await Promise.all([
     const both = page.locator("#views [value=both]"),
       /** How the two views stand, and if both have a good size and all cards are in sight. */
       stand = async () => {
-        await page.waitForTimeout(300);
+        await drawn(page, 300);
         const [g, m] = [await page.locator("#graph").boundingBox(), await page.locator("#view canvas").boundingBox()],
           cards = await Promise.all((await page.locator(".card").all()).map((c) => c.boundingBox())),
           good =
