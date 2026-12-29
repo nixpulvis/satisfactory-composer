@@ -717,6 +717,10 @@ button.open {
   text-align: center;
   pointer-events: none;
 }
+/* The count stays at the start, also beside the sign of a problem. */
+.foot b {
+  margin-inline-end: auto;
+}
 .card .set {
   color: var(--set);
 }

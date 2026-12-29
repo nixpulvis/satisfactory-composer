@@ -831,6 +831,11 @@ await Promise.all([
     await open("Rotor Assembler");
     await put("#limit", 4);
     check(`impossible: a limit says who needs more: ${await field("#limit")}`, /^4: Motor Assembler x2 needs \d+ copies here\./.test(await field("#limit")));
+    const beside = await page.evaluate(() => {
+      const b = document.querySelector(".card.warned .foot b");
+      return b && b.offsetLeft - b.parentElement.offsetLeft;
+    });
+    check(`impossible: the count is beside the sign of a problem: ${beside}`, beside && beside < 50);
     check("impossible: the limit is red in the graph too", (await page.locator(".card .foot .held").count()) === 1);
     await page.locator("#limit-error button").first().click();
     check(`impossible: the rate names the limit: ${await field("#goal")}`, /is possible\. Rotor Assembler is limited to 4 copies\.$/.test(await field("#goal")));
