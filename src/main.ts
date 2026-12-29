@@ -36,9 +36,26 @@ import {
   type PortLine,
   type Vec3,
 } from "satisfactory-blueprint-viewer/model";
-import { MOST_CLOCK, RECIPES, isFluid, itemName, pieceOf, rateText, ratesOf, pieceShards, sinkPoints, type Port } from "satisfactory-blueprint-viewer/plan";
+import {
+  BELTS,
+  MOST_CLOCK,
+  RECIPES,
+  isFluid,
+  itemName,
+  pieceOf,
+  rateText,
+  ratesOf,
+  pieceShards,
+  SINK_POWER,
+  perMinute,
+  piecePower,
+  powerAt,
+  powerOf,
+  sinkPoints,
+  type Port,
+} from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
-import { openChooser, type Choice } from "./chooser";
+import { openChooser, type Choice, type Facts } from "./chooser";
 import { $, el, follow, pullLine, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
@@ -59,8 +76,9 @@ import {
   type Bundle,
   type Clip,
 } from "./outposts";
+import { INSIDE, insideOf, type Inside } from "./inside";
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
-import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
+import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, spreadOf, stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
@@ -222,6 +240,7 @@ async function addFiles(added: Added[]) {
   fail(problems.join(" "));
   if (!n) return;
   change(() => {}, false);
+  addTab = BLUEPRINTS;
   addFromList();
 }
 function fail(message = "") {
@@ -235,47 +254,75 @@ const makes = (s: Source) =>
     .filter(([, v]) => v > 0)
     .map(([i, v]) => `${number(v)} ${itemName(i)}${unit(i)}`)
     .join(", ");
-/** What a recipe needs and makes in a minute. */
-function recipeText(recipe: string) {
-  const { in: needs, out } = ratesOf(RECIPES[recipe]),
-    list = (l: typeof needs) => l.map(([i, v]) => `${number(v)} ${itemName(i)}${unit(i)}`).join(", ");
-  return [...(needs.length ? ["Needs " + list(needs)] : []), "Makes " + list(out)].join(". ");
+/** What a row says about something that makes items: what goes in and what comes out, each with its rate, and its main product first. */
+function factsOf(net: Record<string, number>, main: string | undefined, power: number): Facts {
+  const text = (items: string[]) => items.map((i) => `${rateText(i, Math.abs(net[i]))} ${itemName(i)}`).join(" + "),
+    items = Object.keys(net);
+  return {
+    needs: text(items.filter((i) => net[i] < 0)),
+    makes: text(items.filter((i) => net[i] > 0).sort((a, b) => +(b === main) - +(a === main))),
+    power: power > 0 ? `${number(power)} MW` : undefined,
+  };
 }
+const sourceFacts = (s: Source): Facts => {
+    const m = mineOf(s.key),
+      { net, makes: watts, notes } = s.piece,
+      facts = factsOf(net, mainItem(s), piecePower(s.piece));
+    if (watts) facts.makes = [`${number(watts)} MW`, facts.makes].filter(Boolean).join(" + ");
+    // Without a recipe on its machines, a blueprint has no items. The notes say so.
+    if (!facts.needs && !facts.makes) facts.needs = notes.join(" ") || "Makes nothing";
+    if (m) return { ...facts, needs: kindOf(m.machine).name + (m.item === "Desc_Water" ? "" : `, ${m.purity} node`) };
+    return facts;
+  },
+  recipeFacts = (recipe: string): Facts => {
+    const { in: needs, out } = ratesOf(RECIPES[recipe]);
+    return factsOf(Object.fromEntries([...needs.map(([i, v]) => [i, -v]), ...out]), out[0][0], powerOf(RECIPES[recipe]));
+  },
+  sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${SINK_POWER} MW` });
 interface Entries {
   part: string;
   title: string;
-  list: { name: string; sub: string; source: () => Source }[];
+  list: { name: string; facts: () => Facts; source: () => Source }[];
 }
+const BLUEPRINTS = "Blueprints",
+  MACHINERY = "Machines",
+  ALTERNATES = "Machines, with alternate recipes";
 /** What a person can add, with a text in its name or its products: blueprints, and single machines. */
 function entries(q: string): Entries[] {
-  const blueprints = "Blueprints",
-    machines = "Machines";
   return (
     [
       [
-        blueprints,
+        BLUEPRINTS,
         "Your blueprints",
         [...sources.values()]
           .filter((s) => s.key.startsWith("file:") && (s.name + makes(s)).toLowerCase().includes(q))
-          .map((s) => ({ name: s.name, sub: [makes(s) || "Makes nothing", ...s.piece.notes].join(". "), source: () => s })),
+          .map((s) => ({ name: s.name, facts: () => sourceFacts(s), source: () => s })),
       ],
       [
-        blueprints,
+        BLUEPRINTS,
         "Example: the blueprint guide",
         (example?.EXAMPLES ?? [])
           .filter((g) => (q ? g.name.toLowerCase().includes(q) : g.full && !g.alt))
           .sort((a, b) => +!!b.full - +!!a.full)
-          .map((g) => ({ name: g.name, sub: "", source: () => fromExample(g.id)! })),
+          .map((g) => ({ name: g.name, facts: () => sourceFacts(fromExample(g.id)!), source: () => fromExample(g.id)! })),
       ],
-      ...MACHINES.map(({ name, recipes }) => [
-        machines,
-        name,
-        recipes
-          .filter((r) => [name, RECIPES[r].name, ...RECIPES[r].out.map(([i]) => itemName(i))].join("\n").toLowerCase().includes(q))
-          .map((r) => ({ name: RECIPES[r].name, sub: recipeText(r), source: () => machine(machineKey(r))! })),
-      ]),
-      [machines, "Mines and pumps", RAW.filter((i) => mineName(i).toLowerCase().includes(q)).map((i) => ({ name: mineName(i), sub: "", source: () => mine(mineKey(i))! }))],
-      [machines, "", SINK_NAME.toLowerCase().includes(q) ? [{ name: SINK_NAME, sub: "Takes what is left over", source: sink }] : []],
+      ...[false, true].flatMap((alternate) =>
+        MACHINES.map(({ name, recipes }) => [
+          alternate ? ALTERNATES : MACHINERY,
+          name,
+          recipes
+            .filter((r) => isAlternate(r) === alternate && [name, RECIPES[r].name, ...RECIPES[r].out.map(([i]) => itemName(i))].join("\n").toLowerCase().includes(q))
+            .map((r) => ({ name: shortName(r), facts: () => recipeFacts(r), source: () => machine(machineKey(r))! })),
+        ]),
+      ),
+      [
+        MACHINERY,
+        "Mines, pumps and sinks",
+        [
+          ...RAW.map((i) => ({ name: mineName(i), facts: () => sourceFacts(mine(mineKey(i))!), source: () => mine(mineKey(i))! })),
+          { name: SINK_NAME, facts: () => sinkFacts(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"), source: sink },
+        ].filter((c) => c.name.toLowerCase().includes(q)),
+      ],
     ] as [string, string, Entries["list"]][]
   ).map(([part, title, list]) => ({ part, title, list }));
 }
@@ -312,6 +359,10 @@ let plan: Plan = { places: [], links: [] },
   many: string[] = [],
   /** The outpost that is open. Without one, the views show the whole factory. */
   open: string | undefined,
+  /** A blueprint that is open: the views show what is in one copy of it, and nobody can change that here. */
+  inside: string | undefined,
+  /** The machine in it that the person pressed. */
+  part: string | undefined,
   /** A connection that the person pressed in the graph. */
   wire: string | undefined,
   /** The numbers of the whole factory show. */
@@ -338,6 +389,7 @@ function change(f: () => void, undo = true) {
   }
   const there = (id?: string) => !!id && (!!byId(id) || !!outpostOf(plan, id));
   if (!there(open)) open = undefined;
+  if (inside && !byId(inside)) inside = part = undefined;
   if (!there(chosen)) chosen = undefined;
   if (!many.every(there)) many = [];
   result = work(plan, sources);
@@ -517,7 +569,7 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
     async enter(visit, text) {
       pick();
       summary = false;
-      open = undefined;
+      open = inside = undefined;
       if (visit) {
         visit.files.forEach(([, f]) => addFile(f));
         ({ open, chosen } = visit);
@@ -578,6 +630,8 @@ async function pasteText(text: string, node?: [number, number]) {
   } catch {
     return;
   }
+  // Nobody can add something to a blueprint.
+  if (inside) return;
   // The clipboard has something else.
   if (data?.composer !== 1 || ![data.places, data.links, data.outposts].every(Array.isArray)) return;
   const places = await withSources(data.places, data.files);
@@ -733,7 +787,7 @@ function cut(id: string) {
 function pick(...ids: string[]) {
   chosen = ids.length === 1 ? ids[0] : undefined;
   many = ids.length > 1 ? ids : [];
-  wire = joining = undefined;
+  wire = joining = part = undefined;
 }
 /** The person pressed something in a view. A press on nothing closes the details. */
 function pressOn(ids: string[], way?: string) {
@@ -744,12 +798,18 @@ function pressOn(ids: string[], way?: string) {
 }
 function goTo(id: string) {
   pick(id);
-  if (!shownAs(plan, id, open)) enter((byId(id) ?? outpostOf(plan, id))?.in);
+  if (inside || !shownAs(plan, id, open)) enter((byId(id) ?? outpostOf(plan, id))?.in);
   else show();
 }
-/** Open an outpost, or the whole factory. */
+/** Open an outpost, a blueprint, or the whole factory. */
 function enter(id: string | undefined) {
-  open = id;
+  const p = id ? byId(id) : undefined;
+  inside = p?.id;
+  if (p) {
+    pick();
+    summary = false;
+  }
+  open = p ? p.in : id;
   if (chosen && !shownAs(plan, chosen, open)) chosen = undefined;
   many = [];
   wire = joining = undefined;
@@ -786,8 +846,6 @@ function nameOutpost() {
   showDetails();
   $("outpost-name").focus();
 }
-const nodeText = (m?: Mine) =>
-  m ? `, ${m.item === "Desc_Water" ? "" : `${m.purity} node`}${MINERS.includes(m.machine) ? `, Miner Mk.${m.machine.at(-1)}` : ""}`.replace(/^, $/, "") : "";
 const groupsOf = (l: [string, Choice[]][]) => l.map(([title, choices]) => ({ title, choices }));
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
@@ -807,18 +865,17 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         here: Choice[] = [],
         rest: Choice[] = [];
       for (const e of ends) {
-        const last = out && sinkPoints(e.item) && { name: SINK_NAME, sub: `Takes what is left over, ${points(e.item)} each` };
-        const rate = (s: Source) => `${out ? "Needs" : "Makes"} ${number(Math.abs(s.piece.net[e.item]))}${unit(e.item)}${many ? " " + itemName(e.item) : ""}`,
-          fit = (c: Choice) => (c.name + (c.words ?? "")).toLowerCase().includes(text) && c;
+        const last = out && sinkPoints(e.item) && { name: SINK_NAME, facts: () => sinkFacts("Leftover parts", `${points(e.item)} each`) };
+        const fit = (c: Choice) => (c.name + (c.words ?? "")).toLowerCase().includes(text) && c;
         for (const s of out ? users(e.item, true) : candidates(e.item)) {
-          const c = fit({ name: s.name, sub: rate(s) + nodeText(mineOf(s.key)), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) }),
+          const c = fit({ name: s.name, facts: () => sourceFacts(s), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) }),
             alt = example?.EXAMPLES.find((g) => "example:" + g.id === s.key)?.alt;
           if (c) (s.key.startsWith("file:") ? own : mineOf(s.key) ? ground : alt ? other : samples).push(c);
         }
         for (const { recipe, alternate } of recipesFor(e.item, !out)) {
           const s = machine(machineKey(recipe))!,
             net = s.piece.net[e.item] ?? 0,
-            c = (out ? net < 0 : net > 0) && fit({ name: s.name, sub: rate(s), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) });
+            c = (out ? net < 0 : net > 0) && fit({ name: s.name, facts: () => sourceFacts(s), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) });
           if (c) (alternate ? alternates : machines).push(c);
         }
         const awesome = last && fit({ ...last, run: () => addAt(sink(), e, drop) });
@@ -827,13 +884,13 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         for (const card of cards) {
           if (card.id === self || !((out ? card.inputs : card.outputs).some((q) => q.item === e.item) || (out && card.accepts?.(e.item)))) continue;
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
-          const c = fit({ name: card.title, sub: many ? itemName(e.item) : undefined, run: () => joinCards(e, card.id) });
+          const c = fit({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
           if (c) here.push(c);
         }
       }
       const single: [string, Choice[]][] = [
-          ["Machines", machines],
-          ["Machines, with alternate recipes", alternates],
+          [MACHINERY, machines],
+          [ALTERNATES, alternates],
         ],
         // Who builds with single machines gets those first.
         first = ends.some((e) => recipeOf(byId(e.id)?.source ?? ""));
@@ -856,24 +913,26 @@ const copiedText = (text: string) => {
   const { places, outposts } = JSON.parse(text) as Copied;
   return [...outposts, ...places].filter((q) => !q.in).map((q) => ("name" in q ? q.name : (sources.get(q.source)?.name ?? ""))).filter(Boolean).join(", "); // prettier-ignore
 };
+/** The tab of the list that was open last. The browser remembers it. */
+const ADD_TAB = LIVE + " add";
+let addTab = [MACHINERY, ALTERNATES, BLUEPRINTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
 /** Ask what to add where the person pressed, or with no place for its card. */
 function askAny(at: [number, number], node?: [number, number]) {
+  // Nobody can add something to a blueprint.
+  if (inside) enter(open);
   openChooser(
     "Add to the factory",
     ...at,
     (text) => {
-      const own = [...sources.keys()].some((k) => k.startsWith("file:")),
-        corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)];
+      const corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)];
       return [
         ...(copied && "paste".includes(text)
-          ? [{ part: "Copied", title: "", choices: [{ name: "Paste", sub: copiedText(copied), run: () => void pasteText(copied!, node) }] }]
+          ? [{ part: "Copied", title: "", choices: [{ name: "Paste", facts: () => ({ needs: copiedText(copied!) }), run: () => void pasteText(copied!, node) }] }]
           : []),
-        ...entries(text).map(({ part, title, list }, i) => ({
+        ...entries(text).map(({ part, title, list }) => ({
           part,
           title,
-          // The blueprints of the person come first. The rest opens on a press.
-          folded: !text && !!title && (i > 0 || !own),
-          choices: list.map(({ name, sub, source }) => ({ name, sub, run: () => place(source(), corner(65)) })),
+          choices: list.map(({ name, facts, source }) => ({ name, facts, run: () => place(source(), corner(65)) })),
         })),
         {
           part: "Outposts",
@@ -882,7 +941,7 @@ function askAny(at: [number, number], node?: [number, number]) {
             ? [
                 {
                   name: "New outpost",
-                  sub: "A group with a name, for a part of the factory",
+                  facts: () => ({ needs: "A group with a name, for a part of the factory" }),
                   run() {
                     change(() => {
                       pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
@@ -897,12 +956,27 @@ function askAny(at: [number, number], node?: [number, number]) {
       ];
     },
     undefined,
-    $("load"),
+    {
+      list: [
+        {
+          title: MACHINERY,
+          parts: [
+            { part: MACHINERY, name: "Base" },
+            { part: ALTERNATES, name: "Alternate" },
+          ],
+        },
+        { title: BLUEPRINTS, parts: [{ part: BLUEPRINTS, name: BLUEPRINTS }] },
+      ],
+      open: addTab,
+      opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
+      head: { part: BLUEPRINTS, element: $("load") },
+    },
   );
 }
 function addFromList() {
   const { left, top } = $("add").getBoundingClientRect();
-  askAny([left, top]);
+  // The list stands above the button, thus a double-click on the button adds nothing.
+  askAny([left, top - 548]);
 }
 function removePlace(id: string, feeders: boolean) {
   change(() => remove(plan, [id, ...(feeders ? onlyFor(plan, sources, id).map((p) => p.id) : [])]));
@@ -1190,7 +1264,52 @@ function fits(p: Place, port: Port) {
   return joining.port.out ? common(sourceOf(o), joining.port, sourceOf(p), port) : common(sourceOf(p), port, sourceOf(o), joining.port);
 }
 
+/** A machine in a blueprint can be faster than 100%. */
+const clockText = (v: number) => `${+(v * 100).toFixed(1)}%`;
+/** The machines of the open blueprint, to find the one below the pointer. */
+let partBoxes: { id: string; box: THREE.Box3 }[] = [];
+const openBlueprint = (): (Inside & { p: Place; s: Source; speed: number }) | undefined => {
+  const p = inside && byId(inside);
+  if (!p) return;
+  const s = sourceOf(p),
+    { copies, speed } = result.copies[p.id];
+  // One that the plan does not use shows how it works at its full speed.
+  return { ...insideOf(s), p, s, speed: copies ? speed : 1 };
+};
+/** One copy of the open blueprint, as it stands in the factory: the first one of its row. */
+function buildInside(model: Model, { p, s, parts, speed }: NonNullable<ReturnType<typeof openBlueprint>>) {
+  const { min, max, slab } = s.piece,
+    { g, belts } = shapesOf(p)(0),
+    up = slab - min[1],
+    raised = ([x, y, z]: Vec3): Vec3 => [x, y + up, z],
+    edge = (v: number) => Math.sign(v) * (Math.ceil(Math.abs(v) / 8) * 8 + 16);
+  ground(model.root, edge(min[0]), edge(max[0]), edge(min[2]), edge(max[2]));
+  repeat(model.root, g, [[0, up, 0]]);
+  if (result.copies[p.id].copies) model.flow(model.root, belts.map((path) => path.map(raised))); // prettier-ignore
+  if (slab) box(model.root, { size: [max[0] - min[0], slab, max[2] - min[2]], at: [(min[0] + max[0]) / 2, slab / 2, (min[2] + max[2]) / 2], material: MAT.slab });
+  for (const [id, { building, name, speed: own }] of parts) {
+    const { shape } = kindOf(building.type),
+      [w, h, l] = "h" in shape && "w" in shape && "l" in shape ? [shape.w, shape.h, shape.l] : [8, 8, 8],
+      space = new THREE.Box3(new THREE.Vector3(-w / 2, 0, -l / 2), new THREE.Vector3(w / 2, h, l / 2)).applyMatrix4(
+        new THREE.Matrix4().compose(new THREE.Vector3(...raised(building.position)), new THREE.Quaternion(...building.rotation), new THREE.Vector3(1, 1, 1)),
+      ),
+      [size, middle] = [space.getSize(new THREE.Vector3()), space.getCenter(new THREE.Vector3())],
+      on = id === part;
+    partBoxes.push({ id, box: space });
+    if (on) frame(model.root, { size: [size.x, size.y, size.z], at: [middle.x, middle.y, middle.z] }).material = PICKED;
+    model.label(name, [middle.x, space.max.y, middle.z], { sub: own === undefined ? "" : `at ${clockText(own * speed)}`, color: on ? "#fa9549" : undefined });
+  }
+}
+
 function build(model: Model) {
+  const one = openBlueprint();
+  if (one) {
+    balls = [];
+    groups = new Map();
+    areas = [];
+    partBoxes = [];
+    return buildInside(model, one);
+  }
   const b = all(),
     edge = (v: number, up: boolean) => (up ? Math.ceil(v / 32) : Math.floor(v / 32)) * 32 + (up ? 32 : -32);
   ground(model.root, edge(b.min.x, false), edge(b.max.x, true), edge(b.min.z, false), edge(b.max.z, true));
@@ -1492,19 +1611,20 @@ function showModel() {
     plan.outposts?.map((o) => ({ ...o, node: 0 })),
     result.copies,
     result.flows,
-    [open, chosen, many, wire, joining?.place, joining?.port.id, chained, edition],
+    [open, inside, part, chosen, many, wire, joining?.place, joining?.port.id, chained, edition],
   ]);
   if (now === shown && shownTab === tabs.id()) return;
   shown = now;
   shownTab = tabs.id();
   viewer.show({
-    key: `plan ${tabs.id()} ${open ?? ""}`,
-    label: `3D model of ${outpostOf(plan, open)?.name ?? "the factory"}, ${countText(placesIn(plan, open))}`,
+    key: `plan ${tabs.id()} ${open ?? ""} ${inside ?? ""}`,
+    label: inside ? `3D model of ${sourceOf(byId(inside)).name}` : `3D model of ${outpostOf(plan, open)?.name ?? "the factory"}, ${countText(placesIn(plan, open))}`,
     build,
     camera() {
-      const b = all(),
+      const piece = inside && sourceOf(byId(inside)).piece,
+        b = piece ? new THREE.Box3(new THREE.Vector3(...piece.min), new THREE.Vector3(...piece.max)) : all(),
         size = b.getSize(new THREE.Vector3());
-      return { az: -2.85, el: 0.8, dist: Math.max(70, Math.hypot(size.x, size.z) * 1.5), cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2 };
+      return { az: -2.85, el: 0.8, dist: Math.max(piece ? 45 : 70, Math.hypot(size.x, size.z) * 1.5), cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2 };
     },
     height: () => 6,
   });
@@ -1514,16 +1634,17 @@ function show() {
   showModel();
   showGraph();
   $("empty").hidden = !isEmpty();
-  $("way").hidden = !open;
+  $("way").hidden = !open && !inside;
   $("way").replaceChildren(
     ...[undefined, ...pathTo(plan, open)].map((o) =>
-      el("button", { type: "button", ariaCurrent: o?.id === open ? "true" : null, onclick: () => enter(o?.id) }, o?.name ?? "Factory"),
+      el("button", { type: "button", ariaCurrent: !inside && o?.id === open ? "true" : null, onclick: () => enter(o?.id) }, o?.name ?? "Factory"),
     ),
+    ...(inside ? [el("button", { type: "button", ariaCurrent: "true", onclick: () => enter(inside) }, sourceOf(byId(inside)).name)] : []),
   );
   showUndo();
   $("redo").hidden = !next.length;
-  $("arrange").hidden = plan.places.length < 2;
-  $("spread-field").hidden = plan.places.length < 2;
+  $("arrange").hidden = $("spread-field").hidden = !!inside || plan.places.length < 2;
+  $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan));
   $("tidy").hidden = cards.length < 2;
   $("hint").hidden = !joining && !told;
@@ -1542,7 +1663,8 @@ function showDetails() {
   $("chosen").replaceChildren(...parts);
   $("total").replaceChildren(...(summary ? total() : []));
   $("details").hidden = !parts.length && !summary;
-  $("summary").hidden = empty || summary;
+  // They are about the factory, and on a phone they would cover the way back.
+  $("summary").hidden = empty || !!inside || summary;
   $("summary").replaceChildren(...summaryText());
   if (focus && !at!.isConnected) document.getElementById(focus)?.focus();
 }
@@ -1579,31 +1701,105 @@ const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`
 // ---- The graph ----
 const graph = createGraph($("graph"), {
   choose(ids) {
-    pressOn(ids);
+    if (inside) pressPart(ids[0]);
+    else pressOn(ids);
   },
   chooseWire(id) {
+    if (inside) return;
     pick();
     wire = id;
     show();
   },
-  cut,
+  cut: (id) => inside || cut(id),
   // Only a click opens the details, thus a drag chooses nothing.
   move(moved) {
+    const one = openBlueprint();
+    if (one) {
+      for (const { id, x, y } of moved) one.plan.places.find((p) => p.id === id)!.node = [x, y];
+      return show();
+    }
     change(() => {
       for (const { id, x, y } of moved) (byId(id) ?? outpostOf(plan, id))!.node = [x, y];
       drawn();
     });
   },
-  into: (ids, outpost) => moveTo(ids, outpost, false),
+  into: (ids, outpost) => inside || moveTo(ids, outpost, false),
   open: enter,
-  join: joinCards,
-  pull: (end, { at, to }) => askFor([end], at, { node: to }),
-  add: ({ at, to }) => askAny(at, to),
+  join: (end, id) => inside || joinCards(end, id),
+  pull: (end, { at, to }) => inside || askFor([end], at, { node: to }),
+  add: ({ at, to }) => inside || askAny(at, to),
 });
 /** What the graph shows now. */
 let cards: Card[] = [],
   bundles: Bundle[] = [];
+/** The machines in the open blueprint, and the connections between them. */
+function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeof openBlueprint>>) {
+  bundles = bundlesAt(own, INSIDE);
+  const side = (id: string, out: boolean, net: Record<string, number>): Side[] =>
+      rowsOf(own, bundles, id, out, Object.keys(net).filter((i) => (out ? net[i] > 0 : net[i] <= 0))) // prettier-ignore
+        .map((item) => ({
+          item,
+          name: itemName(item),
+          rate: rateText(item, Math.abs(net[item]) * speed),
+          fluid: isFluid(item),
+          joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
+        })),
+    /** The power in short, if there is some. */
+    power = (needs: number, makes: number) => (makes ? [`makes ${number(makes * speed)} MW`] : needs ? [`${number(needs)} MW`] : []);
+  cards = cardsAt(own, INSIDE).map((c): Card => {
+    const { net, name, speed: at, needs, makes } = parts.get(c.id)!,
+      [inputs, outputs] = [side(c.id, false, net), side(c.id, true, net)];
+    return {
+      id: c.id,
+      x: c.node![0],
+      y: c.node![1],
+      kind: "part",
+      fixed: true,
+      title: name,
+      h: rowsHeight(inputs.length, outputs.length),
+      count: [...(at === undefined ? [] : [clockText(at * speed)]), ...power(at === undefined ? needs : powerAt(needs, speed), makes)].join(", ") || "No recipe",
+      inputs,
+      outputs,
+    };
+  });
+  const xs = cards.map((c) => c.x),
+    y = Math.min(...cards.map((c) => c.y)),
+    { net } = s.piece;
+  for (const [id, title, out] of [
+    [GATE.in, "Comes in", true],
+    [GATE.out, "Goes out", false],
+  ] as const) {
+    // What comes in is on the right side of its card, thus it is an output there.
+    const items = Object.fromEntries(
+        Object.entries(net).flatMap(([i, v]) => (v < 0 === out && bundles.some((b) => b.item === i && b[out ? "from" : "to"] === id) ? [[i, -v]] : [])),
+      ),
+      l = side(id, out, items);
+    if (l.length)
+      cards.push({
+        id,
+        kind: "gate",
+        fixed: true,
+        title,
+        x: out ? Math.min(...xs) - CARD.w - CARD.gap : Math.max(...xs) + CARD.w + CARD.gap,
+        y,
+        h: rowsHeight(l.length, 0) - CARD.foot,
+        count: "",
+        inputs: out ? [] : l,
+        outputs: out ? l : [],
+      });
+  }
+  // The cards have all rates. How the machines share a belt is not known for each pair of them.
+  graph.show(cards, bundles.map((b): Wire => ({ id: b.id, from: b.from, to: b.to, item: b.item, text: "", idle: !speed })), part ? [part] : []); // prettier-ignore
+  $("bare-outpost").hidden = cards.length > 0;
+  $("bare-outpost").textContent = "This blueprint has no machines.";
+}
+function pressPart(id?: string) {
+  part = id;
+  show();
+}
 function showGraph() {
+  const one = openBlueprint();
+  if (one) return showInside(one);
   bundles = bundlesAt(plan, open);
   const side = (id: string, out: boolean, all: Iterable<[item: string, rate: number]>): Side[] => {
       const rates = new Map(all);
@@ -1670,7 +1866,7 @@ function showGraph() {
       };
     return {
       ...at,
-      kind: "blueprint",
+      kind: recipeOf(c.source) || mineOf(c.source) ? "machine" : "blueprint",
       title: s.name,
       h: cardHeight(plan, sources, result, c.id),
       count: copies ? `${number(copies)} ×` : "Not used",
@@ -1724,6 +1920,7 @@ function showGraph() {
   const on = [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []);
   graph.show(cards, wires, on, wire);
   $("bare-outpost").hidden = !open || cards.length > 0;
+  $("bare-outpost").textContent = "This outpost is empty. Double-click to add something.";
 }
 for (const type of ["dblclick", "contextmenu"] as const)
   $("empty").addEventListener(type, (e) => {
@@ -1731,6 +1928,12 @@ for (const type of ["dblclick", "contextmenu"] as const)
     askAny([e.clientX, e.clientY], graph.middle());
   });
 $("tidy").onclick = () => {
+  const one = openBlueprint();
+  if (one) {
+    layout(one.plan, one.sources, one.result, INSIDE);
+    show();
+    return graph.fit();
+  }
   change(() => delete (outpostOf(plan, open) ?? plan).drawn);
   graph.fit();
 };
@@ -1844,6 +2047,12 @@ function wayBelow(ray: THREE.Ray) {
 function press(e: PointerEvent, ray: THREE.Ray): boolean {
   // The old model can still turn, but what it shows is not the plan.
   if (waiting) return false;
+  if (inside) {
+    const far = (b: THREE.Box3) => ray.intersectBox(b, new THREE.Vector3())?.distanceTo(ray.origin) ?? Infinity,
+      [near] = partBoxes.filter(({ box }) => far(box) < Infinity).sort((a, b) => far(a.box) - far(b.box));
+    follow(e, () => {}, (_, moved) => moved || pressPart(near?.id)); // prettier-ignore
+    return false;
+  }
   const it = below(ray);
   if (it && "ball" in it) {
     const { place: id, port } = it.ball!;
@@ -2493,6 +2702,7 @@ const placeButtons = (p: Place) =>
   el(
     "div",
     { className: "actions" },
+    ...(isSingle(p) ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
     keyed("Rotate", "R", () => byHand(p, (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
     copyButton(),
     keyed("Remove", "Del", () => removePlace(p.id, false), { id: "remove" }),

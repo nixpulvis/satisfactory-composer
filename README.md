@@ -18,6 +18,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Press a blueprint to see its details. Plan has the rates and the settings, and Build says what to make in the game: what to place and at which clock speed, all buildings, with those in the blueprints apart from the others, and the belts to change in the blueprints. Mark there what is built. Press the name of the factory at the top right for the same two parts of all of it. Its Plan lists the numbers that you set. Choose several blueprints to give them one clock speed.
 - Use the keys that the buttons of the details show, such as R to rotate, Del to remove, and P and B for the two parts.
 - Copy and paste with the usual keys, also from one plan to another. A copy keeps the connections between the blueprints that you chose together.
+- Open a blueprint, as you open an outpost, to see its machines, what each one needs and makes, and one copy of it in 3D.
 - Keep several plans in tabs. Click the name of the open tab to rename it. Undo brings back a plan that you just closed.
 - Turn on Chained power in the menu to have the machines pass power on, without poles. It needs the research Upgraded Power Connectors. Your own blueprints stay as they are.
 
@@ -45,6 +46,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/strands.ts` | How many belts or pipes a connection has, and which rows they join |
 | `src/machines.ts` | The single machines, each with the belts and pipes for its recipe |
 | `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts` | What else is not a blueprint of the game |
+| `src/inside.ts` | The machines in a blueprint, for when it is open |
 | `src/graph.ts`, `src/wires.ts` | The graph |
 | `src/tabs.ts` | The tabs with the plans, and where the browser keeps them |
 | `src/main.ts` | The page and the 3D view |

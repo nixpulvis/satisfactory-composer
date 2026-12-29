@@ -108,7 +108,7 @@ const toolsOf = (page) => {
     add = async (name) => {
       await page.click("#add");
       await page.keyboard.type(name);
-      await page.locator(".choices button", { hasText: new RegExp(`^${name}$`) }).click();
+      await page.locator(".choices b", { hasText: new RegExp(`^${name}$`) }).click();
     },
     clear = async () => {
       await page.click("#menu-button");
@@ -141,8 +141,7 @@ await Promise.all([
   visit("app", "", {}, async (page) => {
     const { text, total, shut, add, clear, press, more } = toolsOf(page);
     await page.click("#add");
-    await page.waitForFunction(() => document.querySelectorAll(".choices details button").length > 50);
-    check("app: the list starts short", (await page.locator(".choices button:visible").count()) < 3);
+    await page.waitForFunction(() => document.querySelectorAll(".choices button").length > 50);
     await page.keyboard.press("Escape");
     await page.click("#example");
     await placed(page);
@@ -244,7 +243,7 @@ await Promise.all([
     check("details: Build stays open for the next blueprint", (await page.isVisible("#place")) && !(await page.isVisible("#limit")));
     await half(page, "Plan");
     const tops = await page.locator(".actions button").evaluateAll((l) => l.map((b) => b.offsetTop));
-    check(`details: the buttons are in one line: ${tops}`, tops.length === 3 && new Set(tops).size === 1);
+    check(`details: the buttons are in two lines of two: ${tops}`, tops.length === 4 && tops[0] === tops[1] && tops[2] === tops[3] && tops[1] < tops[2]);
     check("details: tell the machines and the power", (await sizeOf(page)) === "9 at 92.6%" && /54 machines, 158\.4 MW/.test(await text("#chosen")));
     // The keys on the buttons.
     await page.keyboard.press("b");
@@ -331,6 +330,7 @@ await Promise.all([
     // A file of the game, two blueprints from the list, and a connection in the 3D view.
     await clear();
     await page.setInputFiles("#file", fixture("container-and-belts.sbp"));
+    check("app: a blueprint without machines says so", (await page.locator(".choices button", { hasText: "container-and-belts" }).innerText()).includes("Makes nothing"));
     await page.locator(".choices button", { hasText: "container-and-belts" }).click();
     check("app: places a blueprint of the game", (await text("#chosen")).includes("container-and-belts"));
     await clear();
@@ -593,7 +593,7 @@ await Promise.all([
   // A long row: the belts near its opening are faster than those of the file, and the details say which ones.
   visit("row", "", {}, async (page) => {
     await page.click("#add");
-    await page.waitForFunction(() => document.querySelectorAll(".choices details button").length > 50);
+    await page.waitForFunction(() => document.querySelectorAll(".choices button").length > 50);
     await page.keyboard.type("Iron Rod Constructor x4");
     await page.keyboard.press("Enter");
     const upgrades = async (copies) => {
@@ -896,7 +896,8 @@ await Promise.all([
     const from = await page.locator(".card", { hasText: "Steel Ingot Foundry" }).locator(".end.in", { hasText: "Coal" }).locator("i").boundingBox(); // prettier-ignore
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
-    await page.mouse.move(60, 420, { steps: 5 });
+    // An empty place, below all cards.
+    await page.mouse.move(60, 720, { steps: 5 });
     await page.mouse.up();
     await page.locator(".choices button", { hasText: "Coal Mine" }).first().click();
     await placed(page);
@@ -1463,12 +1464,28 @@ await Promise.all([
     check("phone: the details are below the views", Math.abs(views.y + views.height - d.y) < 2 && views.height > 300);
     await page.click("#close");
     check("phone: shows the graph", (await page.locator(".card").count()) === 11 && (await page.locator("#graph").isVisible()));
+    // The list to add from fills the width, and has a button to close it.
+    await page.click("#add");
+    const size = page.viewportSize(),
+      sheet = () => page.locator(".chooser").boundingBox(),
+      s = await sheet();
+    check("phone: the list fills the width, from the bottom", s.x === 0 && s.width === size.width && Math.abs(s.y + s.height - size.height) < 2 && s.y >= 0);
+    const low = await page.locator(".chooser :is(button, summary):visible").evaluateAll((l) => l.filter((b) => b.getBoundingClientRect().height < 38).map((b) => b.innerText));
+    check(`phone: all of the list is large enough for a finger ${low}`, !low.length);
+    // On its side, with a keyboard, there is little space.
+    await page.setViewportSize({ width: size.width, height: 170 });
+    await page.fill(".chooser [type=search]", "iron");
+    const [all, found] = [await sheet(), await page.locator(".choices").first().boundingBox()];
+    check(`phone: results show also in a low window: ${found.height}`, all.y >= 0 && found.height > 50);
+    await page.setViewportSize(size);
+    await page.locator(".chooser .shut").click();
+    check("phone: closes the list", !(await page.locator(".chooser").count()));
   }),
   visit("loop", "", { width: 1600, height: 900 }, async (page) => {
     await page.click("#add");
-    await page.keyboard.type("Aluminum Ingot");
+    await page.fill(".chooser [type=search]", "Aluminum Ingot");
     await page.waitForTimeout(100);
-    await page.keyboard.press("Enter");
+    await page.locator('.choices [data-part="Blueprints"] ~ button').first().click();
     await page.locator("#chosen .primary", { hasText: "Add all" }).click();
     await page.waitForTimeout(200);
     await page.locator("#close").click();
@@ -1600,15 +1617,122 @@ await Promise.all([
     await add("Alumina Solution");
     check("sinks: take no fluids", (await offers("Alumina Solution", "Silica")) && !(await offers("Alumina Solution", "Alumina Solution")));
   }),
+  // A blueprint opens like an outpost. It shows its machines, and nobody can change them there.
+  visit("inside", "", { width: 1400, height: 900 }, async (page) => {
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      picture = () => page.evaluate(() => document.querySelector("#view canvas").toDataURL()),
+      card = (name) => page.locator(".card", { hasText: name });
+    await page.click("#example");
+    await placed(page);
+    check("inside: only blueprints and outposts open", (await page.locator(".card .open").count()) === 8);
+    const plan = JSON.stringify(await saved()),
+      factory = await picture();
+    await card("Motor Assembler").getByRole("button", { name: "Open" }).click();
+    await drawn(page, 500);
+    const texts = await page.locator(".card.part").allInnerTexts();
+    check(`inside: shows both machines: ${texts}`, texts.length === 2 && texts.every((t) => /Assembler: Motor/.test(t) && /Rotor\s+10\/min/.test(t) && /100%, 15 MW/.test(t)));
+    check("inside: joins them to what comes in and goes out", (await page.locator(".card.gate").count()) === 2 && (await page.locator(".wires .hit").count()) === 6);
+    check("inside: the way back has its name", (await page.locator("#way").innerText()).replace(/\s+/g, " ") === "Factory Motor Assembler x2");
+    const model = await picture();
+    check("inside: the 3D view shows only this blueprint", model !== factory);
+    await page.locator(".card.part .name").first().click();
+    await drawn(page, 300);
+    check("inside: a machine is chosen in both views", (await page.locator(".card.part.on").count()) === 1 && (await picture()) !== model);
+    // Nothing of the plan changes here.
+    await page.keyboard.press("Delete");
+    await page.locator(".wires .hit").first().dispatchEvent("contextmenu");
+    check("inside: the numbers of the factory do not cover the way back", !(await page.locator("#summary").isVisible()));
+    check("inside: nobody can add or remove something", (await page.locator("#add").isDisabled()) && JSON.stringify(await saved()) === plan);
+    await page.locator("#way button", { hasText: "Factory" }).click();
+    check("inside: goes back to the factory", (await page.locator(".card").count()) === 11 && !(await page.locator("#way").isVisible()));
+    const { x, y } = await card("Rotor Assembler").locator(".name").boundingBox();
+    await page.mouse.dblclick(x + 30, y + 10);
+    check("inside: a double-click opens it too", /Rotor Assembler/.test(await page.locator("#way").innerText()));
+  }),
   visit("machines", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       card = (name) => page.locator(".card", { hasText: name }),
       chosen = () => page.locator("#chosen").innerText();
-    // The list has two groups. A machine shows its recipes on a press.
+    // The list has two tabs. A search looks in both, and says which results are which.
+    const tab = (name) => page.locator(".halves button", { hasText: name }),
+      choice = (text) => page.locator(".choices button:visible", { hasText: text }),
+      parts = async () => (await page.locator(".choices .part").allInnerTexts()).map((t) => t.replace(/\s*\d+$/, "")).join();
     await page.click("#add");
-    const parts = await page.locator(".choices .part").allInnerTexts();
-    check(`machines: a group beside the blueprints: ${parts}`, parts.slice(0, 2).join() === "Blueprints,Machines");
-    await page.locator(".choices summary", { hasText: "Constructor" }).click();
+    const row = async (name) => (await choice(name).first().innerText()).replace(/\s+/g, " ");
+    check(`machines: a row has the rates and the power: ${await row(/^Iron Plate/)}`, (await row(/^Iron Plate/)) === "Iron Plate 4 MW 30/min Iron Ingot → 20/min Iron Plate");
+    check(
+      `machines: a miner says what it stands for: ${await row(/^Iron Ore Mine/)}`,
+      (await row(/^Iron Ore Mine/)) === "Iron Ore Mine 15 MW Miner Mk.2, normal node → 120/min Iron Ore",
+    );
+    check(`machines: the sink too: ${await row(/^AWESOME/)}`, /30 MW Up to 1,?200\/min .* → points/.test(await row(/^AWESOME/)));
+    check("machines: alternate recipes are not between the others", !(await choice(/Alternate|^Stitched Iron Plate/).count()));
+    await tab("Alternate").click();
+    check(
+      `machines: they have a tab: ${await row(/Encased Industrial Pipe/)}`,
+      (await row(/Encased Industrial Pipe/)) === "Encased Industrial Pipe 15 MW 24/min Steel Pipe + 20/min Concrete → 4/min Encased Industrial Beam",
+    );
+    check("machines: the switch is a part of the Machines tab", (await tab("Machines").getAttribute("aria-pressed")) === "true");
+    await tab("Blueprints").click();
+    await tab("Machines").click();
+    check("machines: the tab opens where it was", (await tab("Alternate").getAttribute("aria-pressed")) === "true");
+    await tab("Base").click();
+    check("machines: have a tab of their own", (await choice(/^AWESOME Sink/).count()) === 1 && !(await choice(/^Iron Plate Constructor x4/).count()));
+    const titles = await page.locator(".choices h3").allInnerTexts();
+    check(`machines: stand below the name of their machine: ${titles}`, titles[0] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Mines, pumps and sinks");
+    const top = await page
+      .locator(".choices")
+      .first()
+      .evaluate((list) => {
+        const h = [...list.querySelectorAll("h3")].find((e) => e.textContent === "Assembler");
+        list.scrollTop = h.offsetTop + 600;
+        return h.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      });
+    check(`machines: the name of the machine stays in view: ${top}`, Math.abs(top) < 2);
+    await tab("Blueprints").click();
+    const [files, first] = [await page.locator("#load").boundingBox(), await choice(/^Iron Plate Constructor x4/).boundingBox()];
+    check(
+      `machines: own files are above the list, and a blueprint has its rates: ${await row(/^Iron Plate Constructor x4/)}`,
+      files.y < first.y && /Iron Ingot → 80\/min Iron Plate/.test(await row(/^Iron Plate Constructor x4/)),
+    );
+    check("machines: do not show beside the blueprints", (await choice(/^Iron Plate Constructor x4/).count()) === 1 && !(await choice(/^AWESOME Sink/).count()));
+    check("machines: an outpost can be added from each tab", (await choice(/^New outpost/).count()) === 1);
+    await page.fill(".chooser [type=search]", "iron plate");
+    // The arrow keys bring no choice below a heading.
+    const seen = () =>
+      page.evaluate(() => {
+        const e = document.activeElement,
+          { left, top } = e.getBoundingClientRect();
+        return e.contains(document.elementFromPoint(left + 30, top + 6));
+      });
+    let covered = 0;
+    for (let i = 0; i < 14; i++) await page.keyboard.press("ArrowDown");
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press("ArrowUp");
+      covered += !(await seen());
+    }
+    check(`machines: no heading covers what the arrow keys choose: ${covered}`, covered === 0);
+    // The order is the same from each tab.
+    const order = "Machines,Machines, with alternate recipes,Blueprints";
+    check(`machines: a search finds all, base recipes first: ${await parts()}`, (await parts()) === order);
+    await tab("Blueprints").click();
+    const [list, group] = [await page.locator(".choices").first().boundingBox(), await page.locator('.choices [data-part="Blueprints"]').boundingBox()];
+    check(`machines: a press on a tab goes to its results: ${group.y - list.y}`, (await parts()) === order && Math.abs(group.y - list.y) < 2);
+    await tab("Base").click();
+    check(
+      "machines: and back to the first ones",
+      (await page
+        .locator(".choices")
+        .first()
+        .evaluate((l) => l.scrollTop)) === 0,
+    );
+    await page.fill(".chooser [type=search]", "awesome sink");
+    check("machines: a tab without results says so", await tab("Blueprints").isDisabled());
+    await page.fill(".chooser [type=search]", "");
+    await tab("Blueprints").click();
+    await page.reload();
+    await page.click("#add");
+    check("machines: the list opens at the last tab", (await tab("Blueprints").getAttribute("aria-pressed")) === "true");
+    await tab("Machines").click();
     await page
       .locator(".choices button:visible", { hasText: /^Iron Plate/ })
       .first()
@@ -1641,13 +1765,22 @@ await Promise.all([
     // They stay after a reload.
     await page.click("#add");
     await page.keyboard.type("Assembler");
-    check("machines: the search finds all recipes of one", (await page.locator(".choices button", { hasText: "Needs" }).count()) > 40);
+    check("machines: the search finds all recipes of one", (await page.locator(".choices button", { hasText: "/min" }).count()) > 40);
     await page.keyboard.press("Escape");
     const before = JSON.stringify((await saved()).places);
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
     check("machines: a reload keeps them", JSON.stringify((await saved()).places) === before);
     check("machines: draws them", await drawsModel(page));
+    // Blueprints have a blue border. Machines and mines do not.
+    await page.click("#add");
+    await tab("Blueprints").click();
+    await choice(/^Iron Rod Constructor x4/).click();
+    await page.locator("#close").click();
+    const borders = await page.locator(".card").evaluateAll((l) => l.map((c) => getComputedStyle(c).boxShadow)),
+      blue = borders.filter((b) => b.includes("rgb(74, 120, 168)"));
+    check(`machines: only the blueprint has a blue border: ${blue.length} of ${borders.length}`, blue.length === 1 && borders.length === 4);
+    await page.click("#undo");
     await page.click("#summary");
     await half(page, "Build");
     const sum = await page.locator("#total").innerText();
