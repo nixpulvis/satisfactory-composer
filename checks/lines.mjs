@@ -3,7 +3,8 @@ import { itemName, pieceOf } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
-import { CARD, cardHeight, fill, layout, makersOf, work } from "../src/plan.ts";
+import { bundlesAt } from "../src/outposts.ts";
+import { CARD, cardHeight, connect, fill, layout, makersOf, rowsOf, work } from "../src/plan.ts";
 import { wideOf } from "../src/wires.ts";
 
 const blueprints = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }])),
@@ -13,6 +14,28 @@ const blueprints = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [
     return machines.get(key);
   };
 for (const i of RAW) blueprints.set(mineKey(i), mineSource(mineKey(i)));
+
+/** What the graph shows for a plan: the cards and the connections. */
+function graphOf(plan, sources, r) {
+  const bundles = bundlesAt(plan, undefined),
+    boxes = plan.places.map((p) => ({ x: p.node[0], y: p.node[1], w: CARD.w, h: cardHeight(plan, sources, r, p.id) })),
+    side = (id, i, out) => {
+      const p = plan.places.findIndex((q) => q.id === id),
+          { net } = sources.get(plan.places[p].source).piece,
+          row = rowsOf(plan, bundles, id, out, Object.keys(net).filter((k) => net[k] > 0 === out)).indexOf(i); // prettier-ignore
+      return [boxes[p].x + (out ? CARD.w : 0), boxes[p].y + CARD.head + CARD.row * (row + 0.5)];
+    },
+    runs = plan.links.map((l) => ({
+      id: `${itemName(l.item)} ${l.from} to ${l.to}`,
+      out: `${l.from} ${l.item}`,
+      into: `${l.to} ${l.item}`,
+      from: side(l.from, l.item, true),
+      to: side(l.to, l.item, false),
+      wide: plan.links.some((q) => q !== l && q.item === l.item && (q.from === l.from || q.to === l.to)) ? wideOf("112.5") : undefined,
+      idle: r.flows[l.id] < 0.001,
+    }));
+  return { runs, boxes, places: plan.places.map((p) => p.id), links: plan.links };
+}
 
 export function productionLines(items = ["Desc_Motor", "Desc_Computer", "Desc_ModularFrameHeavy", "Desc_AluminumIngot"]) {
   const all = [];
@@ -26,22 +49,60 @@ export function productionLines(items = ["Desc_Motor", "Desc_Computer", "Desc_Mo
       fill(plan, sources, end, choose);
       const r = work(plan, sources);
       layout(plan, sources, r, undefined);
-      const boxes = plan.places.map((p) => ({ x: p.node[0], y: p.node[1], w: CARD.w, h: cardHeight(plan, sources, r, p.id) })),
-        side = (id, i, out) => {
-          const p = plan.places.findIndex((q) => q.id === id),
-          { net } = sources.get(plan.places[p].source).piece,
-          row = Object.keys(net).filter((k) => net[k] > 0 === out).indexOf(i); // prettier-ignore
-          return [boxes[p].x + (out ? CARD.w : 0), boxes[p].y + CARD.head + CARD.row * (row + 0.5)];
-        },
-        runs = plan.links.map((l) => ({
-          id: `${itemName(l.item)} ${l.from} to ${l.to}`,
-          out: `${l.from} ${l.item}`,
-          into: `${l.to} ${l.item}`,
-          from: side(l.from, l.item, true),
-          to: side(l.to, l.item, false),
-          wide: plan.links.some((q) => q !== l && q.item === l.item && (q.from === l.from || q.to === l.to)) ? wideOf("112.5") : undefined,
-        }));
-      all.push({ name: `${itemName(item)} from ${kind}`, runs, boxes, places: plan.places.map((p) => p.id), links: plan.links });
+      all.push({ name: `${itemName(item)} from ${kind}`, ...graphOf(plan, sources, r) });
     }
   return all;
+}
+
+/** A plan of a person, with a loop of two machines, connections that bring nothing, and long ways past other cards. Its cards are where the person put them, or in order. */
+export function computerPlan(tidy) {
+  const machine = (recipe) => machineKey("Recipe_" + recipe),
+    all = [
+      ["oil", mineKey("Desc_LiquidOil"), 124, 41],
+      ["residue", machine("Alternate_HeavyOilResidue"), 479, 41],
+      ["fuel", machine("Alternate_DilutedFuel"), 857, 40],
+      ["plastic", machine("Alternate_Plastic_1"), 1372, 40],
+      ["rubber", machine("Alternate_RecycledRubber"), 1369, 220],
+      ["residual", machine("ResidualPlastic"), 805, 336],
+      ["board", machine("CircuitBoard"), 1940, 431],
+      ["computer", machine("Computer"), 2286, 427],
+      ["pump", mineKey("Desc_Water"), 66, 756],
+      ["ore", mineKey("Desc_OreCopper"), 114, 1215],
+      ["ingot", machine("IngotCopper"), 747, 1230],
+      ["sheet", machine("CopperSheet"), 1302, 1076],
+      ["wire", machine("Wire"), 1304, 1211],
+      ["cable", machine("Cable"), 1669, 1199],
+    ],
+    sources = new Map(all.map(([, key]) => [key, get(key)])),
+    plan = { places: all.map(([id, source, x, y]) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, node: [x, y].map((v) => Math.round((v * CARD.w) / 240)) })), links: [] },
+    of = (id) => plan.places.find((p) => p.id === id);
+  of("computer").goal = { item: "Desc_Computer", rate: 2.5 };
+  for (const [from, to, item] of [
+    ["oil", "residue", "LiquidOil"],
+    ["residue", "fuel", "HeavyOilResidue"],
+    ["residue", "residual", "PolymerResin"],
+    ["pump", "residual", "Water"],
+    ["pump", "fuel", "Water"],
+    ["fuel", "plastic", "LiquidFuel"],
+    ["fuel", "rubber", "LiquidFuel"],
+    ["rubber", "plastic", "Rubber"],
+    ["plastic", "rubber", "Plastic"],
+    ["plastic", "board", "Plastic"],
+    ["residual", "rubber", "Plastic"],
+    ["residual", "board", "Plastic"],
+    ["residual", "computer", "Plastic"],
+    ["ore", "ingot", "OreCopper"],
+    ["ingot", "sheet", "CopperIngot"],
+    ["ingot", "wire", "CopperIngot"],
+    ["wire", "cable", "Wire"],
+    ["sheet", "board", "CopperSheet"],
+    ["board", "computer", "CircuitBoard"],
+    ["cable", "computer", "Cable"],
+  ]) {
+    const bad = connect(plan, sources, of(from), of(to), "Desc_" + item);
+    if (bad) throw new Error(`${from} to ${to}: ${bad}`);
+  }
+  const r = work(plan, sources);
+  if (tidy) layout(plan, sources, r, undefined);
+  return { name: `Computer ${tidy ? "after Tidy up" : "as a person put it"}`, ...graphOf(plan, sources, r), flows: r.flows };
 }

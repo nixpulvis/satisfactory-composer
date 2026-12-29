@@ -8,6 +8,8 @@ export interface Run {
   into: string;
   from: Vec2;
   to: Vec2;
+  /** It brings nothing now, and is dashed. No other line hides it. */
+  idle?: boolean;
   /** The width of its text, if it shows one. */
   wide?: number;
 }
@@ -17,13 +19,16 @@ export interface Box {
   w: number;
   h: number;
 }
-/** The first and the last part, straight out of a card, the distance to a card, and the distance between two lines. */
-const STUB = 14,
-  CLEAR = 10,
-  ROOM = 10,
-  /** The price of a corner, of a card that a line goes through, and of each unit on a card that covers one of its ends, or on another line. */
+/** The first and the last part, straight out of a card. The distance to a card, the least one in a narrow place, and the distance between two lines. */
+const STUB = 24,
+  CLEAR = 24,
+  LEAST = 10,
+  ROOM = 14,
+  /** The price of a corner, and of a card that a line goes through. */
   TURN = 24,
   THROUGH = 1e5,
+  /** The price of each unit that is nearer to a card than it should be, and on another line or on a card that covers one of its ends. */
+  NEAR = 1,
   COVERED = 4;
 /** The height of a text, how far the square of an input or an output stands out of its card, and the least space around a text. */
 const TEXT = 21,
@@ -45,13 +50,17 @@ const cornersOnly = (path: Vec2[]) => {
 };
 
 /** If a part of a line comes too near to a card. */
-const hits = ([ax, ay]: Vec2, [bx, by]: Vec2, { x, y, w, h }: Box) =>
-  Math.min(ax, bx) < x + w + CLEAR && Math.max(ax, bx) > x - CLEAR && Math.min(ay, by) < y + h + CLEAR && Math.max(ay, by) > y - CLEAR;
+const hits = ([ax, ay]: Vec2, [bx, by]: Vec2, { x, y, w, h }: Box, clear = LEAST) =>
+  Math.min(ax, bx) < x + w + clear && Math.max(ax, bx) > x - clear && Math.min(ay, by) < y + h + clear && Math.max(ay, by) > y - clear;
 
+/** Two lines at the same output or input share their way there. */
+const related = (a: Run, b: Run) => (a.out === b.out || a.into === b.into) && !!a.idle === !!b.idle;
 /** How much of a part of a line is on a card. */
-const onCard = ([ax, ay]: Vec2, [bx, by]: Vec2, { x, y, w, h }: Box) =>
-  Math.max(0, Math.min(Math.max(ax, bx), x + w) - Math.max(Math.min(ax, bx), x)) * (ay > y && ay < y + h ? 1 : 0) +
-  Math.max(0, Math.min(Math.max(ay, by), y + h) - Math.max(Math.min(ay, by), y)) * (ax > x && ax < x + w ? 1 : 0);
+const onCard = ([ax, ay]: Vec2, [bx, by]: Vec2, { x, y, w, h }: Box, clear = 0): number =>
+  clear
+    ? onCard([ax, ay], [bx, by], { x: x - clear, y: y - clear, w: w + 2 * clear, h: h + 2 * clear })
+    : Math.max(0, Math.min(Math.max(ax, bx), x + w) - Math.max(Math.min(ax, bx), x)) * (ay > y && ay < y + h ? 1 : 0) +
+      Math.max(0, Math.min(Math.max(ay, by), y + h) - Math.max(Math.min(ay, by), y)) * (ax > x && ax < x + w ? 1 : 0);
 
 /**
  * The way of each line. It depends only on where the cards are now.
@@ -67,24 +76,30 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
     // No line can go around a card that covers its output or its input. It leaves that one by the shortest way.
     const covers = boxes.filter((c) => hits([x0 + STUB, y0], [x0 + STUB, y0], c) || hits([x1 - STUB, y1], [x1 - STUB, y1], c)),
       others = boxes.filter((c) => !covers.includes(c));
-    /** The nearest place in one direction where the line can go up or down from an output or an input to this height. */
-    const beside = (cards: Box[], x: number, from: number, to: number, side: 1 | -1) => {
-      for (let c; (c = cards.find((c) => hits([x, from], [x, to], c)));) x = side > 0 ? c.x + c.w + CLEAR : c.x - CLEAR;
-      return x;
-    };
+    /** The places in one direction where the line can go up or down from an output or an input to this height: with the full distance to the cards, or the least one. */
+    const beside = (x0: number, from: number, to: number, side: 1 | -1) => [
+      ...new Set(
+        [CLEAR, LEAST].flatMap((clear) =>
+          (covers.length ? [others, boxes] : [boxes]).map((cards) => {
+            let x = x0;
+            for (let c; (c = cards.find((c) => hits([x, from], [x, to], c, clear)));) x = side > 0 ? c.x + c.w + clear : c.x - clear;
+            return x;
+          }),
+        ),
+      ),
+    ];
     /** How long a level part would lie on one of another line. Nothing can move two lines apart that are at the height of their outputs and inputs. */
     const hides = (y: number, a: number, b: number) =>
       lines.reduce((n, { run: o, path: [, , p, q] }) => {
         const fixed = [r, o].some(({ from, to }, i) => [from[1], to[1]].includes(i ? p[1] : y));
-        if (!fixed || o.out === r.out || o.into === r.into || Math.abs(p[1] - y) >= ROOM / 2) return n;
+        if (!fixed || Math.abs(p[1] - y) >= ROOM / 2) return n;
         return n + Math.max(0, Math.min(Math.max(a, b), Math.max(p[0], q[0])) - Math.max(Math.min(a, b), Math.min(p[0], q[0])));
       }, 0);
     let path: Vec2[] = [],
       least = Infinity;
-    for (const y of [y0, y1, ...boxes.flatMap((c) => [c.y - CLEAR, c.y + c.h + CLEAR])])
-      for (const first of covers.length ? [others, boxes] : [boxes])
-        for (const last of covers.length ? [others, boxes] : [boxes]) {
-          let [a, b] = [beside(first, x0 + STUB, y0, y, 1), beside(last, x1 - STUB, y, y1, -1)];
+    for (const y of [y0, y1, ...boxes.flatMap((c) => [CLEAR, LEAST].flatMap((d) => [c.y - d, c.y + c.h + d]))])
+      for (let a of beside(x0 + STUB, y0, y, 1))
+        for (let b of beside(x1 - STUB, y, y1, -1)) {
           // Between two cards that almost touch, there is only one place.
           if (x1 > x0 && x1 - x0 < 2 * STUB) a = b = (x0 + x1) / 2;
           const p: Vec2[] = [r.from, [a, y0], [a, y], [b, y], [b, y1], r.to],
@@ -94,7 +109,7 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
               COVERED * hides(y, a, b) +
               (y !== y0 ? TURN : 0) +
               (y !== y1 ? TURN : 0) +
-              THROUGH * others.filter((c) => [1, 2, 3].some((i) => hits(p[i], p[i + 1], c))).length;
+              others.reduce((n, c) => n + [1, 2, 3].reduce((m, i) => m + (hits(p[i], p[i + 1], c) ? THROUGH : NEAR * onCard(p[i], p[i + 1], c, CLEAR)), 0), 0);
           if (price < least) [path, least] = [p, price];
         }
     lines.push({ run: r, path });
@@ -103,15 +118,18 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
   return new Map(lines.map(({ run, path }) => [run.id, cornersOnly(path)]));
 }
 
-/** A part of a line that can move to the side. k is the axis on which it moves. */
+/** The place of a part of a line, on the axis on which it can move, and how far it can go. Lines that leave an output together, or come to an input together, share one. */
+interface Place {
+  at: number;
+  /** With the full distance to the cards, and with the least one. */
+  limits: [min: number, max: number][];
+}
 interface Part {
   run: Run;
   path: Vec2[];
   /** Its number in the line. */
   i: number;
-  at: number;
-  min: number;
-  max: number;
+  place: Place;
   /** Where it begins and ends on the other axis, and if the line goes on to the larger side there. */
   low: number;
   high: number;
@@ -121,58 +139,66 @@ interface Part {
 /** Moves the lines that are in one place away from each other. For each two, the order in which they cross less wins. */
 function spread(lines: { run: Run; path: Vec2[] }[], boxes: Box[]) {
   for (const k of [0, 1] as const) {
-    const parts = lines.flatMap(({ run, path }) =>
-      (k ? [2] : [1, 3]).flatMap((i): Part[] => {
-        const [p, q] = [path[i], path[i + 1]],
-          j = 1 - k,
-          up = p[j] < q[j],
-          at = p[k];
-        if (p[j] === q[j]) return [];
-        const [low, high] = up ? [p[j], q[j]] : [q[j], p[j]],
-          [before, after] = [path[i - 1][k] > at, path[i + 2][k] > at];
-        let [min, max] = [-Infinity, Infinity];
-        for (const { x, y, w, h } of boxes) {
-          const [from, to] = k ? [y, y + h] : [x, x + w],
-            [l, r] = k ? [x, x + w] : [y, y + h];
-          if (r + CLEAR <= low || l - CLEAR >= high) continue;
-          if (to <= at) min = Math.max(min, Math.min(at, to + CLEAR));
-          else if (from >= at) max = Math.min(max, Math.max(at, from - CLEAR));
-        }
-        // In a narrow gap, two lines beside each other are better than the full distance to the cards.
-        if (max - min < ROOM) [min, max] = [min - CLEAR / 2, max + CLEAR / 2];
-        if (!k && i === 1) min = Math.max(min, at - STUB + SQUARE + 1);
-        if (!k && i === 3) max = Math.min(max, at + STUB - SQUARE - 1);
-        // The height of an output or an input stays.
-        if (k && (at === run.from[1] || at === run.to[1])) min = max = at;
-        return [{ run, path, i, at, min, max, low, high, lowUp: up ? before : after, highUp: up ? after : before }];
-      }),
-    );
+    const shared = new Map<string, Place>(),
+      parts = lines.flatMap(({ run, path }) =>
+        (k ? [2] : [1, 3]).flatMap((i): Part[] => {
+          const [p, q] = [path[i], path[i + 1]],
+            j = 1 - k,
+            up = p[j] < q[j],
+            at = p[k];
+          if (p[j] === q[j]) return [];
+          const [low, high] = up ? [p[j], q[j]] : [q[j], p[j]],
+            [before, after] = [path[i - 1][k] > at, path[i + 2][k] > at],
+            limits = [CLEAR, LEAST].map((clear): [number, number] => {
+              // The height of an output or an input stays.
+              if (k && (at === run.from[1] || at === run.to[1])) return [at, at];
+              let [min, max] = [!k && i === 1 ? at - STUB + clear : -Infinity, !k && i === 3 ? at + STUB - clear : Infinity];
+              for (const { x, y, w, h } of boxes) {
+                const [from, to] = k ? [y, y + h] : [x, x + w],
+                  [l, r] = k ? [x, x + w] : [y, y + h];
+                if (r + clear <= low || l - clear >= high) continue;
+                if (to <= at) min = Math.max(min, Math.min(at, to + clear));
+                else if (from >= at) max = Math.min(max, Math.max(at, from - clear));
+              }
+              // In a narrow gap, two lines beside each other are better than the least distance to the cards.
+              return clear === LEAST && max - min < ROOM ? [min - LEAST / 2, max + LEAST / 2] : [min, max];
+            }),
+            key = k ? "" : [i, i === 1 ? run.out : run.into, !!run.idle, at].join(),
+            place = shared.get(key) ?? { at, limits };
+          if (key) shared.set(key, place);
+          place.limits = place.limits.map(([min, max], n) => [Math.max(min, limits[n][0]), Math.min(max, limits[n][1])]);
+          return [{ run, path, i, place, low, high, lowUp: up ? before : after, highUp: up ? after : before }];
+        }),
+      );
     const pairs = parts.flatMap((a, n) =>
       parts.slice(n + 1).flatMap((b) => {
-        if (a.path === b.path || a.run.out === b.run.out || a.run.into === b.run.into || a.low >= b.high || b.low >= a.high) return [];
+        if (a.path === b.path || a.place === b.place || related(a.run, b.run) || a.low >= b.high || b.low >= a.high) return [];
         const on = (v: number, o: Part) => (v > o.low && v < o.high ? 1 : 0),
           /** How often they cross if the first one has the lower place. */
-          crossings = (p: Part, q: Part) => (p.lowUp ? on(p.low, q) : 0) + (p.highUp ? on(p.high, q) : 0) + (q.lowUp ? 0 : on(q.low, p)) + (q.highUp ? 0 : on(q.high, p));
-        const more = Math.abs(a.at - b.at) < 2 * ROOM ? crossings(a, b) - crossings(b, a) : 0;
-        return [{ pair: (more || a.at - b.at) <= 0 ? [a, b] : [b, a], more: Math.abs(more) }];
+          crossings = (p: Part, q: Part) => (p.lowUp ? on(p.low, q) : 0) + (p.highUp ? on(p.high, q) : 0) + (q.lowUp ? 0 : on(q.low, p)) + (q.highUp ? 0 : on(q.high, p)),
+          far = a.place.at - b.place.at,
+          more = Math.abs(far) < 2 * ROOM ? crossings(a, b) - crossings(b, a) : 0;
+        return [{ pair: (more || far) <= 0 ? [a.place, b.place] : [b.place, a.place], more: Math.abs(more) }];
       }),
     );
     // No line can be before and after another one. Where the orders go in a circle, those that save the most crossings win.
-    const after = new Map(parts.map((p) => [p, [] as Part[]])),
-      leads = (p: Part, q: Part, seen = new Set([p])): boolean => p === q || after.get(p)!.some((o) => !seen.has(o) && !!seen.add(o) && leads(o, q, seen));
+    const after = new Map(parts.map((p) => [p.place, [] as Place[]])),
+      leads = (p: Place, q: Place, seen = new Set([p])): boolean => p === q || after.get(p)!.some((o) => !seen.has(o) && !!seen.add(o) && leads(o, q, seen));
     for (const { pair } of pairs.sort((p, q) => q.more - p.more)) {
       if (leads(pair[1], pair[0])) pair.reverse();
       after.get(pair[0])!.push(pair[1]);
     }
-    for (let n = 0; n < 40; n++)
-      for (const { pair } of pairs) {
-        const [a, b] = pair;
-        const need = ROOM - (b.at - a.at);
-        if (need <= 0.01) continue;
-        a.at = Math.max(a.min, a.at - need / 2);
-        b.at = Math.min(b.max, b.at + need / 2);
-      }
-    for (const { path, i, at } of parts) for (const j of [i, i + 1]) path[j] = k ? [path[j][0], at] : [at, path[j][1]];
+    // They come nearer to the cards only if there is no other room.
+    for (const n of [0, 1])
+      for (let t = 0; t < 40; t++)
+        for (const { pair } of pairs) {
+          const [a, b] = pair,
+            need = ROOM - (b.at - a.at);
+          if (need <= 0.01) continue;
+          a.at = Math.min(a.at, Math.max(a.limits[n][0], a.at - need / 2));
+          b.at = Math.max(b.at, Math.min(b.limits[n][1], b.at + need / 2));
+        }
+    for (const { path, i, place } of parts) for (const j of [i, i + 1]) path[j] = k ? [path[j][0], place.at] : [place.at, path[j][1]];
   }
 }
 

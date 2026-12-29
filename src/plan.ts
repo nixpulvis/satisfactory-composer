@@ -22,7 +22,7 @@ import { mineOf } from "./mines.ts";
 import { isSink, sunkAt, whyNotSunk } from "./sinks.ts";
 import { sizeOf, space } from "./stack.ts";
 import type { Vec3 } from "./router.ts";
-import { bundlesAt, shownAs, tradeOf, type Level } from "./outposts.ts";
+import { bundlesAt, outpostOf, shownAs, tradeOf, type Bundle, type Level } from "./outposts.ts";
 
 /** A blueprint that a person can use in a plan. */
 export interface Source {
@@ -605,7 +605,7 @@ export function forward(plan: Plan, sources: Sources) {
   return (level: Level) => bundlesAt(plan, level).filter((b) => !b.links.every((l) => back.has(l.id)));
 }
 /** The size of a card in the graph. */
-export const CARD = { w: 280, head: 40, row: 42, foot: 48, gap: 110 };
+export const CARD = { w: 280, head: 40, row: 42, foot: 48, gap: 110, above: 24, loop: 16 };
 export const rowsHeight = (ins: number, outs: number) => CARD.head + CARD.row * Math.max(1, ins, outs) + CARD.foot;
 /** The height of the card of a place or an outpost. */
 export function cardHeight(plan: Plan, sources: Sources, result: Result, id: string) {
@@ -620,6 +620,31 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
   return rowsHeight(v.length - out, out);
 }
 export const cardsAt = (plan: Plan, level: Level) => [...plan.places, ...(plan.outposts ?? [])].filter((q) => q.in === level);
+/** The inputs or outputs of a card in the order of what is at their other ends. Thus the connections cross less. */
+export function rowsOf(plan: Plan, bundles: Bundle[], id: string, out: boolean, items: string[]): string[] {
+  const middle = (id: string) => (plan.places.find((p) => p.id === id) ?? outpostOf(plan, id))?.node,
+    [from, to] = out ? (["from", "to"] as const) : (["to", "from"] as const),
+    here = middle(id),
+    at = new Map(
+      items.map((item) => {
+        const there = bundles.filter((b) => b[from] === id && b.item === item).flatMap((b) => ((n) => (n ? [n] : []))(middle(b[to])));
+        if (!here || !there.length) return [item, Infinity];
+        // What goes back goes around the cards, over the top. A card in the same column is above or below.
+        if (there.every((n) => (out ? here[0] - n[0] : n[0] - here[0]) >= CARD.w)) return [item, -1e6];
+        return [item, there.reduce((sum, n) => sum + n[1], 0) / there.length];
+      }),
+    );
+  return [...items].sort((a, b) => (at.get(a) === at.get(b) ? 0 : at.get(a)! - at.get(b)!));
+}
+/** The cards that bring each other what they make, and need the same from another one. They are side by side in one column, thus their loop is easy to see. */
+function pairsOf(links: { from: string; to: string }[]): Map<string, string> {
+  const has = (from: string, to: string) => links.some((l) => l.from === from && l.to === to),
+    other = new Map<string, string>();
+  for (const { from, to } of links)
+    if (from !== to && !other.has(from) && !other.has(to) && has(to, from) && links.some((l) => l.to === from && l.from !== to && has(l.from, to)))
+      other.set(from, to).set(to, from);
+  return other;
+}
 /** Put all cards of a level in columns, the ore on the left. */
 export function layout(plan: Plan, sources: Sources, result: Result, level: Level) {
   const back = goesAround(plan, sources),
@@ -627,7 +652,29 @@ export function layout(plan: Plan, sources: Sources, result: Result, level: Leve
     beside = (id: string) =>
       plan.links.some((l) => !back.has(l.id) && shownAs(plan, l.from, level) === id && plan.links.some((q) => back.has(q.id) && q.to === l.to && q.item === l.item)),
     cards = cardsAt(plan, level).sort((a, b) => +beside(b.id) - +beside(a.id));
-  inOrder(cards.map((q) => q.id), forward(plan, sources)(level), (id) => cardHeight(plan, sources, result, id), 24, (id, c, y) => (cards.find((q) => q.id === id)!.node = [-c * (CARD.w + CARD.gap), Math.round(y)]), undefined, 24); // prettier-ignore
+  const ahead = forward(plan, sources)(level),
+    pairs = pairsOf(bundlesAt(plan, level)),
+    goesOn = (id: string) => ahead.some((l) => l.from === id && l.to !== pairs.get(id)),
+    // The one that brings something to the rest of the factory is above, and stands for both.
+    first = (id: string) => {
+      const other = pairs.get(id);
+      return other === undefined || goesOn(id) > goesOn(other) || (goesOn(id) === goesOn(other) && id < other) ? id : other;
+    },
+    height = (id: string) => cardHeight(plan, sources, result, id),
+    put = (id: string, x: number, y: number) => (cards.find((q) => q.id === id)!.node = [x, Math.round(y)]);
+  inOrder(
+    cards.map((q) => q.id).filter((id) => first(id) === id),
+    ahead.map((l) => ({ from: first(l.from), to: first(l.to) })).filter((l) => l.from !== l.to),
+    (id) => height(id) + (pairs.has(id) ? CARD.loop + height(pairs.get(id)!) : 0),
+    CARD.above,
+    (id, c, y) => {
+      const x = -c * (CARD.w + CARD.gap);
+      put(id, x, y);
+      if (pairs.has(id)) put(pairs.get(id)!, x, y + height(id) + CARD.loop);
+    },
+    undefined,
+    CARD.above,
+  );
 }
 /** Put a card at a point, or below it if another card is there. */
 export function putCard(plan: Plan, sources: Sources, result: Result, card: Place | Outpost, x: number, y: number) {

@@ -184,6 +184,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         from: point({ id: l.from, item: l.item, out: true }),
         to: point({ id: l.to, item: l.item, out: false }),
         wide: l.text ? wideOf(l.text) : undefined,
+        idle: l.idle,
       })),
       boxes = cards.map(({ x, y, h }) => ({ x, y, w: CARD.w, h })),
       key = JSON.stringify([runs, boxes]);

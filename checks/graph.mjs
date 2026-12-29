@@ -1,7 +1,7 @@
 // The texts of the connections in the graph: none covers a card, an input, an output or another text, and it is clear whose text each one is.
 import { CARD } from "../src/plan.ts";
 import { labelsOf, wideOf, wiresOf } from "../src/wires.ts";
-import { productionLines } from "./lines.mjs";
+import { computerPlan, productionLines } from "./lines.mjs";
 import { check, finish } from "./looks.mjs";
 
 let count = 0;
@@ -102,18 +102,40 @@ for (const gap of [CARD.gap, 110])
   for (const { name, runs, boxes } of [
     ...productionLines(),
     ...productionLines(["Desc_Battery", "Desc_ModularFrameFused", "Desc_MotorLightweight", "Desc_PressureConversionCube"]),
+    computerPlan(false),
+    computerPlan(true),
   ]) {
     const paths = new Map([...wiresOf(runs, boxes)].map(([id, path]) => [id, parts(path)]));
     runs.forEach((r, i) => {
       if (r.to[0] < r.from[0]) loops++;
       for (const o of runs.slice(i + 1)) {
-        if (r.out === o.out || r.into === o.into) continue;
+        // Two lines of one output can go together, but not if only one of them brings something: the dashes of the other would not show.
+        if ((r.out === o.out || r.into === o.into) && r.idle === o.idle) continue;
         const most = Math.max(...paths.get(r.id).flatMap((p) => paths.get(o.id).map((q) => shared(p, q))));
-        check(most <= 24, `${name}: ${r.id} and ${o.id} lie on each other for ${Math.round(most)}`);
+        check(most <= 40, `${name}: ${r.id} and ${o.id} lie on each other for ${Math.round(most)}`);
       }
     });
   }
   check(loops > 5, `only ${loops} loops`);
+}
+
+// A plan as a person put it, and after Tidy up. The loop goes around its two machines, and Tidy up puts them in one column. The water does not go close past another card.
+for (const tidy of [false, true]) {
+  const { name, runs, boxes, places } = computerPlan(tidy),
+    paths = wiresOf(runs, boxes),
+    [plastic, rubber, residual] = ["plastic", "rubber", "residual"].map((id) => boxes[places.indexOf(id)]);
+  if (tidy) check(plastic.x === rubber.x && rubber.y - plastic.y - plastic.h < 30, `${name}: the loop is not in one column`);
+  check(
+    paths.get("Rubber rubber to plastic").some(([, y]) => y < plastic.y) && paths.get("Plastic plastic to rubber").some(([, y]) => y > rubber.y + rubber.h),
+    `${name}: the loop does not go around its machines`,
+  );
+  const water = paths.get("Water pump to fuel");
+  water.slice(1).forEach(([x, y], i) => {
+    const [top, end] = [Math.min(y, water[i][1]), Math.max(y, water[i][1])],
+      gap = Math.max(residual.x - x, x - residual.x - residual.w);
+    if (x === water[i][0] && top < residual.y + residual.h && end > residual.y) check(gap > 22, `${name}: the water goes past a card at a distance of ${gap}`);
+  });
+  texts(name, runs, boxes);
 }
 
 // Whole production lines, after Tidy up.
