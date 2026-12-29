@@ -2375,7 +2375,7 @@ function severalDetails(): Node[] {
     ),
   ];
 }
-/** What to build for some places: the blueprints and the machines, what to change in them, and all parts. */
+/** What to build for some places: the blueprints and the machines, all buildings, and what to change in the blueprints. */
 function buildFor(places: Place[]): Node[] {
   const has = new Set(places.map((p) => p.id)),
     changed = places.flatMap((p): [Child, string][] => {
@@ -2384,11 +2384,16 @@ function buildFor(places: Place[]): Node[] {
     });
   return [
     ...toBuild(places),
-    ...(changed.length ? [el("h3", {}, "Belts and pipes to change"), el("div", { id: "to-change" }, ul(changed))] : []),
     ...partLists(
       places,
       strands.filter((l) => has.has(l.from) && has.has(l.to)),
     ),
+    ...(changed.length
+      ? [
+          changesTitle(["Each row is a blueprint, and the Mk. that some of its belts or pipes need in place of the one in the file. Press a name to see which."]),
+          el("div", { id: "to-change" }, ul(changed)),
+        ]
+      : []),
   ];
 }
 function outpostDetails(o: Outpost): Node[] {
@@ -2514,13 +2519,8 @@ function sinkDetails(p: Place): Node[] {
   ];
 }
 /** A sign that tells more while the pointer or the focus is on it. */
-const info = (id: string, lines: string[]) =>
-  el(
-    "span",
-    { className: "info" },
-    el("button", { type: "button", ariaLabel: "What this needs" }, "i"),
-    el("span", { id, role: "tooltip" }, ...lines.map((t) => el("span", {}, t + " "))),
-  );
+const info = (id: string, lines: string[], label = "What this needs") =>
+  el("span", { className: "info" }, el("button", { type: "button", ariaLabel: label }, "i"), el("span", { id, role: "tooltip" }, ...lines.map((t) => el("span", {}, t + " "))));
 /** The rows, the columns and the floors of the copies. The number of copies is known, thus the columns follow from the other two, or the rows from the columns. */
 function stackFields(p: Place, s: Source, copies: number): Node[] {
   const { rows, columns, floors } = stackOf(p, s, copies),
@@ -2658,40 +2658,54 @@ function toPlace(p: Place, s: Source): Node[] {
   ];
 }
 /** The name of an opening, from the item that it has in this plan. */
-const portName = (p: Place, port: Port) => `${itemName(itemAt(plan, p, sourceOf(p), port) ?? "")} ${port.out ? "out" : "in"}: `;
+const portName = (p: Place, port: Port) => `${itemName(itemAt(plan, p, sourceOf(p), port) ?? "")} ${port.out ? "out" : "in"}`;
 /** The belts and the pipes to upgrade or to downgrade in the blueprint, so that they are as in the 3D view: the marks, and where they go. */
-function changesOf(p: Place, s: Source, copies: number): { marks: string[]; list: Node[] } {
+function changesOf(p: Place, s: Source, copies: number): { marks: string[]; list: [string, string][] } {
   const marks = new Set<string>();
   // The belts of single machines are not in a file, thus the model has the right ones.
   if (!copies || !canStack(s) || recipeOf(s.key)) return { marks: [], list: [] };
   const { columns } = stackOf(p, s, copies),
-    markText = (mark: number, down: boolean) => {
+    markText = (mark: number) => {
       marks.add(`Mk.${mark}`);
-      return `${down ? "down to " : ""}Mk.${mark}`;
+      return `Mk.${mark}`;
     },
-    say = (n: number, i: number, isNew: boolean) => {
-      if (n === (isNew ? columns - 1 : columns)) return isNew ? " between the copies" : "";
-      return ` ${isNew ? "after" : "in"} the ` + (i ? `next ${n > 1 ? n : "one"}` : n > 1 ? `first ${n} copies` : "first copy");
+    // Which copies, from the opening on. All of them need no words.
+    say = (n: number, start: number, isNew: boolean) => {
+      if (n === (isNew ? columns - 1 : columns)) return isNew ? " between copies" : "";
+      const word = start > 1 ? "" : n > 1 ? "copies " : "copy ";
+      return ` (${isNew ? "after " : ""}${word}${start}${n > 1 ? `–${start + n - 1}` : ""})`;
     },
     list = lanesIn(s).flatMap((lane) => {
       const { parts, isNew } = changesFor(s, lane, columns, rateAt(plan, p, s, lane.port, result) / copies);
-      return parts.length ? [el("li", {}, el("b", {}, portName(p, lane.port)), parts.map((q, i) => markText(q.mark, q.down) + say(q.copies, i, isNew)).join(", "))] : [];
+      let start = 1;
+      const texts = parts.map((q) => {
+        // Each of them stays on one line.
+        const text = (markText(q.mark) + say(q.copies, start, isNew)).replaceAll(" ", "\u00a0").replace("–", "–\u2060");
+        start += q.copies;
+        return text;
+      });
+      return texts.length ? [[portName(p, lane.port), texts.join(", ")] as [string, string]] : [];
     }),
     // The belts between the lanes and the machines.
     inner = innerMarks(s, (port) => itemAt(plan, p, s, port), result.copies[p.id].speed),
     other = s.blueprint.buildings.flatMap((b) => {
       const [mark, built] = [inner.get(b.id), builtMark(s, b)];
-      return mark && mark !== built ? [markText(mark, mark < built)] : [];
+      return mark && mark !== built ? [markText(mark)] : [];
     });
-  if (other.length) list.push(el("li", {}, el("b", {}, "At the machines: "), [...new Set(other)].sort().join(", ")));
+  if (other.length) list.push(["At the machines", [...new Set(other)].sort().join(", ")]);
   return { marks: [...marks].sort(), list };
 }
+/** The heading of what to change in the blueprints, with what its rows mean. */
+const changesTitle = (lines: string[]) => el("div", { className: "titled" }, el("h3", {}, "Blueprint changes"), info("changes-rows", lines, "What the rows mean"));
 function changes(p: Place, s: Source, copies: number): Node[] {
-  const { list } = changesOf(p, s, copies),
-    { columns } = stackOf(p, s, copies);
+  const { list } = changesOf(p, s, copies);
   if (!list.length) return [];
-  const how = "The 3D view shows these belts and pipes, and the blueprint has others." + (columns > 1 ? " The first copy is the one at the opening." : "");
-  return [el("h3", {}, "What to change"), el("ul", { id: "changes" }, ...list), el("p", { className: "soft" }, how)];
+  const title = changesTitle([
+    "Each row is an input or output of the blueprint, and the Mk. that its belts or pipes need in place of the one in the file.",
+    "The numbers in brackets are the copies in a row, counted from the opening. Without them, it is all copies.",
+    "“At the machines” means the short belts and pipes right beside them.",
+  ]);
+  return [title, el("div", { id: "changes" }, ul(list))];
 }
 /** How to build the lines in front of the rows and the floors. */
 function wiring(p: Place, s: Source, copies: number): Node[] {
@@ -2708,7 +2722,7 @@ function wiring(p: Place, s: Source, copies: number): Node[] {
   return [
     el("h3", {}, stack.floors > 1 ? "How to join the rows and floors" : "How to join the rows"),
     el("ol", { id: "joining" }, ...steps.map((t) => el("li", {}, t))),
-    el("ul", {}, ...[...lines].map(([text, { port, count }]) => el("li", {}, el("b", {}, portName(p, port)), text.split("\n")[1] + (count > 1 ? ` (${count} times)` : "")))),
+    el("ul", {}, ...[...lines].map(([text, { port, count }]) => el("li", {}, el("b", {}, portName(p, port) + ": "), text.split("\n")[1] + (count > 1 ? ` (${count} times)` : "")))),
   ];
 }
 function placeDetails(p: Place): Node[] {
@@ -2907,7 +2921,7 @@ function placeDetails(p: Place): Node[] {
   if (feeders)
     parts.push(button(`Remove, with the ${feeders} that only ${feeders === 1 ? "feeds" : "feed"} it`, () => removePlace(p.id, true), { id: "remove-all", className: "quiet" }));
   parts.push(...s.piece.notes.map((n) => el("p", { className: "soft" }, n)));
-  return [...head, ...tabbed(parts, [...toPlace(p, s), ...changes(p, s, copies), ...wiring(p, s, copies), ...partLists([p])])];
+  return [...head, ...tabbed(parts, [...toPlace(p, s), ...wiring(p, s, copies), ...partLists([p]), ...changes(p, s, copies)])];
 }
 /** The raw items that come from outside the plan. */
 const missing = () =>

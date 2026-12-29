@@ -1089,6 +1089,33 @@ input[aria-invalid="true"] {
 .info:is(:hover, :focus-within) > [role="tooltip"] {
   visibility: visible;
 }
+#changes .pair > :first-child {
+  flex: none;
+}
+#changes .pair > :last-child {
+  flex: 0 1 auto;
+  white-space: normal;
+  text-align: end;
+}
+/* A heading with an info button. Its text goes above, because the heading can be the last thing in the panel. */
+.titled {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 4px;
+}
+.titled h3 {
+  margin: 0;
+}
+.titled .info > button {
+  margin-block: 0;
+}
+.titled [role="tooltip"] {
+  top: auto;
+  bottom: 100%;
+  margin: 0 0 6px;
+}
 .details input[type="number"] {
   appearance: textfield;
 }

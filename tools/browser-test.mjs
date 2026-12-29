@@ -235,6 +235,10 @@ await Promise.all([
     // The half that the person looks at stays from one blueprint to the next.
     check("details: the settings are in Plan", (await page.isVisible("#limit")) && !(await page.isVisible("#changes")));
     await half(page, "Build");
+    check(
+      "details: what to change comes after the buildings",
+      await page.evaluate(() => !!(document.querySelector("#all-buildings").compareDocumentPosition(document.querySelector("#changes")) & Node.DOCUMENT_POSITION_FOLLOWING)),
+    );
     check("details: what to change is in Build", (await page.isVisible("#changes")) && !(await page.isVisible("#limit")));
     await press("Rotor Assembler");
     check("details: Build stays open for the next blueprint", (await page.isVisible("#joining")) && !(await page.isVisible("#limit")));
@@ -561,13 +565,9 @@ await Promise.all([
       await page.press("#rows", "Tab");
       await placed(page);
       // The texts of the half that does not show are there too.
-      return (await page.locator("#changes li").allTextContents()).join(" / ");
+      return (await page.locator("#changes li").allTextContents()).join(" / ").replaceAll("\u00a0", " ").replaceAll("\u2060", "");
     };
-    check(
-      "row: says which belts to upgrade",
-      (await upgrades(5)) ===
-        "Iron Ingot in: Mk.4 in the first copy, Mk.3 in the next 2, Mk.2 in the next one / Iron Rod out: Mk.4 in the first copy, Mk.3 in the next 2, Mk.2 in the next one",
-    );
+    check("row: says which belts to upgrade", (await upgrades(5)) === "Iron Ingot inMk.4 (copy 1), Mk.3 (2–3), Mk.2 (4) / Iron Rod outMk.4 (copy 1), Mk.3 (2–3), Mk.2 (4)");
     await half(page, "Build");
     const lines = await page
       .locator("#all-buildings li:has(.swatch)")
@@ -596,8 +596,7 @@ await Promise.all([
     await page.keyboard.press("Enter");
     check(
       "row: knows which item is on which belt",
-      (await upgrades(4)) ===
-        "Steel Pipe in: Mk.3 in the first copy, Mk.2 in the next 2 / Screw in: Mk.6 in the first copy, Mk.5 in the next one, Mk.4 in the next one, Mk.3 in the next one / At the machines: Mk.3",
+      (await upgrades(4)) === "Steel Pipe inMk.3 (copy 1), Mk.2 (2–3) / Screw inMk.6 (copy 1), Mk.5 (2), Mk.4 (3), Mk.3 (4) / At the machinesMk.3",
     );
   }),
   visit("shared", "", {}, async (page) => {
@@ -748,7 +747,7 @@ await Promise.all([
       beam = await inside("Steel Beam Constructor x4");
     check(`slow: the belts in a blueprint follow its speed: ${pipe} / ${beam}`, pipe === "Belt Mk.1" && beam.includes("Belt Mk.3"));
     const todo = (await page.locator("#changes li").allInnerTexts()).join(" / ");
-    check(`slow: says what to change: ${todo}`, todo === "Steel Ingot in: Mk.3");
+    check(`slow: says what to change: ${todo}`, /^Steel Ingot in\s+Mk\.3$/.test(todo));
     await page.locator('.hit[data-wire="a b Desc_SteelIngot"]').dispatchEvent("pointerdown", { button: 0 });
     const outside = await lines();
     check(`slow: the belt outside is the same: ${outside}`, outside === "Belt Mk.1,Belt Mk.3");
@@ -1086,7 +1085,7 @@ await Promise.all([
     check("layout: the rows are at Layout, below all rates", (await page.locator("#rows").boundingBox()).y > (await page.locator(".items").last().boundingBox()).y);
     check("layout: nothing to reset at first", !(await chosen()) && !(await page.locator("#reset-rows").count()));
     check("layout: the note does not show at first", !(await page.locator("#stack-needs").isVisible()));
-    await page.locator(".info button").hover();
+    await page.locator("#layout .info button").hover();
     check("layout: the note shows under the pointer", await page.locator("#stack-needs").isVisible());
     check(`layout: says what the rows need: ${three}`, /^A row of 3 needs up to Mk\.2 belts\. Reflow chooses the gray numbers\. All 9 copies take \d+ × \d+ × \d+ m/.test(three));
     await put("#rows", 1);
