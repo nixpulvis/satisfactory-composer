@@ -187,7 +187,7 @@ await Promise.all([
     check("app: the details cover nothing", !!free);
     check(
       "app: the example has the right numbers",
-      [/19 blueprints/, /Motor\s+10\/min/, /Iron Ore\s+315\/min/, /Copper Ore\s+80\/min/, /Coal\s+90\/min/, /Rotor Assembler\s+9 at 92\.6%/].every((r) => r.test(sum)),
+      [/19 blueprints/, /Motor\s+10\/min/, /Iron Ore\s+315\/min/, /Copper Ore\s+80\/min/, /Coal\s+90\/min/, /Rotor Assembler\s+at 92\.6%\s+−\s+0 of 9/].every((r) => r.test(sum)),
     );
     // A limit makes less.
     await press("Rotor Assembler");
@@ -312,7 +312,7 @@ await Promise.all([
     await page.press("#goal", "Tab");
     await page.locator("[id='connect-Desc_IronIngot']").click();
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).first().click();
-    check("app: a connection feeds the plates", /Iron Ore\s+240\/min/.test(await total()) && /Iron Ingot Smelter\s+2 at 100%/.test(await total()));
+    check("app: a connection feeds the plates", /Iron Ore\s+240\/min/.test(await total()) && /Iron Ingot Smelter\s+at 100%\s+−\s+0 of 2/.test(await total()));
     // The dots of the graph keep their places among the cards at each size: the middle of each dot is where the view says.
     const dotsOff = () =>
         page.evaluate(() => {
