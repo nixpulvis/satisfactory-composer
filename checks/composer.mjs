@@ -209,6 +209,28 @@ for (const { id, name } of EXAMPLES) {
           // Between two that are nearer than 4 m, there is no room for a belt to go to the side.
           if (gap >= 4 || !aside) check(near(ways.ways.get("to b").length, gap + aside), `${name}: the belt has ${ways.ways.get("to b").length} m`);
         }
+  // A mine at each place that is less than 4 m from the smelters, turned to each side: its belt never crosses itself on the way to the input.
+  let close = 0;
+  for (let turn = 0; turn < 4; turn++)
+    for (let x = -60; x <= 60; x += 2)
+      for (let z = -40; z <= 40; z += 2) {
+        const plan = { manual: true, places: [{ id: "a", source: mine, x, y: 0, z, turn }, row("b")], links: [link("b")] },
+          r = work(plan, sources),
+          [p, q] = plan.places.map((o) => space(o, sources.get(o.source), r.copies[o.id].copies)),
+          apart = Math.max(...[0, 2].map((k) => Math.max(p.min[k] - q.max[k], q.min[k] - p.max[k])));
+        if (apart < -0.1 || apart > 4) continue;
+        chooseEnds(plan, sources, r);
+        const { path } = waysOf(plan, sources, r).ways.get("to b"),
+          parts = path.slice(1).map((v, i) => [path[i], v]);
+        close++;
+        check(
+          !parts.some(([s, t], i) =>
+            parts.slice(i + 2).some(([v, w]) => [0, 1, 2].every((k) => Math.min(s[k], t[k]) < Math.max(v[k], w[k]) + 0.9 && Math.max(s[k], t[k]) > Math.min(v[k], w[k]) - 0.9)),
+          ),
+          `mine at ${x}, ${z}, turn ${turn}: the belt crosses itself: ${JSON.stringify(path)}`,
+        );
+      }
+  check(close > 500, `only ${close} mines are close to the smelters`);
 }
 
 // Each blueprint that takes more than one thing, with what brings them.

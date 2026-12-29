@@ -313,20 +313,39 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         by = Math.max(0, rest) + Math.min(OUT, most);
       return [at[0] + out[0] * by, at[2] + out[1] * by];
     },
-    /** Two openings that look at each other share the space between them. This is half of it, and undefined for all others. */
-    half = (l: Strand, { from: a, to: b }: { from: End; to: End }): number | undefined => {
-      const k = a.out[0] ? 0 : 1,
-        [near, far] = [l.from, l.to].map((id) => boxes[plan.places.findIndex((p) => p.id === id)]),
-        gap = a.out[k] > 0 ? far.min[2 * k] - near.max[2 * k] : near.min[2 * k] - far.max[2 * k],
-        facing = a.out[0] === -b.out[0] && a.out[1] === -b.out[1] && gap > -0.05;
-      return facing ? Math.max(0, gap / 2) : undefined;
+    /** If the two openings look at each other, with a space between them. */
+    facing = (l: Strand, { from: a, to: b }: { from: End; to: End }) => a.out[0] === -b.out[0] && a.out[1] === -b.out[1] && aheadOf(l.from, a, edgeOf(l.to, b)) > -0.05,
+    /** The side of a place where an opening is, along the direction of the opening. */
+    edgeOf = (id: string, { out }: End) => {
+      const b = boxes[plan.places.findIndex((p) => p.id === id)],
+        k = out[0] ? 0 : 1;
+      return (out[k] > 0 ? b.max : b.min)[2 * k];
+    },
+    /** How far a line is in front of the side of an opening. */
+    aheadOf = (id: string, e: End, line: number) => (line - edgeOf(id, e)) * (e.out[0] || e.out[1]),
+    /**
+     * How far a belt can go straight on in front of its two openings. Two that look at each other share the space between them. Where the lines
+     * of two openings meet at a right angle, the belt turns there, and does not go past that place and back.
+     */
+    limits = (l: Strand, e: { from: End; to: End }): [number, number] => {
+      const { from: a, to: b } = e;
+      if (facing(l, e)) {
+        const half = Math.max(0, aheadOf(l.from, a, edgeOf(l.to, b)) / 2);
+        return [half, half];
+      }
+      // A lift between two heights needs the room.
+      if (a.out[0] * b.out[0] + a.out[1] * b.out[1] === 0 && Math.abs(a.at[1] - b.at[1]) <= 0.3) {
+        const corner = [aheadOf(l.from, a, b.at[a.out[0] ? 0 : 2]), aheadOf(l.to, b, a.at[b.out[0] ? 0 : 2])];
+        if (corner.every((v) => v > -0.05)) return [Math.max(0, corner[0]), Math.max(0, corner[1])];
+      }
+      return [Infinity, Infinity];
     },
     /** The least of these among the connections that share an opening. They have the same point in front of it, or one would go past the place where they part and come back to it. */
-    nearest = (shares: (o: Strand) => boolean) =>
+    nearest = (end: 0 | 1, shares: (o: Strand) => boolean) =>
       Math.min(
         ...strands.filter(shares).map((o) => {
           const e = ends(o);
-          return (e && half(o, e)) ?? Infinity;
+          return e ? limits(o, e)[end] : Infinity;
         }),
       ),
     /** The points in front of the two openings of a connection. */
@@ -336,14 +355,14 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         p = front(
           l.from,
           a,
-          nearest((o) => o === l || sameStart(l, o)),
+          nearest(0, (o) => o === l || sameStart(l, o)),
         ),
         q = front(
           l.to,
           b,
-          nearest((o) => o === l || sameEnd(l, o)),
+          nearest(1, (o) => o === l || sameEnd(l, o)),
         );
-      if (half(l, e) !== undefined) {
+      if (facing(l, e)) {
         // The same line, without the small errors of the numbers.
         if (Math.abs(p[k] - q[k]) < 0.05) q[k] = p[k];
         if (Math.abs(p[1 - k] - q[1 - k]) < 0.05) q[1 - k] = p[1 - k];
