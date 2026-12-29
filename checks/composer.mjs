@@ -254,7 +254,8 @@ for (const { id, name } of EXAMPLES) {
       const user = [...all.values()].find((u) => u.piece.net[item] < 0 && u !== s),
         place = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
         // More than the other one uses.
-        plan = { places: [place("a", s.key, { goal: { item, rate: made } }), place("s", SINK)], links: [] };
+        rate1 = made - (user?.piece.net[item] ?? 0),
+        plan = { places: [place("a", s.key, { goal: { item, rate: rate1 } }), place("s", SINK)], links: [] };
       if (user) {
         plan.places.push(place("b", user.key, { limit: 1 }));
         connect(plan, all, plan.places[0], plan.places[2], item);
@@ -266,9 +267,10 @@ for (const { id, name } of EXAMPLES) {
       if (bad) continue;
       const r = work(plan, all),
         flow = r.flows[plan.links.find((l) => l.to === "s").id];
-      check(near(r.runs.a, before.runs.a) && (!user || near(r.runs.b, before.runs.b)), `${s.name}: the sink changes what works`);
-      check(flow > 0 && near(flow, before.spare.a[item]) && !(r.spare.a[item] > 0.01), `${s.name}: the sink gets ${flow} of ${before.spare.a[item]}`);
-      check(near(r.power, before.power + 30), `${s.name}: the sink needs ${r.power - before.power} MW`);
+      const used = r.flows[plan.links.find((l) => l.to === "b")?.id] ?? 0;
+      check(near(r.runs.a, rate1 / made) && (!user || near(r.runs.b, before.runs.b)), `${s.name}: the sink changes what works`);
+      check(flow > 0 && near(flow, rate1 - used) && !(r.spare.a[item] > 0.01), `${s.name}: the sink gets ${flow} of ${rate1 - used}`);
+      if (!user) check(near(r.power, before.power + 30), `${s.name}: the sink needs ${r.power - before.power} MW`);
       check(
         sinkWithRoom(plan, all, r.flows, undefined, 1200 - flow + 1) === undefined && sinkWithRoom(plan, all, r.flows, undefined, 1200 - flow - 1)?.id === "s",
         `${s.name}: a full sink`,
@@ -559,6 +561,30 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   const fast = size();
   check(near(fast.copies.coal.copies, Math.ceil(fast.runs.coal / 2.5)), `mines: ${JSON.stringify(fast.copies.coal)} at the highest speed`);
 
+  // An output is the most that a place makes in all, with what goes to the others.
+  {
+    const p = { places: [at("steel", key("Desc_SteelIngot"), { goal: { item: "Desc_SteelIngot", rate: 90 } }), at("pipe", key("Desc_SteelPipe"))], links: [] },
+      [ingot, pipe] = p.places,
+      ingots = (goal) => {
+        Object.assign(pipe, { goal });
+        giveWork(p, all);
+        const r = work(p, all);
+        return { r, made: r.runs.steel * all.get(ingot.source).piece.net.Desc_SteelIngot };
+      };
+    connect(p, all, ingot, pipe, "Desc_SteelIngot");
+    const open = ingots();
+    check(near(open.made, 90) && open.r.problems.every((q) => q.tight) && !(open.r.spare.steel.Desc_SteelIngot > 0.01), `output: an open end takes ${open.made} of 90`);
+    const less = ingots({ item: "Desc_SteelPipe", rate: 20 });
+    check(near(less.made, 30) && !less.r.short.length, `output: 20 pipes need 30 ingots, not ${less.made}`);
+    const more = ingots({ item: "Desc_SteelPipe", rate: 80 });
+    check(
+      near(more.made, 90) &&
+        near(more.r.short[0]?.can, 60) &&
+        near(more.r.short[0].by[0].rate, 120) &&
+        /limited to 90\/min of Steel Ingot/.test(more.r.problems.map((q) => q.text).join()),
+      `output: 80 pipes get ${more.made} ingots: ${JSON.stringify([more.r.short, more.r.problems])}`,
+    );
+  }
   // Plastic and rubber that make each other: a clock speed that is set in the loop is used, and the end grows with it.
   {
     const loop = new Map(["Recipe_Alternate_Plastic_1", "Recipe_Alternate_RecycledRubber", "Recipe_CircuitBoard"].map((r) => machineSource(machineKey(r))).map((s) => [s.key, s])),
@@ -575,6 +601,14 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
       full.copies.a.speed > 1.9999 && full.grown.c === "a" && near(full.runs.c / usual.runs.c, full.runs.a / usual.runs.a),
       `clock: a loop gives ${JSON.stringify([usual.copies, full.copies, full.grown])}`,
     );
+    plastic.goal = { item: "Desc_Plastic", rate: 1000 };
+    const made = () => work(p, loop).runs.a * loop.get(plastic.source).piece.net.Desc_Plastic;
+    check(near(made(), 1000), `output: a loop makes ${made()} of 1000`);
+    // Without another end, it makes all of it too.
+    p.places.pop();
+    p.links.shift();
+    giveWork(p, loop);
+    check(near(made(), 1000), `output: a loop without an end makes ${made()} of 1000`);
   }
 
   // Blueprints can go faster too. A limit that is too low says what is missing, and a speed that is high enough repairs it.

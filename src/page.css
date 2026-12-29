@@ -724,7 +724,7 @@ button.open {
 .card .set {
   color: var(--set);
 }
-.foot .held {
+.card .held {
   color: var(--bad);
 }
 /* A field with a worked out number has it as the placeholder. */

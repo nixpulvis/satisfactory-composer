@@ -871,6 +871,39 @@ await Promise.all([
     check(`impossible: a set clock is used: ${await chosen.innerText()}`, /2 ×\s+at 150%/.test(await chosen.innerText()) && !(await page.locator("#unused").count()));
     await open("Motor Assembler");
     check("impossible: the end grows with it", (await page.getAttribute("#goal", "placeholder")) === "15" && !(await page.locator("#goal-note").count()));
+    // An output in the middle is the most that it makes in all, and the end follows it.
+    await open("Stator Assembler");
+    await put("#goal", 12);
+    const stators = () => page.locator(".card", { hasText: "Stator Assembler" }).locator(".end.out small");
+    check(
+      `impossible: an output in the middle is kept: ${await stators().innerText()}`,
+      (await stators().innerText()) === "12/min" && (await stators().getAttribute("class")) === "set",
+    );
+    check(`impossible: its speed follows the output: ${await page.innerText("#unused")}`, /^Only 120% is needed for 12\/min\.$/.test(await page.innerText("#unused")));
+    await put("#clock", "");
+    await open("Rotor Assembler");
+    await put("#limit", 2);
+    await open("Stator Assembler");
+    const less = [await stators().innerText(), await page.innerText("#less")];
+    check(
+      `impossible: less than the output says why: ${less.join(" / ")}`,
+      /^[\d.]+ of 12\/min$/.test(less[0]) && /^Only [\d.]+\/min is needed, because Rotor Assembler has a count of 2\.$/.test(less[1]),
+    );
+    // An end that needs more makes the output red.
+    await open("Rotor Assembler");
+    await put("#limit", "");
+    await open("Motor Assembler");
+    await put("#goal", 20);
+    check(
+      `impossible: an output is too low: ${await field("#goal")}`,
+      (await field("#goal")) === "20: Only 6/min is possible. Stator Assembler x2 is limited to 12/min of Stator.",
+    );
+    await page.locator("#goal-error button").click();
+    check(`impossible: says who needs more: ${await field("#goal")}`, (await field("#goal")) === "12: Motor Assembler x2 needs 40/min here.");
+    await put("#goal", "");
+    await put("#clock", 150);
+    await open("Motor Assembler");
+    await put("#goal", "");
     // Two clock speeds: the page says which one sets the size, and the other one can take over.
     await open("Rotor Assembler");
     await put("#clock", 200);
@@ -898,7 +931,7 @@ await Promise.all([
     await put("#clock", 200);
     check(
       "impossible: says that less speed is enough",
-      (await page.locator("#unused").innerText()) === "Only 50% is needed." && (await page.locator(".card.on .speed").innerText()) === "at 50% of 200%",
+      (await page.locator("#unused").innerText()) === "Only 50% is needed for 15/min." && (await page.locator(".card.on .speed").innerText()) === "at 50% of 200%",
     );
     await put("#limit", "");
     await put("#goal", "");
@@ -1330,7 +1363,7 @@ await Promise.all([
         return all.some((t) => t.startsWith("AWESOME Sink"));
       };
     await add("Iron Ingot Smelter");
-    await page.fill("#goal", "60");
+    await page.fill("#goal", "180");
     await page.press("#goal", "Tab");
     await page.locator("[id='connect-Desc_IronIngot']").click();
     await page.keyboard.type("iron plate constructor x4");

@@ -9,8 +9,10 @@ export interface Side {
   name: string;
   /** The text of the rate. */
   rate: string;
-  /** The person set this rate. */
-  set?: boolean;
+  /** The person set this rate. If it makes less than that, this is the text of what the person set. */
+  set?: boolean | string;
+  /** Why the rate that the person set is too low. */
+  held?: string;
   fluid: boolean;
   joined: boolean;
 }
@@ -339,7 +341,12 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
             },
             el("i"),
             el("span", {}, s.name),
-            el("small", { className: s.set ? "set" : "" }, s.rate),
+            el(
+              "small",
+              { className: s.held ? "held" : s.set === true ? "set" : "", title: s.held ?? "" },
+              s.rate,
+              ...(typeof s.set === "string" ? [" of ", el("span", { className: "set" }, s.set)] : []),
+            ),
           );
         b.dataset.item = s.item;
         b.dataset.out = out ? "1" : "0";

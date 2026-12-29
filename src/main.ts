@@ -69,6 +69,8 @@ import {
   goesAround,
   common,
   comesAfter,
+  limitText,
+  outputRun,
   connect,
   fill,
   giveWork,
@@ -399,11 +401,10 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
   sinkText = (id: string) => (sunk(id) > 0.001 ? `${number(pointsAt(id))} points/min` : "Nothing to sink");
 /** Send what is left of an item to a sink near its blueprint: one that has room, or a new one. */
-function sinkRest(p: Place, item: string) {
+function sinkRest(p: Place, item: string, rate = result.spare[p.id]?.[item] ?? 0) {
   let bad: string | undefined;
   change(() => {
-    const old = idsNow(),
-      rate = result.spare[p.id]?.[item] ?? 0;
+    const old = idsNow();
     let to = sinkWithRoom(plan, sources, result.flows, p.in, rate);
     if (!to) {
       to = { id: newId(plan.places), source: sink().key, x: p.x, y: 0, z: p.z, turn: 0, ...(p.in && { in: p.in }) };
@@ -1554,7 +1555,10 @@ function showGraph() {
         .map((q) => q.text)
         .join("\n"),
     /** What a limit is too low for. */
-    heldText = (id: string) => result.short.flatMap((q) => q.by.filter((b) => b.id === id).map((b) => `${sourceOf(byId(q.id)).name} needs ${b.copies}.`)).join(" "),
+    heldText = (id: string, output: boolean) =>
+      result.short
+        .flatMap((q) => q.by.filter((b) => b.id === id && (b.rate !== undefined) === output).map((b) => `${sourceOf(byId(q.id)).name} needs ${number(b.rate ?? b.copies)}.`))
+        .join(" "),
     flow = (b: Bundle) => b.links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0);
   cards = cardsAt(plan, open).map((c): Card => {
     const at = { id: c.id, x: c.node![0], y: c.node![1] };
@@ -1607,11 +1611,17 @@ function showGraph() {
       speed: copies ? `at ${percent(speed)}` : undefined,
       // A clock speed is only the highest one. If less is enough, the card shows both.
       set: { count: c.limit !== undefined, speed: c.clock !== undefined && (speed > c.clock * 0.9995 || percent(c.clock)) },
-      held: heldText(c.id),
+      held: heldText(c.id, false),
       warn: problems([c.id]),
       inputs: net(false),
-      // A rate that the plan can't reach is worked out too.
-      outputs: net(true).map((o) => ({ ...o, set: !!c.goal && !c.goal.most && o.item === c.goal.item && result.reached[c.id] > 0.999 })),
+      outputs: net(true).map((o) => {
+        const all = outputRun(c, s);
+        if (!all || o.item !== c.goal!.item) return o;
+        // The output is the most that it makes, thus the card shows both numbers if it makes less.
+        const run = result.runs[c.id] ?? 0,
+          full = run > all * 0.9995;
+        return { ...o, held: heldText(c.id, true), set: full || rateText(o.item, c.goal!.rate), ...(!full && { rate: number(run * s.piece.net[o.item]) }) };
+      }),
     };
   });
   // Inside an outpost: what comes from the rest of the factory, and what goes there.
@@ -2165,14 +2175,24 @@ function recipeField(p: Place, recipe: string) {
     );
   return field("Recipe", select, true);
 }
-/** The other place that says how large the factory after this one is: with its count, or without one with its clock speed. */
+/** If a place makes all of the output that the person set. */
+const makesAll = (p: Place) => (result.runs[p.id] ?? 0) > (outputRun(p, sourceOf(p)) ?? Infinity) * 0.9995;
+/** The part of a set output that a place could make, but nothing takes it. A sink can take it. */
+function notMade(p: Place, item: string): number {
+  const why = sizedBy(p),
+    { speed } = result.copies[p.id];
+  if (p.goal?.item !== item || !outputRun(p, sourceOf(p)) || makesAll(p) || (p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995)) return 0;
+  // What comes before it can hold it back too.
+  return why && comesAfter(plan, why.id, p.id) ? 0 : p.goal.rate - sourceOf(p).piece.net[item] * (result.runs[p.id] ?? 0);
+}
+/** The other place that says how large the factory after this one is: with its output or its count, or without them with its clock speed. */
 function sizedBy(p: Place): Place | undefined {
   const ends = plan.places.filter((q) => q.goal?.most && comesAfter(plan, p.id, q.id)),
     grown = ends.map((q) => result.grown[q.id]).find((id) => id && id !== p.id);
   if (grown) return byId(grown);
   return plan.places.find((q) => {
     const at = result.copies[q.id];
-    return q !== p && q.limit && at?.speed > (q.clock ?? 1) * 0.9995 && ends.some((e) => e.id in result.most && comesAfter(plan, q.id, e.id));
+    return q !== p && (makesAll(q) || (q.limit && at?.speed > (q.clock ?? 1) * 0.9995)) && ends.some((e) => e.id in result.most && comesAfter(plan, q.id, e.id));
   });
 }
 /** Change what a mine is. All of them have the same opening, thus the connections stay. */
@@ -2265,12 +2285,12 @@ function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string)
       { id: `connect-${i}`, ariaLabel: `Connect ${itemName(i)}`, className: "quiet" },
     ),
     // Something is left, and it is not what the blueprint is for.
-    left = out ? (result.spare[p.id]?.[i] ?? 0) : 0,
+    left = out ? (result.spare[p.id]?.[i] ?? 0) || notMade(p, i) : 0,
     rest =
       left > 0.01 &&
       sinkPoints(i) &&
       (links.length || i !== mainItem(sourceOf(p))) &&
-      button(`Sink the ${links.length ? `other ${number(left)}${unit(i)}` : "rest"}`, () => sinkRest(p, i), { className: "quiet" });
+      button(`Sink the ${links.length ? `other ${number(left)}${unit(i)}` : "rest"}`, () => sinkRest(p, i, left), { className: "quiet" });
   return el(
     "li",
     {},
@@ -2481,6 +2501,7 @@ function placeDetails(p: Place): Node[] {
   }
   // Without a number of the person, the field shows what it makes for the others.
   const feeds = feedsOthers(plan, sources, p.id),
+    amount = s.piece.net[item] * (result.runs[p.id] ?? 0),
     leave = `Leave it empty to make as much as ${feeds ? "the others need" : "possible"}`,
     // What an empty field means.
     // If a clock speed sets the size, the green numbers in the graph say enough.
@@ -2507,8 +2528,8 @@ function placeDetails(p: Place): Node[] {
             {
               check: (v) => (v > 0 || Number.isNaN(v) ? undefined : `This must be more than 0. ${leave}.`),
               props: {
-                placeholder: number(s.piece.net[item] * (result.runs[p.id] ?? 0)),
-                title: leave,
+                placeholder: number(amount),
+                title: `The most that it makes in all. ${leave}.`,
               },
             },
           ),
@@ -2545,13 +2566,21 @@ function placeDetails(p: Place): Node[] {
   const settings: Node[] = [fields],
     short = result.short.find((q) => q.id === p.id),
     // The goals that this limit holds back, of this place or of others.
-    held = result.short.flatMap((q) => q.by.filter((b) => b.id === p.id).map((b) => ({ ...b, goal: q.id })));
+    holds = result.short.flatMap((q) => q.by.filter((b) => b.id === p.id).map((b) => ({ ...b, goal: q.id }))),
+    held = holds.filter((b) => b.rate === undefined),
+    low = holds.filter((b) => b.rate !== undefined).sort((a, b) => b.rate! - a.rate!)[0];
+  if (goal && low)
+    showError(
+      goal.querySelector("input")!,
+      button(sourceOf(byId(low.goal)).name, () => goTo(low.goal)),
+      ` needs ${rateText(item, low.rate!)} here.`,
+    );
   if (goal && short) {
-    const others = short.by.filter((b) => b.id !== p.id).map((b) => byId(b.id));
+    const others = short.by.filter((b) => b.id !== p.id);
     showError(
       goal.querySelector("input")!,
       `Only ${rateText(p.goal!.item, short.can)} is possible.`,
-      ...others.flatMap((q) => [" ", button(sourceOf(q).name, () => goTo(q.id)), ` is limited to ${number(q.limit!)} ${copyWord(q, q.limit!)}.`]),
+      ...others.flatMap(({ id, rate }) => [" ", button(sourceOf(byId(id)).name, () => goTo(id)), ` is limited to ${limitText(byId(id), rate !== undefined)}.`]),
     );
   }
   if (held.length) {
@@ -2566,19 +2595,42 @@ function placeDetails(p: Place): Node[] {
       ...(made.length && most.speed <= top ? [" ", button(`Overclock to ${percent(faster)}`, () => change(() => (p.clock = faster)), { id: "overclock" })] : []),
     );
   }
-  if (p.clock !== undefined && copies && speed < p.clock * 0.9995) {
-    const why = sizedBy(p),
-      link = why && button(sourceOf(why).name, () => goTo(why.id));
+  const why = sizedBy(p),
+    // An output and a count decide before all clock speeds.
+    byClock = why && why.limit === undefined && !makesAll(why),
+    because = why
+      ? [
+          ", because ",
+          button(sourceOf(why).name, () => goTo(why.id)),
+          makesAll(why)
+            ? ` has an output of ${rateText(why.goal!.item, why.goal!.rate)}.`
+            : byClock
+              ? ` at ${percent(why.clock!)} sets the size of the factory. `
+              : ` has a count of ${number(why.limit!)}.`,
+        ]
+      : ["."],
+    slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,
+    // It makes less than the output that is set, and that is no error, because the others do not need more.
+    less = !!goal && !short && !low && outputRun(p, s) !== undefined && !makesAll(p),
+    full = p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995;
+  if (less)
+    goal.after(
+      el(
+        "p",
+        { className: "note all", id: "less" },
+        ...(full ? [`Only ${rateText(item, amount)} is possible with ${limitText(p)}.`] : [`Only ${rateText(item, amount)} is needed`, ...(slow ? ["."] : because)]),
+      ),
+    );
+  if (slow) {
     settings.push(
       el(
         "p",
         { className: "note", id: "unused" },
-        `Only ${percent(speed)} is needed` + (link ? ", because " : "."),
-        ...(link ? [link, why.limit === undefined ? ` at ${percent(why.clock!)} sets the size of the factory. ` : ` has a count of ${number(why.limit)}.`] : []),
-        // A count decides before all clock speeds.
-        ...(why && why.limit === undefined && p.limit === undefined
+        `Only ${percent(speed)} is needed`,
+        ...(makesAll(p) ? [` for ${rateText(item, p.goal!.rate)}.`] : because),
+        ...(byClock && p.limit === undefined && !makesAll(p)
           ? [
-              button(`Use ${percent(p.clock)} here instead`, () => change(() => (p.limit = copies)), {
+              button(`Use ${percent(p.clock!)} here instead`, () => change(() => (p.limit = copies)), {
                 id: "size-by",
                 title: `Set the count to ${number(copies)}, which then sets the size`,
               }),

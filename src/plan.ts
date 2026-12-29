@@ -60,7 +60,7 @@ export interface Place {
   /** The highest clock speed, 1 for 100%. Without it, only a mine goes faster than 100%, and only if its nodes are not enough. */
   clock?: number;
   /**
-   * What it must make. auto is a goal of the page itself, for a blueprint that feeds nothing. It goes away when the person connects it.
+   * The most that it makes in all, with what goes to the others. The end of a line makes all of it. auto is a goal of the page itself, for a blueprint that feeds nothing. It goes away when the person connects it.
    * most is an end without a number: it makes as much as the limits permit, or what a clock speed needs, or one copy if there is neither. All goals of the page have it, but
    * plans from before can have a number.
    */
@@ -129,7 +129,8 @@ export interface Result extends Solution {
 export interface Short {
   id: string;
   can: number;
-  by: { id: string; copies: number; speed: number }[];
+  /** rate is what it must make in a minute, if its own output is what holds the goal back. */
+  by: { id: string; copies: number; speed: number; rate?: number }[];
 }
 
 const speeds = new WeakMap<Blueprint, number>();
@@ -151,7 +152,12 @@ export const copyWord = ({ source }: Pick<Place, "source">, n: number) => {
     one = mine ? (mine.item === "Desc_Water" ? "pump" : "node") : recipeOf(source) ? "machine" : "";
   return one ? one + (n === 1 ? "" : "s") : n === 1 ? "copy" : "copies";
 };
-const limitText = (p: Place) => `${number(p.limit!)} ${copyWord(p, p.limit!)}` + (p.clock === undefined ? "" : ` at ${number(p.clock * 100)}%`);
+export const limitText = (p: Place, output = false) =>
+  output
+    ? `${number(p.goal!.rate)}${unit(p.goal!.item)} of ${itemName(p.goal!.item)}`
+    : `${number(p.limit!)} ${copyWord(p, p.limit!)}` + (p.clock === undefined ? "" : ` at ${number(p.clock * 100)}%`);
+/** How much of a place makes the output that the person set. */
+export const outputRun = ({ goal }: Place, { piece: { net } }: Source) => (goal && !goal.most && net[goal.item] > 0 ? goal.rate / net[goal.item] : undefined);
 
 export function work(plan: Plan, sources: Sources): Result {
   const places = plan.places.filter((p) => sources.has(p.source)),
@@ -160,21 +166,45 @@ export function work(plan: Plan, sources: Sources): Result {
     early = goesFirst(plan, sources),
     fresh = (l: Joint) => plan.links.some((q) => q.to === l.to && q.item === l.item && !back.has(q.id)),
     clock = (p: Place) => mostClock(p, sources.get(p.source)!),
+    output = (p: Place) => outputRun(p, sources.get(p.source)!) ?? Infinity,
+    count = (p: Place) => (p.limit ?? Infinity) * (p.limit === 0 ? 1 : clock(p)),
+    /** If the item of its goal goes to others. Then the goal is only a limit, and the ends after it say how much they need. */
+    passes = (p: Place) => output(p) < Infinity && plan.links.some((l) => l.from === p.id && l.item === p.goal!.item && !toSink(plan, sources, l)),
+    aims = (p: Place): Goal | undefined => {
+      if (!p.goal || !passes(p)) return p.goal;
+      if (places.some((q) => q.goal && !passes(q) && comesAfter(plan, p.id, q.id))) return;
+      return { item: p.goal.item, rate: sources.get(p.source)!.piece.net[p.goal.item], most: true };
+    },
     stops = places.map((p) => ({
       id: p.id,
       piece: sources.get(p.source)!.piece,
-      limit: p.limit === undefined ? undefined : p.limit * clock(p),
+      limit: Math.min(count(p), output(p)) < Infinity ? Math.min(count(p), output(p)) : undefined,
       // A clock speed that the person set is used, if nothing else says how large the factory is.
       full: p.clock === undefined ? undefined : clock(p),
       // Without a limit, it is one copy at its highest speed.
-      goal: p.goal?.most ? { ...p.goal, rate: p.goal.rate * clock(p) } : p.goal,
+      goal: p.goal?.most ? { ...p.goal, rate: p.goal.rate * clock(p) } : aims(p),
       // What comes back is not enough. If nothing else brings the item, the rest comes from outside the plan.
       open: plan.links.filter((l) => l.to === p.id && comesBack(plan, sources, l) && !fresh(l)).map((l) => l.item),
     })),
     links = plan.links.map((l) => ({ ...l, first: early.has(l.id) })),
     s = solve(stops, links),
-    // All nodes that the person has come first, and then the clock speed.
-    copies = Object.fromEntries(places.map((p) => [p.id, copiesOf(s.runs[p.id], { clock: clock(p), have: p.limit })])),
+    // Where a set output also goes to a sink, it makes all of that output, after the ends of the plan have what they get without that.
+    toSinks = places.filter((p) => passes(p) && plan.links.some((l) => l.from === p.id && l.item === p.goal!.item && toSink(plan, sources, l)));
+  if (toSinks.length) {
+    const left = ({ id, piece }: (typeof stops)[number], item: string) =>
+        piece.net[item] * s.runs[id] - plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item && !toSink(plan, sources, l) ? s.flows[l.id] : 0), 0),
+      { runs, flows, needs, spare } = solve(
+        stops.map((q) => {
+          const p = toSinks.find((o) => o.id === q.id),
+            { item } = p?.goal ?? q.goal ?? {};
+          return !item ? q : { ...q, goal: p ? { item, rate: q.piece.net[item], most: true } : { item, rate: left(q, item) } };
+        }),
+        links,
+      );
+    Object.assign(s, { runs, flows, needs, spare });
+  }
+  // All nodes that the person has come first, and then the clock speed.
+  const copies = Object.fromEntries(places.map((p) => [p.id, copiesOf(s.runs[p.id], { clock: clock(p), have: p.limit })])),
     short = shortfalls(stops, links, s).map(({ id, by }): Short => {
       const { rate } = places.find((p) => p.id === id)!.goal!;
       return {
@@ -182,7 +212,12 @@ export function work(plan: Plan, sources: Sources): Result {
         can: s.reached[id] * rate,
         by: by.map((q) => {
           const p = places.find((o) => o.id === q.id)!;
-          return { id: q.id, copies: copiesOf(q.run, { clock: clock(p) }).copies, speed: p.limit ? q.run / p.limit : Infinity };
+          return {
+            id: q.id,
+            copies: copiesOf(q.run, { clock: clock(p) }).copies,
+            speed: p.limit ? q.run / p.limit : Infinity,
+            ...(output(p) < count(p) && { rate: q.run * sources.get(p.source)!.piece.net[p.goal!.item] }),
+          };
         }),
       };
     }),
@@ -198,7 +233,14 @@ export function work(plan: Plan, sources: Sources): Result {
     machines += load[p.id].machines;
     if (p.goal && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
       const by = short.find((q) => q.id === p.id)?.by ?? [],
-        why = by.map((q) => (q.id === p.id ? `it is limited to ${limitText(p)}` : `${of(q.id).name} is limited to ${limitText(plan.places.find((o) => o.id === q.id)!)}`));
+        why = by.map((q) =>
+          q.id === p.id
+            ? `it is limited to ${limitText(p)}`
+            : `${of(q.id).name} is limited to ${limitText(
+                plan.places.find((o) => o.id === q.id)!,
+                q.rate !== undefined,
+              )}`,
+        );
       problems.push({
         place: p.id,
         text:
@@ -368,14 +410,14 @@ export function giveWork(plan: Plan, sources: Sources) {
     if (item && !plan.places.some((q) => q.goal && comesAfter(plan, p.id, q.id))) p.goal = workOf(p, s, item);
   }
 }
-/** The places that only feed this one, directly or through others. A place with a goal of the person has a use of its own. */
+/** The places that only feed this one, directly or through others. */
 export function onlyFor(plan: Plan, sources: Sources, id: string): Place[] {
   const gone = new Set([id]);
   for (let more = true; more;) {
     more = false;
     for (const p of plan.places) {
       const to = plan.links.filter((l) => l.from === p.id && !comesBack(plan, sources, l) && !toSink(plan, sources, l));
-      if (gone.has(p.id) || !to.length || (p.goal && !p.goal.auto) || !to.every((l) => gone.has(l.to))) continue;
+      if (gone.has(p.id) || !to.length || !to.every((l) => gone.has(l.to))) continue;
       gone.add(p.id);
       more = true;
     }
