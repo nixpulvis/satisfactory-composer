@@ -1027,9 +1027,19 @@ await Promise.all([
       jumps += jumped(old, now);
       old = now;
     }
-    await page.mouse.up();
     check("loop: the connections stay in place during a drag", jumps <= 1);
-    check("loop: the connections stay in place after a drag", !jumped(old, await lines()));
+    const ways = () => page.evaluate(() => [...document.querySelectorAll(".wires .hit")].map((w) => w.dataset.wire + w.getAttribute("d")).join());
+    const end = await ways();
+    await page.mouse.up();
+    check("loop: the end of a drag moves no connection", (await ways()) === end);
+    // Away and back on another way.
+    const at = await page.locator(".card", { hasText: "Aluminum Ingot Foundry" }).first().locator(".name").boundingBox(),
+      [x, y] = [at.x + 30, at.y + 8];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (const [u, v] of [[-300, 200], [100, 300], [250, -90], [0, 0]]) await page.mouse.move(x + u, y + v, { steps: 6 }); // prettier-ignore
+    await page.mouse.up();
+    check("loop: the connections depend only on where the cards are", (await ways()) === end);
   }),
   visit("sinks", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),

@@ -50,6 +50,11 @@ export interface Ask {
   nodes?: Node[];
   /** The price of a metre in the space of another one. */
   apart?: number;
+  /**
+   * The middle parts of the way are as near to this place as they can be. Then no two ways are equally good, and a small change of the ends makes only a small change of the way.
+   * The way can also go along other belts then. Only crossing them has a price, thus the one who asks moves them apart.
+   */
+  center?: Vec2;
   /** Puts a line on the grid, away from the area. */
   grid?: (v: number, away: -1 | 1) => number;
 }
@@ -65,6 +70,10 @@ const MEETS = 12,
   /** From the middle of a splitter to the middle of the next one. */
   WIDE = 4,
   HIGH = 0.02,
+  /** The price of a metre for each metre away from the center. */
+  NEARER = 1e-3,
+  /** The side before the center is a little better than the same place on the side after it. */
+  ASIDE = 4,
   DIRS: Vec2[] = [[1, 0], [0, 1], [-1, 0], [0, -1]]; // prettier-ignore
 
 /** How much of a level part of a way is in a box, in metres. */
@@ -136,17 +145,17 @@ export function findWay(ask: Ask): Vec3[] {
 }
 
 function search(
-  { from, to, before, after, price, clear, beside, corner, others = [], shared = [], nodes = [], apart = MEETS, levels = [0], grid = (v) => v }: Ask,
+  { from, to, before, after, price, clear, beside, corner, others = [], shared = [], nodes = [], apart = MEETS, levels = [0], center, grid = (v) => v }: Ask,
   areas: Area[],
 ): Vec3[] {
   // The way can end at the height where it starts. That is one level and not two, because a change between the two would hide a turn.
   const round = levels.length > 1 && levels.at(-1) === levels[0];
   if (round) levels = levels.slice(0, -1);
   const [xs, zs] = [0, 1].map((k) => {
-      const l = [from[k], to[k], (from[k] + to[k]) / 2];
+      const l = [from[k], to[k], center ? center[k] : (from[k] + to[k]) / 2];
       for (const a of areas) for (const d of beside) l.push(grid(a.min[k] - d, -1), grid(a.max[k] + d, 1));
       for (const o of shared) l.push(o.from[2 * k], o.to[2 * k]);
-      if (others.length) for (const v of [from[k], to[k]]) for (const d of beside) l.push(grid(v - d, -1), grid(v + d, 1));
+      if (others.length && !center) for (const v of [from[k], to[k]]) for (const d of beside) l.push(grid(v - d, -1), grid(v + d, 1));
       // Beside the lifts that stand near one of the two ends.
       for (const o of others)
         if (o.from[1] !== o.to[1] && [from, to].some((p) => at(p, ...corners(o), AROUND))) l.push(grid(o.from[2 * k] - o.room, -1), grid(o.from[2 * k] + o.room, 1));
@@ -192,10 +201,12 @@ function search(
         line = alongZ ? lineOf(0, i) : lineOf(1, j),
         tooNear = nearAt[h];
       let v = (x1 - x0 + (z1 - z0)) * (1 + HIGH * (y - lowest));
+      if (center) v *= 1 + NEARER * Math.abs((alongZ ? x0 - center[0] : z0 - center[1]) + ASIDE);
       for (const o of line.areas) if (y > (o.low ?? -Infinity) && y < (o.high ?? Infinity)) v += price(o) * span(x0, z0, x1, z1, o.min[0], o.min[1], o.max[0], o.max[1], clear);
       for (const n of line.others) {
         if (!tooNear[n]) continue;
         const o = near2[n];
+        if (center && (alongZ ? o.x0 === o.x1 : o.z0 === o.z1)) continue;
         v += apart * span(x0, z0, x1, z1, o.x0, o.z0, o.x1, o.z1, o.room - 0.01);
       }
       // The part where it leaves them is short.

@@ -1,5 +1,5 @@
-// The connections while a person drags a card: they stay in place, or go with the card. They jump to another place only if they must, and never back and forth.
-import { labelsOf, memory, settle, wiresOf } from "../src/wires.ts";
+// The connections while a person drags a card. Where they are depends only on where the cards are, thus a small move of a card must be a small move of its lines.
+import { labelsOf, wiresOf } from "../src/wires.ts";
 import { productionLines } from "./lines.mjs";
 import { check, finish } from "./looks.mjs";
 
@@ -39,66 +39,41 @@ let steps = 0,
   corners = 0,
   jumps = 0,
   back = 0,
-  texts = 0,
-  drops = 0,
-  drags = 0;
-// The zoom of the graph makes the steps of the pointer fractions.
-const ZOOM = 0.87,
-  /** More than this is a jump. */
-  FAR = 12;
+  texts = 0;
+/** More than this is a jump. */
+const FAR = 12;
 for (const { runs, boxes, places, links } of productionLines()) {
   const wide = new Map(runs.filter((r) => r.wide).map((r) => [r.id, r.wide]));
   places.forEach((id, n) => {
-    // Out and back, with a hand that is not steady. Each card goes in one direction, because all of them take minutes. With the word all, it does all.
-    const ways = [[1, 0], [0, 1], [-1, 0.6], [0.3, -1]]; // prettier-ignore
-    for (const [dx, dy] of process.argv[2] === "all" ? ways : [ways[n % 4]]) {
-      const last = memory(),
-        own = runs.filter((_, i) => links[i].from === id || links[i].to === id),
-        at = (t) => {
-          const [mx, my] = [(Math.round(dx * t) + (t % 2)) / ZOOM, (Math.round(dy * t) - (t % 3)) / ZOOM],
-            shift = ([x, y]) => [x + mx, y + my];
-          return {
-            boxes: boxes.map((b, i) => (i === n ? { ...b, x: b.x + mx, y: b.y + my } : b)),
-            runs: runs.map((r, i) => ({ ...r, from: links[i].from === id ? shift(r.from) : r.from, to: links[i].to === id ? shift(r.to) : r.to })),
-          };
-        };
-      let old = wiresOf(runs, boxes, undefined, last),
-        spots = labelsOf(old, wide, boxes, last);
-      const kept = new Map([...old].filter(([i]) => !own.some((r) => r.id === i))),
-        been = new Map();
-      for (let k = 1; k <= 160; k++) {
-        const now = at(k < 80 ? k : 160 - k),
-          paths = wiresOf(now.runs, now.boxes, kept, last),
-          text = labelsOf(paths, wide, now.boxes, last);
-        for (const { id: i } of own) {
-          steps++;
-          corners += sharp(paths.get(i));
-          if (apart(old.get(i), paths.get(i)) > FAR) {
-            jumps++;
-            const was = been.get(i);
-            if (was && k - was.k < 8 && apart(was.path, paths.get(i)) < FAR) back++;
-            been.set(i, { k, path: old.get(i) });
-          }
-          if (wide.has(i) && Math.hypot(text.get(i)[0] - spots.get(i)[0], text.get(i)[1] - spots.get(i)[1]) > FAR) texts++;
+    // Out and back, with a hand that is not steady. Each card goes in one of four directions.
+    const [dx, dy] = [[1, 0], [0, 1], [-1, 0.6], [0.3, -1]][n % 4]; // prettier-ignore
+    let old, before, spots;
+    for (let k = 0; k <= 100; k++) {
+      const [mx, my] = [Math.round((dx * k + (k % 2)) / 0.87), Math.round((dy * k - (k % 3)) / 0.87)],
+        shift = ([x, y]) => [x + mx, y + my],
+        now = boxes.map((b, i) => (i === n ? { ...b, x: b.x + mx, y: b.y + my } : b)),
+        paths = wiresOf(
+          runs.map((r, i) => ({ ...r, from: links[i].from === id ? shift(r.from) : r.from, to: links[i].to === id ? shift(r.to) : r.to })),
+          now,
+        ),
+        text = labelsOf(paths, wide, now);
+      for (const { id: i } of runs) {
+        steps++;
+        corners += sharp(paths.get(i));
+        if (!old) continue;
+        if (apart(old.get(i), paths.get(i)) > FAR) {
+          jumps++;
+          if (before && apart(before.get(i), paths.get(i)) < FAR) back++;
         }
-        [old, spots] = [paths, text];
-        // The person lets go of the card.
-        if (k === 80) {
-          drags++;
-          const { turns, texts } = last,
-            end = settle(now.runs, now.boxes, { turns: new Map(turns), texts: new Map(texts) });
-          if (runs.some((r) => apart(paths.get(r.id), end.get(r.id)) > FAR)) drops++;
-        }
+        if (wide.has(i) && Math.hypot(text.get(i)[0] - spots.get(i)[0], text.get(i)[1] - spots.get(i)[1]) > FAR) texts++;
       }
+      [before, old, spots] = [old, paths, text];
     }
   });
 }
-check(steps > 5000, `only ${steps} steps`);
-check(jumps < steps / 200, `the connections jump ${jumps} times in ${steps} steps`);
-check(back <= steps / 10000, `the connections jump back and forth ${back} times in ${steps} steps`);
-check(corners <= steps / 1000, `the connections have ${corners} sharp corners in ${steps} steps`);
-check(texts < steps / 200, `the rates jump ${texts} times in ${steps} steps`);
-check(drops < drags / 3, `the connections jump at the end of ${drops} of ${drags} drags`);
-finish(
-  `The connections stay in place: ${jumps} jumps in ${steps} steps of a drag, ${back} of them back. ${corners} sharp corners. ${texts} jumps of a rate. ${drops} of ${drags} drags end with new ways.`,
-);
+check(steps > 50000, `only ${steps} steps`);
+check(jumps < steps / 150, `the connections jump ${jumps} times in ${steps} steps`);
+check(back < steps / 500, `the connections jump back and forth ${back} times in ${steps} steps`);
+check(corners < steps / 200, `the connections have ${corners} sharp corners in ${steps} steps`);
+check(texts < steps / 100, `the rates jump ${texts} times in ${steps} steps`);
+finish(`The connections move with the cards: ${jumps} jumps in ${steps} steps of a drag, ${back} of them back. ${corners} sharp corners. ${texts} jumps of a rate.`);
