@@ -262,15 +262,26 @@ export function work(plan: Plan, sources: Sources): Result {
       inLoop = plan.links.some((l) => l.to === p.id && comesAfter(plan, p.id, l.from));
     if (p.goal?.auto && inLoop && s.runs[p.id] < 0.001 && !places.some((q) => q.limit === 0))
       problems.push({ place: p.id, text: `${name} is in a loop that uses more than it makes, so it can't run. Connect another source for one of its inputs.` });
+    // What comes back is less than what goes in, and nothing else brings the item. An input without a connection is not a problem: it comes from outside.
+    for (const [i, rate] of Object.entries(s.needs[p.id])) {
+      if (!(rate > 0.01) || !plan.links.some((l) => l.to === p.id && l.item === i)) continue;
+      const all = -piece.net[i] * s.runs[p.id];
+      problems.push({
+        place: p.id,
+        text: `${name} needs ${number(all)}${unit(i)} of ${itemName(i)}, but only ${number(all - rate)}${unit(i)} comes back to it. Connect another source for the other ${number(rate)}${unit(i)}.`,
+      });
+    }
     // A machine with two products stops when one of them has no place to go.
     for (const i of made) {
       if (made.length < 2 || i === p.goal?.item || !(left[i] > 0.01) || !plan.links.some((l) => l.from === p.id && l.item === i)) continue;
-      const other = made.find((q) => q !== i && !(left[q] > 0.01));
+      const other = made.find((q) => q !== i && !(left[q] > 0.01)),
+        // Without what is left over, it makes this much less of its other product.
+        less = other && made.length === 2 ? `${number((left[i] / piece.net[i]) * piece.net[other])}${unit(other)}` : "some";
       problems.push({
         place: p.id,
         text:
           `${name} has ${number(left[i])}${unit(i)} of ${itemName(i)} left over. It stops when that ${isFluid(i) ? "pipe" : "belt"} is full, so ${sinkPoints(i) ? "sink" : "use"} the rest` +
-          (other ? `, or get some of the ${itemName(other)} from another blueprint.` : ".") +
+          (other ? `, or get ${less} of the ${itemName(other)} from another blueprint.` : ".") +
           (sinkPoints(i) ? "" : " " + whyNotSunk(i)),
         ...(sinkPoints(i) && { sink: i }),
       });
@@ -527,7 +538,7 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
     done.add(p.id);
     for (const [item, v] of Object.entries(sources.get(p.source)!.piece.net)) {
       if (v >= 0 || plan.links.some((l) => l.to === p.id && l.item === item)) continue;
-      // One that comes after this place gives something back, such as water. It is the last choice, and the rest then comes from outside.
+      // One that comes after this place gives something back, such as water. It is the last choice, and the page then says how much is missing.
       const makers = plan.places.filter((q) => q.id !== p.id && (sources.get(q.source)?.piece.net[item] ?? 0) > 0);
       let from = makers.find((q) => !comesAfter(plan, p.id, q.id)) ?? makers[0];
       if (!from) {

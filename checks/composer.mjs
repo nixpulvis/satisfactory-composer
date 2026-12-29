@@ -322,6 +322,47 @@ for (const { id, name } of EXAMPLES) {
   }
 }
 
+// A loop that gives back less than it uses, and a machine whose second product decides how much it makes. The page says how much is missing.
+{
+  const refinery = (r) => machineSource(machineKey("Recipe_" + r)),
+    mine = (item) => mineSource(mineKey("Desc_" + item)),
+    from = {
+      solution: refinery("AluminaSolution"),
+      scrap: refinery("AluminumScrap"),
+      pump: mine("Water"),
+      coal: mine("Coal"),
+      ingot: refinery("IngotAluminum"),
+      casing: refinery("AluminumCasing"),
+      silica: refinery("Silica"),
+    },
+    all = new Map(Object.values(from).map((s) => [s.key, s])),
+    texts = (joints) => {
+      const ids = [...new Set(joints.flatMap(([a, b]) => [a, b]))],
+        plan = { places: ids.map((id, i) => ({ id, source: from[id].key, x: 200 * i, y: 0, z: 0, turn: 0 })), links: [] },
+        at = (id) => plan.places.find((p) => p.id === id);
+      for (const [a, b, item] of joints) connect(plan, all, at(a), at(b), "Desc_" + item);
+      giveWork(plan, all);
+      return work(plan, all).problems.map((q) => `${q.place}: ${q.text}`);
+    },
+    loop = [
+      ["solution", "scrap", "AluminaSolution"],
+      ["scrap", "solution", "Water"],
+    ],
+    pump = ["pump", "solution", "Water"],
+    line = [...loop, pump, ["coal", "scrap", "Coal"], ["scrap", "ingot", "AluminumScrap"], ["solution", "ingot", "Silica"], ["ingot", "casing", "AluminumIngot"]],
+    one = (l, start, ...parts) => l.length === 1 && l[0].startsWith(start) && parts.every((t) => l[0].includes(t));
+  let l = texts(loop);
+  check(one(l, "solution:", "needs 360 m³/min of Water", "only 120 m³/min comes back", "other 240 m³/min"), `water: a loop without a pump says ${JSON.stringify(l)}`);
+  l = texts([...loop, pump]);
+  check(!l.length, `water: a loop with a pump says ${JSON.stringify(l)}`);
+  l = texts(loop.slice(0, 1));
+  check(!l.length, `water: an input without a connection says ${JSON.stringify(l)}`);
+  l = texts(line);
+  check(one(l, "solution:", "180 m³/min of Alumina Solution left over", "get 75/min of the Silica"), `silica: a line with too little says ${JSON.stringify(l)}`);
+  l = texts([...line, ["silica", "ingot", "Silica"]]);
+  check(!l.length, `silica: a line with a second source says ${JSON.stringify(l)}`);
+}
+
 // Each product goes to a blueprint that uses it and to a sink. The sink gets only what is left, and nothing else changes.
 {
   const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }]));
