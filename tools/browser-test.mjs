@@ -656,14 +656,24 @@ await Promise.all([
       added = await list("#added");
     check(`details: says what to place: ${JSON.stringify(place)}`, /^2/.test(place.Copies) && place["Clock of each machine"] === "150%" && place["Power Shards"] === "4");
     check(`details: all parts, and what the blueprints do not have: ${JSON.stringify(added)}`, parts.Assembler === "4" && !added.Assembler && added["Power Shard"] === "4");
-    await page.check("#built");
+    await page.getByLabel("Stator Assembler x2: built").check();
     check("details: the card shows what is built", (await card("Stator Assembler").locator(".is-built").count()) === 1);
     await half(page, "Plan");
     await put("#limit", 3);
-    check("details: more copies are not built yet", !(await card("Stator Assembler").locator(".is-built").count()));
+    const built = () => card("Stator Assembler").locator(".is-built").allInnerTexts();
+    check("details: more copies are not built yet", (await built()).join() === "2 built");
     await half(page, "Build");
-    check("details: says how many are built", /2 of 3/.test(await page.locator("label.built").innerText()));
+    const steps = () => page.locator(".pair", { has: page.getByLabel("Stator Assembler x2: built") }).last();
+    check("details: says how many are built", /2 of 3/.test(await steps().innerText()));
+    await steps().getByTitle("One more is built").click();
+    check(
+      "details: one more is all",
+      (await built()).join() === "✓" && (await page.getByLabel("Stator Assembler x2: built").isChecked()) && (await steps().getByTitle("One more is built").isDisabled()),
+    );
+    await steps().getByTitle("One less is built").click();
     await factory();
+    await steps().getByTitle("One less is built").click();
+    check("details: the list of the factory counts too", /1 of 3/.test(await steps().innerText()) && (await saved()).places.some((p) => p.built === 1));
     const whole = await list("#added");
     check(
       `details: the factory has all that is added: ${JSON.stringify(whole)}`,

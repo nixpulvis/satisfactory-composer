@@ -1672,7 +1672,7 @@ function showGraph() {
       count: copies ? `${number(copies)} ×` : "Not used",
       speed: copies ? `at ${percent(speed)}` : undefined,
       // A clock speed is only the highest one. If less is enough, the card shows both.
-      built: isBuilt(c),
+      built: !copies || !c.built ? undefined : isBuilt(c) ? "✓" : `${number(c.built)} built`,
       set: { count: c.limit !== undefined, speed: c.clock !== undefined && (speed > c.clock * 0.9995 || percent(c.clock)) },
       held: heldText(c.id, false),
       warn: problems([c.id]),
@@ -2595,10 +2595,31 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
 }
 /** If a person marked it as built. More copies than then are still to build. */
 const isBuilt = (p: Place) => !!p.built && p.built >= result.copies[p.id].copies;
-function builtBox(p: Place, props: Record<string, unknown> = {}) {
+/** How many copies are built, and a box for all of them. If there is only one copy, the box is enough. */
+function builtFields(p: Place): { box: HTMLInputElement; count: Node[] } {
   const { copies } = result.copies[p.id],
-    b = el("input", { type: "checkbox", checked: isBuilt(p), onchange: () => change(() => (b.checked ? (p.built = copies) : delete p.built)), ...props });
-  return b;
+    { name } = sourceOf(p),
+    done = Math.min(p.built ?? 0, copies),
+    set = (n: number) => change(() => (n ? (p.built = n) : delete p.built)),
+    step = (text: string, by: number, what: string) =>
+      button(text, () => set(done + by), { id: `built${by}-${p.id}`, ariaLabel: `${name}: ${what}`, title: what, disabled: done + by < 0 || done + by > copies }),
+    box = el("input", {
+      type: "checkbox",
+      id: `built-${p.id}`,
+      ariaLabel: `${name}: built`,
+      title: "Built",
+      checked: isBuilt(p),
+      indeterminate: done > 0 && done < copies,
+      disabled: !copies,
+      onchange: () => set(box.checked ? copies : 0),
+    });
+  return {
+    box,
+    count:
+      copies > 1
+        ? [el("span", { className: "steps" }, step("−", -1, "One less is built"), el("span", {}, `${number(done)} of ${number(copies)}`), step("+", 1, "One more is built"))]
+        : [],
+  };
 }
 /** What to place in the game, and the settings of its machines. */
 function toPlace(p: Place, s: Source): Node[] {
@@ -2615,7 +2636,8 @@ function toPlace(p: Place, s: Source): Node[] {
       ...(floors > 1 ? [`on ${floors} floors`] : []),
     ].join(" "),
     shards = pieceShards(s.piece, speed) * copies,
-    first = copyWord(p, 2);
+    first = copyWord(p, 2),
+    { box, count } = builtFields(p);
   return [
     el("h3", {}, "What to place"),
     el(
@@ -2631,13 +2653,7 @@ function toPlace(p: Place, s: Source): Node[] {
         ...(shards ? ([["Power Shards", number(shards)]] as [Child, string][]) : []),
       ]),
     ),
-    el(
-      "label",
-      { className: "built" },
-      builtBox(p, { id: "built" }),
-      "Built",
-      ...(p.built && !isBuilt(p) ? [el("span", { className: "soft" }, `${number(p.built)} of ${number(copies)}`)] : []),
-    ),
+    el("div", { className: "pair built" }, el("label", { className: "todo" }, box, "Built"), ...count),
   ];
 }
 /** The name of an opening, from the item that it has in this plan. */
@@ -2970,19 +2986,27 @@ function summaryText(): Node[] {
 /** What the person has to build, and how many: the blueprints, and the machines that are in none. */
 function toBuild(places: Place[]): Node[] {
   const list = (title: string, some: Place[]) => {
-    const rows = some.map((p): [Child, string] => {
-      const { copies: n, speed } = result.copies[p.id];
-      return [
+    const rows = some.map((p) => {
+      const { copies: n, speed } = result.copies[p.id],
+        { box, count } = builtFields(p);
+      return el(
+        "li",
+        { className: "pair" },
         el(
           "span",
           { className: "todo" },
-          builtBox(p, { ariaLabel: `${sourceOf(p).name}: built`, title: "Built", disabled: !n }),
-          button(sourceOf(p).name, () => goTo(p.id)),
+          box,
+          el(
+            "span",
+            {},
+            button(sourceOf(p).name, () => goTo(p.id)),
+            ...(n ? [el("small", {}, `at ${percent(speed)}`)] : []),
+          ),
         ),
-        (p.built && !isBuilt(p) ? `${number(p.built)} of ` : "") + (n ? `${n} at ${percent(speed)}` : "0"),
-      ];
+        ...(count.length ? count : [el("span", {}, String(n))]),
+      );
     });
-    return rows.length ? [el("h3", {}, title), ul(rows)] : [];
+    return rows.length ? [el("h3", {}, title), el("ul", { className: "to-build" }, ...rows)] : [];
   };
   return [...list("Blueprints", places.filter((p) => !isSingle(p))), ...list("Machines", places.filter(isSingle))]; // prettier-ignore
 }
