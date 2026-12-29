@@ -865,7 +865,7 @@ await Promise.all([
     const chosen = page.locator(".card.on");
     check(`impossible: a set clock is used: ${await chosen.innerText()}`, /2 ×\s+at 150%/.test(await chosen.innerText()) && !(await page.locator("#unused").count()));
     await open("Motor Assembler");
-    check(`impossible: the end says why: ${await rate()}`, (await rate()) === "|15|Output|Enough to run Stator Assembler x2 at 150%.");
+    check("impossible: the end grows with it", (await page.getAttribute("#goal", "placeholder")) === "15" && !(await page.locator("#goal-note").count()));
     // Two clock speeds: the page says which one sets the size, and the other one can take over.
     await open("Rotor Assembler");
     await put("#clock", 200);

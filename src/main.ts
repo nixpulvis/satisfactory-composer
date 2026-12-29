@@ -2483,14 +2483,14 @@ function placeDetails(p: Place): Node[] {
   const feeds = feedsOthers(plan, sources, p.id),
     leave = `Leave it empty to make as much as ${feeds ? "the others need" : "possible"}`,
     // What an empty field means.
-    driver = p.goal?.most && result.grown[p.id] ? byId(result.grown[p.id]) : undefined,
+    // If a clock speed sets the size, the green numbers in the graph say enough.
     note = !p.goal
-      ? ["As much as the others need."]
-      : !p.goal.most
-        ? []
-        : driver
-          ? ["Enough to run ", button(sourceOf(driver).name, () => goTo(driver.id)), ` at ${percent(driver.clock!)}.`]
-          : [p.id in result.most ? "As much as possible." : `One ${copyWord(p, 1)}, because no count is set.`],
+      ? "As much as the others need."
+      : !p.goal.most || result.grown[p.id]
+        ? ""
+        : p.id in result.most
+          ? "As much as possible."
+          : `One ${copyWord(p, 1)}, because no count is set.`,
     goal =
       made.length &&
       field(
@@ -2541,7 +2541,7 @@ function placeDetails(p: Place): Node[] {
         "%",
       ),
     );
-  fields.append(...(goal ? [goal] : []), ...(goal && note.length ? [el("p", { id: "goal-note", className: "note all" }, ...note)] : []), limit, ...(made.length ? [clock] : []));
+  fields.append(...(goal ? [goal] : []), ...(goal && note ? [el("p", { id: "goal-note", className: "note all" }, note)] : []), limit, ...(made.length ? [clock] : []));
   const settings: Node[] = [fields],
     short = result.short.find((q) => q.id === p.id),
     // The goals that this limit holds back, of this place or of others.
