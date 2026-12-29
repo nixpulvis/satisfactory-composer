@@ -1,5 +1,5 @@
 // The list that opens where a person lets go of a connection: the blueprints and the machines that fit there.
-import { el } from "./dom";
+import { el, svg } from "./dom";
 
 export interface Choice {
   name: string;
@@ -9,7 +9,7 @@ export interface Choice {
   run(): void;
 }
 export interface Group {
-  /** What the group is a part of. The groups of one part follow each other, below its name. */
+  /** What the group is a part of. In a search, the groups of one part follow each other, below its name. */
   part?: string;
   /** Without a title, the choices show without a heading. */
   title: string;
@@ -18,48 +18,105 @@ export interface Group {
   folded?: boolean;
 }
 
+function cross() {
+  const s = svg("svg", { viewBox: "0 0 20 20", "aria-hidden": "true" });
+  s.append(svg("path", { d: "M5 5l10 10M15 5L5 15" }));
+  return s;
+}
+
+/** Tabs above the list, one for each part. A search looks in all of them. */
+export interface Tabs {
+  parts: string[];
+  open: string;
+  /** The person opened another one. */
+  opened(part: string): void;
+  /** What shows below the list of a part. */
+  foot: { part: string; element: HTMLElement };
+}
+
 let shut: (() => void) | undefined;
-/** Open the list at a point of the window. find gives the groups for what the person typed. foot shows below the list. */
-export function openChooser(title: string, x: number, y: number, find: (text: string) => Group[], closed: () => void = () => {}, foot?: HTMLElement) {
+/**
+ * Open the list at a point of the window. On a phone, it comes up from the bottom of the window.
+ * find gives the groups for what the person typed. With tabs, a group whose part has no tab stays below the list.
+ */
+export function openChooser(title: string, x: number, y: number, find: (text: string) => Group[], closed: () => void = () => {}, tabs?: Tabs) {
   shut?.();
   const back = document.activeElement as HTMLElement | null,
     input = el("input", { type: "search", placeholder: "Name or item", ariaLabel: "Find a blueprint or a machine", autocomplete: "off" }),
     list = el("div", { className: "choices" }),
-    box = el("div", { className: "chooser", role: "dialog", ariaLabel: title }, el("h2", {}, title), input, list, ...(foot ? [foot] : [])),
+    rest = el("div", { className: "choices rest" }),
+    foot = tabs?.foot.element,
     home = foot?.parentElement,
+    halves = (tabs?.parts ?? []).map((part) => el("button", { type: "button", onclick: () => ((open = part), tabs!.opened(part), fill(), put(), (list.scrollTop = 0)) }, part)),
+    box = el(
+      "div",
+      { className: tabs ? "chooser tabbed" : "chooser", role: "dialog", ariaLabel: title },
+      el("h2", {}, title),
+      el("button", { type: "button", className: "icon shut", ariaLabel: "Close", onclick: () => close() }, cross()),
+      input,
+      ...(tabs ? [el("div", { className: "halves", role: "group", ariaLabel: "What to add" }, ...halves)] : []),
+      list,
+      ...(tabs ? [rest, foot!] : []),
+    ),
     close = () => {
       if (!shut) return;
       shut = undefined;
       removeEventListener("pointerdown", outside, true);
+      visualViewport?.removeEventListener("resize", put);
+      visualViewport?.removeEventListener("scroll", put);
       if (foot) home!.append(foot);
       box.remove();
       if (back?.isConnected) back.focus({ preventScroll: true });
       closed();
     },
     outside = (e: Event) => box.contains(e.target as Node) || close(),
+    button = (c: Choice) => {
+      const b = el("button", { type: "button", onclick: () => (close(), c.run()) }, c.name);
+      if (c.sub) b.append(el("small", {}, c.sub));
+      return b;
+    },
+    show = (g: Group): Node[] => {
+      const choices = g.choices.map(button);
+      if (g.folded) return [el("details", {}, el("summary", {}, g.title, el("small", {}, String(choices.length))), ...choices)];
+      return [...(g.title ? [el("h3", {}, g.title)] : []), ...choices];
+    },
     fill = () => {
-      const groups = find(input.value.trim().toLowerCase()).filter((g) => g.choices.length);
+      const text = input.value.trim().toLowerCase(),
+        groups = find(text).filter((g) => g.choices.length),
+        /** The open tab, the other ones, and then what has no tab. */
+        rank = (g: Group) => (g.part === open ? 0 : tabs?.parts.includes(g.part!) ? 1 : 2),
+        // Without a search, only the open tab shows.
+        shown = !tabs ? groups : text ? groups.sort((a, b) => rank(a) - rank(b)) : groups.filter((g) => !rank(g));
       list.replaceChildren(
-        ...groups.flatMap((g, i): Node[] => {
-          const part = g.part && g.part !== groups[i - 1]?.part ? [el("h3", { className: "part" }, g.part)] : [];
-          const choices = g.choices.map((c) => {
-            const b = el("button", { type: "button", onclick: () => (close(), c.run()) }, c.name);
-            if (c.sub) b.append(el("small", {}, c.sub));
-            return b;
-          });
-          if (g.folded) return [...part, el("details", {}, el("summary", {}, g.title, el("small", {}, String(choices.length))), ...choices)];
-          return [...part, ...(g.title ? [el("h3", {}, g.title)] : []), ...choices];
+        ...shown.flatMap((g, i) => {
+          if (!text || !g.part || g.part === shown[i - 1]?.part) return show(g);
+          const n = shown.reduce((sum, o) => sum + (o.part === g.part ? o.choices.length : 0), 0);
+          return [el("h3", { className: "part" }, g.part, el("small", {}, String(n))), ...show(g)];
         }),
       );
-      if (!groups.length) list.append(el("p", { className: "soft" }, input.value ? "Nothing with this name." : "Nothing here fits."));
+      if (!shown.length) list.append(el("p", { className: "soft" }, text ? "Nothing with this name." : "Nothing here fits."));
+      if (!tabs) return;
+      rest.replaceChildren(...(text ? [] : groups.filter((g) => rank(g) === 2).flatMap(show)));
+      rest.hidden = !!text;
+      foot!.hidden = !!text || open !== tabs.foot.part;
+      // A search shows all parts, so none is the open one. A press on one puts it first.
+      halves.forEach((b, i) => {
+        b.ariaPressed = String(!text && tabs.parts[i] === open);
+        b.disabled = !!text && !groups.some((g) => g.part === tabs.parts[i]);
+      });
     },
-    // The list keeps its place in the window when a group opens.
+    // The list keeps its place in the window when a group opens. On a phone, it stays above the keyboard.
     put = () => {
-      const { width, height } = box.getBoundingClientRect();
+      const { width, height } = box.getBoundingClientRect(),
+        seen = visualViewport;
       box.style.left = Math.max(8, Math.min(innerWidth - width - 8, x)) + "px";
       box.style.top = Math.max(8, Math.min(innerHeight - height - 8, y - 20)) + "px";
+      if (!seen) return;
+      box.style.setProperty("--room", seen.height + "px");
+      box.style.setProperty("--under", Math.max(0, innerHeight - seen.offsetTop - seen.height) + "px");
     };
-  input.oninput = () => (fill(), put());
+  let open = tabs?.open;
+  input.oninput = () => (fill(), put(), (list.scrollTop = 0));
   list.addEventListener(
     "toggle",
     (e) => {
@@ -71,10 +128,10 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
     true,
   );
   box.onkeydown = (e) => {
-    const buttons = [...list.querySelectorAll<HTMLElement>("button, summary")].filter((b) => b.checkVisibility()),
+    const buttons = [...box.querySelectorAll<HTMLElement>(".choices :is(button, summary)")].filter((b) => b.checkVisibility()),
       i = buttons.indexOf(document.activeElement as HTMLElement);
     if (e.key === "Escape") close();
-    else if (e.key === "Enter" && i < 0) buttons[0]?.click();
+    else if (e.key === "Enter" && document.activeElement === input) buttons[0]?.click();
     else if (e.key === "ArrowDown") buttons[Math.min(i + 1, buttons.length - 1)]?.focus();
     else if (e.key === "ArrowUp") (buttons[i - 1] ?? input).focus();
     else return e.stopPropagation();
@@ -86,6 +143,8 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
   put();
   shut = close;
   addEventListener("pointerdown", outside, true);
+  visualViewport?.addEventListener("resize", put);
+  visualViewport?.addEventListener("scroll", put);
   // On a phone, the keyboard would cover the list.
   if (!matchMedia("(pointer: coarse)").matches) input.focus({ preventScroll: true });
 }

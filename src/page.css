@@ -540,6 +540,10 @@ button.icon {
   box-shadow: 0 0 0 1px #4d505c;
   cursor: move;
 }
+/* Blueprints stand out from single machines. */
+.card.blueprint {
+  box-shadow: 0 0 0 2px #4a78a8;
+}
 .card.on {
   box-shadow: 0 0 0 3px var(--or);
 }
@@ -759,9 +763,61 @@ button.open {
   font-size: 17px;
   color: inherit;
 }
+/* The name of a part stays in view while its results scroll. */
+.choices h3.part {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  margin-top: 0;
+  padding-top: 8px;
+  background: inherit;
+}
+.choices .part ~ .part {
+  margin-top: 14px;
+}
+.choices h3 small {
+  display: inline;
+  margin-inline-start: 8px;
+}
+.chooser.tabbed {
+  width: min(380px, 100vw - 16px);
+  height: min(560px, 100dvh - 16px);
+  max-height: none;
+}
+.chooser .shut {
+  display: none;
+}
+/* Tabs that share one line */
+.halves {
+  display: flex;
+  gap: 3px;
+  margin-top: 10px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--deep);
+}
+.halves button {
+  flex: 1;
+  justify-content: center;
+  min-height: 36px;
+  border-color: transparent;
+}
+.halves [aria-pressed="true"] {
+  background: #43454f;
+}
 .choices {
   overflow-y: auto;
+  overscroll-behavior: contain;
   margin-top: 6px;
+  background: inherit;
+}
+.tabbed .choices {
+  flex: 1;
+}
+.tabbed .choices.rest {
+  flex: none;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
 }
 .choices button {
   display: block;
@@ -920,5 +976,64 @@ button.open {
   }
   #views [value="both"] {
     display: none;
+  }
+}
+/* On a phone, the list comes up from the bottom, above the keyboard. */
+@media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
+  .chooser,
+  .chooser.tabbed {
+    inset: auto 0 var(--under, 0px) !important;
+    width: auto;
+    max-width: 700px;
+    margin: auto;
+    height: auto;
+    max-height: calc(var(--room, 100dvh) - 12px);
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 0 0 100vmax #0008;
+  }
+  .chooser.tabbed {
+    height: calc(var(--room, 100dvh) - 12px);
+  }
+  /* A finger that opened the list does not point at a choice. */
+  .choices button:hover:not(:focus-visible) {
+    border-color: transparent;
+  }
+  .chooser h2 {
+    padding-inline-end: 44px;
+  }
+  .chooser .shut {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    display: inline-flex;
+    border-color: transparent;
+  }
+  /* A phone zooms into a field with smaller text. */
+  .chooser input {
+    font-size: 16px;
+  }
+  .choices button,
+  .choices summary,
+  .halves button,
+  .load span {
+    min-height: 44px;
+  }
+  .choices summary {
+    line-height: 44px;
+  }
+  .chooser.tabbed {
+    container-type: size;
+  }
+}
+/* A phone on its side, with its keyboard open, has space for the results only. */
+@container (max-height: 220px) {
+  .chooser :is(h2, .halves) {
+    display: none;
+  }
+  .chooser input[type="search"] {
+    flex: none;
+    width: calc(100% - 44px);
   }
 }

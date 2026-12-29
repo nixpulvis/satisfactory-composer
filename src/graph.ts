@@ -14,8 +14,8 @@ export interface Side {
 }
 export interface Card {
   id: string;
-  /** A gate stands for what is outside the open outpost. It stays where it is. */
-  kind: "blueprint" | "outpost" | "gate" | "sink";
+  /** A mine is a machine too. A gate stands for what is outside the open outpost. It stays where it is. */
+  kind: "blueprint" | "machine" | "outpost" | "gate" | "sink";
   title: string;
   x: number;
   y: number;

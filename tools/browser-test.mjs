@@ -998,10 +998,27 @@ await Promise.all([
     check("phone: the details are below the views", Math.abs(views.y + views.height - d.y) < 2 && views.height > 300);
     await page.click("#close");
     check("phone: shows the graph", (await page.locator(".card").count()) === 11 && (await page.locator("#graph").isVisible()));
+    // The list to add from fills the width, and has a button to close it.
+    await page.click("#add");
+    const size = page.viewportSize(),
+      sheet = () => page.locator(".chooser").boundingBox(),
+      s = await sheet();
+    check("phone: the list fills the width, from the bottom", s.x === 0 && s.width === size.width && Math.abs(s.y + s.height - size.height) < 2 && s.y >= 0);
+    const low = await page.locator(".chooser :is(button, summary):visible").evaluateAll((l) => l.filter((b) => b.getBoundingClientRect().height < 43).map((b) => b.innerText));
+    check(`phone: all of the list is large enough for a finger ${low}`, !low.length);
+    // On its side, with a keyboard, there is little space.
+    await page.setViewportSize({ width: size.width, height: 170 });
+    await page.fill(".chooser [type=search]", "iron");
+    const [all, found] = [await sheet(), await page.locator(".choices").first().boundingBox()];
+    check(`phone: results show also in a low window: ${found.height}`, all.y >= 0 && found.height > 50);
+    await page.setViewportSize(size);
+    await page.locator(".chooser .shut").click();
+    check("phone: closes the list", !(await page.locator(".chooser").count()));
   }),
   visit("loop", "", { width: 1600, height: 900 }, async (page) => {
     await page.click("#add");
-    await page.keyboard.type("Aluminum Ingot");
+    await page.locator(".halves button", { hasText: "Blueprints" }).click();
+    await page.fill(".chooser [type=search]", "Aluminum Ingot");
     await page.waitForTimeout(100);
     await page.keyboard.press("Enter");
     await page.locator("#chosen .primary", { hasText: "Add all" }).click();
@@ -1139,10 +1156,27 @@ await Promise.all([
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       card = (name) => page.locator(".card", { hasText: name }),
       chosen = () => page.locator("#chosen").innerText();
-    // The list has two groups. A machine shows its recipes on a press.
+    // The list has two tabs. A search looks in both, and says which results are which.
+    const tab = (name) => page.locator(".halves button", { hasText: name }),
+      choice = (text) => page.locator(".choices button:visible", { hasText: text }),
+      parts = async () => (await page.locator(".choices .part").allInnerTexts()).map((t) => t.replace(/\s*\d+$/, "")).join();
     await page.click("#add");
-    const parts = await page.locator(".choices .part").allInnerTexts();
-    check(`machines: a group beside the blueprints: ${parts}`, parts.slice(0, 2).join() === "Blueprints,Machines");
+    check("machines: have a tab of their own", (await choice(/^AWESOME Sink/).count()) === 1 && !(await choice(/^Iron Plate Constructor x4/).count()));
+    await tab("Blueprints").click();
+    check("machines: do not show beside the blueprints", (await choice(/^Iron Plate Constructor x4/).count()) === 1 && !(await choice(/^AWESOME Sink/).count()));
+    check("machines: an outpost can be added from each tab", (await choice(/^New outpost/).count()) === 1);
+    await page.fill(".chooser [type=search]", "iron plate");
+    check(`machines: a search finds both, the open tab first: ${await parts()}`, (await parts()) === "Blueprints,Machines");
+    await tab("Machines").click();
+    check(`machines: a press on a tab puts its results first: ${await parts()}`, (await parts()) === "Machines,Blueprints");
+    await page.fill(".chooser [type=search]", "awesome sink");
+    check("machines: a tab without results says so", await tab("Blueprints").isDisabled());
+    await page.fill(".chooser [type=search]", "");
+    await tab("Blueprints").click();
+    await page.reload();
+    await page.click("#add");
+    check("machines: the list opens at the last tab", (await tab("Blueprints").getAttribute("aria-pressed")) === "true");
+    await tab("Machines").click();
     await page.locator(".choices summary", { hasText: "Constructor" }).click();
     await page
       .locator(".choices button:visible", { hasText: /^Iron Plate/ })
@@ -1184,6 +1218,15 @@ await Promise.all([
       await page.waitForTimeout(100);
     }
     check("machines: draws them", drawn > 20);
+    // Blueprints have a blue border. Machines and mines do not.
+    await page.click("#add");
+    await tab("Blueprints").click();
+    await choice(/^Iron Rod Constructor x4/).click();
+    await page.locator("#close").click();
+    const borders = await page.locator(".card").evaluateAll((l) => l.map((c) => getComputedStyle(c).boxShadow)),
+      blue = borders.filter((b) => b.includes("rgb(74, 120, 168)"));
+    check(`machines: only the blueprint has a blue border: ${blue.length} of ${borders.length}`, blue.length === 1 && borders.length === 4);
+    await page.click("#undo");
     await page.click("#summary");
     const sum = await page.locator("#total").innerText();
     check("machines: do not count as blueprints", /Machines to build/.test(sum) && !/blueprint/i.test(sum));

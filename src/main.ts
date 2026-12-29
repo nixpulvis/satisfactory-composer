@@ -200,6 +200,7 @@ async function addFiles(added: Added[]) {
   fail(problems.join(" "));
   if (!n) return;
   change(() => {}, false);
+  addTab = BLUEPRINTS;
   addFromList();
 }
 function fail(message = "") {
@@ -224,21 +225,21 @@ interface Entries {
   title: string;
   list: { name: string; sub: string; source: () => Source }[];
 }
+const BLUEPRINTS = "Blueprints",
+  MACHINERY = "Machines";
 /** What a person can add, with a text in its name or its products: blueprints, and single machines. */
 function entries(q: string): Entries[] {
-  const blueprints = "Blueprints",
-    machines = "Machines";
   return (
     [
       [
-        blueprints,
+        BLUEPRINTS,
         "Your blueprints",
         [...sources.values()]
           .filter((s) => s.key.startsWith("file:") && (s.name + makes(s)).toLowerCase().includes(q))
           .map((s) => ({ name: s.name, sub: [makes(s) || "Makes nothing", ...s.piece.notes].join(". "), source: () => s })),
       ],
       [
-        blueprints,
+        BLUEPRINTS,
         "Example: the blueprint guide",
         (example?.EXAMPLES ?? [])
           .filter((g) => (q ? g.name.toLowerCase().includes(q) : g.full && !g.alt))
@@ -246,14 +247,14 @@ function entries(q: string): Entries[] {
           .map((g) => ({ name: g.name, sub: "", source: () => fromExample(g.id)! })),
       ],
       ...MACHINES.map(({ name, recipes }) => [
-        machines,
+        MACHINERY,
         name,
         recipes
           .filter((r) => [name, RECIPES[r].name, ...RECIPES[r].out.map(([i]) => itemName(i))].join("\n").toLowerCase().includes(q))
           .map((r) => ({ name: RECIPES[r].name, sub: recipeText(r), source: () => machine(machineKey(r))! })),
       ]),
-      [machines, "Mines and pumps", RAW.filter((i) => mineName(i).toLowerCase().includes(q)).map((i) => ({ name: mineName(i), sub: "", source: () => mine(mineKey(i))! }))],
-      [machines, "", SINK_NAME.toLowerCase().includes(q) ? [{ name: SINK_NAME, sub: "Takes what is left over", source: sink }] : []],
+      [MACHINERY, "Mines and pumps", RAW.filter((i) => mineName(i).toLowerCase().includes(q)).map((i) => ({ name: mineName(i), sub: "", source: () => mine(mineKey(i))! }))],
+      [MACHINERY, "", SINK_NAME.toLowerCase().includes(q) ? [{ name: SINK_NAME, sub: "Takes what is left over", source: sink }] : []],
     ] as [string, string, Entries["list"]][]
   ).map(([part, title, list]) => ({ part, title, list }));
 }
@@ -723,6 +724,9 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
     closed,
   );
 }
+/** The tab of the list that was open last. The browser remembers it. */
+const ADD_TAB = LIVE + " add";
+let addTab = setting(ADD_TAB) === BLUEPRINTS ? BLUEPRINTS : MACHINERY;
 /** Ask what to add where the person pressed, or with no place for its card. */
 function askAny(at: [number, number], node?: [number, number]) {
   openChooser(
@@ -735,8 +739,8 @@ function askAny(at: [number, number], node?: [number, number]) {
         ...entries(text).map(({ part, title, list }, i) => ({
           part,
           title,
-          // The blueprints of the person come first. The rest opens on a press.
-          folded: !text && !!title && (i > 0 || !own),
+          // A machine shows its recipes on a press, and the example its blueprints, if the person has some.
+          folded: !text && !!title && (part === MACHINERY || (i > 0 && own)),
           choices: list.map(({ name, sub, source }) => ({ name, sub, run: () => place(source(), corner(65)) })),
         })),
         {
@@ -761,12 +765,18 @@ function askAny(at: [number, number], node?: [number, number]) {
       ];
     },
     undefined,
-    $("load"),
+    {
+      parts: [MACHINERY, BLUEPRINTS],
+      open: addTab,
+      opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
+      foot: { part: BLUEPRINTS, element: $("load") },
+    },
   );
 }
 function addFromList() {
   const { left, top } = $("add").getBoundingClientRect();
-  askAny([left, top]);
+  // The list stands above the button, thus a double-click on the button adds nothing.
+  askAny([left, top - 548]);
 }
 function removePlace(id: string, feeders: boolean) {
   change(() => remove(plan, [id, ...(feeders ? onlyFor(plan, sources, id).map((p) => p.id) : [])]));
@@ -1463,7 +1473,7 @@ function showGraph() {
       };
     return {
       ...at,
-      kind: "blueprint",
+      kind: recipeOf(c.source) || mineOf(c.source) ? "machine" : "blueprint",
       title: s.name,
       h: cardHeight(plan, sources, result, c.id),
       count: copies ? `${copies} × at ${percent(speed)}` : "Not used",
