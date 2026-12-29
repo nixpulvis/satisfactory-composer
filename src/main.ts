@@ -605,7 +605,8 @@ async function pasteText(text: string, node?: [number, number]) {
   );
 }
 /** If the person writes in a field or marked a text, the browser copies and pastes that. */
-const isText = (e: Event) => !!(e.target as Element).closest?.("input, select, .chooser") || !!getSelection()?.toString();
+const FIELDS = "input:not([type=checkbox], [type=range]), select",
+  isText = (e: Event) => !!(e.target as Element).closest?.(`${FIELDS}, .chooser`) || !!getSelection()?.toString();
 addEventListener("copy", (e) => {
   const text = isText(e) ? undefined : copyChosen();
   if (!text) return;
@@ -1541,7 +1542,7 @@ function showDetails() {
   $("chosen").replaceChildren(...parts);
   $("total").replaceChildren(...(summary ? total() : []));
   $("details").hidden = !parts.length && !summary;
-  $("summary").hidden = empty || !$("details").hidden;
+  $("summary").hidden = empty || summary;
   $("summary").replaceChildren(...summaryText());
   if (focus && !at!.isConnected) document.getElementById(focus)?.focus();
 }
@@ -2902,7 +2903,12 @@ function placeDetails(p: Place): Node[] {
   parts.push(layoutPart(p, copies > 1 && canStack(s) ? stackFields(p, s, copies) : []));
   parts.push(placeButtons(p));
   if (feeders)
-    parts.push(button(`Remove, with the ${feeders} that only ${feeders === 1 ? "feeds" : "feed"} it`, () => removePlace(p.id, true), { id: "remove-all", className: "quiet" }));
+    parts.push(
+      button(`Remove it and the ${feeders === 1 ? "one that only feeds" : feeders + " that only feed"} it`, () => removePlace(p.id, true), {
+        id: "remove-all",
+        className: "quiet",
+      }),
+    );
   parts.push(...s.piece.notes.map((n) => el("p", { className: "soft" }, n)));
   return [...head, ...tabbed(parts, [...toPlace(p, s), ...partLists([p]), ...changes(p, s, copies)])];
 }
@@ -3058,6 +3064,7 @@ for (const id of ["file", "folder"])
 $("add").onclick = $("first").onclick = addFromList;
 $("error").onclick = () => fail();
 $("summary").onclick = () => {
+  pick();
   summary = true;
   show();
 };
@@ -3134,7 +3141,7 @@ addEventListener("keydown", (e) => {
     if (joining) stopJoining();
     else pressOn([]);
   }
-  if ((e.target as Element).closest?.("input, select")) return;
+  if ((e.target as Element).closest?.(FIELDS)) return;
   if ((e.key === "Delete" || e.key === "Backspace") && (chosen || many.length || wire)) {
     e.preventDefault();
     if (chosen) removeAll([chosen]);

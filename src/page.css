@@ -285,6 +285,11 @@ button.icon {
   background: #26272d;
   border-color: #4d505c;
 }
+/* Without a box, Chrome would keep the look of a button with the pointer on it until the button comes back. */
+#summary[hidden] {
+  display: inline-flex !important;
+  visibility: hidden;
+}
 .summary span {
   font-weight: 400;
   color: #b3b5be;

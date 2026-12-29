@@ -459,6 +459,19 @@ await Promise.all([
     check("graph: a click on the name of an item opens the details", (await page.locator("#chosen h2").innerText()) === "Iron Plate Constructor x4");
     await page.click("#close");
     check("graph: closing them does not go back to the factory", !(await page.isVisible("#details")));
+    await card("Iron Plate Constructor x4").locator(".name").click();
+    await page.click("#summary");
+    check(
+      "graph: the factory takes the place of a blueprint too",
+      (await page.locator("#details h2").allInnerTexts()).join() === "Factory" && !(await page.locator(".card.on").count()),
+    );
+    // The keys still work after a press on a box.
+    await half(page, "Build");
+    await page.locator("#total [type=checkbox]").first().check();
+    await page.keyboard.press("p");
+    check("graph: the keys work after a check mark", !(await page.isVisible("#total [type=checkbox]")));
+    await page.keyboard.press("Control+z");
+    await page.click("#close");
   }),
   visit("outposts", "", {}, async (page) => {
     const { more, saved, card, sums, drop } = toolsOf(page);
