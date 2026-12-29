@@ -44,6 +44,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/reflow.ts`, `src/worker.ts`, `src/background.ts` | All that takes long after a change. It runs in a worker, so that the page never waits for it |
 | `src/ways.ts`, `src/router.ts` | The belts, pipes and resource lines between the blueprints |
 | `src/strands.ts` | How many belts or pipes a connection has, and which rows they join |
+| `src/offers.ts` | What a person can add, with one order and the same headings for all lists |
 | `src/machines.ts` | The single machines, each with the belts and pipes for its recipe |
 | `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts` | What else is not a blueprint of the game |
 | `src/inside.ts` | The machines in a blueprint, for when it is open |

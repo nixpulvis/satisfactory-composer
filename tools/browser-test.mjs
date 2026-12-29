@@ -1748,9 +1748,16 @@ await Promise.all([
     // The list of an input has the order of Add: machines, alternate recipes, blueprints.
     await card("Constructor: Iron Plate").locator(".end.in .dot").click();
     const groups = await page.locator(".choices h3").allInnerTexts();
-    const example = "Example: the blueprint guide",
-      same = ["Machines", "Machines, with alternate recipes", example, example + ", with alternate recipes"];
-    check(`machines: the order is the one of Add: ${groups}`, groups.join() === same.join() && !(await choice(/Alternate:/).count()));
+    // Both lists come from the same place in the code. This compares what they show.
+    await page.keyboard.press("Escape");
+    await page.click("#add");
+    await page.fill(".chooser [type=search]", "iron ingot");
+    const sections = await page.locator(".choices .part").allInnerTexts(),
+      inAdd = [...sections.map((t) => t.replace(/\s*\d+$/, "")).slice(0, 2), ...(await page.locator(".choices h3").allInnerTexts()).filter((t) => t.startsWith("Example"))];
+    await page.keyboard.press("Escape");
+    check(`machines: the order is the one of Add: ${groups}`, groups.length === 4 && groups.join() === inAdd.join());
+    await card("Constructor: Iron Plate").locator(".end.in .dot").click();
+    check("machines: an alternate recipe says so only in the heading", !(await choice(/Alternate:/).count()));
     await page.keyboard.press("Enter");
     check(
       "machines: a pull adds the next one",

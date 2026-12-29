@@ -78,6 +78,7 @@ import {
 } from "./outposts";
 import { INSIDE, insideOf, type Inside } from "./inside";
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
+import { ALTERNATES, BLUEPRINTS, MACHINERY, groupsOf, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, spreadOf, stackFor } from "./arrange";
@@ -279,62 +280,42 @@ const sourceFacts = (s: Source): Facts => {
     return factsOf(Object.fromEntries([...needs.map(([i, v]) => [i, -v]), ...out]), out[0][0], powerOf(RECIPES[recipe]));
   },
   sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${SINK_POWER} MW` });
-interface Entries {
-  part: string;
-  title: string;
-  list: { name: string; facts: () => Facts; source: () => Source }[];
-}
-const BLUEPRINTS = "Blueprints",
-  MACHINERY = "Machines",
-  ALTERNATES = "Machines, with alternate recipes",
-  MINES = "Mines and pumps",
-  SINKS = "Sinks",
-  OWN = "Your blueprints",
-  EXAMPLE = "Example: the blueprint guide";
-/** What a person can add, with a text in its name or its products: blueprints, and single machines. */
-function entries(q: string): Entries[] {
-  return (
-    [
-      [
-        BLUEPRINTS,
-        OWN,
-        [...sources.values()]
-          .filter((s) => s.key.startsWith("file:") && (s.name + makes(s)).toLowerCase().includes(q))
-          .map((s) => ({ name: s.name, facts: () => sourceFacts(s), source: () => s })),
-      ],
-      [
-        BLUEPRINTS,
-        EXAMPLE,
-        (example?.EXAMPLES ?? [])
-          .filter((g) => (q ? g.name.toLowerCase().includes(q) : g.full && !g.alt))
-          .sort((a, b) => +!!b.full - +!!a.full)
-          .map((g) => ({ name: g.name, facts: () => sourceFacts(fromExample(g.id)!), source: () => fromExample(g.id)! })),
-      ],
-      // A factory starts with these.
-      [
-        MACHINERY,
-        MINES,
-        RAW.map((i) => ({ name: mineName(i), facts: () => sourceFacts(mine(mineKey(i))!), source: () => mine(mineKey(i))! })).filter((c) => c.name.toLowerCase().includes(q)),
-      ],
-      ...[false, true].flatMap((alternate) =>
-        MACHINES.map(({ name, recipes }) => [
-          alternate ? ALTERNATES : MACHINERY,
-          name,
-          recipes
-            .filter((r) => isAlternate(r) === alternate && [name, RECIPES[r].name, ...RECIPES[r].out.map(([i]) => itemName(i))].join("\n").toLowerCase().includes(q))
-            .map((r) => ({ name: shortName(r), facts: () => recipeFacts(r), source: () => machine(machineKey(r))! })),
-        ]),
-      ),
-      [
-        MACHINERY,
-        SINKS,
-        [{ name: SINK_NAME, facts: () => sinkFacts(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"), source: sink }].filter((c) =>
-          c.name.toLowerCase().includes(q),
-        ),
-      ],
-    ] as [string, string, Entries["list"]][]
-  ).map(([part, title, list]) => ({ part, title, list }));
-}
+// What the lists offer. Each kind of thing has one function for its row, and groupsOf has the order for all lists.
+const mineOffer = (item: string): Offer => {
+    // On a normal node. The details can change that.
+    const source = () => mine(mineKey(item))!;
+    return { kind: "mine", name: mineName(item), words: itemName(item), facts: () => sourceFacts(source()), source };
+  },
+  recipeOffer = (recipe: string, machineName: string): Offer => ({
+    kind: isAlternate(recipe) ? "alternate" : "machine",
+    name: shortName(recipe),
+    words: [machineName, RECIPES[recipe].name, ...RECIPES[recipe].out.map(([i]) => itemName(i))].join("\n"),
+    facts: () => recipeFacts(recipe),
+    source: () => machine(machineKey(recipe))!,
+  }),
+  sinkOffer = (needs: string, gives: string): Offer => ({ kind: "sink", name: SINK_NAME, words: "", facts: () => sinkFacts(needs, gives), source: sink }),
+  exampleOffer = (g: { id: string; name: string; alt?: unknown }): Offer => {
+    const source = () => fromExample(g.id)!;
+    return { kind: g.alt ? "exampleAlternate" : "example", name: g.name, words: "", facts: () => sourceFacts(source()), source };
+  },
+  /** The offer for a source that is there already: a mine, or a blueprint. */
+  offerOf = (s: Source): Offer => {
+    const m = mineOf(s.key),
+      g = example?.EXAMPLES.find((g) => "example:" + g.id === s.key);
+    return m ? mineOffer(m.item) : g ? exampleOffer(g) : { kind: "own", name: s.name, words: makes(s), facts: () => sourceFacts(s), source: () => s };
+  };
+/** All that a person can add. Without a search, the example only has its best blueprints. */
+const allOffers = (search: boolean): Offer[] => [
+  ...RAW.map(mineOffer),
+  // Add has a heading for each machine.
+  ...MACHINES.flatMap(({ name, recipes }) => recipes.map((r) => ({ ...recipeOffer(r, name), title: name }))),
+  sinkOffer(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"),
+  ...[...sources.values()].filter((s) => s.key.startsWith("file:")).map(offerOf),
+  ...(example?.EXAMPLES ?? [])
+    .filter((g) => search || (g.full && !g.alt))
+    .sort((a, b) => +!!b.full - +!!a.full)
+    .map(exampleOffer),
+];
 /** The settings of the app are not in a plan. Without storage, they only last for this visit. */
 function setting(key: string) {
   try {
@@ -855,7 +836,6 @@ function nameOutpost() {
   showDetails();
   $("outpost-name").focus();
 }
-const groupsOf = (l: [string, Choice[]][]) => l.map(([title, choices]) => ({ title, choices }));
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
   const { out } = ends[0],
@@ -865,57 +845,29 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
     out ? `Send ${names} to` : `Get ${names} from`,
     ...at,
     (text) => {
-      const own: Choice[] = [],
-        ground: Choice[] = [],
-        samples: Choice[] = [],
-        other: Choice[] = [],
-        machines: Choice[] = [],
-        alternates: Choice[] = [],
-        here: Choice[] = [],
-        rest: Choice[] = [];
+      const here: Choice[] = [],
+        offers: (Offer & { end: End })[] = [];
       for (const e of ends) {
-        const last = out && sinkPoints(e.item) && { name: SINK_NAME, facts: () => sinkFacts("Leftover parts", `${points(e.item)} each`) };
-        const fit = (c: Choice) => (c.name + (c.words ?? "")).toLowerCase().includes(text) && c;
-        for (const s of out ? users(e.item, true) : candidates(e.item)) {
-          const c = fit({ name: s.name, facts: () => sourceFacts(s), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) }),
-            alt = example?.EXAMPLES.find((g) => "example:" + g.id === s.key)?.alt;
-          if (c) (s.key.startsWith("file:") ? own : mineOf(s.key) ? ground : alt ? other : samples).push(c);
+        // A person can find these by all of their items, because the list has only what fits.
+        const add = (o: Offer) => offers.push({ ...o, end: e, words: [o.words, ...Object.keys(o.source().piece.net).map(itemName)].join("\n") });
+        for (const s of out ? users(e.item, true) : candidates(e.item)) add(offerOf(s));
+        for (const { recipe } of recipesFor(e.item, !out)) {
+          const net = machine(machineKey(recipe))!.piece.net[e.item] ?? 0,
+            { name } = MACHINES.find((m) => m.recipes.includes(recipe))!,
+            o = recipeOffer(recipe, name);
+          // Few of them fit, thus the machine is in the name and not in a heading.
+          if (out ? net < 0 : net > 0) add({ ...o, name: `${name}: ${o.name}` });
         }
-        for (const { recipe, alternate } of recipesFor(e.item, !out)) {
-          const s = machine(machineKey(recipe))!,
-            net = s.piece.net[e.item] ?? 0,
-            c =
-              (out ? net < 0 : net > 0) &&
-              fit({
-                // The heading says that it is an alternate one.
-                name: s.name.replace(RECIPES[recipe].name, shortName(recipe)),
-                facts: () => sourceFacts(s),
-                words: [s.name, ...Object.keys(s.piece.net).map(itemName)].join(),
-                run: () => addAt(s, e, drop),
-              });
-          if (c) (alternate ? alternates : machines).push(c);
-        }
-        const awesome = last && fit({ ...last, run: () => addAt(sink(), e, drop) });
-        if (awesome) rest.push(awesome);
+        if (out && sinkPoints(e.item)) add(sinkOffer("Leftover parts", `${points(e.item)} each`));
         const self = shownAs(plan, e.id, open) ?? e.id;
         for (const card of cards) {
           if (card.id === self || !((out ? card.inputs : card.outputs).some((q) => q.item === e.item) || (out && card.accepts?.(e.item)))) continue;
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
-          const c = fit({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
-          if (c) here.push(c);
+          if (card.title.toLowerCase().includes(text))
+            here.push({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
         }
       }
-      // The same order as in Add, below the cards that are there already.
-      return groupsOf([
-        ["Connect to", here],
-        [MINES, ground],
-        [MACHINERY, machines],
-        [SINKS, rest],
-        [ALTERNATES, alternates],
-        [OWN, own],
-        [EXAMPLE, samples],
-        [EXAMPLE + ", with alternate recipes", other],
-      ]);
+      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, text, (o) => addAt(o.source(), o.end, drop))];
     },
     closed,
   );
@@ -941,11 +893,7 @@ function askAny(at: [number, number], node?: [number, number]) {
         ...(copied && "paste".includes(text)
           ? [{ part: "Copied", title: "", choices: [{ name: "Paste", facts: () => ({ needs: copiedText(copied!) }), run: () => void pasteText(copied!, node) }] }]
           : []),
-        ...entries(text).map(({ part, title, list }) => ({
-          part,
-          title,
-          choices: list.map(({ name, facts, source }) => ({ name, facts, run: () => place(source(), corner(65)) })),
-        })),
+        ...groupsOf(allOffers(!!text), text, (o) => place(o.source(), corner(65))),
         {
           part: "Outposts",
           title: "",
