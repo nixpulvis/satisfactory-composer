@@ -1,6 +1,7 @@
 // Opens the built app in a real browser. With words after the command, only the visits with one of them in their name run.
 //
 //   npm run build && node tools/browser-test.mjs phone
+import os from "node:os";
 import path from "node:path";
 import { folder, launch, open } from "./browser.mjs";
 
@@ -30,8 +31,23 @@ const drawsModel = async (page) => {
 };
 const browser = await launch();
 const only = process.argv.slice(2);
+/** Each page draws 3D without a graphics card. If too many are open at the same time, one of them can wait so long that its test gives up. */
+const MOST = Math.max(4, os.availableParallelism() + 2);
+let free = MOST;
+const waiting = [];
 const visit = async (what, address, options, f) => {
   if (only.length && !only.some((w) => what.includes(w))) return;
+  if (free) free--;
+  else await new Promise((go) => waiting.push(go));
+  try {
+    await visitNow(what, address, options, f);
+  } finally {
+    // The place goes to the next one.
+    if (waiting.length) waiting.shift()();
+    else free++;
+  }
+};
+const visitNow = async (what, address, options, f) => {
   const s = await open(browser, files, { address: "http://site.test/" + address, ...options });
   try {
     await f(s.page);
