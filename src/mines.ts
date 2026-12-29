@@ -4,6 +4,8 @@ import { withMark, type Blueprint, type Building } from "satisfactory-blueprint-
 import { BELTS, ORES, PIPES, PURITIES, extraction, itemName, pieceOf, type Purity } from "satisfactory-blueprint-viewer/plan";
 import type { Source } from "./plan";
 
+type Vec3 = Building["position"];
+
 export interface Mine {
   item: string;
   machine: string;
@@ -87,22 +89,54 @@ export function mineSource(key: string): Source | undefined {
   };
 }
 
-/** The model of a mine with the belts or the pipes of this mark. The first node of the row has no belt from one before it. back is for a row that sends its items out at the other end. */
-export function mineShape(blueprint: Blueprint, mark: number, { first = false, back = false } = {}): Blueprint {
-  const W = blueprint.designer[0] * 8,
+/** A merger with only one belt into it has nothing to do. The belt turns there and goes on instead, as the one that left the merger. */
+export function withoutLoneMergers(buildings: Building[]): Building[] {
+  let list = buildings;
+  for (const joint of buildings.filter((b) => b.type === "ConveyorAttachmentMerger")) {
+    const at = (way: RegExp) => (joint.ends ?? []).filter((e) => way.test(e.name)).flatMap((e) => list.filter((b) => b.id === e.to?.[0])),
+      [into, out] = [at(/^Input/), at(/^Output/)];
+    if (into.length !== 1 || out.length !== 1) continue;
+    const [a, b] = [into[0], out[0]],
+      points = (q: Building) => q.path!.map((p) => p.map((v, k) => v + q.position[k]) as Vec3),
+      path = [...points(a).slice(0, -1), joint.position, points(b).at(-1)!].map((p) => p.map((v, k) => v - a.position[k]) as Vec3),
+      ends = [...a.ends!.filter((e) => e.to?.[0] !== joint.id), ...b.ends!.filter((e) => e.to?.[0] !== joint.id)],
+      one: Building = { ...b, position: a.position, path, ends };
+    list = list
+      .filter((q) => q !== joint && q !== a)
+      .map((q) => (q === b ? one : { ...q, ends: q.ends?.map((e) => (e.to?.[0] === a.id ? { ...e, to: [b.id, e.to[1]] as [string, string] } : e)) }));
+  }
+  return list;
+}
+
+/** The model of a mine with the belts or the pipes of this mark. The first node of the row has no belt from one before it, and no merger. back is for a row that sends its items out at the other end, and front for the last node of a row that sends them out in front of it. */
+export function mineShape(blueprint: Blueprint, mark: number, { first = false, back = false, front = false } = {}): Blueprint {
+  const [W, L] = blueprint.designer.map((v) => v * 8),
     /** The row goes along x, and what is on it: the belts or the pipes, and the merger or the junction. */
     onRow = (b: Building) => b.path?.at(-1)![2] === 0,
     isJoint = (b: Building) => /^(ConveyorAttachment|PipelineJunction)/.test(b.type);
   return {
     ...blueprint,
-    buildings: blueprint.buildings
-      .filter((b) => !(first && onRow(b) && b.position[0] === 0))
-      .map((b) => (b.path ? { ...b, type: withMark(b.type, mark) } : b))
-      .map((b) => {
-        const [x, y, z] = b.position;
-        // The merger is in the middle, thus it only turns. All its sides but one are inputs, so the belt of the miner still goes into one.
-        if (back && isJoint(b)) return { ...b, rotation: [0, 1, 0, 0] };
-        return back && onRow(b) ? { ...b, position: [W - x, y, z], path: b.path!.map(([dx, dy, dz]) => [-dx, dy, dz]) } : b;
-      }),
+    buildings: withoutLoneMergers(
+      blueprint.buildings
+        .filter((b) => !(first && onRow(b) && b.position[0] === 0))
+        .map((b) => (b.path ? { ...b, type: withMark(b.type, mark) } : b))
+        .map((b) => {
+          const [x, y, z] = b.position;
+          // The belt after the merger goes straight on from the miner, instead of along the row.
+          if (front && isJoint(b)) return { ...b, rotation: [0, -Math.SQRT1_2, 0, Math.SQRT1_2] };
+          if (front && onRow(b) && x > 0)
+            return {
+              ...b,
+              position: [W / 2, y, z + x - W / 2],
+              path: [
+                [0, 0, 0],
+                [0, 0, L - z - x + W / 2],
+              ],
+            };
+          // The merger is in the middle, thus it only turns. All its sides but one are inputs, so the belt of the miner still goes into one.
+          if (back && isJoint(b)) return { ...b, rotation: [0, 1, 0, 0] };
+          return back && onRow(b) ? { ...b, position: [W - x, y, z], path: b.path!.map(([dx, dy, dz]) => [-dx, dy, dz]) } : b;
+        }),
+    ),
   };
 }

@@ -2,6 +2,7 @@
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
 import { connectorsOf, kindOf, withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
 import { BELTS, PIPES, RECIPES, isFluid, itemName, pieceOf, recipesOf, type Port } from "satisfactory-blueprint-viewer/plan";
+import { withoutLoneMergers } from "./mines.ts";
 import type { Source } from "./plan";
 
 type Vec3 = Building["position"];
@@ -221,18 +222,20 @@ export function machineSource(key: string): Source | undefined {
   };
 }
 
-/** The model of one machine of a row. marks has the belt or the pipe of each opening. No belt goes past the ends of the row. */
+/** The model of one machine of a row. marks has the belt or the pipe of each opening. No belt goes past the ends of the row, and the first machine needs no merger. */
 export function machineShape(blueprint: Blueprint, marks: Record<string, number>, first: boolean, last: boolean): Blueprint {
   const markOf = (b: Building) => Object.entries(marks).find(([id]) => b.id.startsWith(id + " "))?.[1],
     gone = new Set(blueprint.buildings.flatMap((b) => ((first && /^out .* before$/.test(b.id)) || (last && /^in .* after$/.test(b.id)) ? [b.id] : [])));
   return {
     ...blueprint,
-    buildings: blueprint.buildings
-      .filter((b) => !gone.has(b.id))
-      .map((b) => {
-        const mark = markOf(b),
-          type = mark ? withMark(b.type, mark) : b.type;
-        return { ...b, type, ends: b.ends?.map((e) => (e.to && gone.has(e.to[0]) ? { name: e.name, pipe: e.pipe } : e)) };
-      }),
+    buildings: withoutLoneMergers(
+      blueprint.buildings
+        .filter((b) => !gone.has(b.id))
+        .map((b) => {
+          const mark = markOf(b),
+            type = mark ? withMark(b.type, mark) : b.type;
+          return { ...b, type, ends: b.ends?.map((e) => (e.to && gone.has(e.to[0]) ? { name: e.name, pipe: e.pipe } : e)) };
+        }),
+    ),
   };
 }

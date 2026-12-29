@@ -5,7 +5,7 @@ import { clashes, isFluid, type Gate, type Port } from "satisfactory-blueprint-v
 import { mineOf } from "./mines.ts";
 import { pathTo, placesIn, shownAs } from "./outposts.ts";
 import { findWay, meets, type Area, type Node, type Other, type Shared, type Vec2, type Vec3 } from "./router.ts";
-import { space, stackOf } from "./stack.ts";
+import { oneRow, space, stackOf } from "./stack.ts";
 import { sameEnd, sameStart, strandsOf, type Strand } from "./strands.ts";
 import { goesFirst, toSink, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 
@@ -192,16 +192,27 @@ export function tangled(plan: Plan, sources: Sources, result: Result, { ways, st
   return n;
 }
 
-/** Each mine sends its items out at the end of the row that gives the shorter belts. The usual end stays if there is almost no difference. */
+/** Each mine sends its items out where that gives the shortest belts: at one of the ends of its row, or at the front of its last node. The usual end stays if there is almost no difference. */
 export function chooseEnds(plan: Plan, sources: Sources, result: Result) {
   for (const p of plan.places) {
     delete p.back;
+    delete p.front;
     const links = plan.links.filter((l) => l.from === p.id);
     if (!links.length || !mineOf(p.source)) continue;
     const length = () => [...waysOf({ ...plan, links }, sources, result).ways.values()].reduce((sum, w) => sum + w.length, 0),
-      usual = length();
-    p.back = true;
-    if (length() > usual - 4) delete p.back;
+      choices: Pick<Place, "back" | "front">[] = [{}, { back: true }, ...(oneRow(p, result.copies[p.id].copies) ? [{ front: true }, { back: true, front: true }] : [])],
+      set = ({ back, front }: Pick<Place, "back" | "front">) => {
+        delete p.back;
+        delete p.front;
+        Object.assign(p, back && { back }, front && { front });
+      };
+    let [best, least] = [choices[0], length()];
+    for (const c of choices.slice(1)) {
+      set(c);
+      const l = length();
+      if (l <= least - 4) [best, least] = [c, l];
+    }
+    set(best);
   }
 }
 
@@ -302,16 +313,37 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         by = Math.max(0, rest) + Math.min(OUT, most);
       return [at[0] + out[0] * by, at[2] + out[1] * by];
     },
-    /** The points in front of the two openings of a connection. */
-    fronts = (l: Strand, { from: a, to: b }: { from: End; to: End }): [Vec2, Vec2] => {
+    /** Two openings that look at each other share the space between them. This is half of it, and undefined for all others. */
+    half = (l: Strand, { from: a, to: b }: { from: End; to: End }): number | undefined => {
       const k = a.out[0] ? 0 : 1,
         [near, far] = [l.from, l.to].map((id) => boxes[plan.places.findIndex((p) => p.id === id)]),
         gap = a.out[k] > 0 ? far.min[2 * k] - near.max[2 * k] : near.min[2 * k] - far.max[2 * k],
-        facing = a.out[0] === -b.out[0] && a.out[1] === -b.out[1] && gap > 0,
-        // Two openings that look at each other share the space between them.
-        most = facing ? gap / 2 : Infinity,
-        [p, q] = [front(l.from, a, most), front(l.to, b, most)];
-      if (facing) {
+        facing = a.out[0] === -b.out[0] && a.out[1] === -b.out[1] && gap > -0.05;
+      return facing ? Math.max(0, gap / 2) : undefined;
+    },
+    /** The least of these among the connections that share an opening. They have the same point in front of it, or one would go past the place where they part and come back to it. */
+    nearest = (shares: (o: Strand) => boolean) =>
+      Math.min(
+        ...strands.filter(shares).map((o) => {
+          const e = ends(o);
+          return (e && half(o, e)) ?? Infinity;
+        }),
+      ),
+    /** The points in front of the two openings of a connection. */
+    fronts = (l: Strand, e: { from: End; to: End }): [Vec2, Vec2] => {
+      const { from: a, to: b } = e,
+        k = a.out[0] ? 0 : 1,
+        p = front(
+          l.from,
+          a,
+          nearest((o) => o === l || sameStart(l, o)),
+        ),
+        q = front(
+          l.to,
+          b,
+          nearest((o) => o === l || sameEnd(l, o)),
+        );
+      if (half(l, e) !== undefined) {
         // The same line, without the small errors of the numbers.
         if (Math.abs(p[k] - q[k]) < 0.05) q[k] = p[k];
         if (Math.abs(p[1 - k] - q[1 - k]) < 0.05) q[1 - k] = p[1 - k];

@@ -82,7 +82,7 @@ import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSour
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, spreadOf, stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
-import { beltMark, canHaveRows, canStack, changesFor, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, withMarks } from "./stack";
+import { beltMark, canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, withMarks } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type ResourceLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import { sameStart, type Strand } from "./strands";
@@ -1048,9 +1048,12 @@ const shapes = new Map<string, THREE.Object3D>(),
 /** The models of a blueprint, with each set of marks, are made again when its file changes. */
 const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === source || k.startsWith(source + " ")).forEach((k) => shapes.delete(k));
 /** The model of a blueprint, for all copies with the same belts. A mine has the belt that its row needs, and nothing comes from before its first node. */
-const shapeOf = (s: Source, { belt, first, back, marks = new Map() }: { belt?: number; first?: boolean; back?: boolean; marks?: Map<string, number> } = {}) =>
+const shapeOf = (
+  s: Source,
+  { belt, first, back, front, marks = new Map() }: { belt?: number; first?: boolean; back?: boolean; front?: boolean; marks?: Map<string, number> } = {},
+) =>
   belt
-    ? shapeAs([s.key, belt, first, back].join(" "), () => mineShape(s.blueprint, belt, { first, back }))
+    ? shapeAs([s.key, belt, first, back, front].join(" "), () => mineShape(s.blueprint, belt, { first, back, front }))
     : shapeAs([s.key, ...marks].join(" "), () => withMarks(s.blueprint, marks));
 /** Each opening of a machine has the belt or the pipe that its row needs. */
 const machineShapeOf = (s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
@@ -1100,7 +1103,7 @@ function shapesOf(p: Place) {
     /** If nothing comes to a node from another one of its row. */
     isFirst = (i: number) => (p.back ? i === n - 1 || i % stack.columns === stack.columns - 1 : i % stack.columns === 0);
   return (i: number) => {
-    if (belt) return shapeOf(s, { belt, first: !!mine && isFirst(i), back: p.back });
+    if (belt) return shapeOf(s, { belt, first: !!mine && isFirst(i), back: p.back, front: inFront(p, n) && i === (p.back ? 0 : n - 1) });
     if (!machine) return shapeOf(s, { marks: new Map([...inner!, ...marksIn(s, stack, i, (port) => rate.get(port)!)]) });
     const column = i % stack.columns,
       marks = Object.fromEntries(s.piece.ports.map((q) => [q.id, beltMark(rate.get(q)! * stack.carries(q, i), q.pipe)]));

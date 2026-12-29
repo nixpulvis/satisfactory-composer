@@ -1,6 +1,6 @@
 // The copies of a place, as a stack of the library. A place without rows and floors is one row on the ground.
 import { markOf, withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
-import { BELTS, Stack, canHaveRows as fitsRows, flowsOf, lanesOf, markFor, type Lane, type Port, type Spot } from "satisfactory-blueprint-viewer/plan";
+import { BELTS, Stack, canHaveRows as fitsRows, flowsOf, lanesOf, markFor, type Gate, type Lane, type Port, type Spot } from "satisfactory-blueprint-viewer/plan";
 import { mineOf } from "./mines.ts";
 import type { Vec3 } from "./router.ts";
 import type { Place, Source } from "./plan.ts";
@@ -12,12 +12,35 @@ export const canStack = (s: Source) => !mineOf(s.key);
 
 /** The most copies that can stand in a row, because one belt or pipe takes everything to its end. */
 export const longest = ({ most }: Place) => Math.max(1, Math.min(...Object.values(most ?? {})));
+/** If one belt or pipe can take everything that the copies make. */
+export const oneRow = (p: Place, copies: number) => copies <= longest(p);
+/** If a mine sends its items out at the front of its last node. In front of each row but the last one stands the next row, thus only one row can. */
+export const inFront = (p: Place, copies: number) => !!p.front && oneRow(p, copies);
+/** A row of nodes with its opening at the front of the last one. */
+class FrontRow extends Stack {
+  private readonly exit: Gate;
+  constructor(piece: Source["piece"], options: ConstructorParameters<typeof Stack>[1]) {
+    super(piece, options);
+    const { min, max, ports } = piece,
+      copies = Math.max(1, options.copies),
+      spot = this.spot(options.back ? 0 : copies - 1),
+      point = (z: number) => this.toWorld([(min[0] + max[0]) / 2, ports[0].at[1], z], spot),
+      [a, b] = [point(max[2]), point(max[2] + 1)];
+    this.exit = { at: a, out: [Math.round(b[0] - a[0]), Math.round(b[2] - a[2])], copies };
+  }
+  override gates() {
+    return [this.exit];
+  }
+  override gate() {
+    return this.exit;
+  }
+}
 /** The copies with the rows and floors of the place, or with more of them if a row would be too long for its belts. */
 export function stackOf(p: Place, s: Source, copies: number) {
   const { rows = 1, floors = 1 } = (canStack(s) && p.stack) || {},
     least = Math.ceil(copies / longest(p)),
     size = canHaveRows(s) ? { rows: Math.max(rows, Math.ceil(least / floors)), floors } : { rows: 1, floors: Math.max(floors, least) };
-  return new Stack(s.piece, { copies, ...size, most: p.most, at: [p.x, p.y, p.z], turns: p.turn, back: p.back });
+  return new (inFront(p, copies) ? FrontRow : Stack)(s.piece, { copies, ...size, most: p.most, at: [p.x, p.y, p.z], turns: p.turn, back: p.back });
 }
 /** The place of a point of a blueprint in the plan. */
 export const toWorld = (p: Place, s: Source, point: Vec3, spot?: Spot) => stackOf(p, s, 1).toWorld(point, spot);
