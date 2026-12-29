@@ -888,81 +888,107 @@ button.open {
 .halves [aria-pressed="true"] {
   background: #43454f;
 }
+/* The fields stand side by side, each below its name. */
 .fields {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: end;
   gap: 8px;
+  margin-top: 10px;
 }
-.fields label,
-.stack {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.fields.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.fields span,
-.stack span {
-  flex: 1;
-}
-.fields :is(input, select) {
-  flex: none;
-  width: 130px;
-  min-height: 36px;
-}
-.fields input {
-  text-align: end;
+.fields.stack {
+  position: relative;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto;
 }
 .fields .all {
+  grid-column: 1 / -1;
+}
+.fields label > span:first-child {
+  display: block;
+  overflow: hidden;
+  font-size: 14px;
+  color: var(--soft);
+  white-space: nowrap;
+}
+.fields small {
+  font-size: 13px;
+}
+.fields :is(input, select) {
+  min-height: 38px;
+}
+/* What the page chose is less bright than what the person did. */
+.fields ::placeholder {
+  color: #8d909b;
+}
+.stack.auto input {
+  color: #8d909b;
+}
+.unit {
+  position: relative;
   display: block;
 }
-.fields .all span {
-  display: block;
-  margin-bottom: 4px;
+.unit input {
+  padding-inline-end: 62px;
 }
-.fields .all select {
-  width: 100%;
+.three .unit input {
+  padding-inline-end: 26px;
 }
-p + .fields {
-  margin-top: 12px;
+.unit > span {
+  position: absolute;
+  top: 0;
+  right: 10px;
+  line-height: 38px;
+  color: var(--soft);
+  pointer-events: none;
 }
-.fields + .stack,
-.stack + .fields,
-.fields + .fields {
-  margin-top: 8px;
+.auto-switch {
+  min-height: 38px;
+  padding: 0 9px;
+  color: var(--soft);
+  border-color: #4d505c;
 }
-.stack {
-  gap: 6px;
+.auto-switch[aria-pressed="true"] {
+  color: #fff;
+  background: #43454f;
 }
-.stack input {
-  flex: none;
-  width: 44px;
-  min-height: 36px;
-  padding: 0 2px;
-  text-align: center;
+.info > button {
+  justify-content: center;
+  width: 20px;
+  min-height: 20px;
+  margin-block: 9px;
+  padding: 0;
+  font-size: 12px;
+  color: var(--soft);
+  border-radius: 50%;
+}
+.info > [role="tooltip"] {
+  position: absolute;
+  z-index: 2;
+  top: 100%;
+  right: 0;
+  left: 0;
+  visibility: hidden;
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  font-size: 14px;
+  border: 1px solid #4d505c;
+  border-radius: 6px;
+  background: #2f3140;
+  box-shadow: 0 6px 24px #0008;
+}
+.info:is(:hover, :focus-within) > [role="tooltip"] {
+  visibility: visible;
 }
 .details input[type="number"] {
   appearance: textfield;
 }
 .details ::-webkit-inner-spin-button {
   display: none;
-}
-/* What Reflow chose is less bright than what the person did. */
-.stack.auto input {
-  color: var(--soft);
-}
-.stack + .soft {
-  margin-top: 6px;
-  font-size: 14px;
-}
-.chip {
-  min-height: 20px;
-  padding: 0 7px;
-  font-size: 12px;
-  border-radius: 10px;
-  color: var(--soft);
-}
-.chip[aria-pressed="true"] {
-  color: #fff;
-  background: #43454f;
-  border-color: transparent;
 }
 .actions {
   display: flex;
@@ -976,9 +1002,6 @@ p + .fields {
   min-height: 36px;
   gap: 5px;
   padding: 0 8px;
-}
-.where {
-  margin: 12px 0 4px;
 }
 /* The key that presses a button */
 kbd {

@@ -508,7 +508,10 @@ await Promise.all([
     await upgrades(30);
     const rows = await Promise.all(["#rows", "#columns", "#floors"].map((id) => page.inputValue(id))),
       says = await page.locator("#chosen").innerText();
-    check(`row: too much for one belt makes more rows: ${rows}`, rows.join() === "2,15,1" && /enough for 20 copies/.test(says) && !/No belt is fast enough/.test(says));
+    check(
+      `row: too much for one belt makes more rows: ${rows}`,
+      rows.join() === "2,15,1" && /enough for 20 copies/.test(await page.locator("#stack-needs").textContent()) && !/No belt is fast enough/.test(says),
+    );
     // Four inputs: the screws are at the opening whose belts are made for them.
     await page.keyboard.press("Escape");
     await page.click("#add");
@@ -726,8 +729,12 @@ await Promise.all([
     await placed(page);
     await page.locator(".card .name", { hasText: "Rotor Assembler" }).click();
     check(`layout: Reflow puts nine copies in rows: ${await values()}`, (await values()).join() === "3,3,1");
-    const needs = () => page.locator("#stack-needs").innerText(),
+    const needs = () => page.locator("#stack-needs").textContent(),
       three = await needs();
+    check("layout: the output comes first, and then the connections", (await page.locator("#goal").boundingBox()).y < (await page.locator(".items").first().boundingBox()).y);
+    check("layout: the note does not show at first", !(await page.locator("#stack-needs").isVisible()));
+    await page.locator(".info button").hover();
+    check("layout: the note shows under the pointer", await page.locator("#stack-needs").isVisible());
     check(`layout: says what the rows need: ${three}`, /^A row of 3 needs up to Mk\.2 belts\. All 9 copies take \d+ × \d+ × \d+ m/.test(three));
     await put("#rows", 1);
     check(`layout: a longer row needs a faster belt: ${await needs()}`, /^A row of 9 needs up to Mk\.3 belts/.test(await needs()));
@@ -994,22 +1001,27 @@ await Promise.all([
     await page.waitForSelector(".card");
     const both = page.locator("#views [value=both]"),
       /** How the two views stand, and if both have a good size and all cards are in sight. */
-      stand = async () => {
-        await page.waitForTimeout(300);
+      now = async () => {
         const [g, m] = [await page.locator("#graph").boundingBox(), await page.locator("#view canvas").boundingBox()],
           cards = await Promise.all((await page.locator(".card").all()).map((c) => c.boundingBox())),
           good =
             Math.min(g.width, g.height, m.width, m.height) > 250 && cards.every((c) => c.x >= g.x && c.x + c.width <= g.x + g.width + 1 && c.y + c.height <= g.y + g.height + 1);
         return (good ? "" : "bad ") + (g.x + g.width <= m.x + 1 ? "side" : g.y + g.height <= m.y + 1 ? "above" : "over");
+      },
+      /** The views get their new size a moment after a press, and on a busy computer later. */
+      stand = async (as) => {
+        await page.waitForTimeout(300);
+        for (let i = 0; i < 50 && (await now()) !== as; i++) await page.waitForTimeout(100);
+        return now();
       };
-    check("both views: the graph starts above", (await stand()) === "above");
+    check("both views: the graph starts above", (await stand("above")) === "above");
     await both.click();
-    check("both views: a second press puts them side by side", (await stand()) === "side" && (await fits(page)));
+    check("both views: a second press puts them side by side", (await stand("side")) === "side" && (await fits(page)));
     check("both views: draws the model at the side", await drawsModel(page));
     await page.click("#views [value=graph]");
     check("both views: the graph alone takes all", !(await page.locator("#view").isVisible()) && (await page.locator("#graph").boundingBox()).width > 1390);
     await both.click();
-    check("both views: come back as they were", (await stand()) === "side");
+    check("both views: come back as they were", (await stand("side")) === "side");
     // The line between the views follows the pointer, and stops before a view is too small.
     const line = page.locator("#divide"),
       graph = async () => Math.round((await page.locator("#graph").boundingBox())[(await line.getAttribute("aria-orientation")) === "vertical" ? "width" : "height"]),
@@ -1023,7 +1035,7 @@ await Promise.all([
       },
       usual = await graph();
     const wide = await drag(900, 400);
-    check(`both views: the line follows the pointer: ${wide}`, Math.abs(wide - 900) < 3 && (await stand()) === "side");
+    check(`both views: the line follows the pointer: ${wide}`, Math.abs(wide - 900) < 3 && (await stand("side")) === "side");
     const small = await drag(5, 400);
     check(`both views: the graph keeps some space: ${small}`, Math.abs(small - 160) < 3);
     const large = await drag(1395, 400);
@@ -1035,9 +1047,9 @@ await Promise.all([
     await drag(800, 400);
     await page.reload();
     await page.waitForSelector(".card");
-    check("both views: the browser remembers all of it", (await stand()) === "side" && Math.abs((await graph()) - 800) < 3);
+    check("both views: the browser remembers all of it", (await stand("side")) === "side" && Math.abs((await graph()) - 800) < 3);
     await both.click();
-    check("both views: another press puts the graph above again", (await stand()) === "above");
+    check("both views: another press puts the graph above again", (await stand("above")) === "above");
     const high = await drag(700, 300),
       top = (await page.locator(".panes").boundingBox()).y;
     check(`both views: the line moves up and down too: ${high}`, Math.abs(high + top - 300) < 3);

@@ -113,7 +113,9 @@ import {
   type Source,
 } from "./plan";
 
-const field = (label: string, input: HTMLElement, all = false) => el("label", { className: all ? "all" : "" }, el("span", {}, label), input);
+/** A field with its unit in it. */
+const withUnit = (input: HTMLElement, unit: string) => el("span", { className: "unit" }, input, el("span", { ariaHidden: "true" }, unit));
+const field = (label: Child, input: HTMLElement, all = false) => el("label", { className: all ? "all" : "" }, el("span", {}, label), input);
 const pair = (a: Child, b: string) => el("div", { className: "pair" }, el("span", {}, a), el("span", {}, b));
 const rates = (o: Record<string, number>) => Object.entries(o).map(([i, v]): [string, string] => [itemName(i), rateText(i, v)]);
 
@@ -1943,7 +1945,7 @@ function whereSelect(ids: string[], now: string | undefined) {
         ),
       el("option", { value: "new" }, "New outpost"),
     );
-  return el("div", { className: "fields where" }, field("In outpost", select));
+  return field("In outpost", select);
 }
 /** A connection: what it carries, how it goes, and what to build. */
 function wayDetails(): Node[] {
@@ -2169,9 +2171,8 @@ function outpostDetails(o: Outpost): Node[] {
     places.length ? sizeText(places) : el("p", { className: "soft" }, "It is empty. Drag cards onto it, or open it and add some."),
     ...tabbed(
       [
+        el("div", { className: "fields" }, field("Name", name, true)),
         ...tradeLists(tradeOf(plan, sources, result, o.id), "Needs"),
-        el("h3", {}, "Settings"),
-        el("div", { className: "fields" }, field("Name", name)),
         el(
           "div",
           { className: "actions" },
@@ -2179,7 +2180,7 @@ function outpostDetails(o: Outpost): Node[] {
           copyButton(),
           keyed("Remove", "Del", () => removeAll([o.id]), { title: "This removes the blueprints in it too." }),
         ),
-        whereSelect([o.id], o.in),
+        el("div", { className: "fields" }, whereSelect([o.id], o.in)),
         button("Take apart", () => change(() => dissolve(plan, o.id)), { className: "quiet", title: "Remove the outpost, but keep the blueprints" }),
       ],
       [...toBuild(places), ...insideLines(o.id)],
@@ -2255,6 +2256,8 @@ const heightField = (p: Place) =>
       (f) => byHand(p, f),
     ),
   );
+/** Where it is. This changes no rate, thus it is apart from the settings that do. */
+const placement = (p: Place) => el("div", { className: "fields" }, heightField(p), whereSelect([p.id], p.in));
 /** What a sink takes, and from where. */
 function sinkDetails(p: Place): Node[] {
   const s = sourceOf(p),
@@ -2272,19 +2275,25 @@ function sinkDetails(p: Place): Node[] {
     ...(items.length
       ? [el("h3", {}, "Takes"), el("ul", { className: "items" }, ...items.map((i) => itemRow(p, i, false, sunk(p.id, i), working ? points(i, sunk(p.id, i)) : undefined)))]
       : []),
-    el("h3", {}, "Settings"),
-    el("div", { className: "fields" }, heightField(p)),
     placeButtons(p),
-    whereSelect([p.id], p.in),
+    placement(p),
   ];
 }
+/** A sign that tells more while the pointer or the focus is on it. */
+const info = (id: string, lines: string[]) =>
+  el(
+    "span",
+    { className: "info" },
+    el("button", { type: "button", ariaLabel: "What this needs" }, "i"),
+    el("span", { id, role: "tooltip" }, ...lines.map((t) => el("span", {}, t + " "))),
+  );
 /** The rows, the columns and the floors of the copies. The number of copies is known, thus the columns follow from the other two, or the rows from the columns. */
 function stackFields(p: Place, s: Source, copies: number): Node[] {
   const { rows, columns, floors } = stackOf(p, s, copies),
     // What the person chooses stays, also if it is one row.
     put = (stack: { rows: number; floors: number }) => (p.stack = stack),
-    input = (id: string, ariaLabel: string, value: number, f: (v: number) => void, off = false) => {
-      const i = numberInput(id, value, (v) => f(Math.max(1, Math.round(v ?? 1))), { ariaLabel, title: ariaLabel, min: "1", max: String(copies), step: "1" });
+    input = (id: string, value: number, f: (v: number) => void, off = false) => {
+      const i = numberInput(id, value, (v) => f(Math.max(1, Math.round(v ?? 1))), { min: "1", max: String(copies), step: "1" });
       if (off) Object.assign(i, { disabled: true, title: "An opening is at the side where the next row would be." });
       return i;
     },
@@ -2301,36 +2310,34 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
   return [
     el(
       "div",
-      { className: auto ? "stack auto" : "stack", role: "group", ariaLabel: "Rows, columns and floors" },
-      el(
-        "span",
-        {},
-        "Rows × columns × floors ",
-        button("Auto", () => change(() => (auto ? put({ rows, floors }) : (delete p.stack, (p.stack = stackFor(p, s, copies, spreadOf(plan)))))), {
-          id: "auto-stack",
-          className: "chip",
-          ariaPressed: String(auto),
-          title: auto ? "Reflow chooses these. Press to keep them as they are." : "Let Reflow choose these again",
+      { className: auto ? "fields stack auto" : "fields stack", role: "group", ariaLabel: "Rows, columns and floors" },
+      field(
+        "Rows",
+        input("rows", rows, (v) => put({ rows: v, floors }), fixed),
+      ),
+      field(
+        "Columns",
+        input("columns", columns, (v) => {
+          // Fewer floors if the rows are so long that the copies do not fill them.
+          const most = Math.min(floors, Math.ceil(copies / v));
+          put(fixed ? { rows: 1, floors: Math.ceil(copies / v) } : { rows: Math.ceil(copies / v / most), floors: most });
         }),
       ),
-      input("rows", "Rows", rows, (v) => put({ rows: v, floors }), fixed),
-      "×",
-      input("columns", "Columns", columns, (v) => {
-        // Fewer floors if the rows are so long that the copies do not fill them.
-        const most = Math.min(floors, Math.ceil(copies / v));
-        put(fixed ? { rows: 1, floors: Math.ceil(copies / v) } : { rows: Math.ceil(copies / v / most), floors: most });
+      field(
+        "Floors",
+        input("floors", floors, (v) => put({ rows, floors: v })),
+      ),
+      button("Auto", () => change(() => (auto ? put({ rows, floors }) : (delete p.stack, (p.stack = stackFor(p, s, copies, spreadOf(plan)))))), {
+        id: "auto-stack",
+        className: "auto-switch",
+        ariaPressed: String(auto),
+        title: auto ? "Reflow chooses these. Press to keep them as they are." : "Let Reflow choose these again",
       }),
-      "×",
-      input("floors", "Floors", floors, (v) => put({ rows, floors: v })),
-    ),
-    el(
-      "p",
-      { className: "soft", id: "stack-needs" },
-      [
+      info("stack-needs", [
         ...(needs.length ? [`A row of ${Math.min(columns, copies)} needs up to ${needs.join(" and ")}.`] : []),
         `All ${copies} copies take ${size} m (width × depth × height).`,
         ...(p.most && longest(p) < copies ? [`One belt or pipe is enough for ${longest(p) === 1 ? "one copy" : longest(p) + " copies"}, thus no row is longer.`] : []),
-      ].join(" "),
+      ]),
     ),
   ];
 }
@@ -2409,7 +2416,7 @@ function placeDetails(p: Place): Node[] {
 
   // What it must make, and how many there can be.
   const item = p.goal?.item ?? made[0],
-    fields = el("div", { className: "fields" }, ...(m ? mineFields(p, m) : recipe ? [recipeField(p, recipe)] : []));
+    fields = el("div", { className: "fields" }, ...(recipe ? [recipeField(p, recipe)] : []));
   let which: HTMLSelectElement | undefined;
   if (made.length > 1) {
     which = el(
@@ -2417,30 +2424,46 @@ function placeDetails(p: Place): Node[] {
       { id: "goal-item", onchange: () => p.goal && change(() => (p.goal!.item = which!.value)) },
       ...made.map((i) => el("option", { value: i, selected: i === item }, itemName(i))),
     );
-    fields.append(field("Item", which));
+    fields.append(field("Item", which, true));
   }
+  // Without a number of the person, the field shows what it makes for the others.
   const goal =
       made.length &&
       field(
-        isFluid(item) ? "Make (m³/min)" : "Make (items/min)",
-        numberInput("goal", p.goal?.rate, (v) => (v ? (p.goal = { item: which?.value ?? item, rate: v }) : delete p.goal), { placeholder: "As needed" }),
+        el("span", {}, "Make", ...(p.goal ? [] : [el("small", {}, " as needed")])),
+        withUnit(
+          numberInput("goal", p.goal?.rate, (v) => (v ? (p.goal = { item: which?.value ?? item, rate: v }) : delete p.goal), {
+            placeholder: number(s.piece.net[item] * (result.runs[p.id] ?? 0)),
+            title: "Leave it empty to make as much as the others need",
+          }),
+          unit(item).trim(),
+        ),
       ),
     limit = field(
       m ? (m.item === "Desc_Water" ? "Most pumps" : "Nodes you have") : recipe ? "Most machines" : "Most copies",
       numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), { placeholder: "No limit" }),
     );
   fields.append(...(goal ? [goal] : []), limit);
+  const settings: Node[] = [fields];
   if (m)
-    fields.append(
-      field(
-        "Highest clock speed (%)",
-        numberInput("clock", p.clock && +(p.clock * 100).toFixed(4), (v) => (v ? (p.clock = Math.min(MOST_CLOCK, Math.max(LEAST_CLOCK, v / 100))) : delete p.clock), {
-          placeholder: p.limit === undefined ? "100" : String(MOST_CLOCK * 100),
-          max: String(MOST_CLOCK * 100),
-        }),
+    settings.push(
+      el(
+        "div",
+        { className: "fields three" },
+        ...mineFields(p, m),
+        field(
+          "Highest clock",
+          withUnit(
+            numberInput("clock", p.clock && +(p.clock * 100).toFixed(4), (v) => (v ? (p.clock = Math.min(MOST_CLOCK, Math.max(LEAST_CLOCK, v / 100))) : delete p.clock), {
+              placeholder: p.limit === undefined ? "100" : String(MOST_CLOCK * 100),
+              max: String(MOST_CLOCK * 100),
+              title: "The highest clock speed that the page may use",
+            }),
+            "%",
+          ),
+        ),
       ),
     );
-  const settings: Node[] = [el("h3", {}, "Settings"), fields];
   if (m && speed > 1.00001) {
     const shards = shardsFor(speed);
     settings.push(el("p", { className: "soft", id: "shards" }, `Above 100%, each one needs ${counted(shards, "Power Shard")}.`));
@@ -2454,11 +2477,10 @@ function placeDetails(p: Place): Node[] {
       ),
     );
   if (copies > 1 && canStack(s)) settings.push(...stackFields(p, s, copies));
-  settings.push(el("div", { className: "fields" }, heightField(p)));
 
   const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)),
     rows = (title: string, l: string[], out: boolean) => (l.length ? [el("h3", {}, title), el("ul", { className: "items" }, ...l.map((i) => row(i, out)))] : []);
-  const parts: Node[] = [...rows("Makes", made, true), ...rows("Needs", needed, false)];
+  const parts: Node[] = [...settings, ...rows("Makes", made, true), ...rows("Needs", needed, false)];
   if (needed.some((i) => !plan.links.some((l) => l.to === p.id && l.item === i) && standardFor(p)(i)))
     parts.push(
       el(
@@ -2467,10 +2489,10 @@ function placeDetails(p: Place): Node[] {
         button("Add all that it needs", () => buildChain(p), { className: "primary" }),
       ),
     );
-  parts.push(...settings, placeButtons(p));
+  parts.push(placeButtons(p));
   if (feeders)
     parts.push(button(`Remove, with the ${feeders} that only ${feeders === 1 ? "feeds" : "feed"} it`, () => removePlace(p.id, true), { id: "remove-all", className: "quiet" }));
-  parts.push(whereSelect([p.id], p.in), ...s.piece.notes.map((n) => el("p", { className: "soft" }, n)));
+  parts.push(placement(p), ...s.piece.notes.map((n) => el("p", { className: "soft" }, n)));
   return [...head, ...tabbed(parts, [...changes(p, s, copies), ...wiring(p, s, copies), ...lineList(metresIn([p]))])];
 }
 /** The raw items that come from outside the plan. */
