@@ -9,7 +9,7 @@ import { insideOf } from "../src/inside.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
-import { connect, fill, giveWork, layout, makersOf, topSpeed, mendLinks, work } from "../src/plan.ts";
+import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
@@ -361,6 +361,36 @@ for (const { id, name } of EXAMPLES) {
   check(one(l, "solution:", "180 m³/min of Alumina Solution left over", "get 75/min of the Silica"), `silica: a line with too little says ${JSON.stringify(l)}`);
   l = texts([...line, ["silica", "ingot", "Silica"]]);
   check(!l.length, `silica: a line with a second source says ${JSON.stringify(l)}`);
+  // "Add all that it needs" brings a pump too, and what comes back is still in use.
+  {
+    const end = { id: "end", source: from.scrap.key, x: 0, y: 0, z: 0, turn: 0 },
+      plan = { places: [end], links: [] };
+    fill(plan, all, end, (i) => Object.values(from).find((s) => mainItem(s) === i));
+    giveWork(plan, all);
+    const r = work(plan, all),
+      water = plan.links.filter((q) => q.item === "Desc_Water").map((q) => r.flows[q.id]);
+    check(water.length === 2 && near(Math.max(...water), 240) && near(Math.min(...water), 120), `water: all that a loop needs brings ${water}`);
+    check(!r.problems.some((q) => q.text.includes("comes back")), `water: all that a loop needs says ${JSON.stringify(r.problems)}`);
+  }
+  // With a sink for the scrap, all of the solution becomes scrap, and the casings stay the same. A count of the scrap refineries is a limit for that.
+  for (const count of [undefined, 1]) {
+    const joints = [...line, ["scrap", "sink", "AluminumScrap"]],
+      ids = [...new Set(joints.flatMap(([a, b]) => [a, b]))],
+      withSink = new Map([...all, [SINK, sinkSource()]]),
+      plan = { places: ids.map((id, i) => ({ id, source: from[id]?.key ?? SINK, x: 200 * i, y: 0, z: 0, turn: 0 })), links: [] },
+      at = (id) => plan.places.find((p) => p.id === id);
+    for (const [a, b, item] of joints) connect(plan, withSink, at(a), at(b), "Desc_" + item);
+    if (count) {
+      at("scrap").limit = count;
+      at("casing").goal = { item: "Desc_AluminumCasing", rate: 60 };
+    }
+    giveWork(plan, withSink);
+    const r = work(plan, withSink),
+      sunk = r.flows[plan.links.find((q) => q.to === "sink").id];
+    check(near(r.runs.casing, 1) && near(r.runs.solution, 2.25), `sink: scrap in a sink changes the casings: ${JSON.stringify(r.runs)}`);
+    check(near(sunk, count ? 225 : 270), `sink: ${sunk} scrap goes to the sink`);
+    check(r.problems.length === (count ? 1 : 0), `sink: scrap in a sink says ${JSON.stringify(r.problems)}`);
+  }
 }
 
 // Each product goes to a blueprint that uses it and to a sink. The sink gets only what is left, and nothing else changes.

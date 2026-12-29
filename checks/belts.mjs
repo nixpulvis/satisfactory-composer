@@ -40,9 +40,7 @@ import { check, finish, looks, near } from "./looks.mjs";
           found = waysOf(plan, all, r),
           { strands } = found,
           used = new Map();
-        // fill brings no pump where some of the water comes back, and the page says that. All other problems are about the belts.
-        const wrong = r.problems.filter((q) => !q.text.includes("comes back to it"));
-        check(!wrong.length, `${name}: ${JSON.stringify(wrong)}`);
+        check(!r.problems.length, `${name}: ${JSON.stringify(r.problems)}`);
         for (const l of plan.links) {
           const own = strands.filter((q) => q.of === l.id);
           check(
