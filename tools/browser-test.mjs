@@ -393,6 +393,8 @@ await Promise.all([
     );
     check("graph: a card has nothing to type in", !(await page.locator(".card input").count()));
     // Connect and disconnect two cards that are there.
+    // The sum of the factory opened in the details, thus the graph has another size.
+    await drawn(page, 200);
     const plates = await card("Iron Plate Constructor x4").locator(".name").boundingBox();
     await pull(smelter.locator(".end.out i"), plates.x + 60, plates.y + 10);
     check("graph: a second pull disconnects", (await saved()).links.length === 1);
