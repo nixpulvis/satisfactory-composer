@@ -65,7 +65,7 @@ import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sin
 import { SPREAD, spreadOf, stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { beltMark, builtMark, canHaveRows, canStack, changesFor, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, withMarks } from "./stack";
-import { ABOVE, DECK, stretches, type Join, type Overflow, type UtilityLine, type Split, type Way } from "./ways";
+import { ABOVE, DECK, stretches, type Join, type Overflow, type ResourceLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import { sameStart, type Strand } from "./strands";
 import { createTabs } from "./tabs";
@@ -302,7 +302,7 @@ let plan: Plan = { places: [], links: [] },
   result: Result,
   strands: Strand[] = [],
   ways = new Map<string, Way>(),
-  utilityLines: UtilityLine[] = [],
+  resourceLines: ResourceLine[] = [],
   joins: Join[] = [],
   overflows: Overflow[] = [],
   splits: Split[] = [],
@@ -390,7 +390,7 @@ const later: (() => void)[] = [],
 /** Put everything where the layout has it. */
 function use(answer: Answer) {
   for (const { id, ...spot } of answer.spots) Object.assign(byId(id), structuredClone(spot));
-  ({ strands, ways, utilityLines, joins, overflows, splits } = answer);
+  ({ strands, ways, resourceLines, joins, overflows, splits } = answer);
   result = work(plan, sources);
   if (plan.manual) return;
   // From now on, all stay where they are, and the belts for that are known.
@@ -469,8 +469,8 @@ async function fromFile(text: string) {
   change(() => {
     plan = {
       places,
-      // Older plans have another name for a utility line.
-      links: data.links.filter((l) => has.has(l.from) && has.has(l.to)).map((l) => ((l.way as string) === "skyway" ? { ...l, way: "utility" as const } : l)),
+      // Older plans have other names for a resource line.
+      links: data.links.filter((l) => has.has(l.from) && has.has(l.to)).map((l) => (["skyway", "utility"].includes(l.way as string) ? { ...l, way: "resource" as const } : l)),
       manual: !!data.manual,
       ...(Number.isFinite(data.spread) && { spread: data.spread }),
       drawn: !!data.drawn || places.some((p) => p.node),
@@ -1036,7 +1036,7 @@ interface PartList {
   inside: Parts;
   added: Parts;
 }
-/** The parts of some places, and of the connections and the utility lines between them. */
+/** The parts of some places, and of the connections and the resource lines between them. */
 function partsFor(places: Place[], own: Strand[] = []): PartList {
   const inside: Parts = new Map(),
     added: Parts = new Map(),
@@ -1071,7 +1071,7 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
   for (const q of splits) if (ours(q.links)) split(isFluid(q.item), q.merges ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter");
   for (const q of joins) if (ours([...q.first, ...q.rest])) split(q.pipe, "ConveyorAttachmentMergerPriority");
   for (const q of overflows) if (ours([q.link])) addBuilding(added, "ConveyorAttachmentSplitterSmart");
-  for (const s of utilityLines) {
+  for (const s of resourceLines) {
     if (!ours(s.links)) continue;
     addBuilding(added, "Foundation_8x1_01", foundationsOf(s));
     addPart(added, "Hypertube", s.length);
@@ -1342,11 +1342,11 @@ function build(model: Model) {
       ?.links.map((l) => l.id),
   );
   drawnLines = new Map(
-    utilityLines.flatMap((s) => {
+    resourceLines.flatMap((s) => {
       const own = s.links.map((id) => strands.find((l) => l.id === id)!);
       if (!own.every((l) => groups.has(l.from) && groups.has(l.to))) return [];
       return [
-        drawUtilityLine(
+        drawResourceLine(
           model.root,
           s,
           own.some((l) => chosenLinks.has(l.of)),
@@ -1363,16 +1363,16 @@ function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
   if (pipe) model.pipe(model.root, path);
   else beltLine(model, model.root, path, { mark: beltMark(rate, false), moving: rate > 0.001 });
 }
-/** The utility lines of the last model. Most changes leave them as they are. */
+/** The resource lines of the last model. Most changes leave them as they are. */
 let drawnLines = new Map<string, THREE.Object3D>();
-function drawUtilityLine(root: THREE.Object3D, s: UtilityLine, on: boolean) {
+function drawResourceLine(root: THREE.Object3D, s: ResourceLine, on: boolean) {
   const { path, decks, y, legs } = s,
     key = JSON.stringify([path, decks, y, legs, on]),
-    g = drawnLines.get(key) ?? utilityLineShape(s, on);
+    g = drawnLines.get(key) ?? resourceLineShape(s, on);
   root.add(g);
   return [key, g] as const;
 }
-function utilityLineShape(s: UtilityLine, on: boolean) {
+function resourceLineShape(s: ResourceLine, on: boolean) {
   const g = new THREE.Group(),
     top = s.y + (s.decks - 1) * DECK.up,
     half = DECK.wide / 2;
@@ -1430,7 +1430,7 @@ function utilityLineShape(s: UtilityLine, on: boolean) {
 const SUPPORT = 24,
   POLE = 32;
 /** Points on the straight parts of a way, near its ends and at most this far apart. */
-function pointsAlong(path: Vec2[], apart: number): UtilityLine["legs"] {
+function pointsAlong(path: Vec2[], apart: number): ResourceLine["legs"] {
   return path.slice(1).flatMap((e, i) => {
     const s = path[i],
       along = e[1] === s[1] ? "x" : "z",
@@ -2075,17 +2075,17 @@ function wayDetails(): Node[] {
         onchange: () =>
           change(() => {
             for (const l of b.links)
-              if (select.value) l.way = select.value as "belt" | "utility";
+              if (select.value) l.way = select.value as "belt" | "resource";
               else delete l.way;
           }),
       },
-      el("option", { value: "", selected: !now }, "Automatic: a utility line if it is far"),
+      el("option", { value: "", selected: !now }, "Automatic: a resource line if it is far"),
       el("option", { value: "belt", selected: now === "belt" }, pipe ? "Pipe on the ground" : "Belt on the ground"),
-      el("option", { value: "utility", selected: now === "utility" }, "Utility line"),
+      el("option", { value: "resource", selected: now === "resource" }, "Resource line"),
     ),
     own = strandsIn(b),
     all = own.flatMap((l) => ways.get(l.id) ?? []),
-    linesUsed = [...new Set(all.flatMap((w) => w.utilityLine ?? []))],
+    linesUsed = [...new Set(all.flatMap((w) => w.resourceLine ?? []))],
     parts: Node[] = [
       el("h2", {}, itemName(b.item)),
       el("p", { className: "big" }, rateText(b.item, flow)),
@@ -2112,9 +2112,9 @@ function wayDetails(): Node[] {
       el("h3", {}, "Only what is left over"),
       el("p", { className: "soft" }, "Put a Smart Splitter where the two belts part. Set its output to the sink to Overflow, and the other one to Any."),
     );
-  for (const s of linesUsed) parts.push(fold("Utility line parts", ul(utilityLineParts(s))));
-  if (now === "utility" && all.some((w) => !w.utilityLine))
-    parts.push(el("p", { className: "warn" }, "The two are too near for a utility line. Drag one of them away in the 3D view."));
+  for (const s of linesUsed) parts.push(fold("Resource line parts", ul(resourceLineParts(s))));
+  if (now === "resource" && all.some((w) => !w.resourceLine))
+    parts.push(el("p", { className: "warn" }, "The two are too near for a resource line. Drag one of them away in the 3D view."));
   parts.push(
     el(
       "div",
@@ -2124,8 +2124,8 @@ function wayDetails(): Node[] {
   );
   return parts;
 }
-const foundationsOf = (s: UtilityLine) => Math.ceil(s.length / 8) * s.decks;
-const utilityLineParts = (s: UtilityLine): [Child, string][] => [
+const foundationsOf = (s: ResourceLine) => Math.ceil(s.length / 8) * s.decks;
+const resourceLineParts = (s: ResourceLine): [Child, string][] => [
   ["Length", `${Math.round(s.length)} m`],
   ["Belts and pipes on it", String(s.lines)],
   ...(s.decks > 1 ? [["Decks, one above the other", String(s.decks)] as [Child, string]] : []),
@@ -3036,10 +3036,10 @@ function total(): Node[] {
       ],
       [
         ...buildFor(plan.places),
-        ...(utilityLines.length
+        ...(resourceLines.length
           ? [
-              el("h3", {}, "Utility lines"),
-              ul(utilityLines.map((s) => [`${nameOf(s.from)} to ${nameOf(s.to)}`, `${Math.round(s.length)} m, ${s.lines === 1 ? "1 line" : s.lines + " lines"}`])),
+              el("h3", {}, "Resource lines"),
+              ul(resourceLines.map((s) => [`${nameOf(s.from)} to ${nameOf(s.to)}`, `${Math.round(s.length)} m, ${s.lines === 1 ? "1 line" : s.lines + " lines"}`])),
             ]
           : []),
       ],

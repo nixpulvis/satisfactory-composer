@@ -482,22 +482,22 @@ await Promise.all([
   }),
   visit("mines", "", {}, async (page) => {
     const { text, total, shut, add, clear, more, saved, card, sums } = toolsOf(page);
-    // Mines and utility lines: the example has both. A mine changes with its node, and a connection can go on the ground.
+    // Mines and resource lines: the example has both. A mine changes with its node, and a connection can go on the ground.
     await page.click("#example");
     await placed(page);
     const lines = async () => [...(await total()).matchAll(/ m, (\d+) lines?/g)].reduce((sum, m) => sum + +m[1], 0);
     check("mines: the example has three", (await page.locator(".name", { hasText: / Mine$/ }).count()) === 3 && !(await sums()).includes("Needs from outside"));
-    check("utility lines: join the mines", (await lines()) === 4 && /Utility lines[^]*Coal Mine to Steel Ingot Foundry\s+\d+ m/.test(await total()));
+    check("resource lines: join the mines", (await lines()) === 4 && /Resource lines[^]*Coal Mine to Steel Ingot Foundry\s+\d+ m/.test(await total()));
     await card("Iron Ore Mine").locator(".name").click();
     check("mines: count their nodes", (await sizeOf(page)) === "3 at 87.5%");
     await page.selectOption("#node", "pure");
     check("mines: a pure node makes the double", (await sizeOf(page)) === "2 at 65.6%" && (await lines()) === 4);
     await page.locator('.hit[data-wire$="Desc_Coal"]').dispatchEvent("pointerdown", { button: 0 });
     await more();
-    check("utility lines: say what to build", /Foundations\s+\d+/.test(await text("#chosen")));
+    check("resource lines: say what to build", /Foundations\s+\d+/.test(await text("#chosen")));
     await page.selectOption("#way-type", "belt");
     await placed(page);
-    check("utility lines: a belt on the ground instead", !/Foundations/.test(await text("#chosen")) && (await lines()) === 3);
+    check("resource lines: a belt on the ground instead", !/Foundations/.test(await text("#chosen")) && (await lines()) === 3);
     await clear();
     await add("Iron Ingot Smelter");
     await shut();

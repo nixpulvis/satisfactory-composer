@@ -9,7 +9,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - A number that is not possible stays in its field, in red, and the field says why. If a count holds something back, the page names it.
 - Give a blueprint or a machine a higher clock speed, and it needs fewer copies. The page counts the Power Shards.
 - Say how many nodes you have. If they are not enough, the miners get a higher clock speed, up to the one that you permit.
-- Add mines, pumps and outposts, and join them with belts, pipes and utility lines.
+- Add mines, pumps and outposts, and join them with belts, pipes and resource lines.
 - Stack the copies of a blueprint in rows, columns and floors. If one belt is not enough for a row, the copies stand in more rows, each with a belt of its own.
 - Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Press Reflow or Arrange to put all in order again.
 - Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own.
@@ -41,7 +41,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/arrange.ts` | Where the blueprints stand, from compact to one lane for each chain, and how many rows and floors their copies have |
 | `src/stack.ts` | The rows, columns and floors of the copies, with the lines between them |
 | `src/reflow.ts`, `src/worker.ts`, `src/background.ts` | All that takes long after a change. It runs in a worker, so that the page never waits for it |
-| `src/ways.ts`, `src/router.ts` | The belts, pipes and utility lines between the blueprints |
+| `src/ways.ts`, `src/router.ts` | The belts, pipes and resource lines between the blueprints |
 | `src/strands.ts` | How many belts or pipes a connection has, and which rows they join |
 | `src/machines.ts` | The single machines, each with the belts and pipes for its recipe |
 | `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts` | What else is not a blueprint of the game |

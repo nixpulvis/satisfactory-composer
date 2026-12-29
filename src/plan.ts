@@ -87,8 +87,8 @@ export interface Joint {
   to: string;
   toPort: string;
   item: string;
-  /** How it goes. Without this, the page takes a utility line for a mine or an outpost that is far away. */
-  way?: "belt" | "utility";
+  /** How it goes. Without this, the page takes a resource line for a mine or an outpost that is far away. */
+  way?: "belt" | "resource";
 }
 export interface Plan {
   places: Place[];
