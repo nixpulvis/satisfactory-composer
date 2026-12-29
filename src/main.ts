@@ -1379,7 +1379,8 @@ function build(model: Model) {
       branches(model, model.root, { ...feed, pipe: port.pipe, style: (share) => ({ mark: beltMark(rate * share, port.pipe), moving: rate * share > 0.001 }) });
     }
   }
-  // The belts and the pipes between the blueprints. What two connections share is one belt that carries both.
+  // The belts and the pipes between the blueprints. What two connections share is one belt that carries both. They have no labels, because
+  // one for each input and output would cover the model. The graph has their items and rates, and the details have the rest.
   const shown = new Map(strands.flatMap((l) => (groups.has(l.from) && groups.has(l.to) && ways.has(l.id) ? [[l.id, l] as const] : []))),
     between = linesBetween(shown.values());
   for (const { path, pipe, rate } of between) drawLine(model, path, pipe, rate);
@@ -1392,21 +1393,6 @@ function build(model: Model) {
     if (links.filter((id) => shown.has(id)).length < 2) continue;
     if (isFluid(item)) pipelineJunction(model.root, { at });
     else drawSplitter(at, links);
-  }
-  for (const l of shown.values()) {
-    const way = ways.get(l.id)!,
-      { flow } = l,
-      pipe = isFluid(l.item);
-    // The label is at the middle of the longest part.
-    const long = way.main,
-      [p, q] = [long[Math.floor((long.length - 1) / 2)], long[Math.ceil((long.length - 1) / 2)]],
-      at = new THREE.Vector3(...p).lerp(new THREE.Vector3(...q), 0.5),
-      // The belt there can carry other connections too.
-      carried = between.find(({ path, links }) => links.includes(l.id) && isOn(path, at))?.rate ?? flow;
-    model.label(itemName(l.item), [at.x, p[1] + 1, at.z], {
-      sub: rateText(l.item, flow) + (pipe ? "" : `, Mk.${beltMark(carried, false)}`) + `, ${Math.round(way.length)} m`,
-      lane: true,
-    });
   }
   for (const j of joins) {
     const to = strands.find((l) => l.id === j.first[0])!;
@@ -1441,9 +1427,6 @@ function build(model: Model) {
     }),
   );
 }
-/** If a point is on a belt or a pipe. */
-const isOn = (path: Vec3[], at: THREE.Vector3) =>
-  path.slice(1).some((q, i) => new THREE.Line3(new THREE.Vector3(...path[i]), new THREE.Vector3(...q)).closestPointToPoint(at, true, new THREE.Vector3()).distanceTo(at) < 0.05);
 /** A belt with its lifts, or a pipe. */
 function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
   const mark = beltMark(rate, pipe);

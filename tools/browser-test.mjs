@@ -147,6 +147,11 @@ await Promise.all([
     await placed(page);
     await page.waitForTimeout(500);
     check("app: draws the example", await drawsModel(page));
+    const plates = await page.locator("#view .lb").evaluateAll((l) => l.map((e) => e.firstChild.textContent));
+    check(
+      `app: the 3D labels name the blueprints, and no inputs or outputs: ${plates.join(", ")}`,
+      plates.length === 11 && plates.includes("Rotor Assembler") && !plates.includes("Rotor"),
+    );
     // Chained power is a setting of the app, thus the browser remembers it without a plan.
     const keepPicture = () =>
         page.evaluate(() => {
