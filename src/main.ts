@@ -286,21 +286,25 @@ interface Entries {
 }
 const BLUEPRINTS = "Blueprints",
   MACHINERY = "Machines",
-  ALTERNATES = "Machines, with alternate recipes";
+  ALTERNATES = "Machines, with alternate recipes",
+  MINES = "Mines and pumps",
+  SINKS = "Sinks",
+  OWN = "Your blueprints",
+  EXAMPLE = "Example: the blueprint guide";
 /** What a person can add, with a text in its name or its products: blueprints, and single machines. */
 function entries(q: string): Entries[] {
   return (
     [
       [
         BLUEPRINTS,
-        "Your blueprints",
+        OWN,
         [...sources.values()]
           .filter((s) => s.key.startsWith("file:") && (s.name + makes(s)).toLowerCase().includes(q))
           .map((s) => ({ name: s.name, facts: () => sourceFacts(s), source: () => s })),
       ],
       [
         BLUEPRINTS,
-        "Example: the blueprint guide",
+        EXAMPLE,
         (example?.EXAMPLES ?? [])
           .filter((g) => (q ? g.name.toLowerCase().includes(q) : g.full && !g.alt))
           .sort((a, b) => +!!b.full - +!!a.full)
@@ -309,7 +313,7 @@ function entries(q: string): Entries[] {
       // A factory starts with these.
       [
         MACHINERY,
-        "Mines and pumps",
+        MINES,
         RAW.map((i) => ({ name: mineName(i), facts: () => sourceFacts(mine(mineKey(i))!), source: () => mine(mineKey(i))! })).filter((c) => c.name.toLowerCase().includes(q)),
       ],
       ...[false, true].flatMap((alternate) =>
@@ -323,7 +327,7 @@ function entries(q: string): Entries[] {
       ),
       [
         MACHINERY,
-        "Sinks",
+        SINKS,
         [{ name: SINK_NAME, facts: () => sinkFacts(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"), source: sink }].filter((c) =>
           c.name.toLowerCase().includes(q),
         ),
@@ -880,7 +884,15 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         for (const { recipe, alternate } of recipesFor(e.item, !out)) {
           const s = machine(machineKey(recipe))!,
             net = s.piece.net[e.item] ?? 0,
-            c = (out ? net < 0 : net > 0) && fit({ name: s.name, facts: () => sourceFacts(s), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) });
+            c =
+              (out ? net < 0 : net > 0) &&
+              fit({
+                // The heading says that it is an alternate one.
+                name: s.name.replace(RECIPES[recipe].name, shortName(recipe)),
+                facts: () => sourceFacts(s),
+                words: [s.name, ...Object.keys(s.piece.net).map(itemName)].join(),
+                run: () => addAt(s, e, drop),
+              });
           if (c) (alternate ? alternates : machines).push(c);
         }
         const awesome = last && fit({ ...last, run: () => addAt(sink(), e, drop) });
@@ -893,21 +905,16 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           if (c) here.push(c);
         }
       }
-      const single: [string, Choice[]][] = [
-          [MACHINERY, machines],
-          [ALTERNATES, alternates],
-        ],
-        // Who builds with single machines gets those first.
-        first = ends.some((e) => recipeOf(byId(e.id)?.source ?? ""));
+      // The same order as in Add, below the cards that are there already.
       return groupsOf([
         ["Connect to", here],
-        ["From the ground", ground],
-        ["Get rid of the rest", rest],
-        ...(first ? single : []),
-        ["Your blueprints", own],
-        ["From the example", samples],
-        ["From the example, with alternate recipes", other],
-        ...(first ? [] : single),
+        [MINES, ground],
+        [MACHINERY, machines],
+        [SINKS, rest],
+        [ALTERNATES, alternates],
+        [OWN, own],
+        [EXAMPLE, samples],
+        [EXAMPLE + ", with alternate recipes", other],
       ]);
     },
     closed,

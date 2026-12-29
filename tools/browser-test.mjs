@@ -1745,10 +1745,12 @@ await Promise.all([
     await page.fill("#goal", "90");
     await page.press("#goal", "Tab");
     check("machines: as many as the rate needs", (await sizeOf(page)) === "5 at 90%" && /Iron Ingot\s[^/]*\s135\/min/.test(await chosen()));
-    // An input offers machines before blueprints.
+    // The list of an input has the order of Add: machines, alternate recipes, blueprints.
     await card("Constructor: Iron Plate").locator(".end.in .dot").click();
     const groups = await page.locator(".choices h3").allInnerTexts();
-    check(`machines: come first for a machine: ${groups}`, groups[0] === "Machines" && groups.includes("From the example"));
+    const example = "Example: the blueprint guide",
+      same = ["Machines", "Machines, with alternate recipes", example, example + ", with alternate recipes"];
+    check(`machines: the order is the one of Add: ${groups}`, groups.join() === same.join() && !(await choice(/Alternate:/).count()));
     await page.keyboard.press("Enter");
     check(
       "machines: a pull adds the next one",
@@ -1762,7 +1764,7 @@ await Promise.all([
     // The purity of the node is in the details, thus the list has one mine.
     await card("Smelter: Iron Ingot").locator(".end.in .dot").click();
     const mine = await page.locator(".choices button, .choices h3").allInnerTexts();
-    check(`machines: a mine is first for its ore, and there is one: ${mine.slice(0, 2)}`, mine[0] === "From the ground" && mine.filter((t) => / Mine\b/.test(t)).length === 1);
+    check(`machines: a mine is first for its ore, and there is one: ${mine.slice(0, 2)}`, mine[0] === "Mines and pumps" && mine.filter((t) => / Mine\b/.test(t)).length === 1);
     await page.keyboard.press("Escape");
     // Another recipe keeps the connections for its items.
     await card("Constructor: Iron Plate").locator(".name").click();
