@@ -546,7 +546,8 @@ button.icon {
   background: #2a2c33;
   border-radius: 8px;
   box-shadow: 0 0 0 1px #4d505c;
-  cursor: move;
+  /* A click opens the details. */
+  cursor: pointer;
 }
 .card.on {
   box-shadow: 0 0 0 3px var(--or);
@@ -582,7 +583,6 @@ button.name {
   background: #363943;
   border: 0;
   border-radius: 8px 8px 0 0;
-  cursor: move;
 }
 .ends {
   flex: 1;
@@ -701,6 +701,10 @@ button.open {
 .card.moves {
   z-index: 1;
   opacity: 0.85;
+}
+.card.moves,
+.card.moves * {
+  cursor: move;
 }
 .lasso {
   position: absolute;

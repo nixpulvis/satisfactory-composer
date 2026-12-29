@@ -430,6 +430,20 @@ await Promise.all([
     const old = (await saved()).places[0].node;
     await pull(card("Iron Plate Constructor x4").locator(".name"), plates.x + 40, plates.y + 60);
     p = await saved();
+    // The cursor says that a click works, and tells of the move only in a drag.
+    const cursorAt = () =>
+        page.evaluate(
+          () => getComputedStyle([...document.querySelectorAll(".card")].find((c) => c.textContent.includes("Iron Plate Constructor x4")).querySelector(".name")).cursor,
+        ),
+      title = await card("Iron Plate Constructor x4").locator(".name").boundingBox(),
+      rest = await cursorAt();
+    await page.mouse.move(title.x + 20, title.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(title.x + 60, title.y + 10, { steps: 4 });
+    const inDrag = await cursorAt();
+    await page.mouse.move(title.x + 20, title.y + 10, { steps: 4 });
+    await page.mouse.up();
+    check(`graph: the cursor in a drag: ${rest}, ${inDrag}`, rest === "pointer" && inDrag === "move" && (await cursorAt()) === "pointer");
     // Only the square starts a connection. The name of the item beside it is a part of the card.
     const before = p.places[0].node;
     await pull(card("Iron Plate Constructor x4").locator(".end.out span"), plates.x + 60, plates.y + 90);
