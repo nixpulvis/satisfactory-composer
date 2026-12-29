@@ -49,6 +49,8 @@ export interface Place {
   turn: number;
   /** Only for a mine: the row sends its items out at its other end. The page finds which end is better. */
   back?: boolean;
+  /** Only for a mine: the row sends its items out at the side that the miners look to, from its last node. The page finds this too. */
+  front?: boolean;
   /**
    * How its copies stand. The columns follow from the number of copies. Without it, all are in one row on the ground. auto is a choice of the
    * page, which a new layout can change.

@@ -4,6 +4,8 @@ import { withMark, type Blueprint, type Building } from "satisfactory-blueprint-
 import { BELTS, ORES, PIPES, PURITIES, extraction, itemName, pieceOf, type Purity } from "satisfactory-blueprint-viewer/plan";
 import type { Source } from "./plan";
 
+type Vec3 = Building["position"];
+
 export interface Mine {
   item: string;
   machine: string;
@@ -87,15 +89,49 @@ export function mineSource(key: string): Source | undefined {
   };
 }
 
-/** The model of a mine with the belts or the pipes of this mark. The first node of the way has no belt from one before it, thus open is the side where there is none. */
-export function mineShape(blueprint: Blueprint, mark: number, open?: "left" | "right"): Blueprint {
-  const ways = blueprint.buildings.filter((b) => b.path),
-    // The row goes along x. Its belts are the one from the left side to the middle, and the one from there to the right side.
-    left = ways.find((b) => b.position[0] === 0),
-    right = ways.find((b) => b.position[0] > 0 && b.path!.at(-1)![0] > 0),
-    loose = open && { left, right }[open];
+/** A merger with only one belt into it has nothing to do. The belt turns there and goes on instead, as the one that left the merger. */
+export function withoutLoneMergers(buildings: Building[]): Building[] {
+  let list = buildings;
+  for (const joint of buildings.filter((b) => b.type === "ConveyorAttachmentMerger")) {
+    const at = (way: RegExp) => (joint.ends ?? []).filter((e) => way.test(e.name)).flatMap((e) => list.filter((b) => b.id === e.to?.[0])),
+      [into, out] = [at(/^Input/), at(/^Output/)];
+    if (into.length !== 1 || out.length !== 1) continue;
+    const [a, b] = [into[0], out[0]],
+      points = (q: Building) => q.path!.map((p) => p.map((v, k) => v + q.position[k]) as Vec3),
+      path = [...points(a).slice(0, -1), joint.position, points(b).at(-1)!].map((p) => p.map((v, k) => v - a.position[k]) as Vec3),
+      ends = [...a.ends!.filter((e) => e.to?.[0] !== joint.id), ...b.ends!.filter((e) => e.to?.[0] !== joint.id)],
+      one: Building = { ...b, position: a.position, path, ends };
+    list = list
+      .filter((q) => q !== joint && q !== a)
+      .map((q) => (q === b ? one : { ...q, ends: q.ends?.map((e) => (e.to?.[0] === a.id ? { ...e, to: [b.id, e.to[1]] as [string, string] } : e)) }));
+  }
+  return list;
+}
+
+/**
+ * The model of a mine with the belts or the pipes of this mark. The first node of the row has no belt from one before it, and no merger. back is
+ * for a row that sends its items out at the other end, and front for the last node of a row that sends them out in front of it.
+ */
+export function mineShape(blueprint: Blueprint, mark: number, { first = false, back = false, front = false } = {}): Blueprint {
+  const [W, L] = blueprint.designer.map((v) => v * 8),
+    joint = blueprint.buildings.find((b) => /^(ConveyorAttachmentMerger|PipelineJunction)/.test(b.type))!,
+    [x, y, z] = joint.position,
+    /** The belts or the pipes along the row: to the merger or the junction, and from there. */
+    [before, after] = [true, false].map((is) => blueprint.buildings.find((b) => b.path?.at(-1)![2] === 0 && b.position[0] < x === is)!),
+    [enter, exit]: Vec3[] = [[back ? W : 0, y, z], front ? [x, y, L] : [back ? 0 : W, y, z]],
+    /** Where they touch the merger, on the side of a point. */
+    side = (p: Vec3) => joint.position.map((v, k) => v + Math.sign(p[k] - v) * (after.position[0] - x)) as Vec3,
+    line = (b: Building, from: Vec3, to: Vec3): Building => ({ ...b, position: from, path: [[0, 0, 0], to.map((v, k) => v - from[k]) as Vec3] }),
+    // The output of a merger is at its +x. All other sides are inputs, so the belt of the miner always goes into one.
+    rotation: Building["rotation"] = front ? [0, -Math.SQRT1_2, 0, Math.SQRT1_2] : back ? [0, 1, 0, 0] : joint.rotation,
+    place = (b: Building) => (b === joint ? { ...b, rotation } : b === before ? line(b, enter, side(enter)) : b === after ? line(b, side(exit), exit) : b);
   return {
     ...blueprint,
-    buildings: blueprint.buildings.filter((b) => b !== loose).map((b) => (ways.includes(b) ? { ...b, type: withMark(b.type, mark) } : b)),
+    buildings: withoutLoneMergers(
+      blueprint.buildings
+        .filter((b) => !(first && b === before))
+        .map(place)
+        .map((b) => (b.path ? { ...b, type: withMark(b.type, mark) } : b)),
+    ),
   };
 }

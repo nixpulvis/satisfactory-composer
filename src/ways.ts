@@ -5,7 +5,7 @@ import { clashes, isFluid, type Gate, type Port } from "satisfactory-blueprint-v
 import { mineOf } from "./mines.ts";
 import { pathTo, placesIn, shownAs } from "./outposts.ts";
 import { findWay, meets, type Area, type Node, type Other, type Shared, type Vec2, type Vec3 } from "./router.ts";
-import { space, stackOf } from "./stack.ts";
+import { oneRow, space, stackOf } from "./stack.ts";
 import { sameEnd, sameStart, strandsOf, type Strand } from "./strands.ts";
 import { goesFirst, toSink, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 
@@ -50,12 +50,15 @@ const LEG = 64,
   AWRY = 10,
   /** The same for a lane where one or two belts normally do not go. It is only for a lift that has no room. */
   UNEVEN = 200,
+  /** The least distance from the middle of a belt to a place. */
+  CLEAR = 2,
   /** How far a belt goes straight out of a blueprint, and the lines where it can go along one. */
   OUT = 3,
   BESIDE = [OUT, OUT + 2.5, OUT + 5],
   /** The same where connections have more than one belt. */
   MORE = [...BESIDE, OUT + 9, OUT + 13];
 type End = Pick<Gate, "at" | "out">;
+type Ends = { from: End; to: End };
 
 /** Where something with priority goes in before the rest: a Priority Merger, or a pipe that comes in below the others. */
 export interface Join {
@@ -192,16 +195,23 @@ export function tangled(plan: Plan, sources: Sources, result: Result, { ways, st
   return n;
 }
 
-/** Each mine sends its items out at the end of the row that gives the shorter belts. The usual end stays if there is almost no difference. */
+/** Each mine sends its items out where that gives the shortest belts: at one of the ends of its row, or at the front of its last node. The usual end stays if there is almost no difference. */
 export function chooseEnds(plan: Plan, sources: Sources, result: Result) {
   for (const p of plan.places) {
-    delete p.back;
+    p.back = p.front = undefined;
     const links = plan.links.filter((l) => l.from === p.id);
     if (!links.length || !mineOf(p.source)) continue;
-    const length = () => [...waysOf({ ...plan, links }, sources, result).ways.values()].reduce((sum, w) => sum + w.length, 0),
-      usual = length();
-    p.back = true;
-    if (length() > usual - 4) delete p.back;
+    // Only one row can send its items out at the front, because the next row would stand there.
+    const choices = oneRow(p, result.copies[p.id].copies) ? [{}, { back: true }, { front: true }, { back: true, front: true }] : [{}, { back: true }],
+      set = ({ back, front }: Pick<Place, "back" | "front">) => Object.assign(p, { back, front }),
+      length = () => [...waysOf({ ...plan, links }, sources, result).ways.values()].reduce((sum, w) => sum + w.length, 0);
+    let [best, least] = [choices[0], Infinity];
+    for (const c of choices) {
+      set(c);
+      const l = length();
+      if (l <= least - 4) [best, least] = [c, l];
+    }
+    set(best);
   }
 }
 
@@ -283,7 +293,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         levels: [ya, Math.max(ya, yb) + (isFluid(l.item) ? ABOVE : 3), ...(same ? [ya] : [yb])],
         areas: boxes.map((b) => ({ min: [b.min[0], b.min[2]], max: [b.max[0], b.max[2]], low: b.min[1] - 1, high: b.max[1] + 1 })),
         price: () => 20,
-        clear: 2,
+        clear: CLEAR,
         beside: split ? MORE : BESIDE,
         corner: 4,
         others: others(l),
@@ -293,25 +303,61 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       lay(l, way);
       return way;
     },
-    /** The point in front of an opening, out of its own blueprint. */
-    front = (id: string, { at, out }: End, most = Infinity): Vec2 => {
-      const b = boxes[plan.places.findIndex((p) => p.id === id)],
-        k = out[0] ? 0 : 1,
-        rest = out[k] > 0 ? b.max[k * 2] - at[k * 2] : at[k * 2] - b.min[k * 2],
+    boxOf = (id: string) => boxes[plan.places.findIndex((p) => p.id === id)],
+    /** How far a line is in front of the side of a place, along the direction of an opening. */
+    aheadOf = (id: string, { out }: End, line: number) => {
+      const b = boxOf(id);
+      return out[0] + out[1] > 0 ? line - (out[0] ? b.max[0] : b.max[2]) : (out[0] ? b.min[0] : b.min[2]) - line;
+    },
+    /** Half of the space between a place and the nearest other one in front of its opening. A belt goes along the middle there. */
+    halfway = (id: string, e: End) => {
+      const [k, side] = e.out[0] ? [0, 2] : [2, 0],
+        near = e.out[0] + e.out[1] > 0 ? "min" : "max",
+        spaces = boxes
+          .filter((b) => b !== boxOf(id) && e.at[side] > b.min[side] - CLEAR - 0.05 && e.at[side] < b.max[side] + CLEAR + 0.05 && e.at[1] > b.min[1] - 1 && e.at[1] < b.max[1] + 1)
+          .map((b) => aheadOf(id, e, b[near][k]))
+          .filter((v) => v > -0.05);
+      return Math.max(0, Math.min(...spaces)) / 2;
+    },
+    /** If the two openings look at each other, with a space between them, or none at all. */
+    facing = (l: Strand, { from: a, to: b }: Ends) => a.out[0] === -b.out[0] && a.out[1] === -b.out[1] && between(l, a) > -0.05,
+    /** The space between two places, along the direction of the opening at the first one. */
+    between = (l: Strand, a: End) => aheadOf(l.from, a, boxOf(l.to)[a.out[0] + a.out[1] > 0 ? "min" : "max"][a.out[0] ? 0 : 2]),
+    /**
+     * How far a belt can go straight on in front of its two openings. Two that look at each other share the space between them. Where the lines
+     * of two openings meet at a right angle, the belt turns there, and does not go past that place and back.
+     */
+    limits = (l: Strand): [number, number] => {
+      const e = ends(l);
+      if (!e) return [Infinity, Infinity];
+      const { from: a, to: b } = e;
+      if (facing(l, e)) {
+        const half = Math.max(0, between(l, a)) / 2;
+        return [half, half];
+      }
+      const corner = [aheadOf(l.from, a, b.at[a.out[0] ? 0 : 2]), aheadOf(l.to, b, a.at[b.out[0] ? 0 : 2])].map((v) => (Math.abs(v) < 0.05 ? 0 : v)),
+        square = !(a.out[0] * b.out[0] + a.out[1] * b.out[1]);
+      // A lift between two heights needs the room.
+      return square && Math.abs(a.at[1] - b.at[1]) <= 0.3 && corner.every((v) => v >= 0) ? [corner[0], corner[1]] : [Infinity, Infinity];
+    },
+    /**
+     * The point in front of an opening, out of its own blueprint. All connections that share the opening have the same one, or one would go past
+     * the place where they part and come back to it.
+     */
+    front = (id: string, e: End, most = Infinity): Vec2 => {
+      const { at, out } = e,
         // A row that is not full ends before the others. Its belt goes on to the edge.
-        by = Math.max(0, rest) + Math.min(OUT, most);
+        rest = -aheadOf(id, e, out[0] ? at[0] : at[2]),
+        by = Math.max(0, rest) + Math.min(OUT, most, halfway(id, e));
       return [at[0] + out[0] * by, at[2] + out[1] * by];
     },
     /** The points in front of the two openings of a connection. */
-    fronts = (l: Strand, { from: a, to: b }: { from: End; to: End }): [Vec2, Vec2] => {
-      const k = a.out[0] ? 0 : 1,
-        [near, far] = [l.from, l.to].map((id) => boxes[plan.places.findIndex((p) => p.id === id)]),
-        gap = a.out[k] > 0 ? far.min[2 * k] - near.max[2 * k] : near.min[2 * k] - far.max[2 * k],
-        facing = a.out[0] === -b.out[0] && a.out[1] === -b.out[1] && gap > 0,
-        // Two openings that look at each other share the space between them.
-        most = facing ? gap / 2 : Infinity,
-        [p, q] = [front(l.from, a, most), front(l.to, b, most)];
-      if (facing) {
+    fronts = (l: Strand, e: Ends): [Vec2, Vec2] => {
+      const k = e.from.out[0] ? 0 : 1,
+        starts = strands.filter((o) => o === l || sameStart(l, o)).map((o) => limits(o)[0]),
+        stops = strands.filter((o) => o === l || sameEnd(l, o)).map((o) => limits(o)[1]),
+        [p, q] = [front(l.from, e.from, Math.min(...starts)), front(l.to, e.to, Math.min(...stops))];
+      if (facing(l, e)) {
         // The same line, without the small errors of the numbers.
         if (Math.abs(p[k] - q[k]) < 0.05) q[k] = p[k];
         if (Math.abs(p[1 - k] - q[1 - k]) < 0.05) q[1 - k] = p[1 - k];

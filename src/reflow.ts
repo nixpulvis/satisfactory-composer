@@ -12,7 +12,7 @@ export interface Ask {
   sources: Map<string, Omit<Source, "blueprint">>;
   result: Pick<Result, "copies" | "flows">;
 }
-export type Spot = Pick<Place, "id" | "x" | "y" | "z" | "turn" | "stack" | "back">;
+export type Spot = Pick<Place, "id" | "x" | "y" | "z" | "turn" | "stack" | "back" | "front">;
 export interface Answer extends Ways {
   key: string;
   spots: Spot[];
@@ -48,5 +48,5 @@ export function reflow({ key, plan, sources: known, result: some }: Ask): Answer
     result = some as Result;
   if (!plan.manual) arrange(plan, sources, result);
   chooseEnds(plan, sources, result);
-  return { key, spots: plan.places.map(({ id, x, y, z, turn, stack, back }) => ({ id, x, y, z, turn, stack, back })), ...waysOf(plan, sources, result) };
+  return { key, spots: plan.places.map(({ id, x, y, z, turn, stack, back, front }) => ({ id, x, y, z, turn, stack, back, front })), ...waysOf(plan, sources, result) };
 }

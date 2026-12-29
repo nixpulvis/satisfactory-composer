@@ -83,7 +83,7 @@ import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSour
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, spreadOf, stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
-import { beltMark, canHaveRows, canStack, changesFor, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, withMarks } from "./stack";
+import { beltMark, canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, withMarks } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type ResourceLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import { sameStart, type Strand } from "./strands";
@@ -1008,9 +1008,11 @@ const shapes = new Map<string, THREE.Object3D>(),
   partsOf = new Map<string, Parts>();
 /** The models of a blueprint, with each set of marks, are made again when its file changes. */
 const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === source || k.startsWith(source + " ")).forEach((k) => shapes.delete(k));
-/** The model of a blueprint, for all copies with the same belts. A mine has the belt that its row needs, and nothing comes from before its first node. */
-const shapeOf = (s: Source, { belt, open, marks = new Map() }: { belt?: number; open?: "left" | "right"; marks?: Map<string, number> } = {}) =>
-  belt ? shapeAs([s.key, belt, open].join(" "), () => mineShape(s.blueprint, belt, open)) : shapeAs([s.key, ...marks].join(" "), () => withMarks(s.blueprint, marks));
+/** The model of a blueprint, for all copies with the same belts. */
+const shapeOf = (s: Source, marks: Map<string, number>) => shapeAs([s.key, ...marks].join(" "), () => withMarks(s.blueprint, marks));
+/** A mine has the belt that its row needs, and nothing comes from before its first node. */
+const mineShapeOf = (s: Source, mark: number, ends: { first: boolean; back: boolean; front: boolean }) =>
+  shapeAs([s.key, mark, ...Object.values(ends)].join(" "), () => mineShape(s.blueprint, mark, ends));
 /** Each opening of a machine has the belt or the pipe that its row needs. */
 const machineShapeOf = (s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
   shapeAs([s.key, ...Object.values(marks), first, last].join(" "), () => machineShape(s.blueprint, marks, first, last));
@@ -1047,20 +1049,25 @@ function shapesOf(p: Place) {
     { copies, speed } = result.copies[p.id],
     n = Math.max(1, copies),
     stack = stackOf(p, s, copies),
-    mine = mineOf(s.key),
-    belt = mine
-      ? beltMark(stack.columns * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item))
-      : s.key === SINK
-        ? beltMark((sunk(p.id) / n) * stack.columns, false)
-        : undefined,
     rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
-    machine = !!recipeOf(s.key),
-    inner = belt || machine ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed),
-    /** If nothing comes to a node from another one of its row. */
-    isFirst = (i: number) => (p.back ? i === n - 1 || i % stack.columns === stack.columns - 1 : i % stack.columns === 0);
+    mine = mineOf(s.key);
+  if (mine) {
+    const mark = beltMark(stack.columns * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)),
+      back = !!p.back,
+      isLast = (i: number) => i === n - 1 || (i + 1) % stack.columns === 0,
+      isFirst = (i: number) => i % stack.columns === 0;
+    // Nothing comes to the first node from another one of its row. At the other end, the row is the other way round.
+    return (i: number) => mineShapeOf(s, mark, { first: back ? isLast(i) : isFirst(i), back, front: inFront(p, n) && (back ? isFirst(i) : isLast(i)) });
+  }
+  if (s.key === SINK) {
+    const mark = beltMark((sunk(p.id) / n) * stack.columns, false),
+      shape = shapeOf(s, new Map(s.blueprint.buildings.flatMap((b) => (b.path ? [[b.id, mark]] : []))));
+    return () => shape;
+  }
+  const machine = !!recipeOf(s.key),
+    inner = machine ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed);
   return (i: number) => {
-    if (belt) return shapeOf(s, { belt, open: mine && isFirst(i) ? (p.back ? "right" : "left") : undefined });
-    if (!machine) return shapeOf(s, { marks: new Map([...inner!, ...marksIn(s, stack, i, (port) => rate.get(port)!)]) });
+    if (inner) return shapeOf(s, new Map([...inner, ...marksIn(s, stack, i, (port) => rate.get(port)!)]));
     const column = i % stack.columns,
       marks = Object.fromEntries(s.piece.ports.map((q) => [q.id, beltMark(rate.get(q)! * stack.carries(q, i), q.pipe)]));
     return machineShapeOf(s, marks, !column, column === stack.columns - 1 || i === n - 1);
@@ -1318,11 +1325,7 @@ function build(model: Model) {
         [cx, cy, cz] = toWorld({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, [0, 0, 0], stack.spot(i));
       spots.set(shape.g, [...(spots.get(shape.g) ?? []), [cx, cy, cz]]);
       if (!copies) continue;
-      for (const path of shape.belts) {
-        const l = path.map(([x, y, z]): Vec3 => [x + cx, y + cy, z + cz]);
-        // A mine that uses its other end moves the items along the row the other way.
-        items.push(p.back && l[0][2] === l.at(-1)![2] ? l.reverse() : l);
-      }
+      for (const path of shape.belts) items.push(path.map(([x, y, z]): Vec3 => [x + cx, y + cy, z + cz]));
     }
     for (const [shape, at] of spots) repeat(g, shape, at);
     model.flow(g, items);

@@ -8,7 +8,7 @@ import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { insideOf } from "../src/inside.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
-import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
+import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, makersOf, topSpeed, mendLinks, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
@@ -145,33 +145,92 @@ for (const { id, name } of EXAMPLES) {
       [mine, mineSource(mine)],
     ]),
     [from, to] = [sources.get(mine), sources.get(id)].map((s) => s.piece.ports.find((p) => p.items.includes("Desc_OreIron")).id);
-  let others = 0;
-  for (let turn = 0; turn < 4; turn++)
-    for (let x = -80; x <= 80; x += 8)
-      for (let z = -80; z <= 80; z += 8) {
-        const plan = {
-          places: [
-            { id: "a", source: mine, x, y: 0, z, turn },
-            { id: "b", source: id, x: 0, y: 0, z: 0, turn: 0, goal: { item: "Desc_IronIngot", rate: 120 } },
-          ],
-          links: [{ id: "l", from: "a", fromPort: from, to: "b", toPort: to, item: "Desc_OreIron", way: "belt" }],
-        };
-        const r = work(plan, sources),
-          [p, q] = plan.places.map((o) => space(o, sources.get(o.source), 1));
-        // With less than 8 m between the two, there is no room for a belt.
-        if ([0, 2].every((k) => p.min[k] < q.max[k] + 7.9 && q.min[k] < p.max[k] + 7.9)) continue;
-        // The other end of the mine, where the belt is shorter.
-        const usual = waysOf(plan, sources, r),
-          before = usual.ways.get("l").length;
-        looks(plan, sources, r, `mine at ${x}, ${z}, turn ${turn}`, usual);
-        chooseEnds(plan, sources, r);
-        if (!plan.places[0].back) continue;
-        const other = waysOf(plan, sources, r);
-        looks(plan, sources, r, `mine at ${x}, ${z}, turn ${turn}, the other end`, other);
-        check(other.ways.get("l").length <= before - 4, `mine at ${x}, ${z}, turn ${turn}: the other end is not better`);
-        others++;
-      }
+  let [others, fronts] = [0, 0];
+  // One node, and a row of two.
+  for (const rate of [120, 240])
+    for (let turn = 0; turn < 4; turn++)
+      for (let x = -80; x <= 80; x += 8)
+        for (let z = -80; z <= 80; z += 8) {
+          const plan = {
+            places: [
+              { id: "a", source: mine, x, y: 0, z, turn },
+              { id: "b", source: id, x: 0, y: 0, z: 0, turn: 0, goal: { item: "Desc_IronIngot", rate } },
+            ],
+            links: [{ id: "l", from: "a", fromPort: from, to: "b", toPort: to, item: "Desc_OreIron", way: "belt" }],
+          };
+          const r = work(plan, sources),
+            [p, q] = plan.places.map((o) => space(o, sources.get(o.source), r.copies[o.id].copies));
+          // With less than 8 m between the two, there is no room for a belt.
+          if ([0, 2].every((k) => p.min[k] < q.max[k] + 7.9 && q.min[k] < p.max[k] + 7.9)) continue;
+          // The other end of the mine, or its front, where the belt is shorter.
+          const usual = waysOf(plan, sources, r),
+            before = usual.ways.get("l").length;
+          looks(plan, sources, r, `mine at ${x}, ${z}, turn ${turn}`, usual);
+          chooseEnds(plan, sources, r);
+          const { back, front } = plan.places[0];
+          if (!back && !front) continue;
+          const other = waysOf(plan, sources, r);
+          looks(plan, sources, r, `mine at ${x}, ${z}, turn ${turn}, the other end`, other);
+          check(other.ways.get("l").length <= before - 4, `mine at ${x}, ${z}, turn ${turn}: the other end is not better`);
+          if (front) fronts++;
+          else others++;
+        }
   check(others > 100, `only ${others} mines use their other end`);
+  check(fronts > 100, `only ${fronts} mines use their front`);
+}
+
+// A mine right in front of a row of smelters, down to no space at all between the two, and another row that shares its opening.
+{
+  const [mine, smelter] = [mineKey("Desc_OreIron", "normal", "MinerMk3"), machineKey(usualRecipe("Desc_IronIngot"))],
+    sources = new Map([
+      [mine, mineSource(mine)],
+      [smelter, machineSource(smelter)],
+    ]),
+    port = sources.get(smelter).piece.ports.find((p) => !p.out),
+    out = sources.get(mine).piece.ports[0],
+    link = (to) => ({ id: "to " + to, from: "a", fromPort: out.id, to, toPort: port.id, item: "Desc_OreIron", way: "belt" }),
+    row = (id, more) => ({ id, source: smelter, x: 0, y: 0, z: 0, turn: 0, goal: { item: "Desc_IronIngot", rate: 240 }, ...more });
+  for (const gap of [8, 4, 2, 0])
+    for (const aside of [0, 8])
+      for (const rows of [1, 2])
+        for (const other of [undefined, -80, 80]) {
+          // With no space, nothing else can use the opening.
+          if (other && !gap) continue;
+          const a = { id: "a", source: mine, x: 0, y: 0, z: 0, turn: 0 },
+            b = row("b", { stack: { rows, floors: 1 } }),
+            plan = { manual: true, places: [a, b, ...(other ? [row("c", { x: 80, z: other })] : [])], links: ["b", ...(other ? ["c"] : [])].map(link) },
+            r = work(plan, sources),
+            of = (p) => stackOf(p, sources.get(p.source), r.copies[p.id].copies);
+          b.x += of(a).space.max[0] + gap - of(b).space.min[0];
+          b.z += of(a).gate(out).at[2] - of(b).gate(port).at[2] + aside;
+          const ways = waysOf(plan, sources, r),
+            name = `mine ${gap} m before ${rows} rows, ${aside} m aside${other ? `, another one at ${other}` : ""}`;
+          looks(plan, sources, r, name, ways);
+          // Between two that are nearer than 4 m, there is no room for a belt to go to the side.
+          if (gap >= 4 || !aside) check(near(ways.ways.get("to b").length, gap + aside), `${name}: the belt has ${ways.ways.get("to b").length} m`);
+        }
+  // A mine at each place that is less than 4 m from the smelters, turned to each side: its belt never crosses itself on the way to the input.
+  let close = 0;
+  for (let turn = 0; turn < 4; turn++)
+    for (let x = -60; x <= 60; x += 2)
+      for (let z = -40; z <= 40; z += 2) {
+        const plan = { manual: true, places: [{ id: "a", source: mine, x, y: 0, z, turn }, row("b")], links: [link("b")] },
+          r = work(plan, sources),
+          [p, q] = plan.places.map((o) => space(o, sources.get(o.source), r.copies[o.id].copies)),
+          apart = Math.max(...[0, 2].map((k) => Math.max(p.min[k] - q.max[k], q.min[k] - p.max[k])));
+        if (apart < -0.1 || apart > 4) continue;
+        chooseEnds(plan, sources, r);
+        const { path } = waysOf(plan, sources, r).ways.get("to b"),
+          parts = path.slice(1).map((v, i) => [path[i], v]);
+        close++;
+        check(
+          !parts.some(([s, t], i) =>
+            parts.slice(i + 2).some(([v, w]) => [0, 1, 2].every((k) => Math.min(s[k], t[k]) < Math.max(v[k], w[k]) + 0.9 && Math.max(s[k], t[k]) > Math.min(v[k], w[k]) - 0.9)),
+          ),
+          `mine at ${x}, ${z}, turn ${turn}: the belt crosses itself: ${JSON.stringify(path)}`,
+        );
+      }
+  check(close > 500, `only ${close} mines are close to the smelters`);
 }
 
 // Each blueprint that takes more than one thing, with what brings them.
@@ -325,6 +384,50 @@ for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
   looks(plan, sources, work(plan, sources), name);
 }
 
+// The row of a mine moves its items to the end that it uses, or to its front. There the output of each merger is, and everything else comes into it.
+for (const item of RAW)
+  for (const back of [false, true])
+    for (const [first, front] of [
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, true],
+    ]) {
+      const { blueprint } = mineSource(mineKey(item)),
+        [W, L] = blueprint.designer.map((v) => v * 8),
+        { buildings } = mineShape(blueprint, 1, { first, back, front }),
+        belt = !isFluid(item),
+        name = `${itemName(item)}${back ? ", the other end" : ""}${front ? ", the front" : ""}${first ? ", first node" : ""}`,
+        joint = buildings.find((b) => /^(ConveyorAttachment|PipelineJunction)/.test(b.type)),
+        miner = buildings.find((b) => b.recipeClass),
+        lines = buildings.filter((b) => b.path).map((b) => [b.position, b.position.map((v, k) => v + b.path.at(-1)[k])]),
+        // The place where the items go out: x and z.
+        exit = (at, z) => (front ? at[0] === W / 2 && at[2] === L : at[0] === (back ? 0 : W) && at[2] === z);
+      // At the first node, there is only the belt of the miner. It needs no merger, and turns.
+      if (belt && first) {
+        const [turn] = buildings.filter((b) => b.path);
+        check(
+          !joint && lines.length === 1 && turn.path.length === 3 && exit(lines[0][1], lines[0][0][2] + turn.path[1][2]),
+          `${name}: the belt does not go from the miner to the end of the row`,
+        );
+        check(miner.ends.some((e) => e.to?.[0] === turn.id) && turn.ends.length === 2, `${name}: the belt does not start at the miner`);
+        continue;
+      }
+      const near = (at) => Math.hypot(at[0] - joint.position[0], at[2] - joint.position[2]) < 2.1,
+        leaves = lines.filter(([at]) => near(at)),
+        // The output of a merger is at its +x. It only turns around y.
+        [, sin, , cos] = joint.rotation,
+        out = [cos ** 2 - sin ** 2, -2 * sin * cos],
+        way = leaves[0] && [0, 2].map((k) => Math.sign(Math.round(leaves[0][1][k] - joint.position[k])));
+      check(lines.length === (first ? 2 : 3), `${name}: ${lines.length} belts or pipes`);
+      check(leaves.length === 1 && exit(leaves[0][1], joint.position[2]), `${name}: the items do not go out where they should`);
+      check(
+        out.every((v, k) => Math.abs(v - way[k]) < 0.01),
+        `${name}: the output of the merger is not where the items go`,
+      );
+      check(first || lines.some(([from, to]) => from[0] === (back ? W : 0) && Math.abs(to[0] - joint.position[0]) < 2.1), `${name}: nothing comes from the node before it`);
+    }
+
 // Chained power: no blueprint of the app keeps a pole, and nothing but the poles and the power lines changes.
 for (const [name, b] of [
   ...EXAMPLES.map((g) => [g.name, exampleBlueprint(g.id)]),
@@ -385,6 +488,9 @@ for (const [name, b] of [
         machineShape(s.blueprint, marks, !i, i === 2).buildings.map((b) => ({ ...b, id: `${i} ${b.id}`, position: [b.position[0] + i * max[0], b.position[1], b.position[2]] })),
       );
     for (const c of clashes(linesIn(row))) check(false, `${s.name}: ${c.what} in one place, at ${c.at}`);
+    // Only a merger with one more machine before it stays.
+    const mergers = row.filter((b) => b.type === "ConveyorAttachmentMerger").map((b) => b.id);
+    check(mergers.length === r.out.filter(([i]) => !isFluid(i)).length * 2 && !mergers.some((id) => id.startsWith("0 ")), `${s.name}: mergers ${mergers}`);
     // All openings of the row are free at one end only.
     const ends = row.filter((b) => / (before|after)$/.test(b.id));
     check(ends.length === (r.in.length + r.out.length) * 5, `${s.name}: ${ends.length} belts along the row`);

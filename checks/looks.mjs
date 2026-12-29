@@ -87,6 +87,12 @@ export function looks(plan, sources, r, name, found = waysOf(plan, sources, r)) 
         const [a, b] = [0, 2].map((k) => (l[i][k] - l[i - 1][k]) * (l[i + 1][k] - l[i][k]));
         check(a >= -1e-6 && b >= -1e-6, `${name}: the belt ${id} turns back: ${JSON.stringify(l)}`);
       }
+    // It never comes back to a place where it was, as in a loop.
+    if (!w.resourceLine)
+      partsOf(id).forEach(([p, q], i, list) => {
+        for (const [s, t] of list.slice(i + 2))
+          if (p[1] === q[1] && s[1] === t[1]) check(meets(p, q, { from: s, to: t, room: 0.5, over: 0.5 }) < 0.2, `${name}: the belt ${id} makes a loop: ${JSON.stringify(w.path)}`);
+      });
     const parts = all.flatMap((l) => l.slice(1).map((q, i) => [l[i], q])).slice(1, -1);
     for (const [p, q] of parts)
       check(
