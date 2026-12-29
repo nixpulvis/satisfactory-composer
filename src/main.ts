@@ -1604,10 +1604,13 @@ function showGraph() {
       h: cardHeight(plan, sources, result, c.id),
       count: copies ? `${number(copies)} ×` : "Not used",
       speed: copies ? `at ${percent(speed)}` : undefined,
+      // A clock speed is only the highest one. If less is enough, the speed is worked out.
+      set: { count: c.limit !== undefined, speed: c.clock !== undefined && speed > c.clock * 0.9995 },
       held: heldText(c.id),
       warn: problems([c.id]),
       inputs: net(false),
-      outputs: net(true),
+      // A rate that the plan can't reach is worked out too.
+      outputs: net(true).map((o) => ({ ...o, set: !!c.goal && !c.goal.most && o.item === c.goal.item && result.reached[c.id] > 0.999 })),
     };
   });
   // Inside an outpost: what comes from the rest of the factory, and what goes there.

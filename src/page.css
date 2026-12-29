@@ -6,6 +6,8 @@
 :root {
   color-scheme: dark;
   --bad: #ff8178;
+  /* A number that the person set. The others are worked out. */
+  --set: #7fdc92;
 }
 .soft {
   color: var(--soft);
@@ -715,8 +717,15 @@ button.open {
   text-align: center;
   pointer-events: none;
 }
+.card .set {
+  color: var(--set);
+}
 .foot .held {
   color: var(--bad);
+}
+/* A field with a worked out number has it as the placeholder. */
+.fields input[type="number"][placeholder]:not([placeholder=""], :placeholder-shown, [aria-invalid="true"]) {
+  color: var(--set);
 }
 
 /* The list where a person lets go of a connection */

@@ -822,6 +822,9 @@ await Promise.all([
         (await page.inputValue("#limit")) === "2" &&
         (await page.locator("#shards").innerText()) === "4 Power Shards",
     );
+    // The card shows in color what the person set.
+    const set = () => page.locator(".card .set").allInnerTexts();
+    check(`impossible: the numbers of the person have a color: ${await set()}`, (await set()).join() === "30/min,2 ×,at 150%");
     // A limit at another blueprint: both say so, with the way to the other one.
     await open("Rotor Assembler");
     await put("#limit", 4);

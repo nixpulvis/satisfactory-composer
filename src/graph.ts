@@ -9,6 +9,8 @@ export interface Side {
   name: string;
   /** The text of the rate. */
   rate: string;
+  /** The person set this rate. */
+  set?: boolean;
   fluid: boolean;
   joined: boolean;
 }
@@ -23,6 +25,8 @@ export interface Card {
   count: string;
   /** How fast its copies are. */
   speed?: string;
+  /** Which of the two the person set. */
+  set?: { count: boolean; speed: boolean };
   /** Why the limit is too low. */
   held?: string;
   warn?: string;
@@ -335,7 +339,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
             },
             el("i"),
             el("span", {}, s.name),
-            el("small", {}, s.rate),
+            el("small", { className: s.set ? "set" : "" }, s.rate),
           );
         b.dataset.item = s.item;
         b.dataset.out = out ? "1" : "0";
@@ -353,8 +357,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
               el(
                 "div",
                 { className: "foot" },
-                el("b", { className: c.held ? "held" : "", title: c.held ?? "" }, c.count),
-                ...(c.speed ? [el("span", { className: "speed" }, c.speed)] : []),
+                el("b", { className: c.held ? "held" : c.set?.count ? "set" : "", title: c.held ?? "" }, c.count),
+                ...(c.speed ? [el("span", { className: "speed" + (c.set?.speed ? " set" : "") }, c.speed)] : []),
                 ...(c.kind === "outpost" ? [el("button", { type: "button", className: "open", onclick: () => act.open(c.id) }, "Open")] : []),
               ),
             ]),
