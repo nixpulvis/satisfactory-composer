@@ -656,7 +656,8 @@ await Promise.all([
     const from = await page.locator(".card", { hasText: "Steel Ingot Foundry" }).locator(".end.in", { hasText: "Coal" }).locator("i").boundingBox(); // prettier-ignore
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
-    await page.mouse.move(60, 420, { steps: 5 });
+    // An empty place, below all cards.
+    await page.mouse.move(60, 720, { steps: 5 });
     await page.mouse.up();
     await page.locator(".choices button", { hasText: "Coal Mine" }).first().click();
     await placed(page);
