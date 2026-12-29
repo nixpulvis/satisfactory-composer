@@ -36,7 +36,7 @@ import {
   type PortLine,
   type Vec3,
 } from "satisfactory-blueprint-viewer/model";
-import { MOST_CLOCK, RECIPES, isFluid, itemName, pieceOf, rateText, ratesOf, pieceShards, sinkPoints, wiringOf, wiringSteps, type Port } from "satisfactory-blueprint-viewer/plan";
+import { MOST_CLOCK, RECIPES, isFluid, itemName, pieceOf, rateText, ratesOf, pieceShards, sinkPoints, type Port } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
 import { openChooser, type Choice } from "./chooser";
 import { $, el, follow, pullLine, type Child } from "./dom";
@@ -1060,7 +1060,7 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
       if (holes.length) addBuilding(added, "FoundationPassthrough_Pipe", holes.length);
     }
     if (shards) addPart(added, "Power Shard", shards);
-    // The floor of a blueprint without one, and the part in front of its rows (wiringSteps).
+    // The floor of a blueprint without one, and the part in front of its rows, where the lines between the rows are.
     const front = new Set(stack.feeds.filter((f) => f.line).map((f) => f.port.at[2] > (s.piece.min[2] + s.piece.max[2]) / 2)).size,
       floor = tiles(w * stack.columns) * (front + (s.piece.slab ? tiles(l * stack.rows) : 0)) * stack.floors;
     if (floor) addBuilding(added, "Foundation_8x1_01", floor);
@@ -2707,24 +2707,6 @@ function changes(p: Place, s: Source, copies: number): Node[] {
   ]);
   return [title, el("div", { id: "changes" }, ul(list))];
 }
-/** How to build the lines in front of the rows and the floors. */
-function wiring(p: Place, s: Source, copies: number): Node[] {
-  const stack = stackOf(p, s, copies),
-    steps = wiringSteps(stack);
-  if (!steps.length) return [];
-  // An opening has more than one line if one belt is not enough. Most of them are the same.
-  const lines = new Map<string, { port: Port; count: number }>();
-  for (const f of stack.feeds) {
-    if (!f.line) continue;
-    const key = `${f.port.id}\n${wiringOf(f, stack.floorHeight)}`;
-    lines.set(key, { port: f.port, count: (lines.get(key)?.count ?? 0) + 1 });
-  }
-  return [
-    el("h3", {}, stack.floors > 1 ? "How to join the rows and floors" : "How to join the rows"),
-    el("ol", { id: "joining" }, ...steps.map((t) => el("li", {}, t))),
-    el("ul", {}, ...[...lines].map(([text, { port, count }]) => el("li", {}, el("b", {}, portName(p, port) + ": "), text.split("\n")[1] + (count > 1 ? ` (${count} times)` : "")))),
-  ];
-}
 function placeDetails(p: Place): Node[] {
   const s = sourceOf(p),
     m = mineOf(p.source),
@@ -2921,7 +2903,7 @@ function placeDetails(p: Place): Node[] {
   if (feeders)
     parts.push(button(`Remove, with the ${feeders} that only ${feeders === 1 ? "feeds" : "feed"} it`, () => removePlace(p.id, true), { id: "remove-all", className: "quiet" }));
   parts.push(...s.piece.notes.map((n) => el("p", { className: "soft" }, n)));
-  return [...head, ...tabbed(parts, [...toPlace(p, s), ...wiring(p, s, copies), ...partLists([p]), ...changes(p, s, copies)])];
+  return [...head, ...tabbed(parts, [...toPlace(p, s), ...partLists([p]), ...changes(p, s, copies)])];
 }
 /** The raw items that come from outside the plan. */
 const missing = () =>

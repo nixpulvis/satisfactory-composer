@@ -241,14 +241,14 @@ await Promise.all([
     );
     check("details: what to change is in Build", (await page.isVisible("#changes")) && !(await page.isVisible("#limit")));
     await press("Rotor Assembler");
-    check("details: Build stays open for the next blueprint", (await page.isVisible("#joining")) && !(await page.isVisible("#limit")));
+    check("details: Build stays open for the next blueprint", (await page.isVisible("#place")) && !(await page.isVisible("#limit")));
     await half(page, "Plan");
     const tops = await page.locator(".actions button").evaluateAll((l) => l.map((b) => b.offsetTop));
     check(`details: the buttons are in one line: ${tops}`, tops.length === 3 && new Set(tops).size === 1);
     check("details: tell the machines and the power", (await sizeOf(page)) === "9 at 92.6%" && /54 machines, 158\.4 MW/.test(await text("#chosen")));
     // The keys on the buttons.
     await page.keyboard.press("b");
-    check("keys: B opens Build", await page.isVisible("#joining"));
+    check("keys: B opens Build", await page.isVisible("#place"));
     await page.keyboard.press("p");
     check("keys: P opens Plan", await page.isVisible("#limit"));
     const turns = () =>
@@ -1100,10 +1100,6 @@ await Promise.all([
     await put("#floors", 1);
     await put("#columns", 5);
     check("layout: five columns are two rows", (await values()).join() === "2,5,1");
-    await half(page, "Build");
-    const how = await page.locator("#chosen").innerText();
-    await half(page, "Plan");
-    check("layout: says how to join the rows", /1 merger, level with the openings/.test(how) && /1 splitter/.test(how));
     const usual = await saved();
     await slide("0");
     const small = await saved();
