@@ -64,7 +64,7 @@ import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, spreadOf, stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
-import { beltMark, builtMark, canHaveRows, canStack, changesFor, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, withMarks } from "./stack";
+import { beltMark, canHaveRows, canStack, changesFor, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, withMarks } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type ResourceLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import { sameStart, type Strand } from "./strands";
@@ -2685,14 +2685,7 @@ function changesOf(p: Place, s: Source, copies: number): { marks: string[]; list
         return text;
       });
       return texts.length ? [[portName(p, lane.port), texts.join(", ")] as [string, string]] : [];
-    }),
-    // The belts between the lanes and the machines.
-    inner = innerMarks(s, (port) => itemAt(plan, p, s, port), result.copies[p.id].speed),
-    other = s.blueprint.buildings.flatMap((b) => {
-      const [mark, built] = [inner.get(b.id), builtMark(s, b)];
-      return mark && mark !== built ? [markText(mark)] : [];
     });
-  if (other.length) list.push(["At the machines", [...new Set(other)].sort().join(", ")]);
   return { marks: [...marks].sort(), list };
 }
 /** The heading of what to change in the blueprints, with what its rows mean. */

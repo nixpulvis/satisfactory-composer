@@ -594,10 +594,7 @@ await Promise.all([
     await page.click("#add");
     await page.keyboard.type("Heavy Modular Frame Manufacturer");
     await page.keyboard.press("Enter");
-    check(
-      "row: knows which item is on which belt",
-      (await upgrades(4)) === "Steel Pipe inMk.3 (copy 1), Mk.2 (2–3) / Screw inMk.6 (copy 1), Mk.5 (2), Mk.4 (3), Mk.3 (4) / At the machinesMk.3",
-    );
+    check("row: knows which item is on which belt", (await upgrades(4)) === "Steel Pipe inMk.3 (copy 1), Mk.2 (2–3) / Screw inMk.6 (copy 1), Mk.5 (2), Mk.4 (3), Mk.3 (4)");
   }),
   visit("shared", "", {}, async (page) => {
     await page.click("#example");
