@@ -85,6 +85,13 @@ const drawn = async (page, time) => {
   await page.waitForTimeout(time);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
 };
+/** Close the plan that shows, or another one, and say yes to the question. The tab goes a moment after that. */
+const closePlan = async (page, which = ".tab:has([aria-current]) .close") => {
+  const cross = await page.locator(which).last().elementHandle();
+  await cross.click();
+  await page.click(".sure [value=close]");
+  await page.waitForFunction((c) => !c.isConnected, cross);
+};
 /** What several visits do with the page of the app. */
 const toolsOf = (page) => {
   const text = (id) => page.locator(id).innerText(),
@@ -147,6 +154,11 @@ await Promise.all([
     await placed(page);
     await page.waitForTimeout(500);
     check("app: draws the example", await drawsModel(page));
+    const plates = await page.locator("#view .lb").evaluateAll((l) => l.map((e) => e.firstChild.textContent));
+    check(
+      `app: the 3D labels name the blueprints, and no inputs or outputs: ${plates.join(", ")}`,
+      plates.length === 11 && plates.includes("Rotor Assembler") && !plates.includes("Rotor"),
+    );
     // Chained power is a setting of the app, thus the browser remembers it without a plan.
     const keepPicture = () =>
         page.evaluate(() => {
@@ -298,7 +310,7 @@ await Promise.all([
     await page.keyboard.press("Control+v");
     check("paste: a field takes the text itself", (await page.locator(".card").count()) === 4 && /composer/.test(await page.locator(".chooser input").first().inputValue()));
     await page.keyboard.press("Escape");
-    await page.locator(".tab .close:visible").click();
+    await closePlan(page);
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 11);
     await page.click("#add");
     await page.keyboard.type("cpt");
@@ -923,7 +935,7 @@ await Promise.all([
     await page.waitForFunction(() => document.querySelectorAll(".tab").length === 2);
     await placed(page);
     check(`stays: an older file keeps its layout: ${await moved(older, 99)}`, !(await moved(older, 99)));
-    await page.click(".tab .close:visible");
+    await closePlan(page);
     await placed(page);
     await page.click("#tidy");
     await placed(page);
@@ -1309,7 +1321,42 @@ await Promise.all([
 
       // Close it, and take that back.
       await placed(page);
-      await page.click("[aria-label='Close Motors']");
+      const cross = page.locator("[aria-label='Close Motors']"),
+        /** The question goes a moment after the press. */
+        gone = () =>
+          page.waitForSelector(".sure", { state: "detached", timeout: 10000 }).then(
+            () => true,
+            () => false,
+          );
+      await cross.click();
+      check("tabs: asks before a plan closes", /Close Motors\?/.test(await page.locator(".sure").innerText()));
+      await page.keyboard.press("Control+z");
+      await page.keyboard.press("Enter");
+      check(
+        "tabs: Enter is Cancel, and no key goes to the plan behind the question",
+        (await gone()) && (await names()) === "Plan 1,Motors" && (await page.locator(".card").count()) === 11,
+      );
+      await cross.click();
+      await page.keyboard.press("Escape");
+      check("tabs: Escape closes only the question", (await gone()) && (await names()) === "Plan 1,Motors");
+      await cross.click();
+      await page.mouse.click(5, 400);
+      check("tabs: a press beside the question is a no", (await gone()) && (await names()) === "Plan 1,Motors");
+      // Each tab has the button, also one that does not show.
+      await tab("Plan 1");
+      await cards(1);
+      await closePlan(page, "[aria-label='Close Motors']");
+      check("tabs: closes a plan that does not show, and the open one stays", (await page.locator(".card").count()) === 1 && (await stored()) === first);
+      await page.click("#undo");
+      await cards(11);
+      check("tabs: undo brings back that one too", (await names()) === "Plan 1,Motors" && spots(await second()) === spots(before));
+      await page.click("#new-plan");
+      await tab("Motors");
+      await cards(11);
+      await page.click("[aria-label='Close Plan 2']");
+      check("tabs: an empty plan closes without a question", !(await page.locator(".sure").count()) && (await names()) === "Plan 1,Motors");
+      await placed(page);
+      await closePlan(page);
       await cards(1);
       check("tabs: closes a plan", (await names()) === "Plan 1" && !(await stored(" plan " + (await list()).tabs[1]?.id)));
       await page.click("#undo");
@@ -1347,13 +1394,13 @@ await Promise.all([
       await tab("Other window");
       await page.waitForSelector("#error:visible");
       check("tabs: a plan that can't open stays in the browser", (await stored(" plan other")) === "broken" && (await stored()) === first);
-      for (let i = 4; i--;) await page.locator(".tab .close:visible").last().click();
+      for (let i = 4; i--;) await closePlan(page, ".tab .close");
       check("tabs: there is always one plan", (await names()) === "Plan 1" && (await page.locator("#empty").isVisible()));
 
       // The only plan makes place for a new one with the first name, and undo takes that back too.
       await page.click("#example");
       await cards(11);
-      await page.click(".tab .close");
+      await closePlan(page);
       check("tabs: a new Plan 1 comes after the old one", (await names()) === "Plan 1" && (await page.locator("#empty").isVisible()));
       await page.keyboard.press("Control+z");
       await cards(11);
@@ -1452,7 +1499,7 @@ await Promise.all([
     await page.waitForTimeout(400);
     for (let i = 0; i < 5; i++) await page.click("#new-plan");
     check("phone: fits with many tabs", (await fits(page)) && (await page.locator(".tab [aria-current]").innerText()) === "Plan 6");
-    for (let i = 0; i < 5; i++) await page.locator(".tab .close:visible").click();
+    for (let i = 0; i < 5; i++) await page.locator(".tab .close").last().click();
     await page.waitForSelector(".card");
     check("phone: fits", await fits(page));
     await page.locator(".card .name", { hasText: "Stator" }).click();
