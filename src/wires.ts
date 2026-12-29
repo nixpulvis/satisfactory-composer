@@ -26,8 +26,8 @@ const STUB = 14,
   /** The price of a corner, and of a place where two lines cross. */
   TURN = 24,
   CROSS = 800,
-  /** How far two lines in one place can move apart, and how far the end of a line goes on into its card. */
-  NUDGE = 12,
+  /** How far two lines in one place can move apart, and how far the end of a line goes on into its card. The first is no whole number, thus two lines are never exactly in one place then. */
+  NUDGE = 12.5,
   DEEP = 50,
   /** A bend starts this far before its corner. */
   CORNER = 12;
@@ -156,7 +156,7 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
           areas,
           price: () => 40,
           clear: CLEAR,
-          beside: [CLEAR, CLEAR + ROOM, CLEAR + 2 * ROOM, CLEAR + 3 * ROOM],
+          beside: [STUB, STUB + ROOM, STUB + 2 * ROOM, STUB + 3 * ROOM],
           corner: TURN,
           apart: 40,
           others,
