@@ -2422,8 +2422,7 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
             el(
               "p",
               { className: "note all" },
-              "You chose these. ",
-              button("Let Reflow choose", () => change(free), { id: "reset-rows", title: "Reflow chooses the rows, columns and floors" }),
+              button("Reset", () => change(free), { id: "reset-rows", title: "Reflow chooses the rows, columns and floors" }),
             ),
           ]),
     ),
