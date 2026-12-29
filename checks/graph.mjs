@@ -81,6 +81,41 @@ for (const gap of [CARD.gap, 110])
   check(!crossings, `two lines side by side cross in ${crossings} of ${places} places`);
 }
 
+// A card lies on another one and covers a part of it. The line from its output goes straight down across the other card, not around it.
+{
+  const boxes = [[291, 0, 168], [193, 69, 170], [504, 378, 140]].map(([x, y, h]) => ({ x, y, w: 274, h })), // prettier-ignore
+    [path] = wiresOf([{ id: "steel", out: "a", into: "b", from: [467, 130], to: [504, 439] }], boxes).values();
+  check(path.length === 4, `the line off a card on another one has ${path.length - 2} corners`);
+}
+
+// After Tidy up, also with loops and in very large lines, no line hides another one. Where they are straight out of a card, a short piece can be shared.
+{
+  let loops = 0;
+  const parts = (path) => path.slice(1).map((q, i) => [0, 1].map((k) => [Math.min(q[k], path[i][k]), Math.max(q[k], path[i][k])])),
+    // How long two parts lie on each other, if they go in the same direction.
+    shared = (p, q) =>
+      Math.max(
+        ...[0, 1].map((k) =>
+          p[k][0] === p[k][1] && q[k][0] === q[k][1] && Math.abs(p[k][0] - q[k][0]) < 5 ? Math.min(p[1 - k][1], q[1 - k][1]) - Math.max(p[1 - k][0], q[1 - k][0]) : 0,
+        ),
+      );
+  for (const { name, runs, boxes } of [
+    ...productionLines(),
+    ...productionLines(["Desc_Battery", "Desc_ModularFrameFused", "Desc_MotorLightweight", "Desc_PressureConversionCube"]),
+  ]) {
+    const paths = new Map([...wiresOf(runs, boxes)].map(([id, path]) => [id, parts(path)]));
+    runs.forEach((r, i) => {
+      if (r.to[0] < r.from[0]) loops++;
+      for (const o of runs.slice(i + 1)) {
+        if (r.out === o.out || r.into === o.into) continue;
+        const most = Math.max(...paths.get(r.id).flatMap((p) => paths.get(o.id).map((q) => shared(p, q))));
+        check(most <= 24, `${name}: ${r.id} and ${o.id} lie on each other for ${Math.round(most)}`);
+      }
+    });
+  }
+  check(loops > 5, `only ${loops} loops`);
+}
+
 // Whole production lines, after Tidy up.
 for (const { name, runs, boxes } of productionLines()) texts(name, runs, boxes);
 check(count > 40, `only ${count} texts`);

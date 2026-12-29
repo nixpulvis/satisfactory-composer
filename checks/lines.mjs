@@ -14,9 +14,9 @@ const blueprints = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [
   };
 for (const i of RAW) blueprints.set(mineKey(i), mineSource(mineKey(i)));
 
-export function productionLines() {
+export function productionLines(items = ["Desc_Motor", "Desc_Computer", "Desc_ModularFrameHeavy", "Desc_AluminumIngot"]) {
   const all = [];
-  for (const item of ["Desc_Motor", "Desc_Computer", "Desc_ModularFrameHeavy", "Desc_AluminumIngot"])
+  for (const item of items)
     for (const [kind, sources, choose] of [
       ["blueprints", blueprints, (i) => (RAW.includes(i) ? blueprints.get(mineKey(i)) : makersOf(i, blueprints.values())[0])],
       ["machines", machines, (i) => (RAW.includes(i) ? get(mineKey(i)) : usualRecipe(i) && get(machineKey(usualRecipe(i))))],
