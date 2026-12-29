@@ -12,7 +12,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Press Reflow or Tidy up to put all in order again.
 - Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own.
 - Send what is left over to an AWESOME Sink, if the game lets you sink it.
-- See the graph, the 3D view, or both. Press Both again to put the two side by side, or one above the other, and drag the line between them to give one more space.
+- See the graph, the 3D view, or both. The two are side by side in a wide window, and one above the other in a tall one. Press Both again to change that, and drag the line between them to give one more space.
 - Keep several plans in tabs. Click the name of the open tab to rename it. Undo brings back a plan that you just closed.
 - Turn on Chained power in the menu to have the machines pass power on, without poles. It needs the research Upgraded Power Connectors. Your own blueprints stay as they are.
 
