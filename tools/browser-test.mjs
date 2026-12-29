@@ -87,7 +87,7 @@ await Promise.all([
       add = async (name) => {
         await page.click("#add");
         await page.keyboard.type(name);
-        await page.locator(".choices button", { hasText: new RegExp(`^${name}$`) }).click();
+        await page.locator(".choices b", { hasText: new RegExp(`^${name}$`) }).click();
       },
       clear = async () => {
         await page.click("#menu-button");
@@ -1192,6 +1192,14 @@ await Promise.all([
       choice = (text) => page.locator(".choices button:visible", { hasText: text }),
       parts = async () => (await page.locator(".choices .part").allInnerTexts()).map((t) => t.replace(/\s*\d+$/, "")).join();
     await page.click("#add");
+    const row = async (name) => (await choice(name).first().innerText()).replace(/\s+/g, " ");
+    check(`machines: a row has the rates and the power: ${await row(/^Iron Plate/)}`, (await row(/^Iron Plate/)) === "Iron Plate 20/min 30/min Iron Ingot 4 MW");
+    check(`machines: a miner says what it stands for: ${await row(/^Iron Ore Mine/)}`, (await row(/^Iron Ore Mine/)) === "Iron Ore Mine 120/min Miner Mk.2, normal node 15 MW");
+    check(`machines: the sink too: ${await row(/^AWESOME/)}`, /1,?200\/min .* 30 MW$/.test(await row(/^AWESOME/)));
+    check("machines: alternate recipes are not between the others", !(await choice(/Alternate|^Stitched Iron Plate/).count()));
+    await tab("Alternates").click();
+    check(`machines: they have a tab: ${await row(/^Stitched Iron Plate/)}`, /→ Reinforced Iron Plate 15 MW$/.test(await row(/^Stitched Iron Plate/)));
+    await tab("Machines").click();
     check("machines: have a tab of their own", (await choice(/^AWESOME Sink/).count()) === 1 && !(await choice(/^Iron Plate Constructor x4/).count()));
     const titles = await page.locator(".choices h3").allInnerTexts();
     check(`machines: stand below the name of their machine: ${titles}`, titles[0] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Mines, pumps and sinks");
@@ -1205,12 +1213,17 @@ await Promise.all([
       });
     check(`machines: the name of the machine stays in view: ${top}`, Math.abs(top) < 2);
     await tab("Blueprints").click();
+    const [files, first] = [await page.locator("#load").boundingBox(), await choice(/^Iron Plate Constructor x4/).boundingBox()];
+    check(
+      `machines: own files are above the list, and a blueprint has its rates: ${await row(/^Iron Plate Constructor x4/)}`,
+      files.y < first.y && /80\/min .*Iron Ingot/.test(await row(/^Iron Plate Constructor x4/)),
+    );
     check("machines: do not show beside the blueprints", (await choice(/^Iron Plate Constructor x4/).count()) === 1 && !(await choice(/^AWESOME Sink/).count()));
     check("machines: an outpost can be added from each tab", (await choice(/^New outpost/).count()) === 1);
     await page.fill(".chooser [type=search]", "iron plate");
-    check(`machines: a search finds both, the open tab first: ${await parts()}`, (await parts()) === "Blueprints,Machines");
+    check(`machines: a search finds both, the open tab first: ${await parts()}`, (await parts()) === "Blueprints,Machines,Alternates");
     await tab("Machines").click();
-    check(`machines: a press on a tab puts its results first: ${await parts()}`, (await parts()) === "Machines,Blueprints");
+    check(`machines: a press on a tab puts its results first: ${await parts()}`, (await parts()) === "Machines,Blueprints,Alternates");
     await page.fill(".chooser [type=search]", "awesome sink");
     check("machines: a tab without results says so", await tab("Blueprints").isDisabled());
     await page.fill(".chooser [type=search]", "");
@@ -1246,7 +1259,7 @@ await Promise.all([
     // They stay after a reload.
     await page.click("#add");
     await page.keyboard.type("Assembler");
-    check("machines: the search finds all recipes of one", (await page.locator(".choices button", { hasText: "Needs" }).count()) > 40);
+    check("machines: the search finds all recipes of one", (await page.locator(".choices button", { hasText: "/min" }).count()) > 40);
     await page.keyboard.press("Escape");
     const before = JSON.stringify((await saved()).places);
     await page.reload();

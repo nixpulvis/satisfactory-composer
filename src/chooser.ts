@@ -1,9 +1,19 @@
 // The list that opens where a person lets go of a connection: the blueprints and the machines that fit there.
 import { el, svg } from "./dom";
 
+/** What a row says about its choice, in as few words as possible. */
+export interface Facts {
+  /** At the right side of the name, such as what it makes in a minute. */
+  rate?: string;
+  /** Below the name, such as what it needs. */
+  sub?: string;
+  /** At the right side of that. */
+  power?: string;
+}
 export interface Choice {
   name: string;
-  sub?: string;
+  /** Only the choices that show ask for them, because it takes time to read a blueprint. */
+  facts?: () => Facts;
   /** More words to find it with, such as its items. */
   words?: string;
   run(): void;
@@ -28,8 +38,8 @@ export interface Tabs {
   open: string;
   /** The person opened another one. */
   opened(part: string): void;
-  /** What shows below the list of a part. */
-  foot: { part: string; element: HTMLElement };
+  /** What shows above the list of a part. */
+  head: { part: string; element: HTMLElement };
 }
 
 let shut: (() => void) | undefined;
@@ -43,8 +53,8 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
     input = el("input", { type: "search", placeholder: "Name or item", ariaLabel: "Find a blueprint or a machine", autocomplete: "off" }),
     list = el("div", { className: "choices" }),
     rest = el("div", { className: "choices rest" }),
-    foot = tabs?.foot.element,
-    home = foot?.parentElement,
+    head = tabs?.head.element,
+    home = head?.parentElement,
     halves = (tabs?.parts ?? []).map((part) => el("button", { type: "button", onclick: () => ((open = part), tabs!.opened(part), fill(), put(), (list.scrollTop = 0)) }, part)),
     box = el(
       "div",
@@ -52,9 +62,9 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
       el("h2", {}, title),
       el("button", { type: "button", className: "icon shut", ariaLabel: "Close", onclick: () => close() }, cross()),
       input,
-      ...(tabs ? [el("div", { className: "halves", role: "group", ariaLabel: "What to add" }, ...halves)] : []),
+      ...(tabs ? [el("div", { className: "halves", role: "group", ariaLabel: "What to add" }, ...halves), head!] : []),
       list,
-      ...(tabs ? [rest, foot!] : []),
+      ...(tabs ? [rest] : []),
     ),
     close = () => {
       if (!shut) return;
@@ -62,15 +72,17 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
       removeEventListener("pointerdown", outside, true);
       visualViewport?.removeEventListener("resize", put);
       visualViewport?.removeEventListener("scroll", put);
-      if (foot) home!.append(foot);
+      if (head) home!.append(head);
       box.remove();
       if (back?.isConnected) back.focus({ preventScroll: true });
       closed();
     },
     outside = (e: Event) => box.contains(e.target as Node) || close(),
     button = (c: Choice) => {
-      const b = el("button", { type: "button", onclick: () => (close(), c.run()) }, c.name);
-      if (c.sub) b.append(el("small", {}, c.sub));
+      const { rate, sub, power } = c.facts?.() ?? {},
+        line = (left: Node, right?: string) => el("span", { className: "line" }, left, ...(right ? [el("small", {}, right)] : [])),
+        b = el("button", { type: "button", onclick: () => (close(), c.run()) }, line(el("b", {}, c.name), rate));
+      if (sub || power) b.append(line(el("small", {}, sub ?? ""), power));
       return b;
     },
     show = (g: Group): Node[] => {
@@ -95,7 +107,7 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
       if (!tabs) return;
       rest.replaceChildren(...(text ? [] : groups.filter((g) => rank(g) === 2).flatMap(show)));
       rest.hidden = !!text;
-      foot!.hidden = !!text || open !== tabs.foot.part;
+      head!.hidden = !!text || open !== tabs.head.part;
       // A search shows all parts, so none is the open one. A press on one puts it first.
       halves.forEach((b, i) => {
         b.ariaPressed = String(!text && tabs.parts[i] === open);

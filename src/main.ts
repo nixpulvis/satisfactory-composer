@@ -34,20 +34,25 @@ import {
   rateText,
   ratesOf,
   shardsFor,
+  BELTS,
+  SINK_POWER,
+  perMinute,
+  piecePower,
   powerAt,
+  powerOf,
   sinkPoints,
   wiringOf,
   wiringSteps,
   type Port,
 } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
-import { openChooser, type Choice } from "./chooser";
+import { openChooser, type Choice, type Facts } from "./chooser";
 import { $, el, follow, pullLine, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import { GATE, addOutpost, bundlesAt, copyOutpost, dissolve, endsFor, moveInto, outpostOf, outpostsIn, pathTo, placesIn, shownAs, tradeOf, type Bundle } from "./outposts";
 import { INSIDE, insideOf, type Inside } from "./inside";
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
-import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
+import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, spreadOf, stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
@@ -216,19 +221,38 @@ const makes = (s: Source) =>
     .filter(([, v]) => v > 0)
     .map(([i, v]) => `${number(v)} ${itemName(i)}${unit(i)}`)
     .join(", ");
-/** What a recipe needs and makes in a minute. */
-function recipeText(recipe: string) {
-  const { in: needs, out } = ratesOf(RECIPES[recipe]),
-    list = (l: typeof needs) => l.map(([i, v]) => `${number(v)} ${itemName(i)}${unit(i)}`).join(", ");
-  return [...(needs.length ? ["Needs " + list(needs)] : []), "Makes " + list(out)].join(". ");
+/** What a row says about something that makes items: its main product at the right side, and what goes in below its name. */
+function factsOf(name: string, net: Record<string, number>, main: string | undefined, power: number): Facts {
+  const text = (i: string) => `${rateText(i, Math.abs(net[i]))} ${itemName(i)}`,
+    needs = Object.keys(net).filter((i) => net[i] < 0),
+    others = Object.keys(net).filter((i) => net[i] > 0 && i !== main),
+    // The name says most products already.
+    made = main && (others.length || !name.includes(itemName(main))) ? [itemName(main), ...others.map(text)].join(" + ") : "";
+  return {
+    rate: main && rateText(main, net[main]),
+    sub: [needs.map(text).join(" + "), made].filter(Boolean).join(" → ") || "Makes nothing",
+    power: power > 0 ? `${number(power)} MW` : undefined,
+  };
 }
+const sourceFacts = (s: Source): Facts => {
+    const m = mineOf(s.key),
+      facts = factsOf(s.name, s.piece.net, mainItem(s), piecePower(s.piece));
+    if (m) return { ...facts, sub: kindOf(m.machine).name + (m.item === "Desc_Water" ? "" : `, ${m.purity} node`) };
+    return facts;
+  },
+  recipeFacts = (recipe: string): Facts => {
+    const { in: needs, out } = ratesOf(RECIPES[recipe]);
+    return factsOf(RECIPES[recipe].name, Object.fromEntries([...needs.map(([i, v]) => [i, -v]), ...out]), out[0][0], powerOf(RECIPES[recipe]));
+  },
+  sinkFacts = (rate: string): Facts => ({ rate, sub: "Leftover parts → points for coupons", power: `${SINK_POWER} MW` });
 interface Entries {
   part: string;
   title: string;
-  list: { name: string; sub: string; source: () => Source }[];
+  list: { name: string; facts: () => Facts; source: () => Source }[];
 }
 const BLUEPRINTS = "Blueprints",
-  MACHINERY = "Machines";
+  MACHINERY = "Machines",
+  ALTERNATES = "Alternates";
 /** What a person can add, with a text in its name or its products: blueprints, and single machines. */
 function entries(q: string): Entries[] {
   return (
@@ -238,7 +262,7 @@ function entries(q: string): Entries[] {
         "Your blueprints",
         [...sources.values()]
           .filter((s) => s.key.startsWith("file:") && (s.name + makes(s)).toLowerCase().includes(q))
-          .map((s) => ({ name: s.name, sub: [makes(s) || "Makes nothing", ...s.piece.notes].join(". "), source: () => s })),
+          .map((s) => ({ name: s.name, facts: () => sourceFacts(s), source: () => s })),
       ],
       [
         BLUEPRINTS,
@@ -246,21 +270,24 @@ function entries(q: string): Entries[] {
         (example?.EXAMPLES ?? [])
           .filter((g) => (q ? g.name.toLowerCase().includes(q) : g.full && !g.alt))
           .sort((a, b) => +!!b.full - +!!a.full)
-          .map((g) => ({ name: g.name, sub: "", source: () => fromExample(g.id)! })),
+          .map((g) => ({ name: g.name, facts: () => sourceFacts(fromExample(g.id)!), source: () => fromExample(g.id)! })),
       ],
-      ...MACHINES.map(({ name, recipes }) => [
-        MACHINERY,
-        name,
-        recipes
-          .filter((r) => [name, RECIPES[r].name, ...RECIPES[r].out.map(([i]) => itemName(i))].join("\n").toLowerCase().includes(q))
-          .map((r) => ({ name: RECIPES[r].name, sub: recipeText(r), source: () => machine(machineKey(r))! })),
-      ]),
+      ...[false, true].flatMap((alternate) =>
+        MACHINES.map(({ name, recipes }) => [
+          alternate ? ALTERNATES : MACHINERY,
+          name,
+          recipes
+            .filter((r) => isAlternate(r) === alternate && [name, RECIPES[r].name, ...RECIPES[r].out.map(([i]) => itemName(i))].join("\n").toLowerCase().includes(q))
+            .map((r) => ({ name: shortName(r), facts: () => recipeFacts(r), source: () => machine(machineKey(r))! })),
+        ]),
+      ),
       [
         MACHINERY,
         "Mines, pumps and sinks",
-        [...RAW.map((i) => ({ name: mineName(i), sub: "", source: () => mine(mineKey(i))! })), { name: SINK_NAME, sub: "Takes what is left over", source: sink }].filter((c) =>
-          c.name.toLowerCase().includes(q),
-        ),
+        [
+          ...RAW.map((i) => ({ name: mineName(i), facts: () => sourceFacts(mine(mineKey(i))!), source: () => mine(mineKey(i))! })),
+          { name: SINK_NAME, facts: () => sinkFacts(`up to ${perMinute(BELTS.at(-1)!, false)}`), source: sink },
+        ].filter((c) => c.name.toLowerCase().includes(q)),
       ],
     ] as [string, string, Entries["list"]][]
   ).map(([part, title, list]) => ({ part, title, list }));
@@ -677,8 +704,6 @@ function moveTo(ids: string[], where: string, choose = true) {
   });
   if (where === "new") $("outpost-name").focus();
 }
-const nodeText = (m?: Mine) =>
-  m ? `, ${m.item === "Desc_Water" ? "" : `${m.purity} node`}${MINERS.includes(m.machine) ? `, Miner Mk.${m.machine.at(-1)}` : ""}`.replace(/^, $/, "") : "";
 const groupsOf = (l: [string, Choice[]][]) => l.map(([title, choices]) => ({ title, choices }));
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
@@ -698,18 +723,17 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         here: Choice[] = [],
         rest: Choice[] = [];
       for (const e of ends) {
-        const last = out && sinkPoints(e.item) && { name: SINK_NAME, sub: `Takes what is left over, ${points(e.item)} each` };
-        const rate = (s: Source) => `${out ? "Needs" : "Makes"} ${number(Math.abs(s.piece.net[e.item]))}${unit(e.item)}${many ? " " + itemName(e.item) : ""}`,
-          fit = (c: Choice) => (c.name + (c.words ?? "")).toLowerCase().includes(text) && c;
+        const last = out && sinkPoints(e.item) && { name: SINK_NAME, facts: () => sinkFacts(`${points(e.item)} each`) };
+        const fit = (c: Choice) => (c.name + (c.words ?? "")).toLowerCase().includes(text) && c;
         for (const s of out ? users(e.item, true) : candidates(e.item)) {
-          const c = fit({ name: s.name, sub: rate(s) + nodeText(mineOf(s.key)), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) }),
+          const c = fit({ name: s.name, facts: () => sourceFacts(s), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) }),
             alt = example?.EXAMPLES.find((g) => "example:" + g.id === s.key)?.alt;
           if (c) (s.key.startsWith("file:") ? own : mineOf(s.key) ? ground : alt ? other : samples).push(c);
         }
         for (const { recipe, alternate } of recipesFor(e.item, !out)) {
           const s = machine(machineKey(recipe))!,
             net = s.piece.net[e.item] ?? 0,
-            c = (out ? net < 0 : net > 0) && fit({ name: s.name, sub: rate(s), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) });
+            c = (out ? net < 0 : net > 0) && fit({ name: s.name, facts: () => sourceFacts(s), words: Object.keys(s.piece.net).map(itemName).join(), run: () => addAt(s, e, drop) });
           if (c) (alternate ? alternates : machines).push(c);
         }
         const awesome = last && fit({ ...last, run: () => addAt(sink(), e, drop) });
@@ -718,7 +742,7 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         for (const card of cards) {
           if (card.id === self || !((out ? card.inputs : card.outputs).some((q) => q.item === e.item) || (out && card.accepts?.(e.item)))) continue;
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
-          const c = fit({ name: card.title, sub: many ? itemName(e.item) : undefined, run: () => joinCards(e, card.id) });
+          const c = fit({ name: card.title, facts: () => ({ sub: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
           if (c) here.push(c);
         }
       }
@@ -744,7 +768,8 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
 }
 /** The tab of the list that was open last. The browser remembers it. */
 const ADD_TAB = LIVE + " add";
-let addTab = setting(ADD_TAB) === BLUEPRINTS ? BLUEPRINTS : MACHINERY;
+const ADD_TABS = [MACHINERY, ALTERNATES, BLUEPRINTS];
+let addTab = ADD_TABS.find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
 /** Ask what to add where the person pressed, or with no place for its card. */
 function askAny(at: [number, number], node?: [number, number]) {
   // Nobody can add something to a blueprint.
@@ -758,7 +783,7 @@ function askAny(at: [number, number], node?: [number, number]) {
         ...entries(text).map(({ part, title, list }) => ({
           part,
           title,
-          choices: list.map(({ name, sub, source }) => ({ name, sub, run: () => place(source(), corner(65)) })),
+          choices: list.map(({ name, facts, source }) => ({ name, facts, run: () => place(source(), corner(65)) })),
         })),
         {
           part: "Outposts",
@@ -767,7 +792,7 @@ function askAny(at: [number, number], node?: [number, number]) {
             ? [
                 {
                   name: "New outpost",
-                  sub: "A group with a name, for a part of the factory",
+                  facts: () => ({ sub: "A group with a name, for a part of the factory" }),
                   run() {
                     change(() => {
                       pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
@@ -783,10 +808,10 @@ function askAny(at: [number, number], node?: [number, number]) {
     },
     undefined,
     {
-      parts: [MACHINERY, BLUEPRINTS],
+      parts: ADD_TABS,
       open: addTab,
       opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
-      foot: { part: BLUEPRINTS, element: $("load") },
+      head: { part: BLUEPRINTS, element: $("load") },
     },
   );
 }

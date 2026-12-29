@@ -852,6 +852,24 @@ button.open {
   border-color: var(--or);
   outline: none;
 }
+/* What a row says: names at the left side, and numbers at the right side, one below the other. */
+.choices .line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.choices .line > :last-child:not(:first-child) {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.choices .line:first-child small {
+  color: inherit;
+}
+.choices b {
+  font-weight: 600;
+}
 .choices small {
   display: block;
   font-weight: 400;
@@ -955,10 +973,8 @@ button.open {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 10px -14px -14px;
-  padding: 10px 14px;
+  margin-top: 8px;
   font-size: 15px;
-  border-top: 1px solid var(--line);
 }
 .load p {
   flex: 1;
