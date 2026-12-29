@@ -905,9 +905,6 @@ button.open {
   gap: 8px;
   margin-top: 10px;
 }
-.fields.three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
 .fields.stack {
   position: relative;
   grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto;
@@ -950,6 +947,13 @@ input[aria-invalid="true"] {
   font: inherit;
   text-decoration: underline;
 }
+.note {
+  max-width: none;
+  margin: -2px 0 2px;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--soft);
+}
 /* What the page chose is less bright than what the person did. */
 .fields ::placeholder {
   color: #8d909b;
@@ -970,8 +974,8 @@ input[aria-invalid="true"] {
 .unit input {
   padding-inline-end: 62px;
 }
-.three .unit input {
-  padding-inline-end: 26px;
+.unit:has(#limit) input {
+  padding-inline-end: 80px;
 }
 .unit > span {
   position: absolute;

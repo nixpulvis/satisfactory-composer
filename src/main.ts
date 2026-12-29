@@ -1909,7 +1909,7 @@ function showError(input: HTMLElement, ...text: Child[]) {
   const label = input.closest("label")!,
     id = input.id + "-error",
     error = el("p", { id, className: "error all", role: "alert" }, ...text);
-  label.parentElement!.querySelector("#" + id)?.remove();
+  for (const old of [id, input.id + "-note"]) label.parentElement!.querySelector("#" + old)?.remove();
   input.ariaInvalid = "true";
   input.setAttribute("aria-describedby", id);
   if (label.classList.contains("all")) label.after(error);
@@ -2470,11 +2470,18 @@ function placeDetails(p: Place): Node[] {
   // Without a number of the person, the field shows what it makes for the others.
   const feeds = feedsOthers(plan, sources, p.id),
     leave = `Leave it empty to make as much as ${feeds ? "the others need" : "the limits permit"}`,
-    empty = !p.goal ? "as needed" : !p.goal.most ? "" : p.id in result.most ? "as much as possible" : "one copy, because nothing has a limit",
+    // What an empty field means.
+    note = !p.goal
+      ? "As much as the others need."
+      : !p.goal.most
+        ? ""
+        : p.id in result.most
+          ? "As much as the limits permit."
+          : `One ${copyWord(p, 1)}, because nothing has a limit.`,
     goal =
       made.length &&
       field(
-        el("span", {}, "Make", ...(empty ? [el("small", {}, " " + empty)] : [])),
+        "Make",
         withUnit(
           numberInput(
             "goal",
@@ -2497,8 +2504,13 @@ function placeDetails(p: Place): Node[] {
         true,
       ),
     limit = field(
-      m ? (m.item === "Desc_Water" ? "Most pumps" : "Nodes you have") : recipe ? "Most machines" : "Most copies",
-      numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), { props: { placeholder: "No limit" } }),
+      "Limit",
+      withUnit(
+        numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), {
+          props: { placeholder: "None", title: "The most that you build. The whole factory keeps to it." },
+        }),
+        copyWord(p, 2),
+      ),
     ),
     top = topSpeed(s),
     clock = field(
@@ -2513,7 +2525,7 @@ function placeDetails(p: Place): Node[] {
         "%",
       ),
     );
-  fields.append(...(goal ? [goal] : []), limit, ...(made.length ? [clock] : []));
+  fields.append(...(goal ? [goal] : []), ...(goal && note ? [el("p", { id: "goal-note", className: "note all" }, note)] : []), limit, ...(made.length ? [clock] : []));
   const settings: Node[] = [fields],
     short = result.short.find((q) => q.id === p.id),
     // The goals that this limit holds back, of this place or of others.
