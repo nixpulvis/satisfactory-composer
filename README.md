@@ -44,7 +44,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/tabs.ts` | The tabs with the plans, and where the browser keeps them |
 | `src/main.ts` | The page and the 3D view |
 | `src/example` | The example blueprints |
-| `checks`, `tools/browser-test.mjs` | The tests |
+| `checks`, `tools/check.mjs`, `tools/browser-test.mjs` | The tests |
 
 ## The viewer library
 

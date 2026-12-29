@@ -142,13 +142,15 @@ for (const { id, name } of EXAMPLES) {
           [p, q] = plan.places.map((o) => space(o, sources.get(o.source), 1));
         // With less than 8 m between the two, there is no room for a belt.
         if ([0, 2].every((k) => p.min[k] < q.max[k] + 7.9 && q.min[k] < p.max[k] + 7.9)) continue;
-        looks(plan, sources, r, `mine at ${x}, ${z}, turn ${turn}`);
         // The other end of the mine, where the belt is shorter.
-        const before = waysOf(plan, sources, r).ways.get("l").length;
+        const usual = waysOf(plan, sources, r),
+          before = usual.ways.get("l").length;
+        looks(plan, sources, r, `mine at ${x}, ${z}, turn ${turn}`, usual);
         chooseEnds(plan, sources, r);
         if (!plan.places[0].back) continue;
-        looks(plan, sources, r, `mine at ${x}, ${z}, turn ${turn}, the other end`);
-        check(waysOf(plan, sources, r).ways.get("l").length <= before - 4, `mine at ${x}, ${z}, turn ${turn}: the other end is not better`);
+        const other = waysOf(plan, sources, r);
+        looks(plan, sources, r, `mine at ${x}, ${z}, turn ${turn}, the other end`, other);
+        check(other.ways.get("l").length <= before - 4, `mine at ${x}, ${z}, turn ${turn}: the other end is not better`);
         others++;
       }
   check(others > 100, `only ${others} mines use their other end`);
@@ -274,9 +276,10 @@ for (const { id, name } of EXAMPLES) {
         `${s.name}: a full sink`,
       );
       arrange(plan, all, r);
-      const { overflows } = waysOf(plan, all, r);
+      const found = waysOf(plan, all, r),
+        { overflows } = found;
       check(overflows.length === (user ? 1 : 0), `${s.name}: ${overflows.length} Smart Splitters`);
-      looks(plan, all, r, `${itemName(item)} of ${s.name} to a sink`);
+      looks(plan, all, r, `${itemName(item)} of ${s.name} to a sink`, found);
       scenes++;
     }
   check(scenes > 60, `only ${scenes} products go to a sink`);
@@ -484,8 +487,9 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
           size = (k) => Math.max(...boxes.map((b) => b.max[k])) - Math.min(...boxes.map((b) => b.min[k]));
         areas.push(size(0) * size(2));
         check(!work(plan, all).problems.some((q) => /same space/.test(q.text)), `${name}: two are in the same space`);
-        check(!tangled(plan, all, r, waysOf(plan, all, r)), `${name}: the belts are in the way of each other`);
-        looks(plan, all, r, name);
+        const found = waysOf(plan, all, r);
+        check(!tangled(plan, all, r, found), `${name}: the belts are in the way of each other`);
+        looks(plan, all, r, name, found);
         for (const p of plan.places) {
           const { floors, rows } = stackOf(p, all.get(p.source), r.copies[p.id].copies);
           if (stack) check(p.stack === undefined || !p.stack.auto, `${name}: changes the rows that the person chose`);

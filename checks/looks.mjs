@@ -18,10 +18,10 @@ export function finish(text) {
   console.log(text);
 }
 
-/** A belt on the ground never turns back on itself, and it goes around the blueprints. Only its two ends can be in one. */
-export function looks(plan, sources, r, name) {
+/** A belt on the ground never turns back on itself, and it goes around the blueprints. Only its two ends can be in one. found is what waysOf says, if the check knows it already. */
+export function looks(plan, sources, r, name, found = waysOf(plan, sources, r)) {
   const boxes = plan.places.map((p) => space(p, sources.get(p.source), r.copies[p.id].copies));
-  const { ways, utilityLines, splits, joins, overflows, strands } = waysOf(plan, sources, r),
+  const { ways, utilityLines, splits, joins, overflows, strands } = found,
     // All straight parts of a belt or a pipe, with its lifts.
     partsOf = (id) => ways.get(id).path.slice(1).map((q, i) => [ways.get(id).path[i], q]), // prettier-ignore
     room = (l) => (isFluid(l.item) ? 0.65 : 1);
