@@ -32,7 +32,7 @@ const drawsModel = async (page) => {
 const browser = await launch();
 const only = process.argv.slice(2);
 /** Each page draws 3D without a graphics card. If too many are open at the same time, one of them can wait so long that its test gives up. */
-const MOST = Math.max(4, os.availableParallelism() + 2);
+const MOST = Math.max(2, os.availableParallelism());
 let free = MOST;
 const waiting = [];
 const visit = async (what, address, options, f) => {
@@ -735,7 +735,7 @@ await Promise.all([
     check(`stays: another number of nodes moves nothing: ${await moved(order, 99)}`, !(await moved(order, 99)));
     // One more mine for the same foundry, from its input in the graph.
     await page.click("#close");
-    await page.waitForTimeout(200);
+    await drawn(page, 200);
     const from = await page.locator(".card", { hasText: "Steel Ingot Foundry" }).locator(".end.in", { hasText: "Coal" }).locator("i").boundingBox(); // prettier-ignore
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
@@ -1203,7 +1203,7 @@ await Promise.all([
     check("phone: fits", await fits(page));
     await page.locator(".card .name", { hasText: "Stator" }).click();
     // The graph moves the card when its own size changes.
-    await page.waitForTimeout(200);
+    await drawn(page, 200);
     const [d, c] = [await page.locator("#details").boundingBox(), await page.locator(".card.on").boundingBox()];
     check("phone: the details do not cover the blueprint", c.y > 0 && c.y + c.height <= d.y);
     const views = await page.locator(".panes").boundingBox();
