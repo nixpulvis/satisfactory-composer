@@ -192,22 +192,34 @@ export function work(plan: Plan, sources: Sources): Result {
       open: plan.links.filter((l) => l.to === p.id && comesBack(plan, sources, l) && !fresh(l)).map((l) => l.item),
     })),
     links = plan.links.map((l) => ({ ...l, first: early.has(l.id) })),
+    /** Who gets an item that a place has left over. */
+    usersOf = (p: Place, item: string) =>
+      s.spare[p.id][item] > 0.01 ? plan.links.filter((l) => l.from === p.id && l.item === item && !toSink(plan, sources, l)).map((l) => l.to) : [],
     s = solve(stops, links),
     // Where a set output also goes to a sink, it makes all of that output, after the ends of the plan have what they get without that.
     toSinks = places.filter((p) => passes(p) && plan.links.some((l) => l.from === p.id && l.item === p.goal!.item && toSink(plan, sources, l)));
-  if (toSinks.length) {
+  /** Solve again with some goals that are as large as possible. All others stay as they are, and so do the runs in most. */
+  const again = (large: Map<string, string>, most = new Map<string, number>()) => {
     const left = ({ id, piece }: (typeof stops)[number], item: string) =>
         piece.net[item] * s.runs[id] - plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item && !toSink(plan, sources, l) ? s.flows[l.id] : 0), 0),
       { runs, flows, needs, spare } = solve(
         stops.map((q) => {
-          const p = toSinks.find((o) => o.id === q.id),
-            { item } = p?.goal ?? q.goal ?? {};
-          return !item ? q : { ...q, goal: p ? { item, rate: q.piece.net[item], most: true } : { item, rate: left(q, item) } };
+          const own = large.get(q.id),
+            item = own ?? q.goal?.item,
+            limit = most.has(q.id) ? { limit: most.get(q.id) } : {};
+          return !item ? { ...q, ...limit } : { ...q, ...limit, goal: own ? { item, rate: q.piece.net[item], most: true } : { item, rate: left(q, item) } };
         }),
         links,
       );
     Object.assign(s, { runs, flows, needs, spare });
-  }
+  };
+  const set = toSinks.map((p) => [p.id, p.goal!.item] as const);
+  if (set.length) again(new Map(set));
+  // What a machine makes too much of beside its other product stops it. If something that is made from that goes to a sink, more of it is made.
+  const over = places.filter((p) => Object.keys(s.spare[p.id]).some((i) => usersOf(p, i).length)),
+    users = places.filter((q) => over.some((p) => p !== q && Object.keys(s.spare[p.id]).some((i) => usersOf(p, i).some((u) => comesAfter(plan, u, q.id))))),
+    sunk = new Map(users.flatMap((q) => plan.links.filter((l) => l.from === q.id && toSink(plan, sources, l)).map((l) => [q.id, l.item] as const)));
+  if (sunk.size) again(new Map([...sunk, ...set]), new Map(over.map((p) => [p.id, s.runs[p.id]])));
   // All nodes that the person has come first, and then the clock speed.
   const copies = Object.fromEntries(places.map((p) => [p.id, copiesOf(s.runs[p.id], { clock: clock(p), have: p.limit })])),
     short = shortfalls(stops, links, s).map(({ id, by }): Short => {
@@ -262,16 +274,32 @@ export function work(plan: Plan, sources: Sources): Result {
       inLoop = plan.links.some((l) => l.to === p.id && comesAfter(plan, p.id, l.from));
     if (p.goal?.auto && inLoop && s.runs[p.id] < 0.001 && !places.some((q) => q.limit === 0))
       problems.push({ place: p.id, text: `${name} is in a loop that uses more than it makes, so it can't run. Connect another source for one of its inputs.` });
+    // What comes back is less than what goes in, and nothing else brings the item. An input without a connection is not a problem: it comes from outside.
+    for (const [i, rate] of Object.entries(s.needs[p.id])) {
+      if (!(rate > 0.01) || !plan.links.some((l) => l.to === p.id && l.item === i)) continue;
+      const all = -piece.net[i] * s.runs[p.id];
+      problems.push({
+        place: p.id,
+        text: `${name} needs ${number(all)}${unit(i)} of ${itemName(i)}, but only ${number(all - rate)}${unit(i)} comes back to it. Connect another source for the other ${number(rate)}${unit(i)}.`,
+      });
+    }
     // A machine with two products stops when one of them has no place to go.
     for (const i of made) {
       if (made.length < 2 || i === p.goal?.item || !(left[i] > 0.01) || !plan.links.some((l) => l.from === p.id && l.item === i)) continue;
-      const other = made.find((q) => q !== i && !(left[q] > 0.01));
+      const other = made.find((q) => q !== i && !(left[q] > 0.01)),
+        // A fluid can go to a sink as what is made from it.
+        product = plan.links
+          .filter((l) => !sinkPoints(i) && l.from === p.id && l.item === i && sources.has(plan.places.find((q) => q.id === l.to)!.source))
+          .map((l) => mainItem(of(l.to)))
+          .find((o) => o && sinkPoints(o)),
+        // Without what is left over, it makes this much less of its other product.
+        less = other && made.length === 2 ? `${number((left[i] / piece.net[i]) * piece.net[other])}${unit(other)}` : "some";
       problems.push({
         place: p.id,
         text:
-          `${name} has ${number(left[i])}${unit(i)} of ${itemName(i)} left over. It stops when that ${isFluid(i) ? "pipe" : "belt"} is full, so ${sinkPoints(i) ? "sink" : "use"} the rest` +
-          (other ? `, or get some of the ${itemName(other)} from another blueprint.` : ".") +
-          (sinkPoints(i) ? "" : " " + whyNotSunk(i)),
+          `${name} has ${number(left[i])}${unit(i)} of ${itemName(i)} left over. It stops when that ${isFluid(i) ? "pipe" : "belt"} is full, so ${product ? `make more ${itemName(product)} from it and sink that` : sinkPoints(i) ? "sink the rest" : "use the rest"}` +
+          (other ? `, or get ${less} of the ${itemName(other)} from another blueprint.` : ".") +
+          (sinkPoints(i) || product ? "" : " " + whyNotSunk(i)),
         ...(sinkPoints(i) && { sink: i }),
       });
     }
@@ -527,14 +555,18 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
     done.add(p.id);
     for (const [item, v] of Object.entries(sources.get(p.source)!.piece.net)) {
       if (v >= 0 || plan.links.some((l) => l.to === p.id && l.item === item)) continue;
-      // One that comes after this place gives something back, such as water. It is the last choice, and the rest then comes from outside.
-      const makers = plan.places.filter((q) => q.id !== p.id && (sources.get(q.source)?.piece.net[item] ?? 0) > 0);
-      let from = makers.find((q) => !comesAfter(plan, p.id, q.id)) ?? makers[0];
+      // One that comes after this place gives something back, such as water. That is less than what goes in, thus another source comes first, and the
+      // connection for what comes back follows below. Without another source, the page says how much is missing.
+      const makers = plan.places.filter((q) => q.id !== p.id && (sources.get(q.source)?.piece.net[item] ?? 0) > 0),
+        gives = makers[0] && mainItem(sources.get(makers[0].source)!) !== item;
+      let from = makers.find((q) => !comesAfter(plan, p.id, q.id)) ?? (gives ? undefined : makers[0]);
       if (!from) {
         const s = choose(item);
-        if (!s) continue;
-        from = { id: newId(plan.places), source: s.key, x: p.x, y: p.y, z: p.z, turn: p.turn, ...(p.in && { in: p.in }) };
-        plan.places.push(from);
+        if (s && (!gives || mainItem(s) === item)) {
+          from = { id: newId(plan.places), source: s.key, x: p.x, y: p.y, z: p.z, turn: p.turn, ...(p.in && { in: p.in }) };
+          plan.places.push(from);
+        } else from = makers[0];
+        if (!from) continue;
       }
       if (!connect(plan, sources, from, p, item)) todo.push(from);
     }
