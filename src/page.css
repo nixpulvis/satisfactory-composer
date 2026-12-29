@@ -320,7 +320,7 @@ button.icon {
   font-size: 24px;
 }
 .details h3 {
-  margin: 18px 0 6px;
+  margin: 14px 0 4px;
   font-size: 15px;
   color: var(--soft);
 }
@@ -787,7 +787,7 @@ button.open {
   padding-left: 1.4em;
 }
 .details ul li {
-  padding: 8px 0;
+  padding: 5px 0;
   border-top: 1px solid var(--line);
 }
 .pair {
@@ -815,20 +815,53 @@ button.open {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.joint {
-  align-items: center;
-  font-size: 15px;
+/* The items that go in and out: one line for each, if its connection fits beside it. */
+.details .items li {
+  padding: 3px 0;
+  border: 0;
 }
-.joint > button {
-  min-height: 32px;
+.details .items {
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.goes {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  min-width: 0;
+}
+.joint {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
   font-size: 14px;
+  color: var(--soft);
+}
+.joint button {
+  font-size: inherit;
+  color: #fff;
+  line-height: 1.3;
 }
 .joint button.off {
-  width: 32px;
-  font-size: 22px;
-  text-align: center;
+  justify-content: center;
+  width: 20px;
+  height: 24px;
+  font-size: 18px;
   text-decoration: none;
   color: var(--soft);
+}
+.joint button.off:hover {
+  color: #fff;
+}
+.items .quiet {
+  min-height: 0;
+  font-size: 15px;
+}
+.items .pair {
+  gap: 6px;
+}
+.pair + .pair .joint {
+  padding-inline-start: 10px;
 }
 .big {
   margin-top: 2px;
@@ -913,6 +946,26 @@ p + .fields {
 }
 .details ::-webkit-inner-spin-button {
   display: none;
+}
+/* What Reflow chose is less bright than what the person did. */
+.stack.auto input {
+  color: var(--soft);
+}
+.stack + .soft {
+  margin-top: 6px;
+  font-size: 14px;
+}
+.chip {
+  min-height: 20px;
+  padding: 0 7px;
+  font-size: 12px;
+  border-radius: 10px;
+  color: var(--soft);
+}
+.chip[aria-pressed="true"] {
+  color: #fff;
+  background: #43454f;
+  border-color: transparent;
 }
 .actions {
   display: flex;

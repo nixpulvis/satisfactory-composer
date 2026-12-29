@@ -2193,44 +2193,41 @@ function details(): Node[] {
   if (chosen) return (isSink(sourceOf(byId(chosen))) ? sinkDetails : placeDetails)(byId(chosen));
   return wire ? wayDetails() : many.length ? severalDetails() : [];
 }
-/** An item of a blueprint, with the blueprints at the other end. */
+/** An item of a blueprint, with the blueprints at the other end. One connection is on the line of the item, and more of them are below it. */
 function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string) {
   const links = plan.links.filter((l) => (out ? l.from : l.to) === p.id && l.item === i),
     one = (l: Plan["links"][number]) => {
       const name = sourceOf(byId(out ? l.to : l.from)).name;
       return el(
-        "div",
-        { className: "pair joint" },
-        el(
-          "span",
-          {},
-          out ? "to " : "from ",
-          button(name, () => goTo(out ? l.to : l.from)),
-          ...(links.length > 1 ? [` ${number(result.flows[l.id] ?? 0)}${unit(i)}`] : []),
-        ),
+        "span",
+        { className: "joint" },
+        el("span", { ariaHidden: "true" }, out ? "→" : "←"),
+        button(name, () => goTo(out ? l.to : l.from), { ariaLabel: `${out ? "to" : "from"} ${name}` }),
         button("×", () => change(() => (plan.links = plan.links.filter((q) => q !== l))), { ariaLabel: `Disconnect ${name}`, title: "Disconnect", className: "off" }),
       );
     },
-    connect = button("Connect", () => {
-      const { left, top } = connect.getBoundingClientRect();
-      askFor([{ id: p.id, item: i, out }], [left, top], {});
-    });
-  connect.id = `connect-${i}`;
-  connect.ariaLabel = `Connect ${itemName(i)}`;
-  // Something is left, and it is not what the blueprint is for.
-  const left = out ? (result.spare[p.id]?.[i] ?? 0) : 0,
+    row = (left: Child[], right: string) => el("div", { className: "pair" }, el("span", { className: "goes" }, ...left), el("span", {}, right)),
+    connect = button(
+      "Connect",
+      () => {
+        const { left, top } = connect.getBoundingClientRect();
+        askFor([{ id: p.id, item: i, out }], [left, top], {});
+      },
+      { id: `connect-${i}`, ariaLabel: `Connect ${itemName(i)}`, className: "quiet" },
+    ),
+    // Something is left, and it is not what the blueprint is for.
+    left = out ? (result.spare[p.id]?.[i] ?? 0) : 0,
     rest =
       left > 0.01 &&
       sinkPoints(i) &&
       (links.length || i !== mainItem(sourceOf(p))) &&
-      button(`Sink the ${links.length ? `other ${number(left)}${unit(i)}` : "rest"}`, () => sinkRest(p, i));
+      button(`Sink the ${links.length ? `other ${number(left)}${unit(i)}` : "rest"}`, () => sinkRest(p, i), { className: "quiet" });
   return el(
     "li",
     {},
-    pair(itemName(i), rateText(i, rate) + (more ? `, ${more}` : "")),
-    ...links.map(one),
-    ...(links.length ? [] : [el("div", { className: "joint" }, connect)]),
-    ...(rest ? [el("div", { className: "joint" }, rest)] : []),
+    row([el("span", {}, itemName(i)), ...(links.length === 1 ? links.map(one) : links.length ? [] : [connect])], rateText(i, rate) + (more ? `, ${more}` : "")),
+    ...(links.length > 1 ? links.map((l) => row([one(l)], rateText(i, result.flows[l.id] ?? 0))) : []),
+    ...(rest ? [rest] : []),
   );
 }
 /** The person puts a place somewhere. All others stay where they are, thus they need their places first. */
@@ -2272,7 +2269,9 @@ function sinkDetails(p: Place): Node[] {
       items.length ? `${number(sunk(p.id))}/min, ${number(result.load[p.id].power)} MW` : "Drag an output here. The sink takes only what the other connections leave over.",
     ),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
-    ...(items.length ? [el("h3", {}, "Takes"), el("ul", {}, ...items.map((i) => itemRow(p, i, false, sunk(p.id, i), working ? points(i, sunk(p.id, i)) : undefined)))] : []),
+    ...(items.length
+      ? [el("h3", {}, "Takes"), el("ul", { className: "items" }, ...items.map((i) => itemRow(p, i, false, sunk(p.id, i), working ? points(i, sunk(p.id, i)) : undefined)))]
+      : []),
     el("h3", {}, "Settings"),
     el("div", { className: "fields" }, heightField(p)),
     placeButtons(p),
@@ -2289,12 +2288,31 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
       if (off) Object.assign(i, { disabled: true, title: "An opening is at the side where the next row would be." });
       return i;
     },
-    fixed = !canHaveRows(s);
+    fixed = !canHaveRows(s),
+    auto = !p.stack || !!p.stack.auto,
+    // What the choice changes: the belts, because a row shares them, and the space.
+    marks = (pipe: boolean) => s.piece.ports.filter((q) => q.pipe === pipe).map((q) => (rateAt(plan, p, s, q, result) / copies) * Math.min(columns, copies)), // prettier-ignore
+    needs = [false, true].flatMap((pipe) => {
+      const most = Math.max(0, ...marks(pipe));
+      return most > 0 ? [`Mk.${beltMark(most, pipe)} ${pipe ? "pipes" : "belts"}`] : [];
+    }),
+    { min, max } = space(p, s, copies),
+    size = [0, 2, 1].map((k) => Math.round(max[k] - min[k])).join(" × ");
   return [
     el(
       "div",
-      { className: "stack", role: "group", ariaLabel: "Rows, columns and floors" },
-      el("span", {}, "Rows × columns × floors"),
+      { className: auto ? "stack auto" : "stack", role: "group", ariaLabel: "Rows, columns and floors" },
+      el(
+        "span",
+        {},
+        "Rows × columns × floors ",
+        button("Auto", () => change(() => (auto ? put({ rows, floors }) : (delete p.stack, (p.stack = stackFor(p, s, copies, spreadOf(plan)))))), {
+          id: "auto-stack",
+          className: "chip",
+          ariaPressed: String(auto),
+          title: auto ? "Reflow chooses these. Press to keep them as they are." : "Let Reflow choose these again",
+        }),
+      ),
       input("rows", "Rows", rows, (v) => put({ rows: v, floors }), fixed),
       "×",
       input("columns", "Columns", columns, (v) => {
@@ -2305,25 +2323,15 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
       "×",
       input("floors", "Floors", floors, (v) => put({ rows, floors: v })),
     ),
-    ...(p.most && longest(p) < copies
-      ? [
-          el(
-            "p",
-            { className: "soft" },
-            `One belt or pipe is enough for ${longest(p) === 1 ? "one copy" : longest(p) + " copies"}. Thus no row is longer, and each part has its own.`,
-          ),
-        ]
-      : []),
-    // Back to the choice of the page.
-    ...(p.stack && !p.stack.auto
-      ? [
-          el(
-            "div",
-            { className: "files" },
-            button("Let Reflow choose", () => change(() => (delete p.stack, (p.stack = stackFor(p, s, copies, spreadOf(plan)))))),
-          ),
-        ]
-      : []),
+    el(
+      "p",
+      { className: "soft", id: "stack-needs" },
+      [
+        ...(needs.length ? [`A row of ${Math.min(columns, copies)} needs up to ${needs.join(" and ")}.`] : []),
+        `All ${copies} copies take ${size} m (width × depth × height).`,
+        ...(p.most && longest(p) < copies ? [`One belt or pipe is enough for ${longest(p) === 1 ? "one copy" : longest(p) + " copies"}, thus no row is longer.`] : []),
+      ].join(" "),
+    ),
   ];
 }
 /** The name of an opening, from the item that it has in this plan. */
@@ -2449,7 +2457,7 @@ function placeDetails(p: Place): Node[] {
   settings.push(el("div", { className: "fields" }, heightField(p)));
 
   const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)),
-    rows = (title: string, l: string[], out: boolean) => (l.length ? [el("h3", {}, title), el("ul", {}, ...l.map((i) => row(i, out)))] : []);
+    rows = (title: string, l: string[], out: boolean) => (l.length ? [el("h3", {}, title), el("ul", { className: "items" }, ...l.map((i) => row(i, out)))] : []);
   const parts: Node[] = [...rows("Makes", made, true), ...rows("Needs", needed, false)];
   if (needed.some((i) => !plan.links.some((l) => l.to === p.id && l.item === i) && standardFor(p)(i)))
     parts.push(

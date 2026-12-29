@@ -726,6 +726,11 @@ await Promise.all([
     await placed(page);
     await page.locator(".card .name", { hasText: "Rotor Assembler" }).click();
     check(`layout: Reflow puts nine copies in rows: ${await values()}`, (await values()).join() === "3,3,1");
+    const needs = () => page.locator("#stack-needs").innerText(),
+      three = await needs();
+    check(`layout: says what the rows need: ${three}`, /^A row of 3 needs up to Mk\.2 belts\. All 9 copies take \d+ × \d+ × \d+ m/.test(three));
+    await put("#rows", 1);
+    check(`layout: a longer row needs a faster belt: ${await needs()}`, /^A row of 9 needs up to Mk\.3 belts/.test(await needs()));
     await put("#rows", 3);
     check("layout: three rows", (await values()).join() === "3,3,1");
     await put("#floors", 3);
@@ -749,10 +754,13 @@ await Promise.all([
     const rotor = (p) => p.places.find((q) => q.stack && !q.stack.auto);
     check("layout: the slider keeps the rows of the person", rotor(small)?.stack.rows === 2 && rotor(large)?.stack.rows === 2);
     await slide("0");
-    await page.getByText("Let Reflow choose").click();
+    await page.click("#auto-stack");
     await placed(page);
     const [rows, , floors] = await values();
-    check(`layout: compact uses rows and floors: ${rows} and ${floors}`, floors > 1 && !rotor(await saved()) && !(await page.getByText("Let Reflow choose").isVisible()));
+    check(
+      `layout: compact uses rows and floors: ${rows} and ${floors}`,
+      floors > 1 && !rotor(await saved()) && (await page.getAttribute("#auto-stack", "aria-pressed")) === "true",
+    );
     await slide("4");
     check("layout: one row in chains", (await values()).join() === "1,9,1");
     large.places = (await saved()).places;
@@ -1136,7 +1144,7 @@ await Promise.all([
     await page.mouse.up();
     check("sinks: a pull to the card adds an item", (await saved()).links.length === 3 && /600 points\/min/.test(await sink.innerText()));
     await sink.locator(".name").click();
-    check("sinks: tell their power and their points", /140\/min, 30 MW[^]*Iron Plate\s+80\/min, 480 points/.test(await page.locator("#chosen").innerText()));
+    check("sinks: tell their power and their points", /140\/min, 30 MW[^]*Iron Plate\s[^/]*\s80\/min, 480 points/.test(await page.locator("#chosen").innerText()));
     await page.keyboard.press("Delete");
     check("sinks: the Delete key removes one", (await saved()).places.length === 2 && (await saved()).links.length === 1);
     await page.reload();
@@ -1164,7 +1172,7 @@ await Promise.all([
     check("machines: adds one with its recipe", /^Constructor: Iron Plate\s+1 machine at 100%/.test(await chosen()));
     await page.fill("#goal", "90");
     await page.press("#goal", "Tab");
-    check("machines: as many as the rate needs", /5 machines at 90%/.test(await chosen()) && /Iron Ingot\s+135\/min/.test(await chosen()));
+    check("machines: as many as the rate needs", /5 machines at 90%/.test(await chosen()) && /Iron Ingot\s[^/]*\s135\/min/.test(await chosen()));
     // An input offers machines before blueprints.
     await card("Constructor: Iron Plate").locator(".end.in").click();
     const groups = await page.locator(".choices h3").allInnerTexts();
@@ -1177,7 +1185,7 @@ await Promise.all([
     // Another recipe keeps the connections for its items.
     await card("Constructor: Iron Plate").locator(".name").click();
     await page.selectOption("#recipe", { label: "Iron Rod" });
-    check("machines: another recipe keeps what fits", (await saved()).links.length === 2 && /Iron Rod\s+15\/min/.test(await chosen()));
+    check("machines: another recipe keeps what fits", (await saved()).links.length === 2 && /Iron Rod\s[^/]*\s15\/min/.test(await chosen()));
     await page.selectOption("#recipe", { label: "Wire" });
     check("machines: another recipe lets go of the rest", (await saved()).links.length === 1);
     await page.click("#undo");
