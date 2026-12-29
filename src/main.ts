@@ -2583,7 +2583,7 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
 }
 /** If a person marked it as built. More copies than then are still to build. */
 const isBuilt = (p: Place) => !!p.built && p.built >= result.copies[p.id].copies;
-/** How many copies are built, and a box for all of them. If there is only one copy, the box is enough. */
+/** How many copies are built, and a box for all of them. */
 function builtFields(p: Place): { box: HTMLInputElement; count: Node[] } {
   const { copies } = result.copies[p.id],
     { name } = sourceOf(p),
@@ -2603,10 +2603,9 @@ function builtFields(p: Place): { box: HTMLInputElement; count: Node[] } {
     });
   return {
     box,
-    count:
-      copies > 1
-        ? [el("span", { className: "steps" }, step("−", -1, "One less is built"), el("span", {}, `${number(done)} of ${number(copies)}`), step("+", 1, "One more is built"))]
-        : [],
+    count: copies
+      ? [el("span", { className: "steps" }, step("−", -1, "One less is built"), el("span", {}, `${number(done)} of ${number(copies)}`), step("+", 1, "One more is built"))]
+      : [],
   };
 }
 /** What to place in the game, and the settings of its machines. */

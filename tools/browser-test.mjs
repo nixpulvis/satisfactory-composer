@@ -676,6 +676,10 @@ await Promise.all([
     await factory();
     await steps().getByTitle("One less is built").click();
     check("details: the list of the factory counts too", /1 of 3/.test(await steps().innerText()) && (await saved()).places.some((p) => p.built === 1));
+    check(
+      "details: one copy has the same buttons",
+      (await page.locator(".to-build .steps").count()) === (await page.locator(".to-build li").count()) && /0 of 1/.test(await page.locator(".to-build").first().innerText()),
+    );
     const whole = await list("#added");
     check(
       `details: the factory has all that is added: ${JSON.stringify(whole)}`,
