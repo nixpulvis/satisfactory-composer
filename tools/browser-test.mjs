@@ -57,6 +57,8 @@ const visitNow = async (what, address, options, f) => {
     await f(s.page);
   } catch (e) {
     check(`${what}: ${String(e).split("\n")[0]}`, false);
+    // What Playwright waited for.
+    console.log(String(e));
   }
   check(`${what}: no errors ${s.errors.join(" ")}`, !s.errors.length);
   check(`${what}: asks no other site for anything ${s.blocked.join(" ")}`, !s.blocked.length);
@@ -2342,7 +2344,7 @@ await Promise.all([
     check("loop: the connections depend only on where the cards are", (await ways()) === end);
   }),
   visit("storage", "", { width: 1600, height: 900 }, async (page) => {
-    const { add, saved, card } = toolsOf(page);
+    const { add, saved, card, shut } = toolsOf(page);
     await add("Iron Ingot Smelter");
     await page.fill("#goal", "180");
     await page.press("#goal", "Tab");
@@ -2386,7 +2388,8 @@ await Promise.all([
       /Only 180\/min is possible/.test(await page.locator("#chosen").innerText()) && /180 of 200\/min/.test(await depot.innerText()),
     );
     await ask("50");
-    await page.keyboard.press("Escape");
+    // The button of the numbers moves while the details close.
+    await shut();
     await page.click("#summary");
     check(
       "storage: the whole plan lists what is stored",
