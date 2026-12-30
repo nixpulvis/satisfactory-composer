@@ -144,3 +144,30 @@ export function pullLine(x: number, y: number, out: boolean) {
     end: () => s.remove(),
   };
 }
+/**
+ * A press in a field, or the Tab key, selects its whole text, so that what the person types takes its place. A second press puts the cursor
+ * in the text, and a drag selects a part of it.
+ */
+export function selectFields() {
+  let press: PointerEvent | undefined, fresh: HTMLInputElement | undefined;
+  const forget = () => (press = fresh = undefined);
+  addEventListener(
+    "pointerdown",
+    (e) => {
+      forget();
+      press = e;
+    },
+    true,
+  );
+  addEventListener("keydown", forget, true);
+  addEventListener("focusin", ({ target }) => {
+    if (!(target instanceof HTMLInputElement) || !/^(text|number)$/.test(target.type)) return;
+    // A press in the field itself can become a drag, and the browser puts the cursor there after this. Thus it waits for the click.
+    if (press?.target === target) fresh = target;
+    else target.select();
+  });
+  addEventListener("click", (e) => {
+    if (press && fresh && fresh === e.target && Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) <= 5) fresh.select();
+    forget();
+  });
+}
