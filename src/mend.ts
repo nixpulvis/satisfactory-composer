@@ -1,5 +1,6 @@
 // Makes a plan from outside safe to use. A link or a file can be damaged, or somebody changed it by hand, and one bad number must not stop the page.
 import type { OwnFile } from "./loaders.ts";
+import { SPREAD } from "./outposts.ts";
 import { MOST_COUNT, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
 
 /** Farther than this from the middle, nothing can be. The map of the game is about 7,500 m wide. */
@@ -37,8 +38,16 @@ function mendPlace(p: Record<string, unknown>) {
     turn,
   } as unknown as Place;
 }
-const mendOutpost = ({ node, in: up, drawn, id, name }: Record<string, unknown>) =>
-  ({ id, name: typeof name === "string" ? name : "Outpost", ...(isId(up) && { in: up }), ...(isPoint(node) && { node }), ...(drawn === true && { drawn }) }) as Outpost;
+const mendOutpost = ({ node, in: up, drawn, id, name, spread, reflow }: Record<string, unknown>) =>
+  ({
+    id,
+    name: typeof name === "string" ? name : "Outpost",
+    ...(isId(up) && { in: up }),
+    ...(isPoint(node) && { node }),
+    ...(drawn === true && { drawn }),
+    ...(isNumber(spread) && { spread }),
+    ...(reflow === true && { reflow }),
+  }) as Outpost;
 
 type Parts = Pick<Plan, "places" | "links"> & { outposts: Outpost[]; files: OwnFile[] };
 /** The parts of a plan, without what the page can't use. */
@@ -73,5 +82,7 @@ export function readPlan(text: string): Plan & Parts {
   const parts = mendParts(data);
   // A plan can be empty, but not all of it bad.
   if (data.places.length && !parts.places.length) throw new Error("not a plan");
+  // Older plans have one step for all.
+  for (const o of parts.outposts) o.spread ??= isNumber(data.spread) ? data.spread : SPREAD.usual;
   return { ...parts, manual: !!data.manual, drawn: !!data.drawn, ...(isNumber(data.spread) && { spread: data.spread }) };
 }

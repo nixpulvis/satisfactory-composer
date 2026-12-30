@@ -1,16 +1,12 @@
 // Puts the blueprints of a plan at their places on the ground. The person chooses between two ends: each chain in a lane of its own, or the least
 // area with short belts. In the middle, the blueprints stand in columns.
 import { mineOf } from "./mines.ts";
-import { placesIn, shownAs, type Level } from "./outposts.ts";
+import { SPREAD, pathTo, placesIn, shownAs, spreadOf, type Level } from "./outposts.ts";
 import { AISLE, AWAY, GAP, GRID, forward, inOrder, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 import { canStack, portAt, space, stackOf } from "./stack.ts";
 import { span, type Vec2 } from "./router.ts";
 import { strandsOf } from "./strands.ts";
 import { TRIES, long3, tangled, waysOf } from "./ways.ts";
-
-/** The steps from the least area to the most space. */
-export const SPREAD = { least: 0, usual: 2, most: 4 };
-export const spreadOf = (plan: Plan) => Math.min(SPREAD.most, Math.max(SPREAD.least, Math.round(plan.spread ?? SPREAD.usual)));
 
 /** The space around an outpost. */
 const APART = [16, 24, 32, 32, 48],
@@ -117,24 +113,71 @@ export function stackFor(p: Place, s: Source, copies: number, spread: number): P
 }
 
 const found = new Map<string, Pick<Place, "id" | "x" | "y" | "z" | "turn" | "stack">[]>();
-/** Put all places on the ground. An outpost is arranged by itself, and stands apart. */
-export function arrange(plan: Plan, sources: Sources, result: Pick<Result, "copies" | "flows">) {
+/** Put all places on the ground, or only those in an outpost. An outpost in it is arranged by itself, with its own step, and stands apart. */
+export function arrange(plan: Plan, sources: Sources, result: Pick<Result, "copies" | "flows">, id?: Level) {
   const { copies, flows } = result,
-    spread = spreadOf(plan),
+    places = placesIn(plan, id),
+    spread = spreadOf(plan, id),
     // The search takes a moment, and most changes, such as another name, need no new one.
     all = JSON.stringify([
       plan.places.map((p) => [p.id, p.source, p.in, copies[p.id]?.copies, p.stack?.auto ? 0 : p.stack, sources.get(p.source)?.piece.min, sources.get(p.source)?.piece.max, p.most]),
       // How much they carry says something only where one belt is not enough.
       plan.links.map((l) => [l.id, l.from, l.fromPort, l.to, l.toPort, l.way, plan.places.some((p) => p.most && (p.id === l.from || p.id === l.to)) && flows[l.id]]),
-      plan.outposts?.map((o) => [o.id, o.in]),
+      plan.outposts?.map((o) => [o.id, o.in, spreadOf(plan, o.id)]),
     ]),
-    key = spread + all,
+    key = [spread, id, all].join(),
     old = found.get(key);
-  if (old) return void plan.places.forEach((p, i) => Object.assign(p, old[i]));
-  for (const p of plan.places) p.back = p.front = p.turned = undefined;
-  level(plan, sources, result, spread, undefined, all);
+  if (old) return void places.forEach((p, i) => Object.assign(p, old[i]));
+  for (const p of places) p.back = p.front = p.turned = undefined;
+  level(plan, sources, result, spread, id, id ? undefined : all);
   if (found.size > 20) found.delete(found.keys().next().value!);
-  found.set(key, plan.places.map(({ id, x, y, z, turn, stack }) => ({ id, x, y, z, turn, stack }))); // prettier-ignore
+  found.set(key, places.map(({ id, x, y, z, turn, stack }) => ({ id, x, y, z, turn, stack }))); // prettier-ignore
+}
+
+/** Arrange only what is in an outpost. Nothing else moves. The outpost keeps its corner, and if it has no room there, all of it goes to the nearest place that is free. */
+export function arrangeIn(plan: Plan, sources: Sources, result: Pick<Result, "copies" | "flows">, id: string) {
+  const spaceOf = (places: Place[]): Box | undefined => {
+      const all = places.flatMap((p) => {
+        const s = sources.get(p.source);
+        return s ? [space(p, s, Math.max(1, result.copies[p.id]?.copies ?? 1))] : [];
+      });
+      if (!all.length) return;
+      const [x0, z0] = [0, 2].map((k) => Math.min(...all.map((b) => b.min[k]))),
+        [x1, z1] = [0, 2].map((k) => Math.max(...all.map((b) => b.max[k])));
+      return { x0, z0, w: x1 - x0, l: z1 - z0 };
+    },
+    inside = placesIn(plan, id),
+    old = spaceOf(inside);
+  if (!old) return;
+  arrange(plan, sources, result, id);
+  const now = spaceOf(inside)!,
+    // The same foundation as before. Thus it does not creep away when the person moves the slider to and fro.
+    corner = (a: number, b: number) => (Math.floor(a / GRID + 0.01) - Math.floor(b / GRID + 0.01)) * GRID,
+    start: Vec2 = [corner(old.x0, now.x0), corner(old.z0, now.z0)],
+    path = pathTo(plan, id),
+    // What stands beside it, and beside each outpost that it is in.
+    others = path.flatMap(({ id: own, in: level }) => [
+      ...plan.places.filter((p) => p.in === level).map((p) => spaceOf([p])),
+      ...plan.outposts!.filter((o) => o.in === level && o.id !== own).map((o) => spaceOf(placesIn(plan, o.id))),
+    ]).filter((b) => !!b), // prettier-ignore
+    free = ([dx, dz]: Vec2) =>
+      others.every(
+        (b) => now.x0 + dx >= b.x0 + b.w + GAP - 0.1 || now.x0 + dx + now.w + GAP <= b.x0 + 0.1 || now.z0 + dz >= b.z0 + b.l + GAP - 0.1 || now.z0 + dz + now.l + GAP <= b.z0 + 0.1,
+      ),
+    far = ([dx, dz]: Vec2) => Math.abs(dx - start[0]) + Math.abs(dz - start[1]);
+  let best = start;
+  if (!free(start)) {
+    // The nearest free place touches the space of others, or it is in line with the old one.
+    const xs = [start[0], ...others.flatMap((b) => [up(b.x0 + b.w + GAP - now.x0), -up(now.x0 + now.w + GAP - b.x0)])],
+      zs = [start[1], ...others.flatMap((b) => [up(b.z0 + b.l + GAP - now.z0), -up(now.z0 + now.l + GAP - b.z0)])];
+    let least = Infinity;
+    for (const x of xs)
+      for (const z of zs) {
+        const v = far([x, z]);
+        if (v < least && free([x, z])) [best, least] = [[x, z], v];
+      }
+  }
+  for (const p of inside) ((p.x += best[0]), (p.z += best[1]));
 }
 
 /** The layout that the search found one step before the least area, and the plan that it is for. Who moves the slider step by step needs it again. */
@@ -193,7 +236,7 @@ function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flow
   for (const o of plan.outposts ?? []) {
     const inside = placesIn(plan, o.id);
     if (o.in !== id || !inside.length) continue;
-    const box = level(plan, sources, work, spread, o.id),
+    const box = level(plan, sources, work, spreadOf(plan, o.id), o.id),
       by = APART[spread],
       [x0, z0] = [box.x0 - by, box.z0 - by],
       at = inside.map((p): Vec2 => [p.x, p.z]);

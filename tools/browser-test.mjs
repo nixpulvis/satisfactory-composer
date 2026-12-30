@@ -546,6 +546,30 @@ await Promise.all([
     }
     check("outposts: four times R changes nothing", JSON.stringify(await spots()) === JSON.stringify(before));
     check("outposts: rotating changes no number", (await sums()) === numbers);
+    // Each outpost has its own step of the slider, and its Reflow moves nothing else.
+    await page.click('#views [value="both"]');
+    const step = () => page.inputValue("#spread"),
+      slide = async (v) => {
+        await page.locator("#spread").fill(v);
+        await placed(page);
+      },
+      only = (now, old, level) => now.every((q, i) => q.level === level || q.at === old[i].at) && now.some((q, i) => q.at !== old[i].at);
+    await slide("1");
+    const factory = await spots();
+    await works.locator(".name").dblclick();
+    check(`outposts: a new one starts with the step of the factory: ${await step()}`, (await step()) === "2");
+    await slide("4");
+    const wide = await spots();
+    check("outposts: the slider in one moves nothing else", only(wide, factory, "o1"));
+    await slide("0");
+    check("outposts: also to less space", only(await spots(), factory, "o1"));
+    await page.click("#undo");
+    await placed(page);
+    check("outposts: Undo takes one step of it back", JSON.stringify(await spots()) === JSON.stringify(wide) && (await step()) === "4");
+    await way.locator("button").first().click();
+    const steps = await saved();
+    check(`outposts: the factory keeps its step: ${await step()}`, (await step()) === "1" && steps.spread === 1 && steps.outposts[0].spread === 4);
+    await page.click('#views [value="graph"]');
     await works.locator(".name").click();
     await page.click("#copy");
     await page.keyboard.press("Control+v");

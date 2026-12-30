@@ -1,7 +1,7 @@
 // Large factories, where one belt or pipe is not enough for a connection.
 import { isFluid, itemName, markFor, pieceOf } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
-import { SPREAD } from "../src/arrange.ts";
+import { SPREAD } from "../src/outposts.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { fill, makersOf, work } from "../src/plan.ts";

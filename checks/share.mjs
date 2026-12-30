@@ -20,7 +20,7 @@ const same = (a, b, text) => check(JSON.stringify(a) === JSON.stringify(b), `${t
       place("b", { limit: 1.5 }),
     ],
     links = [{ id: "a", from: "a", fromPort: "1", to: "b", toPort: "", item: "Desc_Wire", way: "belt" }],
-    outposts = [{ id: "o", name: "<b>", node: [1, 2], drawn: true }],
+    outposts = [{ id: "o", name: "<b>", node: [1, 2], drawn: true, spread: 1 }],
     files = [{ name: "A/B", main: "AAAA", config: "AA" }],
     plan = readPlan(text({ places, links, outposts, files, manual: true, drawn: true, spread: 3 }));
   for (const [k, v] of Object.entries({ places, links, outposts, files, manual: true, drawn: true, spread: 3 })) {
@@ -28,6 +28,8 @@ const same = (a, b, text) => check(JSON.stringify(a) === JSON.stringify(b), `${t
     same(sorted(plan[k]), sorted(v), `a good plan keeps its ${k}`);
   }
 }
+// In older plans, all outposts have the step of the factory.
+for (const spread of [undefined, 4]) same(readPlan(text({ places: [], outposts: [{ id: "o", name: "O" }], spread })).outposts[0].spread, spread ?? 2, "the step of an old outpost");
 // Bad values go, and the rest stays.
 {
   const bad = [NaN, null, "5", {}, [], -Infinity, 1e300, -3, true],

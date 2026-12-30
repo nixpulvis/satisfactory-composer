@@ -6,7 +6,21 @@ import type { Joint, Outpost, Place, Plan, Result, Sources } from "./plan";
 /** The outpost that is open. Without one, it is the whole factory. */
 export type Level = string | undefined;
 
+/** The steps from the least area to the most space. */
+export const SPREAD = { least: 0, usual: 2, most: 4 };
+
 export const outpostOf = (plan: Plan, id: Level): Outpost | undefined => plan.outposts?.find((o) => o.id === id);
+/** The step of an outpost, or of the factory. */
+export const spreadOf = (plan: Plan, level?: Level) => Math.min(SPREAD.most, Math.max(SPREAD.least, Math.round((outpostOf(plan, level) ?? plan).spread ?? SPREAD.usual)));
+/** The outposts that wait for a new order. One that is in another one of them gets it together with that one. */
+export const waitingIn = (plan: Plan) => (plan.outposts ?? []).filter((o) => o.reflow && !pathTo(plan, o.in).some((q) => q.reflow));
+/** If all blueprints have their places. */
+export const isPlaced = (plan: Plan) => !!plan.manual && !waitingIn(plan).length;
+/** All blueprints stay where they are now. */
+export function keepPlaces(plan: Plan) {
+  plan.manual = true;
+  for (const o of plan.outposts ?? []) delete o.reflow;
+}
 const holder = (plan: Plan, id: string): Level => (plan.places.find((p) => p.id === id) ?? outpostOf(plan, id))?.in;
 
 /** Take out what no plan of the page has, because the page follows the outposts up to the factory: one that is not there, or that is in itself. */
@@ -116,7 +130,7 @@ const newName = (plan: Plan) => {
 export function addOutpost(plan: Plan, level: Level, node?: [number, number]): Outpost {
   let n = 1;
   while (outpostOf(plan, "o" + n)) n++;
-  const o: Outpost = { id: "o" + n, name: newName(plan), ...(level && { in: level }), ...(node && { node }) };
+  const o: Outpost = { id: "o" + n, name: newName(plan), spread: spreadOf(plan, level), ...(level && { in: level }), ...(node && { node }) };
   (plan.outposts ??= []).push(o);
   return o;
 }
