@@ -965,6 +965,32 @@ await Promise.all([
     await open("Iron Ore Mine");
     check("details: a mine has one list of buildings", (await page.locator("#all-buildings").count()) === 1 && !(await page.locator("#other-buildings").count()));
   }),
+  visit("details open at the top", "", { width: 1400, height: 900 }, async (page) => {
+    const open = (name) => page.locator(".card", { hasText: name }).first().locator(".name").click(),
+      top = () => page.locator("#details").evaluate((d) => d.scrollTop),
+      down = async () => {
+        await page.locator("#details").evaluate((d) => (d.scrollTop = 60));
+        check("top: the details scroll", (await top()) === 60);
+      };
+    await flatExample(page);
+    // Low enough that all details have more than what fits.
+    await page.setViewportSize({ width: 1400, height: 500 });
+    await drawn(page, 200);
+    await open("Stator Assembler");
+    await down();
+    await page.locator("#clock").evaluate((e) => ((e.value = "150"), e.dispatchEvent(new Event("change"))));
+    await placed(page);
+    check(`top: a change in the open details does not scroll them: ${await top()}`, (await top()) === 60);
+    await open("Rotor Assembler");
+    check(`top: the next blueprint opens at the top: ${await top()}`, (await top()) === 0);
+    await down();
+    await page.click("#close");
+    await open("Rotor Assembler");
+    check(`top: the same blueprint opens again at the top: ${await top()}`, (await top()) === 0);
+    await down();
+    await page.click("#way [aria-current]");
+    check(`top: the numbers of the plan open at the top: ${await top()}`, (await top()) === 0);
+  }),
   // Two blueprints share a belt of ingots. One of them needs few, thus its belts are slower than in its file, inside and outside.
   visit("slow", "", {}, async (page) => {
     const at = { y: 0, turn: 0 },
