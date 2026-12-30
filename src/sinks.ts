@@ -18,6 +18,17 @@ export const DEPOT_NAME = "Dimensional Depot";
 export const UPLOADS = [15, 30, 60, 120, 240];
 /** The research counts for all depots of a game. Without a word of the person, it is that of a new game. */
 export const uploadOf = (plan: Pick<Plan, "upload">) => plan.upload ?? UPLOADS[0];
+/** What each item gets of a full belt. A merger takes from its inputs in turn, thus all get the same, and what one of them does not need goes to the others. */
+export function shareOf(rates: Record<string, number>, most: number): Record<string, number> {
+  const some = Object.entries(rates).sort(([, a], [, b]) => a - b);
+  return Object.fromEntries(
+    some.map(([item, rate], i) => {
+      const part = Math.min(rate, Math.max(0, most) / (some.length - i));
+      most -= part;
+      return [item, part];
+    }),
+  );
+}
 /** Each container with a Dimensional Depot Uploader on top. No place in a plan has it, but the layout counts the two as one (stacked.ts). */
 export const STACK = "storage depot";
 export const INDUSTRIAL_STACK = "storage industrial depot";
@@ -162,11 +173,8 @@ export function storedAt(plan: Plan, { id, source, sends }: Place): string[] {
  * bring the rest of them, all with the same rate.
  */
 export function asksOf(plan: Plan, { id, source, asks, points }: Place): Record<string, number> | undefined {
-  if (source === DEPOT && asks) {
-    // It can't ask for more than it uploads.
-    const part = uploadOf(plan) / Object.values(asks).reduce((a, b) => a + b, 0);
-    return part < 1 ? Object.fromEntries(Object.entries(asks).map(([i, rate]) => [i, rate * part])) : asks;
-  }
+  // It can't ask for more than it uploads.
+  if (source === DEPOT && asks) return shareOf(asks, uploadOf(plan));
   if (!points) return asks;
   const free = sunkAt(plan, id).filter((i) => !asks?.[i] && sinkPoints(i) > 0),
     rest = points - Object.entries(asks ?? {}).reduce((sum, [i, rate]) => sum + rate * sinkPoints(i), 0),

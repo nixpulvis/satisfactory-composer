@@ -40,11 +40,13 @@ export interface Past {
 const sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
 
 /** What a container keeps to fill up is an end after it, which asks for that rate. The id of the end is also that of its connection. */
-function withFills(plan: Plan, sources: Sources): { plan: Plan; owner: Map<string, string>; blocked: Set<string>; before: Set<string> } {
+function withFills(plan: Plan, sources: Sources): { plan: Plan; owner: Map<string, string>; blocked: Set<string>; before: Set<string>; rooms: Map<string, number> } {
   const owner = new Map<string, string>(),
     blocked = new Set<string>(),
     before = new Set<string>(),
     uploads = new Map<string, Record<string, number>>(),
+    /** What each of these depots uploads of all its items without a rate. */
+    rooms = new Map<string, number>(),
     links: Joint[] = [],
     ends: Place[] = [],
     places = plan.places.map((p) => {
@@ -58,10 +60,10 @@ function withFills(plan: Plan, sources: Sources): { plan: Plan; owner: Map<strin
         else
           for (const q of depots) {
             const asks = asksOf(plan, q) ?? {},
-              free = new Set(plan.links.filter((l) => l.to === q.id && !asks[l.item]).map((l) => l.item)),
-              room = (uploadOf(plan) - sum(Object.values(asks))) / free.size;
+              room = uploadOf(plan) - sum(Object.values(asks));
             if (!(room > 1e-6)) continue;
             before.add(`${q.id} ${item}`);
+            rooms.set(q.id, room);
             uploads.set(q.id, { ...uploads.get(q.id), [item]: room });
           }
         owner.set(id, p.id);
@@ -70,13 +72,14 @@ function withFills(plan: Plan, sources: Sources): { plan: Plan; owner: Map<strin
       }
       return rest;
     });
-  if (!owner.size) return { plan, owner, blocked, before };
-  const all = places.map((p) => (uploads.has(p.id) ? { ...p, asks: { ...asksOf(plan, p), ...uploads.get(p.id) } } : p));
-  return { plan: { ...plan, places: [...all, ...ends], links: [...plan.links, ...links] }, owner, blocked, before };
+  if (!owner.size) return { plan, owner, blocked, before, rooms };
+  // From here on, the rates are what a depot can upload. For several items together, that is a cap.
+  const all = places.map((p) => (p.source === DEPOT && (p.asks || uploads.has(p.id)) ? { ...p, asks: { ...asksOf(plan, p), ...uploads.get(p.id) } } : p));
+  return { plan: { ...plan, upload: Infinity, places: [...all, ...ends], links: [...plan.links, ...links] }, owner, blocked, before, rooms };
 }
 /** flows are those of the plan with the containers, from the solution before, if there is one. */
 export function pastStorage(real: Plan, sources: Sources, flows?: Record<string, number>): Past {
-  const { plan, owner, blocked, before } = withFills(real, sources),
+  const { plan, owner, blocked, before, rooms } = withFills(real, sources),
     ownerOf = (id: string) => owner.get(id) ?? id,
     stores = plan.places.filter((p) => isStorage(p.source)),
     isStore = new Set(stores.map((p) => p.id)),
@@ -163,7 +166,10 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
     fills: [...owner.keys()],
     blocked,
     before,
-    caps: held.map((h) => ({ id: h.id, rate: h.rate, links: vias.filter((v) => v.item === h.item && v.by.some((q) => q.from === h.place)).map((v) => v.id), rest: [] })),
+    caps: [
+      ...held.map((h) => ({ id: h.id, rate: h.rate, links: vias.filter((v) => v.item === h.item && v.by.some((q) => q.from === h.place)).map((v) => v.id), rest: [] })),
+      ...[...rooms].map(([id, rate]) => ({ id: `upload ${id}`, rate, links: past.links.filter((l) => l.to === id && before.has(`${id} ${l.item}`)).map((l) => l.id), rest: [] })),
+    ],
     held,
     sendOut(_, from, gate, rate) {
       const { item, outpost } = gate,

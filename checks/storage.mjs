@@ -119,6 +119,23 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
     slow(30, { m, n: { of: "Desc_CopperIngot", goal: { item: "Desc_CopperIngot", rate: 90 } }, d }, ["m > d", "n > d of Desc_CopperIngot"]),
     [15, 15],
   );
+  // Each item gets the same, and what one of them leaves goes to the others.
+  {
+    const COPPER = "Desc_CopperIngot",
+      two = (copper, up, more = {}, c) =>
+        slow(
+          up,
+          { m, n: { of: COPPER, goal: { item: COPPER, rate: copper } }, d: { ...d, ...more }, ...(c && { c }) },
+          c ? ["m > c", `n > c of ${COPPER}`, "c > d", `c > d of ${COPPER}`] : ["m > d", `n > d of ${COPPER}`],
+        );
+    carries("a slow depot of two items that come at other rates", two(30, 15), [7.5, 7.5]);
+    carries("a slow depot of an item that brings little", two(3, 15), [12, 3]);
+    carries("a slow depot of two items, one with a rate", two(30, 15, { asks: { [COPPER]: 5 } }), [10, 5]);
+    carries("a slow depot of two items with rates that are too high", two(90, 30, { asks: { [COPPER]: 90, [INGOT]: 10 } }), [10, 20]);
+    const filled = { of: STORAGE, fills: { [INGOT]: 20 } };
+    carries("filling, and a slow depot of two items", two(30, 15, {}, filled), [90, 30, 7.5, 7.5]);
+    carries("filling, and a slow depot of an item that brings little", two(3, 15, {}, filled), [90, 3, 12, 3]);
+  }
   carries("a depot that asks for too much", slow(15, { m: { of: INGOT }, d: { ...d, asks: { [INGOT]: 45 } } }, ["m > d"]), [15]);
   // The output of a container that fills takes all that it can first.
   const fills = { ...box, fills: { [INGOT]: 20 } };

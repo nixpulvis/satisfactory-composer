@@ -3,7 +3,7 @@ import type { Solution } from "satisfactory-blueprint-viewer/plan";
 import { hasRate } from "./gates.ts";
 import { isOpen, shownAs } from "./outposts.ts";
 import { toSink, type Joint, type Plan, type Sources } from "./plan.ts";
-import { asksOf, DEPOT, isStorage, uploadOf } from "./sinks.ts";
+import { asksOf, DEPOT, isStorage, shareOf, uploadOf } from "./sinks.ts";
 
 const sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
 
@@ -53,13 +53,14 @@ export function limitDepots(plan: Plan, sources: Sources, s: Solution): { from: 
   };
   const more: Parameters<typeof give>[] = [];
   for (const p of plan.places) {
-    const over = into(p.id) - speed;
-    if (p.source !== DEPOT || !(over > 1e-6)) continue;
+    if (p.source !== DEPOT || !(into(p.id) - speed > 1e-6)) continue;
     const asks = asksOf(plan, p),
       rests = plan.links.filter((l) => l.to === p.id && !asks?.[l.item]),
-      all = sum(rests.map((l) => s.flows[l.id] ?? 0));
+      comes: Record<string, number> = {};
+    for (const l of rests) comes[l.item] = (comes[l.item] ?? 0) + (s.flows[l.id] ?? 0);
+    const gets = shareOf(comes, speed - (into(p.id) - sum(Object.values(comes))));
     for (const l of rests) {
-      const part = all > 0 ? (s.flows[l.id] * Math.min(over, all)) / all : 0;
+      const part = comes[l.item] > 0 ? s.flows[l.id] * (1 - gets[l.item] / comes[l.item]) : 0;
       s.flows[l.id] -= part;
       if (part > 1e-6) more.push([l.from, l.item, part]);
     }
