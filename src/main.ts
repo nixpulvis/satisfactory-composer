@@ -3554,6 +3554,12 @@ addEventListener("keydown", (e) => {
   }
 });
 const over = (on: boolean) => document.body.classList.toggle("over", on);
+// Safari on an iPhone can still zoom the page with two fingers, whatever the style and the viewport tag say. The views get their pointer events all the same.
+// A Mac has no touch, so its trackpad still zooms.
+if (navigator.maxTouchPoints) {
+  document.addEventListener("touchmove", (e) => e.touches.length > 1 && e.cancelable && e.preventDefault(), { passive: false });
+  for (const type of ["gesturestart", "gesturechange"]) document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+}
 addEventListener("dragover", (e) => {
   e.preventDefault();
   over(true);

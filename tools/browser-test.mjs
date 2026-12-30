@@ -1727,6 +1727,13 @@ await Promise.all([
       await pinch(await middle(at));
       check(`fingers: a pinch does not zoom the page: ${at} ${await scale()}`, (await scale()) === 1);
     }
+    // The details scroll on their own, and Safari let them zoom the page.
+    await page.locator(".card .name").first().tap();
+    await page.waitForSelector("#details:not([hidden])");
+    await pinch(await middle("#details"));
+    check(`fingers: a pinch on the details does not zoom the page: ${await scale()}`, (await scale()) === 1);
+    await page.tap("#close");
+    await drawn(page, 200);
     const wide = () => page.evaluate(() => document.querySelector(".card").getBoundingClientRect().width),
       before = await wide(),
       [x, y] = await page.evaluate(() => {
@@ -1741,6 +1748,7 @@ await Promise.all([
     await page.waitForSelector(".chooser");
     await pinch(await middle(".chooser"));
     check("fingers: a pinch does not zoom the list", (await scale()) === 1);
+    check("fingers: the gestures of Safari do nothing", await page.evaluate(() => !document.body.dispatchEvent(new Event("gesturestart", { bubbles: true, cancelable: true }))));
     // A phone waits for a second tap only where two taps can zoom.
     check("fingers: the page allows no zoom", (await page.evaluate(() => getComputedStyle(document.documentElement).touchAction)) === "pan-x pan-y");
   }),
