@@ -1,7 +1,7 @@
 // The factory as a graph: a card for each blueprint, with its inputs on the left and its outputs on the right.
 // It knows only what it draws. The page says what a drop or a press does.
 import { along } from "satisfactory-blueprint-viewer/model";
-import { bent, el, follow, pullLine, svg } from "./dom";
+import { bent, el, follow, isRight, noMenu, pullLine, svg } from "./dom";
 import { CARD } from "./plan";
 import { labelsOf, wideOf, wiresOf } from "./wires";
 
@@ -72,7 +72,8 @@ export interface Spot {
 export interface GraphActions {
   choose(ids: string[]): void;
   chooseWire(id: string): void;
-  cut(id: string): void;
+  /** A right click on a card or a connection. */
+  details(id: string, wire?: boolean): void;
   move(cards: { id: string; x: number; y: number }[]): void;
   /** The person let go of cards on an outpost. */
   into(ids: string[], outpost: string): void;
@@ -297,14 +298,10 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         on = l.id === chosenWire,
         hit = svg("path", { d, class: "hit" });
       hit.onpointerdown = (e) => {
+        if (isRight(e)) return details(e, l.id, true);
         if (e.button) return;
         e.stopPropagation();
         act.chooseWire(l.id);
-      };
-      hit.oncontextmenu = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        act.cut(l.id);
       };
       hit.dataset.wire = l.id;
       wires.append(svg("path", { d, class: ["wire", on ? "on" : "", l.idle ? "idle" : ""].join(" ") }), hit);
@@ -358,13 +355,27 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   }
   /** Choose one card, or with Shift or Ctrl one more or one less. */
   const pick = (id: string, e: MouseEvent) => act.choose(e.shiftKey || e.ctrlKey || e.metaKey ? (chosen.includes(id) ? chosen.filter((q) => q !== id) : [...chosen, id]) : [id]);
+  /** A right click opens the details at once. */
+  function details(e: PointerEvent, id: string, wire?: boolean) {
+    e.stopPropagation();
+    noMenu();
+    follow(
+      e,
+      () => {},
+      (_, moved, stopped) => moved || stopped || act.details(id, wire),
+    );
+  }
   function drag(e: PointerEvent, c: Card) {
+    if (isRight(e) && !down.size && !held && c.kind !== "gate" && c.kind !== "part") return details(e, c.id);
     // A second finger belongs to the pinch, also on a card.
     if (down.size || e.button || (e.target as Element).closest("input, .dot, .open")) return;
     e.stopPropagation();
     if (c.kind === "gate" || held) return;
     held = true;
-    pressed = { id: c.id, time: e.timeStamp, x: e.clientX, y: e.clientY };
+    // The second press of a double click. It can also be a drag of what the first one chose, thus the card opens only when it ends.
+    const p = pressed,
+      twice = !!p && p.id === c.id && opens(c) && e.timeStamp - p.time < 400 && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 8;
+    pressed = undefined;
     // All chosen cards move together.
     const all = (chosen.includes(c.id) ? cards.filter((q) => chosen.includes(q.id)) : [c]).map((q) => ({ q, x: q.x, y: q.y }));
     let over: string | undefined;
@@ -387,29 +398,16 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       (p, moved) => {
         held = false;
         const ids = all.map(({ q }) => q.id);
-        if (!moved) pick(c.id, p);
-        else if (over) act.into(ids, over);
+        if (!moved && twice) {
+          opened = true;
+          act.open(c.id);
+        } else if (!moved) {
+          pressed = { id: c.id, time: e.timeStamp, x: e.clientX, y: e.clientY };
+          pick(c.id, p);
+        } else if (over) act.into(ids, over);
         else act.move(all.map(({ q }) => ({ id: q.id, x: q.x, y: q.y })));
       },
     );
-  }
-  /**
-   * A right click on the background is ours, so the menu of the browser stays closed. On Windows it comes only when the button
-   * goes up, and then the list can be below the mouse already, or a card or a connection after a pull.
-   */
-  function noMenu() {
-    const done = new AbortController(),
-      once = { capture: true, signal: done.signal };
-    addEventListener(
-      "contextmenu",
-      (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        done.abort();
-      },
-      once,
-    );
-    for (const type of ["pointerdown", "keydown"]) addEventListener(type, () => done.abort(), once);
   }
   /** Pull a box around the cards to choose. */
   function lasso(e: PointerEvent) {
@@ -516,24 +514,15 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   /** The fingers on the background, and whether the person holds a card. */
   const down = new Map<number, [number, number]>();
   let held = false;
-  // The first press of a double click opens the details, and the cards move. The second one still means the same card.
   let pressed: { id: string; time: number; x: number; y: number } | undefined,
     /** The last press opened something, thus the double click that it ends does not mean the background that shows now. */
     opened = false;
   box.addEventListener(
     "pointerdown",
     (e) => {
-      const p = pressed;
-      pressed = undefined;
       opened = false;
       // The first finger. A browser may not say that an earlier one went up.
       if (e.isPrimary) held = false;
-      if (!p || e.button || e.timeStamp - p.time > 400 || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8 || !opens(card(p.id))) return;
-      e.stopPropagation();
-      // The press must not reach what is there now.
-      e.preventDefault();
-      opened = true;
-      act.open(p.id);
     },
     true,
   );
