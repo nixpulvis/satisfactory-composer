@@ -2348,7 +2348,7 @@ await Promise.all([
     await page.press("#goal", "Tab");
     await card("Iron Ingot Smelter").locator(".end.out .dot").click();
     await page.locator(".choices button", { hasText: /^Storage Container/ }).click();
-    const box = page.locator(".card", { hasText: /Storage Container|Dimensional Depot/ });
+    const box = page.locator(".card", { hasText: /Storage Container|Container with Depot/ });
     check("storage: takes what is left over", /Iron Ingot\s+180\/min\s+180\/min/.test(await box.innerText()));
     await box.locator(".name").click();
     const text = await page.locator("#chosen").innerText();
@@ -2360,23 +2360,46 @@ await Promise.all([
     // A Dimensional Depot goes on top, and takes the same.
     await box.locator(".name").click();
     await page.check("#depot");
-    check("storage: a depot goes on top", (await saved()).places.some((p) => p.source === "depot") && /Dimensional Depot[^]*180\/min/.test(await box.innerText()));
+    check("storage: a depot goes on top", (await saved()).places.some((p) => p.source === "storage depot") && /Container with Depot[^]*180\/min/.test(await box.innerText()));
     check("storage: the depot tells how much it uploads", /15 to 240\/min/.test(await page.locator("#chosen").innerText()));
+    await page.uncheck("#depot");
+    check("storage: the depot comes off again", (await saved()).places.some((p) => p.source === "storage") && !(await saved()).places.some((p) => p.source === "storage depot"));
+    // A depot is also a card of its own. Without a rate, the two share what is left over.
+    await page.keyboard.press("Escape");
+    await card("Iron Ingot Smelter").locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: /^Dimensional Depot/ }).click();
+    const depot = page.locator(".card", { hasText: "Dimensional Depot" });
+    check(
+      "storage: a depot needs no container",
+      (await saved()).places.some((p) => p.source === "depot") && /90\/min/.test(await depot.innerText()) && !(await page.locator("#depot").count()),
+    );
+    // With a rate, it gets that, and the container gets the rest.
+    const ask = async (v) => {
+      await page.fill("#ask-Desc_IronIngot", v);
+      await page.press("#ask-Desc_IronIngot", "Tab");
+    };
+    await ask("50");
+    check("storage: a rate goes to the depot", /50\/min/.test(await depot.innerText()) && /130\/min/.test(await box.innerText()));
+    await ask("200");
+    check(
+      "storage: a rate that is too high says so",
+      /Only 180\/min is possible/.test(await page.locator("#chosen").innerText()) && /180 of 200\/min/.test(await depot.innerText()),
+    );
+    await ask("50");
     await page.keyboard.press("Escape");
     await page.click("#summary");
     check(
       "storage: the whole plan lists what is stored",
-      (await page.locator("#storage li").count()) === 1 && /Iron Ingot\s+Dimensional Depot\s+180\/min/.test(await page.locator("#storage").innerText()),
+      (await page.locator("#storage li").count()) === 2 && /Dimensional Depot\s+50\/min/.test(await page.locator("#storage").innerText()),
     );
-    await page.locator("#storage button").click();
-    check("storage: its name in the list goes to it", await page.locator("#depot").isChecked());
-    await page.uncheck("#depot");
-    check("storage: the depot comes off again", (await saved()).places.some((p) => p.source === "storage") && !(await saved()).places.some((p) => p.source === "depot"));
+    check("storage: its rate is a constraint", /Dimensional Depot\s+50\/min/.test(await page.locator("#constraints").innerText()));
+    await page.locator("#storage button", { hasText: "Dimensional Depot" }).click();
+    check("storage: its name in the list goes to it", (await page.inputValue("#ask-Desc_IronIngot")) === "50");
     // An outpost lists it below its outputs.
     await page.locator("#chosen label", { hasText: "New outpost" }).locator("select").selectOption("new");
     await page.keyboard.press("Escape");
     await page.locator(".card.outpost .name").click();
-    check("storage: so does an outpost", /Storage\s+Iron Ingot\s+Storage Container\s+180\/min/i.test(await page.locator("#chosen").innerText()));
+    check("storage: so does an outpost", /Storage\s+Iron Ingot\s+Dimensional Depot\s+50\/min/i.test(await page.locator("#chosen").innerText()));
   }),
   visit("sinks", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),

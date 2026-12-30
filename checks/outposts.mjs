@@ -27,7 +27,7 @@ import {
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, makersOf, newId, work } from "../src/plan.ts";
 import { setRate } from "../src/gates.ts";
-import { SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
+import { DEPOT, SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { space } from "../src/stack.ts";
 import { reflow } from "../src/reflow.ts";
 import { check, finish, looks } from "./looks.mjs";
@@ -371,5 +371,56 @@ for (const o of [inner, other, outer, inner])
   Object.assign(p, before);
   const [twin] = paste(p, copyOf(p, [b.id]), undefined, newId);
   check(twin.rates.out[INGOT] === 45, "a copy loses its rates");
+}
+// What a storage asks for is made, and it gets no more than that. Another storage gets what is left over.
+{
+  const p = { places: [], links: [] },
+    INGOT = "Desc_IronIngot",
+    ROD = "Desc_IronRod",
+    sources = new Map([...all, ...[STORAGE, DEPOT].map((key) => [key, storageSource(key)])]),
+    put = (source) => {
+      const q = { id: "p" + (p.places.length + 1), source, x: 0, y: 0, z: 0, turn: 0 };
+      p.places.push(q);
+      return q;
+    },
+    smelter = put(makersOf(INGOT, all.values())[0].key),
+    rods = put(makersOf(ROD, all.values())[0].key),
+    box = put(STORAGE),
+    depot = put(DEPOT),
+    near = (x, y) => Math.abs(x - y) < 0.01 * (1 + y),
+    got = (r, to, item) => p.links.reduce((sum, l) => sum + (l.to === to.id && l.item === item ? (r.flows[l.id] ?? 0) : 0), 0),
+    look = (what, ...want) => {
+      giveWork(p, sources);
+      const r = work(p, sources),
+        now = [got(r, box, INGOT), got(r, box, ROD), got(r, depot, INGOT)];
+      check(
+        now.every((n, i) => near(n, want[i])),
+        `${what}: ${now} and not ${want}`,
+      );
+      return r;
+    };
+  connect(p, sources, smelter, rods, INGOT);
+  connect(p, sources, smelter, box, INGOT);
+  connect(p, sources, rods, box, ROD);
+  connect(p, sources, smelter, depot, INGOT);
+  box.asks = { [INGOT]: 20, [ROD]: 45 };
+  const r = look("two rates of one storage", 20, 45, 0);
+  check(
+    near(r.runs[smelter.id] * sources.get(smelter.source).piece.net[INGOT], 65) && r.runs[box.id] === 1 && !r.problems.some((q) => !q.tight),
+    "the machines make more or less than what is asked for",
+  );
+  depot.asks = { [INGOT]: 10 };
+  look("two storages", 20, 45, 10);
+  delete depot.asks;
+  smelter.goal = { item: INGOT, rate: 100 };
+  look("the rest of a set output", 20, 45, 35);
+  delete smelter.goal;
+  smelter.limit = 0.5;
+  const few = work(p, sources);
+  check(few.problems.some((q) => q.place === box.id && q.short) && few.short.some((q) => q.id === box.id), "nothing says that a storage gets too little");
+  delete smelter.limit;
+  p.links = p.links.filter((l) => l.item !== ROD);
+  giveWork(p, sources);
+  check(Object.keys(box.asks).join() === INGOT, "a storage asks for what is not connected");
 }
 finish("Outposts: Reflow in one moves nothing else.");
