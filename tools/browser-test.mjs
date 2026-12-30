@@ -1865,6 +1865,36 @@ await Promise.all([
     const { x, y } = await card("Rotor Assembler").locator(".name").boundingBox();
     await page.mouse.dblclick(x + 30, y + 10);
     check("inside: a double-click opens it too", /Rotor Assembler/.test(await page.locator("#way").innerText()));
+    // Esc takes one step back: what is chosen, then the blueprint, then each outpost.
+    const esc = () => page.keyboard.press("Escape"),
+      where = async () => ((await page.locator("#way").isVisible()) ? (await page.locator("#way").innerText()).replace(/\s+/g, " ") : "Factory");
+    await page.locator(".card.part .name").first().click();
+    await esc();
+    check("inside: Esc first lets go of the machine", !(await page.locator(".card.part.on").count()) && /Rotor Assembler/.test(await where()));
+    await esc();
+    check(`inside: Esc goes back to the factory: ${await where()}`, (await where()) === "Factory" && (await page.locator(".card").count()) === 11);
+    for (const name of ["Outer", "Inner"]) {
+      await card("Motor Assembler").locator(".name").click();
+      await card("Rotor Assembler")
+        .locator(".name")
+        .click({ modifiers: ["Shift"] });
+      await page.keyboard.press("g");
+      await page.keyboard.type(name);
+      await page.keyboard.press("Enter");
+      await page.locator(".card.outpost .name").dblclick();
+    }
+    await card("Motor Assembler").getByRole("button", { name: "Open" }).click();
+    const steps = [await where()];
+    await page.click("#menu-button");
+    await esc();
+    check("inside: Esc closes only the menu", !(await page.locator("#menu").isVisible()) && (await where()) === steps[0]);
+    for (let i = 0; i < 3; i++) steps.push((await esc(), await where()));
+    check(`inside: Esc goes up one level at a time: ${steps}`, steps.join() === "Factory Outer Inner Motor Assembler x2,Factory Outer Inner,Factory Outer,Factory");
+    await page.locator(".card.outpost").getByRole("button", { name: "Open" }).click();
+    await page.locator(".card.outpost .name").click();
+    const details = await page.locator("#details").isVisible();
+    await esc();
+    check("inside: Esc closes the details before the outpost", details && !(await page.locator("#details").isVisible()) && (await where()) === "Factory Outer");
   }),
   visit("machines", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
