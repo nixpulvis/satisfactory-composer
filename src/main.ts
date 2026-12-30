@@ -830,6 +830,7 @@ function goTo(id: string) {
   pick(id);
   if (inside || !shownAs(plan, id, open)) enter((byId(id) ?? outpostOf(plan, id))?.in);
   else show();
+  graph.reveal();
 }
 /** Open an outpost, a blueprint, or the whole factory. */
 function enter(id: string | undefined) {
@@ -1639,7 +1640,15 @@ function showModel() {
       return { az: -2.85, el: 0.8, dist: Math.max(piece ? 45 : 70, Math.hypot(size.x, size.z) * 1.5), cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2 };
     },
     height: () => 6,
+    focus: chosenBox,
   });
+}
+/** The space that the chosen things take in the 3D view. */
+function chosenBox() {
+  const ids = chosen ? [chosen, ...many] : many;
+  return [...placesIn(plan, open).map((p) => ({ id: p.id, box: all([p]) })), ...areas, ...(inside ? partBoxes : [])]
+    .filter(({ id }) => (inside ? id === part : ids.includes(id)))
+    .reduce((b, q) => b.union(q.box), new THREE.Box3());
 }
 const showUndo = () => ($("undo").hidden = !past.length && !tabs.canUnclose());
 function show() {

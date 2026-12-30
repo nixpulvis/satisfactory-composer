@@ -1645,36 +1645,55 @@ await Promise.all([
       top = (await page.locator(".panes").boundingBox()).y;
     check(`both views: the line moves up and down too: ${high}`, Math.abs(high + top - 300) < 3);
   }),
-  // The details take a part of the page, but what the views still show does not move, and has the same zoom.
+  // When the details open, the views keep their zoom and slide, and they slide back when the details close.
   ...[
     ["on a computer", { width: 1400, height: 900 }, ["graph", "both", "model"]],
     ["on a phone", { width: 390, height: 844 }, ["graph", "model"]],
   ].map(([where, size, all]) =>
-    visit(`still ${where}`, "", size, async (page) => {
+    visit(`slide ${where}`, "", size, async (page) => {
       await page.click("#example");
-      check(`still ${where}: draws the model`, (await page.click("#views [value=model]"), await drawsModel(page)));
+      await page.click("#views [value=model]");
+      check(`slide ${where}: draws the model`, await drawsModel(page));
       /** Keep what the views show now. */
       const keep = async () => {
           await drawn(page, 300);
           await page.evaluate(() => {
-            const c = document.querySelector("#view canvas");
-            window.kept = { look: document.querySelector("#graph").dataset.look, w: c.width, h: c.height, data: c.getContext("2d").getImageData(0, 0, c.width, c.height).data };
+            const c = document.querySelector("#view canvas"),
+              g = document.querySelector("#graph");
+            window.kept = {
+              look: g.dataset.look,
+              size: [g.clientWidth, g.clientHeight],
+              w: c.width,
+              h: c.height,
+              data: c.getContext("2d").getImageData(0, 0, c.width, c.height).data,
+            };
           });
         },
-        /** If the graph is where it was, and how much of the picture that shows then and now is different. */
+        /** How far the cards are from where they would be if the middle of the graph stayed in the middle, the change of the zoom, and the same for the model as a part of its picture. */
         moved = async () => {
           await drawn(page, 300);
           return page.evaluate(() => {
             const c = document.querySelector("#view canvas"),
-              { look, w, h, data } = window.kept,
+              g = document.querySelector("#graph"),
+              { look, size, w, h, data } = window.kept,
               now = c.getContext("2d").getImageData(0, 0, c.width, c.height).data,
-              [W, H] = [Math.min(w, c.width), Math.min(h, c.height)];
+              [X, Y, K] = look.split(",").map(Number),
+              [x1, y1, k1] = g.dataset.look.split(",").map(Number),
+              [dx, dy] = [Math.round((w - c.width) / 2), Math.round((h - c.height) / 2)];
             let n = 0;
-            for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ([0, 1, 2].some((k) => Math.abs(now[(y * c.width + x) * 4 + k] - data[(y * w + x) * 4 + k]) > 24)) n++;
-            return { graph: document.querySelector("#graph").dataset.look !== look, model: n / (W * H), size: w !== c.width || h !== c.height };
+            for (let y = 0; y < c.height; y++)
+              for (let x = 0; x < c.width; x++) if ([0, 1, 2].some((k) => Math.abs(now[(y * c.width + x) * 4 + k] - data[((y + dy) * w + x + dx) * 4 + k]) > 24)) n++;
+            const off = Math.hypot(X - x1 - (g.clientWidth && (size[0] - g.clientWidth) / 2), Y - y1 - (g.clientWidth && (size[1] - g.clientHeight) / 2));
+            return { graph: +off.toFixed(2), zoom: k1 - K, model: +(n / (c.width * c.height)).toFixed(4), size: w !== c.width || h !== c.height };
           });
         },
-        stays = (m, most) => !m.graph && m.model < most;
+        // An odd number of pixels has its middle between two of them.
+        good = (m) => m.graph < 1 && !m.zoom && m.model < 0.02,
+        same = (m) => m.graph < 0.01 && !m.zoom && m.model < 0.001 && !m.size,
+        inSight = async (q) => {
+          const [g, c] = [await page.locator("#graph").boundingBox(), await page.locator(q).boundingBox()];
+          return c.x >= g.x && c.x + c.width <= g.x + g.width && c.y >= g.y && c.y + c.height <= g.y + g.height;
+        };
       for (const view of all) {
         await page.click(`#views [value=${view}]`);
         for (const zoomed of [false, true]) {
@@ -1684,43 +1703,47 @@ await Promise.all([
                 await page.locator(q).hover();
                 await page.mouse.wheel(0, -200);
               }
-          const what = `still ${where}: ${view}${zoomed ? ", zoomed in" : ""}`;
+          const what = `slide ${where}: ${view}${zoomed ? ", zoomed in" : ""}`;
           await keep();
           await page.click("#summary");
           const opened = await moved();
-          check(`${what}: opening the details moves nothing ${JSON.stringify(opened)}`, stays(opened, 0.001) && (view === "graph" || opened.size));
-          await half(page, "Build");
-          const other = await moved();
-          check(`${what}: nor does their other half ${JSON.stringify(other)}`, stays(other, 0.001));
+          check(`${what}: the middle stays the middle beside the details ${JSON.stringify(opened)}`, good(opened) && (view === "graph" || opened.size));
           await page.click("#close");
           const closed = await moved();
-          check(`${what}: nor closing them ${JSON.stringify(closed)}`, stays(closed, 0.001) && !closed.size);
+          check(`${what}: slides back ${JSON.stringify(closed)}`, same(closed));
         }
-        // What is chosen looks different, but all else stays.
         if (view === "model") continue;
-        await page.locator(".card .name", { hasText: "Stator" }).click();
-        const chosen = await moved();
-        check(`still ${where}: ${view}: choosing a card moves nothing ${JSON.stringify(chosen)}`, stays(chosen, 0.1));
-        // The buttons still use the space that is there now.
+        // Each card that a person chooses stays in sight, also one at the edge.
         await page.click("#fit");
-        const [g, cards] = [await page.locator("#graph").boundingBox(), await Promise.all((await page.locator(".card").all()).map((c) => c.boundingBox()))];
-        check(
-          `still ${where}: ${view}: Show all fits beside the details`,
-          cards.every((c) => c.x >= g.x && c.x + c.width <= g.x + g.width && c.y >= g.y && c.y + c.height <= g.y + g.height),
-        );
+        for (const name of ["Motor Assembler", "Copper Ore Mine", "Iron Ingot Smelter"]) {
+          await keep();
+          await page.locator(".card .name", { hasText: name }).click();
+          const { zoom } = await moved(),
+            seen = await inSight(".card.on");
+          await page.click("#close");
+          const closed = await moved();
+          check(`slide ${where}: ${view}: ${name} stays in sight ${JSON.stringify(closed)}`, !zoom && seen && same(closed));
+        }
+        // A link in the details brings its card in sight.
+        await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
+        await drawn(page, 200);
+        for (const name of ["Stator Assembler x2", "Wire Constructor x4", "Copper Ingot Smelter", "Copper Ore Mine"])
+          await page.locator("#chosen button", { hasText: name }).first().click();
+        check(`slide ${where}: ${view}: a link brings its card in sight`, await inSight(".card.on"));
         await page.click("#close");
-        await page.click("#fit");
       }
-      // A click in the 3D view, and Reset view beside the details.
-      await page.click("[data-a=reset]");
       await keep();
       const { x, y, width, height } = await page.locator("#view canvas").boundingBox();
       for (let i = 0.3; i < 0.7 && !(await page.locator("#details").isVisible()); i += 0.05) await page.mouse.click(x + width * 0.5, y + height * i);
-      const pressed = await moved();
-      check(`still ${where}: a click in the 3D view moves nothing ${JSON.stringify(pressed)}`, pressed.size && stays(pressed, 0.2));
-      await page.click("[data-a=reset]");
-      const reset = await moved();
-      check(`still ${where}: Reset view uses the space beside the details ${JSON.stringify(reset)}`, reset.model > pressed.model);
+      const cam = await page.locator("#view canvas").getAttribute("data-cam");
+      await drawn(page, 300);
+      check(
+        `slide ${where}: a click in the 3D view keeps the camera`,
+        (await page.locator("#details").isVisible()) && cam === (await page.locator("#view canvas").getAttribute("data-cam")),
+      );
+      await page.click("#close");
+      const back = await moved();
+      check(`slide ${where}: and slides back ${JSON.stringify(back)}`, same(back));
     }),
   ),
   visit("phone", "", { width: 390, height: 844 }, async (page) => {
