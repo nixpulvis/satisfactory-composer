@@ -1645,6 +1645,23 @@ await Promise.all([
     await page.mouse.up();
     check("loop: the connections depend only on where the cards are", (await ways()) === end);
   }),
+  visit("storage", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card } = toolsOf(page);
+    await add("Iron Ingot Smelter");
+    await page.fill("#goal", "180");
+    await page.press("#goal", "Tab");
+    await card("Iron Ingot Smelter").locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: "Storage Container" }).click();
+    const box = page.locator(".card", { hasText: "Storage Container" });
+    check("storage: takes what is left over", /Iron Ingot\s+180\/min\s+180\/min/.test(await box.innerText()));
+    await box.locator(".name").click();
+    const text = await page.locator("#chosen").innerText();
+    check("storage: has no points and no power", /1 item/.test(text) && !/points|MW/.test(text));
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
+    check("storage: a reload keeps it", (await saved()).places.some((p) => p.source === "storage") && /180\/min/.test(await box.innerText()));
+  }),
   visit("sinks", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       card = (name) => page.locator(".card", { hasText: name }),
@@ -1785,7 +1802,7 @@ await Promise.all([
     const titles = await page.locator(".choices h3").allInnerTexts();
     check(
       `machines: stand below the name of their machine, and mines are at the top: ${titles}`,
-      titles[0] === "Mines and pumps" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Sinks",
+      titles[0] === "Mines and pumps" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Sinks and storage",
     );
     const top = await page
       .locator(".choices")

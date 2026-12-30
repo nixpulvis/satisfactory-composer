@@ -46,6 +46,8 @@ export function stackOf(p: Place, s: Source, copies: number) {
 export const toWorld = (p: Place, s: Source, point: Vec3, spot?: Spot) => stackOf(p, s, 1).toWorld(point, spot);
 /** The space that all copies take, with the lines between them. */
 export const space = (p: Place, s: Source, copies: number) => stackOf(p, s, copies).space;
+/** The space of the buildings alone. Two blueprints can stand on one foundation, if they do not touch. */
+export const filled = (p: Place, s: Source, copies: number) => stackOf(p, s, copies).built;
 /** The place of an opening. out is the direction away from the blueprint. The opening of a stack is at the edge of its space. It is the first one, if there are more. */
 export const portAt = (p: Place, s: Source, port: Port, copies: number) => stackOf(p, s, copies).gate(port);
 

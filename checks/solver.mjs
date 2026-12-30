@@ -3,6 +3,7 @@
 import { RECIPES, isFluid } from "satisfactory-blueprint-viewer/plan";
 import { machineKey, machineSource, recipesFor, usualRecipe } from "../src/machines.ts";
 import { comesAfter, connect, fill, giveWork, outputRun, work } from "../src/plan.ts";
+import { STORAGE, sinksIt, storageSource } from "../src/sinks.ts";
 import { check, finish } from "./looks.mjs";
 
 let seed = 1;
@@ -179,6 +180,28 @@ for (let k = 0; k < COUNT; k++) {
     "the order changes the result",
     () => `${say()} OTHER ${tell(f, other)}`,
   );
+}
+// Each output that is set and also goes to the storage is made in full, also if one is made from the other.
+{
+  const sources = new Map([[STORAGE, storageSource()]]),
+    plan = { places: [{ id: "s", source: STORAGE, x: 0, y: 0, z: 0, turn: 0 }], links: [] },
+    [store] = plan.places,
+    add = (item, rate) => {
+      const s = source(usualRecipe(item)),
+        p = { id: item, source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate } };
+      sources.set(s.key, s);
+      plan.places.push(p);
+      connect(plan, sources, p, store, item);
+      return p;
+    },
+    [pipe, wire, stator] = [add("Desc_SteelPipe", 40), add("Desc_Wire", 60), add("Desc_Stator", 5)];
+  connect(plan, sources, pipe, stator, "Desc_SteelPipe");
+  connect(plan, sources, wire, stator, "Desc_Wire");
+  const { flows } = work(plan, sources),
+    stored = Object.fromEntries(plan.links.filter((l) => l.to === "s").map((l) => [l.item, Math.round(flows[l.id] * 100) / 100]));
+  check(JSON.stringify(stored) === JSON.stringify({ Desc_SteelPipe: 25, Desc_Wire: 20, Desc_Stator: 5 }), `what goes to the storage: ${JSON.stringify(stored)}`);
+  // It takes parts that a sink refuses, but no fluids.
+  check(sinksIt(sources.get(STORAGE), "Desc_NuclearWaste") && !sinksIt(sources.get(STORAGE), "Desc_Water"), "the storage takes all parts, and no fluids");
 }
 console.log(COUNT, "random factories", JSON.stringify(seen));
 finish("The random factories keep to the numbers");

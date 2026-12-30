@@ -29,17 +29,20 @@ import {
   BELTS,
   MOST_CLOCK,
   RECIPES,
+  SINK_POWER,
+  hasPlan,
   isFluid,
   itemName,
-  pieceOf,
-  rateText,
-  ratesOf,
-  pieceShards,
-  SINK_POWER,
+  linkTo,
   perMinute,
+  pieceOf,
   piecePower,
+  pieceShards,
+  planIn,
   powerAt,
   powerOf,
+  rateText,
+  ratesOf,
   sinkPoints,
   type Port,
 } from "satisfactory-blueprint-viewer/plan";
@@ -72,8 +75,7 @@ import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities
 import { missingSource } from "./missing";
 import { ALTERNATES, BLUEPRINTS, MACHINERY, groupsOf, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
-import { hasPlan, linkTo, planIn } from "./share";
-import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
+import { SINK, SINK_NAME, STORAGE, STORAGE_NAME, isSink, sinkSource, sinkWithRoom, sinksIt, storageSource, sunkAt } from "./sinks";
 import { SPREAD, spreadOf, stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { beltMark, canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, withMarks } from "./stack";
@@ -218,6 +220,11 @@ function sink() {
   if (!sources.has(SINK)) sources.set(SINK, sinkSource());
   return sources.get(SINK)!;
 }
+/** The same for the storage. */
+function storage() {
+  if (!sources.has(STORAGE)) sources.set(STORAGE, storageSource());
+  return sources.get(STORAGE)!;
+}
 
 async function addFiles(added: Added[]) {
   const { count, found, problems } = await bring(new PickedFiles(added));
@@ -279,6 +286,7 @@ const mineOffer = (item: string): Offer => {
     source: () => machine(machineKey(recipe))!,
   }),
   sinkOffer = (needs: string, gives: string): Offer => ({ kind: "sink", name: SINK_NAME, words: "", facts: () => sinkFacts(needs, gives), source: sink }),
+  storageOffer = (needs: string): Offer => ({ kind: "sink", name: STORAGE_NAME, words: "", facts: () => ({ needs }), source: storage }),
   exampleOffer = (g: { id: string; name: string; alt?: unknown }): Offer => {
     const source = () => fromExample(g.id)!;
     return { kind: g.alt ? "exampleAlternate" : "example", name: g.name, words: "", facts: () => sourceFacts(source()), source };
@@ -295,6 +303,7 @@ const allOffers = (search: boolean): Offer[] => [
   // Add has a heading for each machine.
   ...MACHINES.flatMap(({ name, recipes }) => recipes.map((r) => ({ ...recipeOffer(r, name), title: name }))),
   sinkOffer(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"),
+  storageOffer("Leftover parts, to build with"),
   ...ownSources().map(offerOf),
   ...(example?.EXAMPLES ?? [])
     .filter((g) => search || (g.full && !g.alt))
@@ -439,7 +448,10 @@ function runLater() {
 /** What a sink gets in a minute: of one item, or of all. */
 const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + (l.to === id && (!item || l.item === item) ? (result.flows[l.id] ?? 0) : 0), 0),
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
-  sinkText = (id: string) => (sunk(id) > 0.001 ? `${number(pointsAt(id))} points/min` : "Nothing to sink");
+  sinkText = (id: string) => {
+    const stores = byId(id).source === STORAGE;
+    return sunk(id) > 0.001 ? (stores ? `${number(sunk(id))}/min` : `${number(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
+  };
 /** Send what is left of an item to a sink near its blueprint: one that has room, or a new one. */
 function sinkRest(p: Place, item: string, rate = result.spare[p.id]?.[item] ?? 0) {
   let bad: string | undefined;
@@ -489,6 +501,7 @@ async function withSources({ places, links, files: own = [] }: Pick<Plan, "place
       if (!s || s.missing) putSource(missingSource(p.source, p.source.slice(5), { places, links }));
     } else if (p.source.startsWith("example:")) fromExample(p.source.slice(8));
     else if (p.source === SINK) sink();
+    else if (p.source === STORAGE) storage();
     else mine(p.source) ?? machine(p.source);
   return places.filter((p) => sources.has(p.source));
 }
@@ -859,6 +872,7 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           if (out ? net < 0 : net > 0) add({ ...o, name: `${name}: ${o.name}` });
         }
         if (out && sinkPoints(e.item)) add(sinkOffer("Leftover parts", `${points(e.item)} each`));
+        if (out && !isFluid(e.item)) add(storageOffer("Leftover parts"));
         const self = shownAs(plan, e.id, open) ?? e.id;
         for (const card of cards) {
           if (card.id === self || !((out ? card.inputs : card.outputs).some((q) => q.item === e.item) || (out && card.accepts?.(e.item)))) continue;
@@ -1053,7 +1067,7 @@ function shapesOf(p: Place) {
     // Nothing comes to the first node from another one of its row. At the other end, the row is the other way round.
     return (i: number) => mineShapeOf(s, mark, { first: back ? isLast(i) : isFirst(i), back, front: inFront(p, n) && (back ? isFirst(i) : isLast(i)) });
   }
-  if (s.key === SINK) {
+  if (s.key === SINK || s.key === STORAGE) {
     const mark = beltMark((sunk(p.id) / n) * stack.columns, false),
       shape = shapeOf(s, new Map(s.blueprint.buildings.flatMap((b) => (b.path ? [[b.id, mark]] : []))));
     return () => shape;
@@ -1642,7 +1656,7 @@ function countText(places: Place[]) {
 }
 const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
   /** One that is not in a blueprint: a machine, a miner, a pump or a sink. */
-  isSingle = (p: Place) => !!recipeOf(p.source) || !!mineOf(p.source) || p.source === SINK;
+  isSingle = (p: Place) => !!recipeOf(p.source) || !!mineOf(p.source) || p.source === SINK || p.source === STORAGE;
 
 // ---- The graph ----
 const graph = createGraph($("graph"), {
@@ -1820,7 +1834,7 @@ function showGraph() {
           sunkAt(plan, c.id).map((item) => [item, sunk(c.id, item)]),
         ),
         outputs: [],
-        accepts: (item) => sinkPoints(item) > 0,
+        accepts: (item) => sinksIt(s, item),
       };
     return {
       ...at,
@@ -2673,18 +2687,25 @@ const missingDetails = (p: Place): Node[] => [
 function sinkDetails(p: Place): Node[] {
   const s = sourceOf(p),
     items = sunkAt(plan, p.id),
-    working = result.copies[p.id].copies > 0;
+    working = result.copies[p.id].copies > 0,
+    stores = p.source === STORAGE;
   return [
     el("h2", {}, s.name),
     el("p", { className: "big" }, sinkText(p.id)),
     el(
       "p",
       { className: "soft" },
-      items.length ? `${number(sunk(p.id))}/min, ${number(result.load[p.id].power)} MW` : "Drag an output here. The sink takes only what the other connections leave over.",
+      items.length
+        ? `${stores ? counted(items.length, "item") : `${number(sunk(p.id))}/min, ${number(result.load[p.id].power)} MW`}`
+        : `Drag an output here. The ${stores ? "container" : "sink"} takes only what the other connections leave over.`,
     ),
+    ...(stores && items.length ? [el("p", { className: "soft" }, "When it is full, the machines that only fill it stop.")] : []),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(items.length
-      ? [el("h3", {}, "Takes"), el("ul", { className: "items" }, ...items.map((i) => itemRow(p, i, false, sunk(p.id, i), working ? points(i, sunk(p.id, i)) : undefined)))]
+      ? [
+          el("h3", {}, "Takes"),
+          el("ul", { className: "items" }, ...items.map((i) => itemRow(p, i, false, sunk(p.id, i), working && !stores ? points(i, sunk(p.id, i)) : undefined))),
+        ]
       : []),
     layoutPart(p),
     placeButtons(p),
@@ -3116,7 +3137,8 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
   sizeText = (places: Place[]) => {
     const sum = (f: (p: Place) => number) => places.reduce((a, p) => a + f(p), 0),
       nodes = sum((p) => (mineOf(p.source) ? result.copies[p.id].copies : 0)),
-      sinks = sum((p) => (isSink(sourceOf(p)) ? result.copies[p.id].copies : 0)),
+      stores = sum((p) => (p.source === STORAGE ? result.copies[p.id].copies : 0)),
+      sinks = sum((p) => (isSink(sourceOf(p)) ? result.copies[p.id].copies : 0)) - stores,
       copies = sum((p) => (isSingle(p) ? 0 : result.copies[p.id].copies)),
       machines = sum((p) => result.load[p.id].machines) - nodes;
     return el(
@@ -3126,6 +3148,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(copies || !places.some(isSingle) ? [counted(copies, "blueprint")] : []),
         ...(nodes ? [counted(nodes, "miner or pump").replace("miner or pumps", "miners and pumps")] : []),
         ...(sinks ? [counted(sinks, SINK_NAME)] : []),
+        ...(stores ? [counted(stores, STORAGE_NAME)] : []),
         counted(machines, "machine"),
         `${number(sum((p) => result.load[p.id].power))} MW`,
         ...(sum((p) => result.load[p.id].makes) ? [`makes ${number(sum((p) => result.load[p.id].makes))} MW`] : []),
@@ -3179,9 +3202,13 @@ function toBuild(places: Place[]): Node[] {
 }
 function total(): Node[] {
   const gone = new Map<string, number>(),
+    stored = new Map<string, number>(),
     mined = new Map<string, number>(),
     n = result.problems.length;
-  for (const l of plan.links) if (toSink(plan, sources, l) && result.flows[l.id] > 0.001) gone.set(l.item, (gone.get(l.item) ?? 0) + result.flows[l.id]);
+  for (const l of plan.links) {
+    const to = byId(l.to).source === STORAGE ? stored : gone;
+    if (toSink(plan, sources, l) && result.flows[l.id] > 0.001) to.set(l.item, (to.get(l.item) ?? 0) + result.flows[l.id]);
+  }
   for (const p of plan.places) for (const [i, v] of mineOf(p.source) ? Object.entries(sourceOf(p).piece.net) : []) mined.set(i, (mined.get(i) ?? 0) + v * (result.runs[p.id] ?? 0));
   const problems = warnings(result.problems).map((w, i) => {
     const { place } = result.problems[i];
@@ -3202,6 +3229,7 @@ function total(): Node[] {
         ...(missing().length ? [el("div", { className: "files" }, button("Add mines for these", addMines, { id: "add-mines", className: "primary" }))] : []),
         ...constraints(plan.places),
         ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
+        ...(stored.size ? [el("h3", {}, "To storage"), ul(rates(Object.fromEntries(stored)))] : []),
         ...(mined.size ? [el("h3", {}, "From the ground"), ul(rates(Object.fromEntries(mined)))] : []),
       ],
       [

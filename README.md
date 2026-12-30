@@ -15,6 +15,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own.
 - Press Add all that it needs, and the page brings the rest of the line. If a machine that is there already can make an item beside its product, and that needs fewer machines, it makes all of it, and a sink takes the product that is too much. Mines, pumps and sinks do not count as machines for this.
 - Send what is left over to an AWESOME Sink, if the game lets you sink it. A fluid that is left over becomes more of what is made from it, if that goes to a sink.
+- Or send it to a Storage Container, for parts that you build with.
 - See the graph, the 3D view, or both. The two are side by side in a wide window, and one above the other in a tall one. Press Both again to change that, and drag the line between them to give one more space.
 - Press a blueprint to see its details. Plan has the rates and the settings, and Build says what to make in the game: what to place and at which clock speed, all buildings, with those in the blueprints apart from the others, and the belts to change in the blueprints. Mark there what is built. Press the name of the factory at the top right for the same two parts of all of it. Its Plan lists the numbers that you set. Choose several blueprints to give them one clock speed.
 - Use the keys that the buttons of the details show, such as R to rotate, Del to remove, and P and B for the two parts.
@@ -54,7 +55,6 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/tabs.ts` | The tabs with the plans, and where the browser keeps them |
 | `src/loaders.ts` | The ways that blueprint files come in: from a plan, or from the person. Each one is a `BlueprintLoader` |
 | `src/missing.ts` | What stands for a blueprint that a plan has only by its name |
-| `src/share.ts` | The link that has a plan in it |
 | `src/main.ts` | The page and the 3D view |
 | `src/example` | The example blueprints |
 | `checks`, `tools/check.mjs`, `tools/browser-test.mjs` | The tests |
