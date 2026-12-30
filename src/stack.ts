@@ -54,7 +54,8 @@ export const beltMark = (rate: number, fluid: boolean) => markFor(rate, fluid) |
 
 const found = new WeakMap<Blueprint, Lane[]>();
 /** The belts and the pipes that go through a blueprint, which the copies of a row share. */
-export function lanesIn({ blueprint, piece }: Source): Lane[] {
+export function lanesIn({ blueprint, piece, missing }: Source): Lane[] {
+  if (missing) return [];
   if (!found.has(blueprint)) found.set(blueprint, lanesOf(blueprint, piece.ports));
   return found.get(blueprint)!;
 }

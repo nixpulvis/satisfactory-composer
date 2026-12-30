@@ -900,6 +900,31 @@ button.open {
 .sure p {
   margin: 8px 0 0;
 }
+.sure .check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 14px;
+}
+.sure .check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+}
+.sure #share-link {
+  width: 100%;
+  margin-top: 14px;
+  text-overflow: ellipsis;
+}
+.sure ul {
+  max-height: 30dvh;
+  margin: 10px 0 0;
+  padding-inline-start: 20px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
 .sure .row {
   justify-content: flex-end;
   margin-top: 18px;

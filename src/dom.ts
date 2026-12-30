@@ -7,6 +7,19 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<
   e.append(...children);
   return e;
 }
+/** A question over the page. A press beside it, or Esc, closes it without an answer. Its buttons that have a value close it with that. */
+export function openDialog(title: string, ...parts: Child[]): HTMLDialogElement {
+  const head = el("h2", { id: "dialog-title" }, title),
+    box = el("dialog", { className: "sure" }, el("form", { method: "dialog" }, head, ...parts));
+  box.setAttribute("aria-labelledby", head.id);
+  box.onclick = (e) => {
+    if (e.target === box) box.close();
+  };
+  box.addEventListener("close", () => box.remove());
+  document.body.append(box);
+  box.showModal();
+  return box;
+}
 export function svg<K extends keyof SVGElementTagNameMap>(tag: K, props: Record<string, string> = {}): SVGElementTagNameMap[K] {
   const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [k, v] of Object.entries(props)) e.setAttribute(k, v);

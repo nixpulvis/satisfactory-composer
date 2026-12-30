@@ -1,19 +1,7 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
-import {
-  BlueprintError,
-  LAYERS,
-  chainPower,
-  drawBlueprint,
-  fromDrop,
-  fromInput,
-  kindOf,
-  markOf,
-  readBlueprint,
-  type Added,
-  type Blueprint,
-} from "satisfactory-blueprint-viewer/blueprint";
+import { LAYERS, chainPower, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import {
   MAT,
   Model,
@@ -57,7 +45,7 @@ import {
 } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
 import { openChooser, type Choice, type Facts } from "./chooser";
-import { $, el, follow, pullLine, type Child } from "./dom";
+import { $, el, follow, openDialog, pullLine, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
   GATE,
@@ -66,6 +54,7 @@ import {
   copyOf,
   dissolve,
   endsFor,
+  mendOutposts,
   moveInto,
   outpostOf,
   outpostsIn,
@@ -78,9 +67,12 @@ import {
   type Clip,
 } from "./outposts";
 import { INSIDE, insideOf, type Inside } from "./inside";
+import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } from "./loaders";
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
+import { missingSource } from "./missing";
 import { ALTERNATES, BLUEPRINTS, MACHINERY, groupsOf, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
+import { hasPlan, linkTo, planIn } from "./share";
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, spreadOf, stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
@@ -107,6 +99,7 @@ import {
   fill,
   giveWork,
   itemAt,
+  knownItems,
   layout,
   mainItem,
   mendLinks,
@@ -149,35 +142,40 @@ const sources = new Map<string, Source>(),
   answers = new Map<string, Answer>(),
   /** The files that a person added, to save them with the plan. */
   files = new Map<string, OwnFile>();
-interface OwnFile {
-  name: string;
-  main: string;
-  config?: string;
-}
 /** Another file with the same name came in. What the page knows about the old one does not count for it. */
 let edition = 0;
-function addSource(key: string, name: string, blueprint: Blueprint, built?: number) {
-  const s = { key, name, blueprint, piece: pieceOf(blueprint), built };
-  if (sources.has(key)) edition++;
-  sources.set(key, s);
-  forgetShapes(key);
-  return s;
+const addSource = (key: string, name: string, blueprint: Blueprint, built?: number) => putSource({ key, name, blueprint, piece: pieceOf(blueprint), built });
+function putSource(s: Source) {
+  if (sources.has(s.key)) edition++;
+  sources.set(s.key, s);
+  forgetShapes(s.key);
 }
-const toText = (b: ArrayBuffer) => {
-    let s = "";
-    for (const c of new Uint8Array(b)) s += String.fromCharCode(c);
-    return btoa(s);
-  },
-  toBuffer = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
-
-/** Add a blueprint from a plan. Another plan can have another file with the same name. */
-function addFile(f: OwnFile) {
-  const key = "file:" + f.name,
-    old = files.get(key);
-  if (old?.main === f.main && old.config === f.config) return;
-  addSource(key, f.name, readBlueprint(f.name, toBuffer(f.main), f.config ? toBuffer(f.config) : undefined));
-  files.set(key, f);
+/** Take in what a loader brings. If a plan has one of the blueprints only by its name, the file goes to that one. */
+async function bring(loader: BlueprintLoader) {
+  const { blueprints, problems } = await loader.load();
+  let found = 0;
+  for (const { file, blueprint } of blueprints) {
+    const waits = sources.get("file:" + file.name) ?? [...sources.values()].find((s) => s.missing && sameName(s.name, file.name)),
+      name = waits?.name ?? file.name,
+      key = "file:" + name;
+    if (waits?.missing) found++;
+    addSource(key, name, blueprint);
+    files.set(key, { ...file, name });
+  }
+  return { count: blueprints.length, found, problems };
 }
+/** The files in a plan. Another plan can have another file with the same name. */
+const bringFrom = (list: OwnFile[]) =>
+  bring(
+    new PlanFiles(
+      list.filter((f) => {
+        const old = files.get("file:" + f.name);
+        return old?.main !== f.main || old.config !== f.config;
+      }),
+    ),
+  );
+/** The blueprints of the person that are there, and not only their names. */
+const ownSources = () => [...sources.values()].filter((s) => s.key.startsWith("file:") && !s.missing);
 
 // The page gets the example only when it needs it.
 let example: typeof import("./example") | undefined;
@@ -222,27 +220,12 @@ function sink() {
 }
 
 async function addFiles(added: Added[]) {
-  const problems: string[] = [],
-    stem = (p: string) => p.replace(/\.sbp(cfg)?$/i, ""),
-    configs = new Map(added.filter((a) => /\.sbpcfg$/i.test(a.path)).map((a) => [stem(a.path), a.file]));
-  let n = 0;
-  for (const { path, file } of added.filter((a) => /\.sbp$/i.test(a.path))) {
-    const name = stem(path).split("/").at(-1)!,
-      main = await file.arrayBuffer(),
-      config = await configs.get(stem(path))?.arrayBuffer();
-    try {
-      addSource("file:" + name, name, readBlueprint(name, main, config));
-      files.set("file:" + name, { name, main: toText(main), ...(config && { config: toText(config) }) });
-      n++;
-    } catch (e) {
-      if (!(e instanceof BlueprintError)) throw e;
-      problems.push(`${name}: ${e.message}`);
-    }
-  }
-  if (!n && !problems.length) problems.push("Choose files that end in .sbp. The game makes one for each blueprint.");
+  const { count, found, problems } = await bring(new PickedFiles(added));
   fail(problems.join(" "));
-  if (!n) return;
-  change(() => {}, false);
+  if (count) change(() => mendLinks(plan, sources), false);
+  if (asking) return askForFiles(!found);
+  if (!count) return;
+  if (found) return say(`${counted(found, "blueprint")} found ${found === 1 ? "its" : "their"} place.`);
   addTab = BLUEPRINTS;
   addFromList();
 }
@@ -312,7 +295,7 @@ const allOffers = (search: boolean): Offer[] => [
   // Add has a heading for each machine.
   ...MACHINES.flatMap(({ name, recipes }) => recipes.map((r) => ({ ...recipeOffer(r, name), title: name }))),
   sinkOffer(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"),
-  ...[...sources.values()].filter((s) => s.key.startsWith("file:")).map(offerOf),
+  ...ownSources().map(offerOf),
   ...(example?.EXAMPLES ?? [])
     .filter((g) => search || (g.full && !g.alt))
     .sort((a, b) => +!!b.full - +!!a.full)
@@ -493,13 +476,18 @@ const filesFor = (places: Place[]) => {
   const used = new Set(places.map((p) => p.source));
   return [...files].filter(([k]) => used.has(k)).map(([, f]) => f);
 };
-const toFile = () => JSON.stringify({ planner: 1, ...plan, files: filesFor(plan.places) });
+/** The plan as text. Without the files, it has the blueprints of the person only by their names. */
+const toFile = (withFiles = true) => JSON.stringify({ planner: 1, ...plan, ...(withFiles && { files: filesFor(plan.places) }) });
 /** Get the blueprints, the machines and the mines that some places need. This gives the places that have theirs. */
-async function withSources(places: Place[], own: OwnFile[] = []) {
+async function withSources({ places, links, files: own = [] }: Pick<Plan, "places" | "links"> & { files?: OwnFile[] }) {
   await loadExample();
-  own.forEach(addFile);
+  const { problems } = await bringFrom(own);
+  fail(problems.join(" "));
   for (const p of places)
-    if (p.source.startsWith("example:")) fromExample(p.source.slice(8));
+    if (p.source.startsWith("file:")) {
+      const s = sources.get(p.source);
+      if (!s || s.missing) putSource(missingSource(p.source, p.source.slice(5), { places, links }));
+    } else if (p.source.startsWith("example:")) fromExample(p.source.slice(8));
     else if (p.source === SINK) sink();
     else mine(p.source) ?? machine(p.source);
   return places.filter((p) => sources.has(p.source));
@@ -508,7 +496,8 @@ async function fromFile(text: string) {
   // Older plans have another name for the example.
   const data = JSON.parse(text.replaceAll('"guide:', '"example:')) as Plan & { planner: number; files?: OwnFile[] };
   if (data.planner !== 1 || !Array.isArray(data.places) || !Array.isArray(data.links)) throw new Error("not a plan");
-  const places = await withSources(data.places, data.files),
+  mendOutposts(data);
+  const places = await withSources(data),
     has = new Set(places.map((p) => p.id));
   change(() => {
     plan = {
@@ -572,10 +561,10 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
       summary = false;
       open = inside = undefined;
       if (visit) {
-        visit.files.forEach(([, f]) => addFile(f));
+        await bringFrom(visit.files.map(([, f]) => f));
         ({ open, chosen } = visit);
         later.push(...visit.later);
-        change(() => (plan = visit.plan), false);
+        change(() => mendLinks((plan = visit.plan), sources), false);
         past.push(...visit.past);
         next.push(...visit.next);
         show();
@@ -635,7 +624,7 @@ async function pasteText(text: string, node?: [number, number]) {
   if (inside) return;
   // The clipboard has something else.
   if (data?.composer !== 1 || ![data.places, data.links, data.outposts].every(Array.isArray)) return;
-  const places = await withSources(data.places, data.files);
+  const places = await withSources(data);
   if (!places.length && !data.outposts.length) return;
   whenPlaced(() =>
     change(() => {
@@ -956,10 +945,7 @@ function removePlace(id: string, feeders: boolean) {
 function candidates(item: string): Source[] {
   // On a normal node. The details can change that.
   const ground = RAW.includes(item) ? [mine(mineKey(item))!] : [];
-  const own = makersOf(
-    item,
-    [...sources.values()].filter((s) => s.key.startsWith("file:")),
-  );
+  const own = makersOf(item, ownSources());
   const examples = (example?.EXAMPLES ?? []).filter((g) => g.full).map((g) => ({ g, s: fromExample(g.id)! }));
   return [
     ...own,
@@ -977,10 +963,7 @@ function candidates(item: string): Source[] {
 /** The blueprints that need an item: those of the person, and then the example. */
 function users(item: string, alternates = false) {
   const needs = (l: Source[]) => l.filter((s) => s.piece.net[item] < 0).sort((a, b) => a.name.localeCompare(b.name));
-  return [
-    ...needs([...sources.values()].filter((s) => s.key.startsWith("file:"))),
-    ...needs((example?.EXAMPLES ?? []).filter((g) => g.full && (alternates || !g.alt)).map((g) => fromExample(g.id)!)),
-  ];
+  return [...needs(ownSources()), ...needs((example?.EXAMPLES ?? []).filter((g) => g.full && (alternates || !g.alt)).map((g) => fromExample(g.id)!))];
 }
 /** The best one that is not an alternate, because a person has to find those first. */
 const standardBlueprint = (item: string) => {
@@ -1364,7 +1347,10 @@ function build(model: Model) {
         });
     if (p.id === chosen || many.includes(p.id)) f.material = PICKED;
     const top = toWorld(p, s, [(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2], [far[0] / 2, far[1] / 2, far[2]]);
-    model.label(s.name, top, { sub: isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "", color: p.id === chosen ? "#fa9549" : undefined });
+    model.label(s.name, top, {
+      sub: s.missing ? "Needs its file" : isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "",
+      color: p.id === chosen ? "#fa9549" : undefined,
+    });
     for (const port of s.piece.ports) {
       const used = plan.links.some((q) => (port.out ? q.from === p.id && q.fromPort === port.id : q.to === p.id && q.toPort === port.id)),
         wait = joining?.place === p.id && joining.port.id === port.id,
@@ -1814,10 +1800,12 @@ function showGraph() {
         side(
           c.id,
           out,
-          Object.entries(s.piece.net)
-            .filter(([, v]) => v > 0 === out)
-            .map(([item, v]) => [item, Math.abs(v) * (result.runs[c.id] ?? 0)]),
-        );
+          s.missing
+            ? knownItems(s.piece, out).map((item) => [item, 0])
+            : Object.entries(s.piece.net)
+                .filter(([, v]) => v > 0 === out)
+                .map(([item, v]) => [item, Math.abs(v) * (result.runs[c.id] ?? 0)]),
+        ).map((q) => (s.missing ? { ...q, rate: "" } : q));
     if (isSink(s))
       return {
         ...at,
@@ -1838,9 +1826,10 @@ function showGraph() {
       ...at,
       kind: recipeOf(c.source) || mineOf(c.source) ? "machine" : "blueprint",
       title: s.name,
+      missing: s.missing,
       h: cardHeight(plan, sources, result, c.id),
-      count: copies ? `${number(copies)} ×` : "Not used",
-      speed: copies ? `at ${percent(speed)}` : undefined,
+      count: s.missing ? "Needs its file" : copies ? `${number(copies)} ×` : "Not used",
+      speed: copies && !s.missing ? `at ${percent(speed)}` : undefined,
       // A clock speed is only the highest one. If less is enough, the card shows both.
       built: !copies || !c.built ? undefined : isBuilt(c) ? "✓" : `${number(c.built)} built`,
       set: { count: c.limit !== undefined, speed: c.clock !== undefined && (speed > c.clock * 0.9995 || percent(c.clock)) },
@@ -2607,6 +2596,7 @@ function outpostDetails(o: Outpost): Node[] {
 function details(): Node[] {
   const o = outpostOf(plan, chosen);
   if (o) return outpostDetails(o);
+  if (chosen && sourceOf(byId(chosen)).missing) return missingDetails(byId(chosen));
   if (chosen) return (isSink(sourceOf(byId(chosen))) ? sinkDetails : placeDetails)(byId(chosen));
   return wire ? wayDetails() : many.length ? severalDetails() : [];
 }
@@ -2656,7 +2646,7 @@ const placeButtons = (p: Place) =>
   el(
     "div",
     { className: "actions" },
-    ...(isSingle(p) ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
+    ...(isSingle(p) || sourceOf(p).missing ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
     keyed("Rotate", "R", () => byHand(p, (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
     copyButton(),
     keyed("Remove", "Del", () => removePlace(p.id, false), { id: "remove" }),
@@ -2671,6 +2661,14 @@ const heightField = (p: Place) =>
 /** How the copies stand, and where. This changes no rate. */
 const layoutPart = (p: Place, rows: Node[] = []) =>
   el("div", { id: "layout" }, el("h3", {}, "Layout"), ...rows, el("div", { className: "fields" }, heightField(p), whereSelect([p.id], p.in)));
+/** One that the plan has only by its name. */
+const missingDetails = (p: Place): Node[] => [
+  el("h2", {}, sourceOf(p).name),
+  ...warnings(result.problems.filter((q) => q.place === p.id)),
+  el("div", { className: "files" }, ...pickButtons()),
+  layoutPart(p),
+  placeButtons(p),
+];
 /** What a sink takes, and from where. */
 function sinkDetails(p: Place): Node[] {
   const s = sourceOf(p),
@@ -3280,16 +3278,109 @@ $("chained").onclick = () => {
   show();
 };
 $("clear").onclick = () => change(() => (plan = { places: [], links: [] }));
-$("save").onclick = () => {
-  const a = el("a", { href: URL.createObjectURL(new Blob([toFile()], { type: "application/json" })), download: `${tabs.name()}.json` });
+function savePlan(withFiles = true) {
+  const a = el("a", { href: URL.createObjectURL(new Blob([toFile(withFiles)], { type: "application/json" })), download: `${tabs.name()}.json` });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-};
+}
+$("save").onclick = () => savePlan();
+/** Longer links do not fit in a message of some chats, and link shorteners refuse them. */
+const LONG = 2000;
+$("share").onclick = () =>
+  // Before that, the blueprints of a new plan have no places.
+  whenPlaced(() => {
+    const own = filesFor(plan.places).length,
+      link = el("input", { id: "share-link", readOnly: true, ariaLabel: "Link", onfocus: () => link.select() }),
+      size = el("p", { className: "soft", id: "share-size" }),
+      include = el("input", { type: "checkbox", id: "share-files", checked: true, onchange: () => make() }),
+      copy = button("Copy link", copyLink, { className: "primary", id: "copy-link", autofocus: true });
+    let last = 0;
+    async function make() {
+      const n = ++last;
+      copy.disabled = true;
+      const url = await linkTo(location.href, { name: tabs.name(), text: toFile(include.checked) });
+      if (n !== last) return;
+      link.value = url;
+      copy.disabled = false;
+      copy.textContent = "Copy link";
+      size.textContent =
+        `${url.length.toLocaleString("en")} characters.` + (url.length > LONG ? " Some chats and link shorteners don't take a link this long. A file always works." : "");
+    }
+    async function copyLink() {
+      try {
+        await navigator.clipboard.writeText(link.value);
+      } catch {
+        link.select();
+        document.execCommand("copy");
+      }
+      copy.textContent = "Copied";
+    }
+    openDialog(
+      `Share ${tabs.name()}`,
+      el("p", {}, "The whole plan is in the link, and nothing goes to a server. Whoever opens it gets a copy."),
+      ...(own
+        ? [
+            el("label", { className: "check" }, include, `Include ${own === 1 ? "your blueprint file" : `your ${own} blueprint files`}`),
+            el("p", { className: "soft" }, "Without them, the plan has only the names. The other person adds the files, and each one goes to its place."),
+          ]
+        : []),
+      link,
+      size,
+      el(
+        "div",
+        { className: "row" },
+        button("Save as a file", () => savePlan(include.checked), { id: "share-save" }),
+        copy,
+      ),
+    );
+    make();
+  });
+/** The names of the blueprints that the plan has without their files. */
+const lacking = () => [...new Set(plan.places.map(sourceOf).flatMap((s) => (s.missing ? [s.name] : [])))].sort((a, b) => a.localeCompare(b));
+const pickButtons = () => [button("Choose folder", () => $("folder").click()), button("Choose files", () => $("file").click(), { className: "primary", autofocus: true })];
+/** The question for the files, while it is open. */
+let asking: HTMLDialogElement | undefined;
+/** Ask for the files that the plan needs. none says that the person chose some, but not one of these. */
+function askForFiles(none = false) {
+  asking?.close();
+  const names = lacking();
+  if (!names.length) return;
+  const box = openDialog(
+    names.length === 1 ? "Add 1 blueprint file" : `Add ${names.length} blueprint files`,
+    el("p", {}, "This plan has only the names of these blueprints. Choose their .sbp files, and each one goes to its place."),
+    el("ul", { id: "lacking" }, ...names.map((n) => el("li", {}, n))),
+    ...(none ? [el("p", { className: "warn" }, "None of the files that you chose has one of these names.")] : []),
+    el("div", { className: "row" }, el("button", { value: "" }, "Later"), ...pickButtons()),
+  );
+  asking = box;
+  box.addEventListener("close", () => asking === box && (asking = undefined));
+}
+/** Open a plan from a file or a link in a tab of its own. */
+async function openShared(name: string, text: string) {
+  if (!(await tabs.add(name, text))) return false;
+  askForFiles();
+  return true;
+}
+/** Open the plan of a link. The address loses it, so that the page does not open it again when it loads again. */
+async function openLink() {
+  const { hash } = location;
+  if (!hasPlan(hash)) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  const bad = "This link has no plan that Composer can read. A part of it can be missing. Ask for it again, or for the plan as a file.";
+  try {
+    const { name, text } = await planIn(hash);
+    if (!(await openShared(name, text))) fail(bad);
+  } catch (e) {
+    console.error(e);
+    fail(bad);
+  }
+}
+addEventListener("hashchange", openLink);
 $<HTMLInputElement>("open").onchange = async (e) => {
   const input = e.target as HTMLInputElement,
     file = input.files![0];
   input.value = "";
-  if (!(await tabs.add(file.name.replace(/\.json$/i, ""), await file.text()))) fail(`${file.name} is not a plan of this page.`);
+  if (!(await openShared(file.name.replace(/\.json$/i, ""), await file.text()))) fail(`${file.name} is not a plan of this page.`);
 };
 $("example").onclick = async () => {
   await loadExample();
@@ -3302,7 +3393,7 @@ $("example").onclick = async () => {
   whenPlaced(resetView);
 };
 addEventListener("keydown", (e) => {
-  // The question before a plan closes has its own keys.
+  // A question has its own keys.
   if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") {
     if (joining) stopJoining();
@@ -3341,4 +3432,7 @@ addEventListener("drop", async (e) => {
 });
 
 change(() => {}, false);
-loadExample().then(tabs.start, () => fail("A part of the page did not load. Your plans are still in the browser. Load the page again."));
+loadExample().then(
+  () => tabs.start().then(openLink),
+  () => fail("A part of the page did not load. Your plans are still in the browser. Load the page again."),
+);

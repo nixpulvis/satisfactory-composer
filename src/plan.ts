@@ -36,6 +36,8 @@ export interface Source {
   piece: Piece;
   /** The mark of all belts and pipes in the file that a person builds it from, if the blueprint here has others. */
   built?: number;
+  /** The plan has only its name, until the person adds the file (missing.ts). */
+  missing?: true;
 }
 export interface Place {
   id: string;
@@ -176,6 +178,7 @@ export function work(plan: Plan, sources: Sources): Result {
     /** If the item of its goal goes to others. Then the goal is only a limit, and the ends after it say how much they need. */
     passes = (p: Place) => output(p) < Infinity && plan.links.some((l) => l.from === p.id && l.item === p.goal!.item && !toSink(plan, sources, l)),
     aims = (p: Place): Goal | undefined => {
+      if (of(p.id).missing) return;
       if (!p.goal || !passes(p)) return p.goal;
       if (places.some((q) => q.goal && !passes(q) && comesAfter(plan, p.id, q.id))) return;
       return { item: p.goal.item, rate: sources.get(p.source)!.piece.net[p.goal.item], most: true };
@@ -187,7 +190,7 @@ export function work(plan: Plan, sources: Sources): Result {
       // A clock speed that the person set is used, if nothing else says how large the factory is.
       full: p.clock === undefined ? undefined : clock(p),
       // Without a limit, it is one copy at its highest speed.
-      goal: p.goal?.most ? { ...p.goal, rate: p.goal.rate * clock(p) } : aims(p),
+      goal: p.goal?.most && !of(p.id).missing ? { ...p.goal, rate: p.goal.rate * clock(p) } : aims(p),
       // What comes back is not enough. If nothing else brings the item, the rest comes from outside the plan.
       open: plan.links.filter((l) => l.to === p.id && comesBack(plan, sources, l) && !fresh(l)).map((l) => l.item),
     })),
@@ -242,13 +245,14 @@ export function work(plan: Plan, sources: Sources): Result {
     problems: Result["problems"] = [];
   let power = 0,
     machines = 0;
+  for (const p of places) if (of(p.id).missing) problems.push({ place: p.id, text: `${of(p.id).name} needs its file. Add the .sbp file with this name.` });
   for (const p of places) {
     const { copies: n, speed } = copies[p.id],
       { piece, name } = of(p.id);
     load[p.id] = { power: n * piecePower(piece, speed), makes: n * speed * piece.makes, machines: n * piece.machines.reduce((a, g) => a + g.count, 0) };
     power += load[p.id].power;
     machines += load[p.id].machines;
-    if (p.goal && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
+    if (p.goal && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
       const by = short.find((q) => q.id === p.id)?.by ?? [],
         why = by.map((q) =>
           q.id === p.id
@@ -323,7 +327,9 @@ export function work(plan: Plan, sources: Sources): Result {
     }
   }
   for (const [a, b] of overlaps(boxesOf(plan, sources, copies)))
-    problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} stand in the same space. One of them must move.`, tight: true });
+    // The size of one without its file is only a guess.
+    if (!of(a.p.id).missing && !of(b.p.id).missing)
+      problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} stand in the same space. One of them must move.`, tight: true });
   return {
     ...s,
     copies,
@@ -432,7 +438,8 @@ export function giveWork(plan: Plan, sources: Sources) {
     const s = sources.get(p.source),
       item = s && mainItem(s),
       feeds = feedsOthers(plan, sources, p.id);
-    if (p.goal && !p.goal.auto) continue;
+    // Without its file, nobody knows what it makes. The goal waits for that.
+    if (s?.missing || (p.goal && !p.goal.auto)) continue;
     delete p.goal;
     if (item && !feeds) p.goal = workOf(p, s, item);
   }
@@ -789,6 +796,8 @@ export function forward(plan: Plan, sources: Sources) {
 /** The size of a card in the graph. */
 export const CARD = { w: 280, head: 40, row: 42, foot: 48, gap: 110, above: 24, loop: 16 };
 export const rowsHeight = (ins: number, outs: number) => CARD.head + CARD.row * Math.max(1, ins, outs) + CARD.foot;
+/** The items of the openings that the connections of a blueprint without its file tell about. */
+export const knownItems = ({ ports }: Piece, out: boolean) => [...new Set(ports.filter((q) => q.out === out).flatMap((q) => q.items))];
 /** The height of the card of a place or an outpost. */
 export function cardHeight(plan: Plan, sources: Sources, result: Result, id: string) {
   const p = plan.places.find((q) => q.id === id);
@@ -797,7 +806,9 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
     return rowsHeight(t.in.size, t.out.size);
   }
   if (isSink(sources.get(p.source))) return rowsHeight(sunkAt(plan, id).length, 0);
-  const v = Object.values(sources.get(p.source)!.piece.net),
+  const { piece, missing } = sources.get(p.source)!;
+  if (missing) return rowsHeight(knownItems(piece, false).length, knownItems(piece, true).length);
+  const v = Object.values(piece.net),
     out = v.filter((n) => n > 0).length;
   return rowsHeight(v.length - out, out);
 }
