@@ -83,6 +83,8 @@ export interface Outpost {
   name: string;
   in?: string;
   node?: [x: number, y: number];
+  /** Which one of HUES in outposts.ts it has. Only an outpost that is in no other one has it, and those in it follow. */
+  hue?: number;
   /** The cards in it have their places. */
   drawn?: boolean;
   /** How far apart the blueprints in it stand, as in Plan. Each outpost has its own. */

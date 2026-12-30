@@ -716,16 +716,7 @@ button.open {
   min-height: 32px;
   font-size: 14px;
 }
-/* The colors of the outposts, one for each level. outposts.ts has the same ones for the 3D view. */
-.tone-0 {
-  --tone: #a67be8;
-}
-.tone-1 {
-  --tone: #c673d6;
-}
-.tone-2 {
-  --tone: #e58fc0;
-}
+/* graph.ts and main.ts give each outpost its color. */
 .card.outpost {
   background: color-mix(in srgb, var(--tone) 10%, #2a2c33);
 }
@@ -801,12 +792,12 @@ button.open {
   color: #b3b5be;
 }
 /* As the cards: a second line around what can be open, in the color of its kind. */
-.way :is([class^="tone-"], .blueprint) {
+.way :is(.outpost, .blueprint) {
   box-shadow:
     0 0 0 2px var(--dk),
     0 0 0 4px color-mix(in srgb, var(--tone, #5a92cc) 75%, #2a2c33);
 }
-.way [class^="tone-"] {
+.way .outpost {
   background: color-mix(in srgb, var(--tone) 34%, #2a2c33);
 }
 .way [aria-current] {

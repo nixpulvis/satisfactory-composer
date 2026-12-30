@@ -1,6 +1,6 @@
 // Makes a plan from outside safe to use. A link or a file can be damaged, or somebody changed it by hand, and one bad number must not stop the page.
 import type { OwnFile } from "./loaders.ts";
-import { SPREAD } from "./outposts.ts";
+import { HUES, SPREAD } from "./outposts.ts";
 import { MOST_COUNT, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
 
 /** Farther than this from the middle, nothing can be. The map of the game is about 7,500 m wide. */
@@ -38,7 +38,7 @@ function mendPlace(p: Record<string, unknown>) {
     turn,
   } as unknown as Place;
 }
-const mendOutpost = ({ node, in: up, drawn, id, name, spread, reflow }: Record<string, unknown>) =>
+const mendOutpost = ({ node, in: up, drawn, id, name, spread, reflow, hue }: Record<string, unknown>) =>
   ({
     id,
     name: typeof name === "string" ? name : "Outpost",
@@ -47,6 +47,7 @@ const mendOutpost = ({ node, in: up, drawn, id, name, spread, reflow }: Record<s
     ...(drawn === true && { drawn }),
     ...(isNumber(spread) && { spread }),
     ...(reflow === true && { reflow }),
+    ...(HUES[hue as number] !== undefined && { hue }),
   }) as Outpost;
 
 type Parts = Pick<Plan, "places" | "links"> & { outposts: Outpost[]; files: OwnFile[] };

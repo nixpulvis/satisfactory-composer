@@ -55,9 +55,11 @@ import {
   SPREAD,
   addOutpost,
   bundlesAt,
+  colorOf,
   copyOf,
   dissolve,
   endsFor,
+  giveHues,
   isPlaced,
   keepPlaces,
   mendOutposts,
@@ -72,8 +74,6 @@ import {
   tradeOf,
   type Bundle,
   type Clip,
-  TONES,
-  toneOf,
 } from "./outposts";
 import { INSIDE, insideOf, type Inside } from "./inside";
 import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } from "./loaders";
@@ -396,6 +396,7 @@ function change(f: () => void, undo = true) {
     [sizes, heights] = undo && result ? [spacesOf(plan, sources, result.copies), heightsOf(plan, sources, result)] : [];
   f();
   giveWork(plan, sources);
+  giveHues(plan);
   if (undo && JSON.stringify(plan) !== before) {
     past.push(before);
     next.length = 0;
@@ -1237,10 +1238,16 @@ let balls: { place: string; port: Port; at: THREE.Vector3; r: number }[] = [],
   groups = new Map<string, THREE.Object3D>(),
   areas: { id: string; box: THREE.Box3; parts: THREE.Object3D[] }[] = [];
 const FLOOR = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-  EDGES = TONES.map((color) => new THREE.LineBasicMaterial({ color })),
-  AREA = {
-    off: TONES.map((color) => new THREE.MeshBasicMaterial({ color: new THREE.Color(0x26272d).lerp(new THREE.Color(color), 0.16) })),
-    on: new THREE.MeshBasicMaterial({ color: 0x3d3327 }),
+  AREA_ON = new THREE.MeshBasicMaterial({ color: 0x3d3327 }),
+  areaLooks = new Map<string, { floor: THREE.Material; edge: THREE.LineBasicMaterial }>(),
+  /** How the ground of an outpost looks with its color. */
+  areaOf = (color: string) => {
+    if (!areaLooks.has(color))
+      areaLooks.set(color, {
+        floor: new THREE.MeshBasicMaterial({ color: new THREE.Color(0x26272d).lerp(new THREE.Color(color), 0.16) }),
+        edge: new THREE.LineBasicMaterial({ color }),
+      });
+    return areaLooks.get(color)!;
   };
 
 function ground(root: THREE.Object3D, x0: number, x1: number, z0: number, z1: number) {
@@ -1327,21 +1334,21 @@ function build(model: Model) {
     const { min, max } = all(places).expandByScalar(12),
       [w, l] = [max.x - min.x, max.z - min.z],
       on = o.id === chosen,
-      tone = toneOf(plan, o.id),
-      floor = new THREE.Mesh(FLOOR, on ? AREA.on : AREA.off[tone]),
+      color = colorOf(plan, o.id),
+      floor = new THREE.Mesh(FLOOR, on ? AREA_ON : areaOf(color).floor),
       points = [
         [min.x, min.z],
         [max.x, min.z],
         [max.x, max.z],
         [min.x, max.z],
       ].map(([x, z]) => new THREE.Vector3(x, 0.1, z)),
-      line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), on ? PICKED : EDGES[tone]);
+      line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), on ? PICKED : areaOf(color).edge);
     floor.scale.set(w, 1, l);
     // The floor of an inner outpost is above the one of the outer outpost.
     floor.position.set(min.x + w / 2, 0.02 * pathTo(plan, o.id).length, min.z + l / 2);
     model.root.add(floor, line);
     areas.push({ id: o.id, box: new THREE.Box3(new THREE.Vector3(min.x, -1, min.z), new THREE.Vector3(max.x, 0, max.z)), parts: [floor, line] });
-    model.label(o.name, [min.x + w / 2, 0, max.z], { sub: "Outpost", color: on ? "#fa9549" : `#${TONES[tone].toString(16)}` });
+    model.label(o.name, [min.x + w / 2, 0, max.z], { sub: "Outpost", color: on ? "#fa9549" : color });
   }
   for (const p of placesIn(plan, open)) {
     const s = sourceOf(p),
@@ -1626,13 +1633,14 @@ function show() {
   $("empty").hidden = !isEmpty();
   $("way").hidden = !open && !inside;
   $("way").replaceChildren(
-    ...[undefined, ...pathTo(plan, open)].map((o) =>
-      el(
-        "button",
-        { type: "button", ariaCurrent: !inside && o?.id === open ? "true" : null, className: o ? `tone-${toneOf(plan, o.id)}` : "", onclick: () => enter(o?.id) },
-        o?.name ?? "Factory",
-      ),
-    ),
+    ...[undefined, ...pathTo(plan, open)].map((o) => {
+      const b = el("button", { type: "button", ariaCurrent: !inside && o?.id === open ? "true" : null, onclick: () => enter(o?.id) }, o?.name ?? "Factory");
+      if (o) {
+        b.className = "outpost";
+        b.style.setProperty("--tone", colorOf(plan, o.id));
+      }
+      return b;
+    }),
     ...(inside ? [el("button", { type: "button", ariaCurrent: "true", className: "blueprint", onclick: () => enter(inside) }, sourceOf(byId(inside)).name)] : []),
   );
   showUndo();
@@ -1836,7 +1844,7 @@ function showGraph() {
       return {
         ...at,
         kind: "outpost",
-        tone: toneOf(plan, c.id),
+        color: colorOf(plan, c.id),
         title: c.name,
         h: rowsHeight(t.in.size, t.out.size),
         count: places.length ? countText(places) : "Empty",
