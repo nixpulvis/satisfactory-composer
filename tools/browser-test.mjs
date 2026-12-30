@@ -4,7 +4,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { linkTo } from "satisfactory-blueprint-viewer/plan";
+import { readBlueprint, writeBlueprint } from "satisfactory-blueprint-viewer/blueprint";
+import { linkTo, withSettings } from "satisfactory-blueprint-viewer/plan";
 import { folder, launch, open } from "./browser.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, ".."),
@@ -1036,7 +1037,7 @@ await Promise.all([
       parts = await list("#all-buildings"),
       added = await list("#other-buildings");
     check(`details: says what to place: ${JSON.stringify(place)}`, /^2/.test(place.Copies) && place["Clock of each machine"] === "150%" && place["Power Shards"] === "4");
-    check(`details: all buildings, and what the blueprints do not have: ${JSON.stringify(added)}`, parts.Assembler === "4" && !added.Assembler && added["Power Shard"] === "4");
+    check(`details: all buildings, and what the blueprints do not have: ${JSON.stringify(added)}`, parts.Assembler === "4" && !added.Assembler);
     const inside = await list("#in-blueprints"),
       count = (l, key) => +(l[key] ?? "0").replace(/[^\d.]/g, "");
     check(
@@ -1072,10 +1073,9 @@ await Promise.all([
       (await page.locator(".to-build .steps").count()) === (await page.locator(".to-build li").count()) && /0 of 1/.test(await page.locator(".to-build").first().innerText()),
     );
     const whole = await list("#other-buildings");
-    check(
-      `details: the factory has all that is added: ${JSON.stringify(whole)}`,
-      whole["Miner Mk.2"] && whole.Hypertube && whole["Power Shard"] === "6" && (await page.locator("#to-change li").count()) > 0,
-    );
+    check(`details: the factory has all that is added: ${JSON.stringify(whole)}`, whole["Miner Mk.2"] && whole.Hypertube && (await page.locator("#to-change li").count()) > 0);
+    const slotted = await list("#in-machines");
+    check(`details: the factory counts its Power Shards: ${JSON.stringify(slotted)}`, slotted["Power Shards"] === "6" && !slotted.Somersloops);
     // Single machines are in no blueprint, thus there is one list.
     await page.locator("#close").click();
     await open("Iron Ore Mine");
@@ -1100,6 +1100,37 @@ await Promise.all([
       `details: the title and the close button stay, and nothing overlaps: ${JSON.stringify([first, then])}`,
       scrolled === 150 && first.free && first.high && then.free && first.at === then.at,
     );
+  }),
+  visit("sloops", "", { width: 1400, height: 900 }, async (page) => {
+    const { press, shut } = toolsOf(page),
+      list = async (q) => Object.fromEntries(await page.locator(`${q} li .pair`).evaluateAll((l) => l.map((e) => [...e.children].map((c) => c.textContent)))),
+      name = "Rotor Assembler Mk.2",
+      file = fs.readFileSync(fixture(name + ".sbp")),
+      original = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
+      blueprint = readBlueprint(name, original),
+      machines = blueprint.buildings.filter((b) => b.type === "AssemblerMk1"),
+      { sbp } = writeBlueprint(withSettings(blueprint, new Map(machines.map((b) => [b.id, { sloops: 2 }]))), original);
+    await page.setInputFiles("#file", { name: name + ".sbp", mimeType: "", buffer: Buffer.from(sbp) });
+    await page.locator(".choices button", { hasText: name }).first().click();
+    await placed(page);
+    await press(name);
+    for (const [id, v] of [
+      ["#limit", "3"],
+      ["#clock", "150"],
+    ]) {
+      await page.fill(id, v);
+      await page.press(id, "Tab");
+      await placed(page);
+    }
+    await half(page, "Build");
+    // Two in the Assembler of each copy, and one shard in each of its seven machines.
+    const right = (l) => l.Somersloops === "6" && l["Power Shards"] === "21",
+      place = await list("#place");
+    check(`sloops: of one blueprint: ${JSON.stringify(place)}`, right(place));
+    await shut();
+    await page.click("#way [aria-current]");
+    const whole = await list("#in-machines");
+    check(`sloops: of the whole plan: ${JSON.stringify(whole)}`, right(whole));
   }),
   visit("choose", "", { width: 1400, height: 900 }, async (page) => {
     await flatExample(page);
