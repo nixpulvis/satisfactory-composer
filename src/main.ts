@@ -431,9 +431,8 @@ function keepSetting(key: string, value: string) {
   }
 }
 // ---- The plan ----
-const LIVE = "satisfactory-composer",
-  /** The preview of a pull request has its own plan, because the browser gives it the same storage as the live app. */
-  KEY = LIVE + (/\/pr-preview\/pr-\d+\//.exec(location.pathname)?.[0] ?? "");
+/** What the page keeps in the browser has names that start with this. Each preview of a pull request has its own, because all of them share one storage with the live app. */
+const KEY = "satisfactory-composer" + (/\/pr-preview\/pr-\d+\//.exec(location.pathname)?.[0] ?? "");
 let plan: Plan = { places: [], links: [] },
   result: Result,
   strands: Strand[] = [],
@@ -631,7 +630,7 @@ const filesFor = (places: Place[]) => {
   return [...files].filter(([k]) => used.has(k)).map(([, f]) => f);
 };
 /** The plan as text. Without the files, it has the blueprints of the person only by their names. */
-const toFile = (withFiles = true) => JSON.stringify({ planner: 1, ...plan, ...(withFiles && { files: filesFor(plan.places) }) });
+const toFile = (withFiles = true) => JSON.stringify({ composer: 1, ...plan, ...(withFiles && { files: filesFor(plan.places) }) });
 /** Get the blueprints, the machines and the mines that some places need. This gives the places that have theirs. old is the plan that they come to. */
 async function withSources({ places, links, files: own = [] }: Pick<Plan, "places" | "links"> & { files?: OwnFile[] }, ...old: Plan[]) {
   await loadExample();
@@ -683,7 +682,7 @@ interface Visit {
   look: () => void;
 }
 const isEmpty = () => !plan.places.length && !plan.outposts?.length,
-  tabs = createTabs<Visit>($("plans"), KEY, LIVE, {
+  tabs = createTabs<Visit>($("plans"), KEY, {
     text: () => toFile(),
     empty: () => isEmpty(),
     emptyText(text) {
@@ -1137,7 +1136,7 @@ const copiedText = (text: string) => {
   return [...outposts, ...places].filter((q) => !q.in).map((q) => ("name" in q ? q.name : (sources.get(q.source)?.name ?? ""))).filter(Boolean).join(", "); // prettier-ignore
 };
 /** The tab of the list that was open last. The browser remembers it. */
-const ADD_TAB = LIVE + " add";
+const ADD_TAB = KEY + " add";
 let addTab = [MACHINERY, ALTERNATES, BLUEPRINTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
 /** Ask what to add where the person pressed, or with no place for its card. */
 function askAny(at: [number, number], node?: [number, number]) {
@@ -2300,9 +2299,9 @@ $("tidy").onclick = () => {
 $("fit").onclick = graph.fit;
 
 /** With both views, they stand side by side, or the graph above the 3D model. The window decides, until the person chooses. That is a setting of the app, and not of a plan. */
-const SIDE = LIVE + " both",
+const SIDE = KEY + " both",
   /** The views that showed last. This is a setting of the app too. */
-  VIEWS = LIVE + " views",
+  VIEWS = KEY + " views",
   // A square window is not landscape.
   landscape = matchMedia("(orientation: landscape)");
 let sideChosen = setting(SIDE),
@@ -2341,7 +2340,7 @@ $("views").onclick = (e) => {
 
 // The line between the two views gives one more space, and the other less.
 {
-  const SHARE = LIVE + " share",
+  const SHARE = KEY + " share",
     USUAL = 0.575,
     LEAST = 160,
     line = $("divide"),

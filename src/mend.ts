@@ -114,7 +114,8 @@ function splitStacks({ places, links }: Parts) {
 export function readPlan(text: string): Plan & Parts {
   // Older plans have another name for the example.
   const data = JSON.parse(text.replaceAll('"guide:', '"example:'));
-  if (!isRecord(data) || data.planner !== 1 || !Array.isArray(data.places) || !Array.isArray(data.links)) throw new Error("not a plan");
+  // Older plans have the first name of Composer.
+  if (!isRecord(data) || (data.composer ?? data.planner) !== 1 || !Array.isArray(data.places) || !Array.isArray(data.links)) throw new Error("not a plan");
   const parts = mendParts(data);
   // A plan can be empty, but not all of it bad.
   if (data.places.length && !parts.places.length) throw new Error("not a plan");

@@ -1,4 +1,4 @@
-// The start of a factory: a miner on a node, an oil well or a water pump. The game does not permit these in a blueprint, thus the planner has
+// The start of a factory: a miner on a node, an oil well or a water pump. The game does not permit these in a blueprint, thus Composer has
 // its own. One copy is one node. The copies stand in a row, and one belt or pipe takes everything to the end of the row.
 import { withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
 import { BELTS, ORES, PIPES, PURITIES, extraction, itemName, pieceOf, type Purity } from "satisfactory-blueprint-viewer/plan";
