@@ -2769,7 +2769,7 @@ function buildFor(places: Place[]): Node[] {
     });
   return [
     ...toBuild(places),
-    ...(slotted.length ? [el("h3", {}, "To put in the machines"), el("div", { id: "in-machines" }, ul(slotted))] : []),
+    ...(slotted.length ? [el("h3", {}, "Boosters"), el("div", { id: "in-machines" }, ul(slotted))] : []),
     ...partLists(
       places,
       strands.filter((l) => has.has(l.from) && has.has(l.to)),
