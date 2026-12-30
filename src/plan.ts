@@ -114,7 +114,7 @@ export const GRID = 8,
   /** The mines are far from the factory, one after the other. */
   AWAY = 120;
 /** The highest count that a person can set. The page draws each copy, and many more than this stop the browser. */
-export const MOST_COUNT = 10_000;
+export const MOST_COUNT = 1000;
 
 export const newId = (used: { id: string }[]) => {
   let n = used.length + 1;

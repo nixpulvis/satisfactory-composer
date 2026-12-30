@@ -3081,7 +3081,7 @@ function placeDetails(p: Place): Node[] {
         { className: "note", id: "unused" },
         `Only ${percent(speed)} is needed`,
         ...(makesAll(p) ? [` for ${rateText(item, p.goal!.rate)}.`] : because),
-        ...(byClock && p.limit === undefined && !makesAll(p)
+        ...(byClock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)
           ? [
               button(`Use ${percent(p.clock!)} here instead`, () => change(() => (p.limit = copies)), {
                 id: "size-by",

@@ -970,7 +970,8 @@ await Promise.all([
     for (const [id, v, text] of [
       ["#goal", 0, "This must be more than 0. Leave it empty to make as much as possible."],
       ["#goal", -5, "This must be more than 0. Leave it empty to make as much as possible."],
-      ["#limit", -1, "This must be from 0 to 10,000."],
+      ["#limit", -1, "This must be from 0 to 1,000."],
+      ["#limit", 1001, "This must be from 0 to 1,000."],
       ["#clock", 400, "This must be from 1 to 250."],
     ]) {
       await put(id, v);

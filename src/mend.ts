@@ -17,7 +17,7 @@ const FAR = 100_000,
 /** Leave out the values that are not good. The page then takes what it takes for a new blueprint. */
 function mendPlace(p: Record<string, unknown>) {
   const good: Record<string, (v: unknown) => boolean> = {
-    limit: (v) => isNumber(v, 0, MOST_COUNT),
+    limit: (v) => isNumber(v, 0),
     clock: (v) => isNumber(v) && v > 0,
     built: (v) => isNumber(v, 0),
     goal: isGoal,
@@ -28,7 +28,14 @@ function mendPlace(p: Record<string, unknown>) {
   };
   const kept = Object.entries(p).filter(([k, v]) => !(k in good) || good[k](v)),
     turn = isNumber(p.turn) && Number.isInteger(p.turn) ? ((p.turn % 4) + 4) % 4 : 0;
-  return { ...Object.fromEntries(kept), x: distance(p.x), y: distance(p.y), z: distance(p.z), turn } as unknown as Place;
+  return {
+    ...Object.fromEntries(kept),
+    ...(isNumber(p.limit, MOST_COUNT) && { limit: MOST_COUNT }),
+    x: distance(p.x),
+    y: distance(p.y),
+    z: distance(p.z),
+    turn,
+  } as unknown as Place;
 }
 const mendOutpost = ({ node, in: up, drawn, id, name }: Record<string, unknown>) =>
   ({ id, name: typeof name === "string" ? name : "Outpost", ...(isId(up) && { in: up }), ...(isPoint(node) && { node }), ...(drawn === true && { drawn }) }) as Outpost;

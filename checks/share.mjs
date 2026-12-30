@@ -35,8 +35,8 @@ const same = (a, b, text) => check(JSON.stringify(a) === JSON.stringify(b), `${t
   for (const k of ["limit", "clock", "goal", "stack", "node", "built"])
     for (const v of bad) {
       const [p] = readPlan(text({ places: [place("a", { [k]: v })] })).places;
-      // The page can have any clock speed and any mark for what is built, but not any count.
-      check(JSON.stringify(p) === clean || (v === 1e300 && k !== "limit" && p[k] === v), `${k} ${JSON.stringify(v)} gives ${JSON.stringify(p)}`);
+      // The page can have any clock speed and any mark for what is built. A count that is too high becomes the highest one.
+      check(JSON.stringify(p) === clean || (v === 1e300 && p[k] === (k === "limit" ? 1000 : v)), `${k} ${JSON.stringify(v)} gives ${JSON.stringify(p)}`);
     }
   for (const k of ["x", "y", "z"]) for (const v of [NaN, "5", {}, 1e12]) same(readPlan(text({ places: [place("a", { [k]: v })] })).places[0][k], 0, `${k} ${v}`);
   same([-1, 7, 1.5, "x"].map((turn) => readPlan(text({ places: [place("a", { turn })] })).places[0].turn), [3, 3, 0, 0], "turns"); // prettier-ignore
