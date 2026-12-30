@@ -1543,6 +1543,21 @@ await Promise.all([
       .evaluateAll((l) => l.map((e) => [e.textContent.slice(0, 9), getComputedStyle(e.querySelector(".swatch")).backgroundColor]));
     check(`pipes: each mark has a color of its own: ${JSON.stringify(pipes)}`, pipes.map(([name]) => name).join() === "Pipe Mk.1,Pipe Mk.2" && pipes[0][1] !== pipes[1][1]);
   }),
+  visit("beside", "", {}, async (page) => {
+    await page.click("#add");
+    await page.fill(".chooser [type=search]", "Aluminum Ingot");
+    await page.waitForTimeout(100);
+    // The machines come before the heading of the blueprints.
+    await page.locator('.choices button:not([data-part="Blueprints"] ~ *)', { hasText: "Aluminum Ingot" }).first().click();
+    await page.locator("#chosen .primary", { hasText: "Add all" }).click();
+    await placed(page);
+    const cards = await page.locator(".card").allInnerTexts();
+    check(
+      `beside: the refineries make all of the silica: ${cards.map((t) => t.replace(/\s+/g, " ")).join(" | ")}`,
+      !cards.some((t) => /Quartz|Constructor/.test(t)) && cards.some((t) => /AWESOME Sink/.test(t) && /180\/min/.test(t)),
+    );
+    check("beside: no machine has a problem", !(await page.locator(".card.warned").count()));
+  }),
   visit("loop", "", { width: 1600, height: 900 }, async (page) => {
     await page.click("#add");
     await page.fill(".chooser [type=search]", "Aluminum Ingot");

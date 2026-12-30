@@ -23,7 +23,7 @@ import {
 } from "satisfactory-blueprint-viewer/plan";
 import { recipeOf } from "./machines.ts";
 import { mineOf } from "./mines.ts";
-import { isSink, sunkAt, whyNotSunk } from "./sinks.ts";
+import { isSink, sinkWithRoom, sunkAt, whyNotSunk } from "./sinks.ts";
 import { sizeOf, space } from "./stack.ts";
 import type { Vec3 } from "./router.ts";
 import { bundlesAt, outpostOf, shownAs, tradeOf, type Bundle, type Level } from "./outposts.ts";
@@ -580,6 +580,64 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
       const to = plan.places.find((q) => q !== p && done.has(q.id) && (sources.get(q.source)!.piece.net[item] ?? 0) < 0);
       if (to) connect(plan, sources, p, to, item);
     }
+  }
+}
+/** The machines that a person builds in the factory. The ones at the nodes and the sinks do not count. */
+const built = (plan: Plan, sources: Sources, { load }: Pick<Result, "load">) =>
+  plan.places.reduce((sum, p) => sum + (mineOf(p.source) || isSink(sources.get(p.source)) ? 0 : (load[p.id]?.machines ?? 0)), 0);
+/**
+ * Leave out blueprints that fill brought, if what another one makes beside its product can replace them, and the factory then has fewer machines.
+ * That one then makes too much of its product, which goes to a sink. old has the places from before, which all stay.
+ */
+export function useBeside(plan: Plan, sources: Sources, old: Set<string>, sink: () => Source) {
+  const solved = (q: Plan) => {
+      giveWork(q, sources);
+      const r = work(q, sources);
+      return { r, bad: r.problems.filter((o) => !o.tight).length, machines: built(q, sources, r) };
+    },
+    /** The plan without a place and all that only feeds it, with sinks for what is then left over. */
+    without = (p: Place): Plan | undefined => {
+      const item = mainItem(sources.get(p.source)!),
+        users = plan.links.filter((l) => l.from === p.id);
+      if (!users.length || !users.every((l) => l.item === item && plan.links.some((o) => o.to === l.to && o.item === item && o.from !== p.id))) return;
+      const gone = [p, ...onlyFor(plan, sources, p.id)].map((q) => q.id);
+      if (gone.some((id) => old.has(id))) return;
+      const next: Plan = { ...plan, places: plan.places.map((q) => ({ ...q })), links: plan.links.map((l) => ({ ...l })) };
+      remove(next, gone);
+      const { spare, flows } = solved(next).r;
+      for (const q of [...next.places])
+        for (const [i, rate] of Object.entries(spare[q.id])) {
+          const at = next.links.filter((l) => l.from === q.id && l.item === i);
+          if (rate < 0.01 || !at.length) continue;
+          // A sink takes no fluids, but it can take what is made from one.
+          const from = sinkPoints(i) ? q : next.places.find((o) => at.some((l) => l.to === o.id) && sinkPoints(mainItem(sources.get(o.source)!) ?? ""));
+          if (!from) return;
+          const what = from === q ? i : mainItem(sources.get(from.source)!)!;
+          let to = sinkWithRoom(next, sources, flows, from.in, from === q ? rate : 0);
+          if (!to) {
+            const s = sink();
+            to = { id: newId(next.places), source: s.key, x: from.x, y: 0, z: from.z, turn: 0, ...(from.in && { in: from.in }) };
+            next.places.push(to);
+          }
+          connect(next, sources, from, to, what);
+        }
+      return next;
+    };
+  for (let now = solved(plan); ;) {
+    const better = plan.places
+      .filter((p) => !old.has(p.id) && !mineOf(p.source) && !isSink(sources.get(p.source)))
+      .flatMap((p) => {
+        const next = without(p);
+        if (!next) return [];
+        const then = solved(next);
+        return then.machines < now.machines && then.bad <= now.bad && plan.places.every((q) => !q.goal || then.r.runs[q.id] > now.r.runs[q.id] - 1e-6) ? [{ next, then }] : [];
+      })
+      .sort((a, b) => a.then.machines - b.then.machines)[0];
+    if (!better) return;
+    // The page still has the old places in its hands, thus they stay the same objects.
+    plan.places = better.next.places.map((q) => plan.places.find((o) => o.id === q.id) ?? q);
+    plan.links = better.next.links;
+    now = solved(plan);
   }
 }
 /** A connection that takes what is left over. */
