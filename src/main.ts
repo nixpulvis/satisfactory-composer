@@ -3459,7 +3459,7 @@ function sinkInputs(p: Place, items: string[]): Node[] {
         p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${number(uploadOf(plan))}/min.` : `Only ${rateText(item, now)} is possible.`,
       );
     // Where nothing goes on, all that comes in fills it.
-    if (p.fills?.[item] || (passesOn(p.source) && sentFrom(p.id, item) > 0)) addFill(fields, p, item);
+    if (p.fills?.[item] || (passesOn(p.source) && ends.length && (p.sends?.[item] || plan.links.some((l) => l.from === p.id && l.item === item)))) addFill(fields, p, item);
   }
   return [el("h3", {}, "Inputs"), fields];
 }

@@ -75,6 +75,18 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
   check(!r.problems.some((q) => !q.tight) && Object.keys(r.flows).length === 2, `filling: ${r.problems.map((q) => q.text)}`);
   carries("filling, and more goes on", plan({ m: { of: INGOT }, c: box(), u: plates(80) }, lines), [135, 120]);
   carries("filling, and more is left over", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: box(), u: plates(40) }, lines), [90, 60]);
+  carries("filling two in a row, the last one first", plan({ m: { of: INGOT, limit: 1 }, c: box(), d: box(), u: plates(10) }, ["m > c", "c > d", "d > u"]), [30, 30, 15]);
+  carries("filling two in a row, with a little more", plan({ m: { of: INGOT, limit: 1 }, c: box(), d: box(), u: plates(5) }, ["m > c", "c > d", "d > u"]), [30, 22.5, 7.5]);
+  carries(
+    "an input and a sink beside it",
+    plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: { of: STORAGE, asks: { [INGOT]: 60 } }, s: { of: SINK } }, ["m > c", "m > s"]),
+    [60, 30],
+  );
+  r = work(plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 60 } }), u: plates(36) }, lines), sources);
+  check(
+    r.problems.some((q) => q.text.endsWith("fills with only 6 of 15/min of Iron Ingot, because it takes in only 60/min.")),
+    `why it fills with less: ${r.problems.map((q) => q.text)}`,
+  );
   carries("filling beside a sink", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: box(), u: plates(40), s: { of: SINK } }, [...lines, "c > s"]), [90, 60, 30]);
   carries("filling alone", plan({ m: { of: INGOT }, c: box() }, ["m > c"]), [15], { m: 0.5 });
   carries("filling the second of two", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: box(), u: plates(40) }, ["m > c", "c > d", "d > u"]), [75, 75, 60]);

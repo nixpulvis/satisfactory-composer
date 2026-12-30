@@ -338,8 +338,15 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
       rest = rest.filter((q) => !last.includes(q));
     }
   };
-  for (const some of [[...depots], [...fillers].filter((id) => !past.blocked.has(asks.find((q) => q.id === id)!.place))])
-    if (some.length) again(new Map(some.map((id) => [id, id])), new Map(), new Map(some.map((id) => [id, 1])));
+  const fillNow = (some: string[]) => some.length && again(new Map(some.map((id) => [id, id])), new Map(), new Map(some.map((id) => [id, 1]))),
+    ownerOf = (id: string) => past.ownerOf(asks.find((q) => q.id === id)!.place);
+  fillNow([...depots]);
+  // Of several containers in a row, the last one fills first, because the others bring that on.
+  for (let rest = [...fillers].filter((id) => !past.blocked.has(asks.find((q) => q.id === id)!.place)); rest.length;) {
+    const last = rest.filter((a) => !rest.some((b) => comesAfter(real, ownerOf(a), ownerOf(b)) && !comesAfter(real, ownerOf(b), ownerOf(a))));
+    fillNow(last);
+    rest = rest.filter((id) => !last.includes(id));
+  }
   for (const id of fillers) s.reached[id] = s.runs[id];
   for (const id of depots) s.reached[id] = 1;
   const set = toSinks.map((p) => [p.id, p.goal!.item] as const);
@@ -358,6 +365,8 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
   for (const l of plan.links) {
     if (!isOverflow(plan, sources, l) || !(s.flows[l.id] > 0)) continue;
     const stores = restsBeside(plan, sources, l).filter((q) => toStorage(plan, q));
+    // Storage with a rate has all that it asks for.
+    if (!stores.length) continue;
     for (const q of stores) s.flows[q.id] = (s.flows[q.id] ?? 0) + s.flows[l.id] / stores.length;
     s.flows[l.id] = 0;
   }
@@ -389,8 +398,8 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
           plan,
           restsBeside(plan, sources, l).filter((q) => !leavesFrom(g, q)),
         ),
-        part = (s.flows[l.id] * over) / all;
-      if (!own.length) continue;
+        part = ((s.flows[l.id] ?? 0) * over) / all;
+      if (!own.length || !part) continue;
       s.flows[l.id] -= part;
       for (const q of own) s.flows[q.id] = (s.flows[q.id] ?? 0) + part / own.length;
     }
@@ -472,16 +481,12 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
     if (s.reached[id] > 0.999) continue;
     const it = low.find((q) => q.id === id),
       why = it ? reasons(it) : [];
-    const owner = past.ownerOf(place);
-    if (past.blocked.has(place)) {
-      problems.push({ place: owner, text: `${of(owner).name} can't fill with ${itemName(item)}, because all that is left goes on from it.` });
-      continue;
-    }
+    // What fills a container follows below, from what stays there in the end.
+    if (past.ownerOf(place) !== place) continue;
     problems.push({
-      place: owner,
+      place,
       text:
-        `${of(owner).name} ${owner === place ? "gets" : "fills with"} only ${number(s.reached[id] * rate)} of ${number(rate)}${unit(item)} of ${itemName(item)}` +
-        (why.length ? `, because ${why.join(" and ")}.` : "."),
+        `${of(place).name} gets only ${number(s.reached[id] * rate)} of ${number(rate)}${unit(item)} of ${itemName(item)}` + (why.length ? `, because ${why.join(" and ")}.` : "."),
       short: why.length > 0,
     });
   }
@@ -544,6 +549,26 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
   plan = real;
   /** What already stops its belt, as "place item". */
   const stuck = new Set<string>();
+  for (const p of plan.places)
+    for (const [item, rate] of Object.entries(p.fills ?? {})) {
+      const flow = (id: "from" | "to") => plan.links.reduce((sum, l) => sum + (l[id] === p.id && l.item === item ? (s.flows[l.id] ?? 0) : 0), 0),
+        comes = flow("to"),
+        stays = comes - flow("from") - (s.spare[p.id]?.[item] ?? 0),
+        most = p.asks?.[item],
+        end = asks.find((q) => q.item === item && q.place !== p.id && past.ownerOf(q.place) === p.id),
+        it = end && low.find((q) => q.id === end.id),
+        why = it ? reasons(it) : [];
+      if (stays > rate * 0.999) continue;
+      problems.push({
+        place: p.id,
+        text:
+          end && past.blocked.has(end.place)
+            ? `${of(p.id).name} can't fill with ${itemName(item)}, because all that is left goes on from it.`
+            : `${of(p.id).name} fills with only ${number(Math.max(0, stays))} of ${number(rate)}${unit(item)} of ${itemName(item)}` +
+              (why.length ? `, because ${why.join(" and ")}.` : most && comes > most * 0.999 ? `, because it takes in only ${number(most)}${unit(item)}.` : "."),
+        short: why.length > 0,
+      });
+    }
   // Each output of a container gives all of its items. With several items on one belt, one that can't go on is in the way of the others.
   for (const p of plan.places.filter((p) => passesOn(p.source))) {
     const items = storedAt(plan, p),
