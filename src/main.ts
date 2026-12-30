@@ -1592,7 +1592,7 @@ function tubeAlong(path: Vec2[], y: number): THREE.CurvePath<THREE.Vector3> {
 }
 const percent = (v: number) => (Math.abs(v - 1) < 5e-4 ? "100%" : `${+(v * 100).toFixed(1)}%`);
 
-/** What gives the views their size, without the details. While it is the same, they keep their place and their zoom. */
+/** What gives the views their size, without the details. While it is the same, they keep their zoom. */
 function viewFrame() {
   const { views, side } = $("stage").dataset;
   return [innerWidth, innerHeight, views, side, $("divide").parentElement!.style.getPropertyValue("--share")].join();

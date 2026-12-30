@@ -85,7 +85,7 @@ export interface GraphActions {
   add(spot: Spot): void;
   /** The room that the buttons above the cards need. */
   above(): number;
-  /** What gives the views their size, without the details. While it is the same, the graph keeps its place and its zoom. */
+  /** What gives the views their size, without the details. While it is the same, the graph keeps its zoom. */
   frame(): string;
 }
 
@@ -113,9 +113,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     K = 1,
     /** The person has not moved the view, thus it shows all cards. */
     whole = true,
-    /** What the view that shows all cards was made for: the size of the graph, the frame, and the space that the cards take. */
-    base = { size: "", frame: "", cards: "" },
-    /** The size of the graph at the last look, and how far the cards slid to the left and up since the details opened. */
+    /** The size of the graph without the details, what gave it that size, and the space that the cards took when it last showed all of them. */
+    base = { size: [0, 0], frame: "", cards: "" },
+    /** The last size of the graph, and how far the cards slid to the left and up because of the details. */
     last = [0, 0],
     slid = [0, 0],
     /** The last cards have a new one. */
@@ -130,10 +130,14 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       onPixel = (v: number, from: number) => Math.round((v + from) * devicePixelRatio) / devicePixelRatio - from;
     return [onPixel(X, left), onPixel(Y, top)];
   };
-  const size = () => `${box.clientWidth} ${box.clientHeight}`,
+  const size = () => [box.clientWidth, box.clientHeight],
+    /** The details take nothing from the graph. */
+    full = () => base.size.join() === size().join(),
     /** The space that the cards take. */
     space = (of = cards) => [Math.min(...of.map((c) => c.x)), Math.min(...of.map((c) => c.y)), Math.max(...of.map((c) => c.x + widthOf(c))), Math.max(...of.map((c) => c.y + c.h))],
-    ends = () => space().join();
+    ends = () => space().join(),
+    /** The lengths of a graph of this size across and down, without the buttons above and below the cards. */
+    rooms = ([w, h]: number[]) => [w, h - act.above() - 52];
   /** The zoom that the cards have now. */
   let settled = "";
   /**
@@ -197,7 +201,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         for (const c of cards) if (nodes.has(c.id)) settle(c);
       }
       drawDots();
-      box.dataset.whole = String(whole && base.size === size());
+      box.dataset.whole = String(whole && full());
       box.dataset.look = [X, Y, K].map((v) => v.toFixed(3)).join();
     },
     spot = (x: number, y: number): Spot => {
@@ -220,23 +224,19 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       if (!cards.length || !box.clientWidth) return;
       const [x0, y0, x1, y1] = space(),
         [w, h] = [x1 - x0, y1 - y0],
-        // Room for the buttons above and below the cards.
-        top = act.above(),
-        [W, H] = [box.clientWidth, box.clientHeight - top - 52];
+        [W, H] = rooms(size());
       K = Math.max(0.15, Math.min(1, (W - 48) / w, H / h));
       X = (W - w * K) / 2 - x0 * K;
-      Y = top + (H - h * K) / 2 - y0 * K;
-      base = { size: size(), frame: act.frame(), cards: ends() };
-      last = [box.clientWidth, box.clientHeight];
+      Y = act.above() + (H - h * K) / 2 - y0 * K;
+      last = size();
+      base = { size: last, frame: act.frame(), cards: ends() };
       slid = [0, 0];
       look();
     };
   /** The least space between a card that comes into sight and the end of the graph. */
   const EDGE = 16;
-  /** The lengths of a graph of this size across and down, without the buttons above and below the cards. */
-  const rooms = ([w, h]: number[]) => [w, h - act.above() - 52],
-    /** Where the chosen cards are, and their size. */
-    chosenAt = () => {
+  /** Where the chosen cards are, and their size. */
+  const chosenAt = () => {
       const those = cards.filter((c) => chosen.includes(c.id)),
         [x0, y0, x1, y1] = space(those);
       if (!those.length) return;
@@ -247,21 +247,18 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
      * When they close, it slides back.
      */
     resize = () => {
-      const now = [box.clientWidth, box.clientHeight];
-      if (!now[0]) return;
-      if (whole && base.frame !== act.frame()) return fit();
-      if (base.frame !== act.frame()) base = { ...base, size: size(), frame: act.frame() };
-      else if (base.size === size()) {
-        X += slid[0];
-        Y += slid[1];
-      } else {
-        const it = chosenAt(),
-          [x, y] = rooms(last).map((room, i) => (last[i] - now[i]) * (it ? along(it.at[i], it.size[i], room) : 0.5));
-        X -= x;
-        Y -= y;
-        slid = [slid[0] + x, slid[1] + y];
+      if (!box.clientWidth) return;
+      if (base.frame !== act.frame()) {
+        if (whole) return fit();
+        base = { ...base, size: size(), frame: act.frame() };
+        slid = [0, 0];
       }
-      if (base.size === size()) slid = [0, 0];
+      const now = size(),
+        it = chosenAt(),
+        to = full() ? [0, 0] : rooms(last).map((room, i) => slid[i] + (last[i] - now[i]) * (it ? along(it.at[i], it.size[i], room) : 0.5));
+      X += slid[0] - to[0];
+      Y += slid[1] - to[1];
+      slid = to;
       last = now;
       look();
     };
@@ -599,7 +596,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       added = false;
       if (whole) {
         // While the details cut off a part of the graph, only a new card moves it.
-        if (c || (base.cards !== ends() && (base.size === size() || !seen))) fit();
+        if (c || (base.cards !== ends() && (full() || !seen))) fit();
       } else if (c && seen) {
         // A new card must be in sight.
         const [x, y] = [X + c.x * K, Y + c.y * K];
@@ -611,7 +608,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     reveal() {
       const it = chosenAt();
       if (!it || !box.clientWidth) return;
-      const [x, y] = rooms([box.clientWidth, box.clientHeight]).map((room, i) => Math.max(EDGE - it.at[i], Math.min(0, room - EDGE - it.at[i] - it.size[i])));
+      const [x, y] = rooms(size()).map((room, i) => Math.max(EDGE - it.at[i], Math.min(0, room - EDGE - it.at[i] - it.size[i])));
       if (!x && !y) return;
       X += x;
       Y += y;
@@ -620,9 +617,11 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     },
     /** Remember what is in sight. The answer shows it again. */
     look() {
-      const old = [X, Y, K, whole] as const;
+      const old = [X + slid[0], Y + slid[1], K, whole] as const;
       return () => {
         [X, Y, K, whole] = old;
+        X -= slid[0];
+        Y -= slid[1];
         if (whole) fit();
         else look();
       };
