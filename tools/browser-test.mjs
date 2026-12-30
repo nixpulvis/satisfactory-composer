@@ -1519,6 +1519,10 @@ await Promise.all([
       "impossible: says that less speed is enough",
       (await page.locator("#unused").innerText()) === "Only 50% is needed for 15/min." && (await page.locator(".card.on .speed").innerText()) === "at 50% of 200%",
     );
+    check(
+      "impossible: a set speed that is not used is yellow, not red",
+      (await page.locator("#unused").evaluate((e) => getComputedStyle(e).color)) === "rgb(245, 220, 85)" && !(await page.locator("#clock[aria-invalid=true]").count()),
+    );
     await put("#limit", "");
     await put("#goal", "");
     await put("#clock", "");

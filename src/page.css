@@ -23,6 +23,8 @@
 :root {
   color-scheme: dark;
   --bad: #ff8178;
+  /* Something that is easy to miss, but no error, such as a set number that is not used in full. */
+  --notice: #f5dc55;
   /* A number that the person set. The others are worked out. */
   --set: #7fdc92;
 }
@@ -1451,6 +1453,9 @@ input[aria-invalid="true"] {
   font-size: 14px;
   line-height: 1.35;
   color: var(--soft);
+}
+:is(#unused, #less) {
+  color: var(--notice);
 }
 #unused {
   margin: 8px 0;
