@@ -2,8 +2,9 @@
 [hidden] {
   display: none !important;
 }
-/* Fingers scroll the page, but never zoom it: the views have their own zoom. The zoom of a browser on a computer still works. */
-html {
+/* Fingers scroll the page, but never zoom it: the views have their own zoom. The zoom of a browser on a computer still works.
+   This is for all elements, because each part that scrolls on its own starts again with the default, which zooms. */
+* {
   touch-action: pan-x pan-y;
 }
 /* The views are always dark, and so is all that lies on them. */

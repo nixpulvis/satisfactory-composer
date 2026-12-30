@@ -1727,7 +1727,6 @@ await Promise.all([
       await pinch(await middle(at));
       check(`fingers: a pinch does not zoom the page: ${at} ${await scale()}`, (await scale()) === 1);
     }
-    // The details scroll on their own, and Safari let them zoom the page.
     await page.locator(".card .name").first().tap();
     await page.waitForSelector("#details:not([hidden])");
     await pinch(await middle("#details"));
@@ -1748,9 +1747,16 @@ await Promise.all([
     await page.waitForSelector(".chooser");
     await pinch(await middle(".chooser"));
     check("fingers: a pinch does not zoom the list", (await scale()) === 1);
-    check("fingers: the gestures of Safari do nothing", await page.evaluate(() => !document.body.dispatchEvent(new Event("gesturestart", { bubbles: true, cancelable: true }))));
-    // A phone waits for a second tap only where two taps can zoom.
-    check("fingers: the page allows no zoom", (await page.evaluate(() => getComputedStyle(document.documentElement).touchAction)) === "pan-x pan-y");
+    // In Safari, each part that scrolls starts again with the default. Chromium takes the setting of the page, so the pinches above can't show that.
+    const zooms = await page.evaluate(() =>
+      [...document.querySelectorAll("*")].filter((e) => /auto|manipulation|pinch/.test(getComputedStyle(e).touchAction)).map((e) => e.id || e.className || e.tagName),
+    );
+    check(`fingers: no part of the page lets fingers zoom it ${zooms.slice(0, 5)}`, !zooms.length);
+    const own = await page.evaluate(() => ["#graph", "#view canvas", "#divide"].map((s) => getComputedStyle(document.querySelector(s)).touchAction));
+    check(
+      `fingers: the views and the line between them do all themselves: ${own}`,
+      own.every((t) => t === "none"),
+    );
   }),
   visit("pipes", "", {}, async (page) => {
     await page.click("#add");
