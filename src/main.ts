@@ -3017,8 +3017,9 @@ const linkJoint = (l: Plan["links"][number], out: boolean) =>
     () => goTo(out ? l.to : l.from),
     () => change(() => (plan.links = plan.links.filter((q) => q !== l))),
   );
-/** What one input or output is connected to, below the field of its rate. */
-const endsBelow = (ends: { show: Child; rate: string }[], ...more: Child[]) => el("div", { className: "items all" }, ...ends.map((e) => pair(e.show, e.rate)), ...more);
+/** What one input or output is connected to, below the field of its rate. The field has the rate of a single connection already, thus only several show how they share it. */
+const endsBelow = (ends: { show: Child; rate: string; points?: string }[], ...more: Child[]) =>
+  el("div", { className: "items all" }, ...ends.map((e) => pair(e.show, [...(ends.length > 1 ? [e.rate] : []), ...(e.points ? [e.points] : [])].join(", "))), ...more);
 /** What an input or an output of an outpost is connected to, and the button for one more. */
 function outpostEnds(o: Outpost, item: string, out: boolean) {
   const all = bundlesAt(plan, o.in).filter((b) => b.item === item && (out ? b.from : b.to) === o.id);
@@ -3159,7 +3160,7 @@ function sinkInputs(p: Place, items: string[]): Node[] {
       .filter((l) => l.to === p.id && l.item === item)
       .map((l) => {
         const rate = result.flows[l.id] ?? 0;
-        return { show: linkJoint(l, false), rate: rateText(item, rate) + (isStorage(p.source) || !rate ? "" : `, ${points(item, rate)}`) };
+        return { show: linkJoint(l, false), rate: rateText(item, rate), points: isStorage(p.source) || !rate ? undefined : points(item, rate) };
       });
     fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true), endsBelow(ends));
     if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is possible.`);

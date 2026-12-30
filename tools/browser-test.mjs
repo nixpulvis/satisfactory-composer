@@ -2591,6 +2591,9 @@ await Promise.all([
     check("storage: its rate is a constraint", /Dimensional Depot\s+50\/min/.test(await page.locator("#constraints").innerText()));
     await page.locator("#storage button", { hasText: "Dimensional Depot" }).click();
     check("storage: its name in the list goes to it", (await page.inputValue("#ask-Desc_IronIngot")) === "50");
+    // The field has the rate already.
+    const asks = await page.locator("#asks .items").innerText();
+    check(`storage: a single connection does not say the rate again: ${asks}`, /Iron Ingot Smelter/.test(asks) && !/min/.test(asks));
     // An outpost lists it below its outputs.
     await page.locator("#chosen label", { hasText: "New outpost" }).locator("select").selectOption("new");
     await page.keyboard.press("Escape");
@@ -2615,7 +2618,8 @@ await Promise.all([
     check("more: an outpost connects its output to another one", two.length === 2 && two[1].from === first.from && two[1].to !== first.to);
     // The same from inside, and what the details list.
     await outpost.click({ button: "right" });
-    check("more: the details list both", /Stator Assembler x2[^]*Dimensional Depot[^]*Connect another/.test(await page.locator("#rates-out").innerText()));
+    const listed = await page.locator("#rates-out").innerText();
+    check("more: the details list both, each with its rate", /Stator Assembler x2[^]*\d\/min[^]*Dimensional Depot[^]*\d\/min[^]*Connect another/.test(listed));
     await page.locator("#chosen button", { hasText: "Open" }).click();
     await page.click("#way [aria-current]");
     await choose("Desc_SteelPipe", /^Storage Container/);
@@ -2848,7 +2852,7 @@ await Promise.all([
     await page.mouse.up();
     check("sinks: a pull to the card adds an item", (await saved()).links.length === 3 && /600 points\/min/.test(await sink.innerText()));
     await sink.locator(".name").click({ button: "right" });
-    check("sinks: tell their power and their points", /140\/min, 30 MW[^]*Iron Plate\s[^/]*\s80\/min, 480 points/.test(await page.locator("#chosen").innerText()));
+    check("sinks: tell their power and their points", /140\/min, 30 MW[^]*Iron Plate\s[^/]*\/min[^/]*480 points/.test(await page.locator("#chosen").innerText()));
     await page.keyboard.press("Delete");
     check("sinks: the Delete key removes one", (await saved()).places.length === 2 && (await saved()).links.length === 1);
     await page.reload();
