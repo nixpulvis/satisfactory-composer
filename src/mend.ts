@@ -38,7 +38,7 @@ function mendPlace(p: Record<string, unknown>) {
     turn,
   } as unknown as Place;
 }
-const mendOutpost = ({ node, in: up, drawn, id, name, spread, reflow, hue }: Record<string, unknown>) =>
+const mendOutpost = ({ node, in: up, drawn, id, name, spread, fixed, reflow, hue }: Record<string, unknown>) =>
   ({
     id,
     name: typeof name === "string" ? name : "Outpost",
@@ -46,6 +46,7 @@ const mendOutpost = ({ node, in: up, drawn, id, name, spread, reflow, hue }: Rec
     ...(isPoint(node) && { node }),
     ...(drawn === true && { drawn }),
     ...(isNumber(spread) && { spread }),
+    ...(fixed === true && { fixed }),
     ...((reflow === "level" || reflow === "all") && { reflow }),
     ...(HUES[hue as number] !== undefined && { hue }),
   }) as Outpost;
@@ -85,5 +86,12 @@ export function readPlan(text: string): Plan & Parts {
   if (data.places.length && !parts.places.length) throw new Error("not a plan");
   // Older plans have one step for all.
   for (const o of parts.outposts) o.spread ??= isNumber(data.spread) ? data.spread : SPREAD.usual;
-  return { ...parts, manual: !!data.manual, ...(data.reflow === "level" && { reflow: data.reflow }), drawn: !!data.drawn, ...(isNumber(data.spread) && { spread: data.spread }) };
+  return {
+    ...parts,
+    manual: !!data.manual,
+    ...((data.reflow === "level" || data.reflow === "all") && { reflow: data.reflow }),
+    ...(data.fixed === true && { fixed: true }),
+    drawn: !!data.drawn,
+    ...(isNumber(data.spread) && { spread: data.spread }),
+  };
 }

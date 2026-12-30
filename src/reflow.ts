@@ -1,7 +1,7 @@
 // All that takes long after a change: where the blueprints stand, and the way of each belt and pipe. It knows nothing about the page, because it runs
 // in a worker (background.ts).
 import { arrange, arrangeIn } from "./arrange.ts";
-import { isPlaced, spreadOf, waitingIn } from "./outposts.ts";
+import { isPlaced, someFixed, spreadOf, waitingIn } from "./outposts.ts";
 import type { Place, Plan, Result, Source, Sources } from "./plan.ts";
 import { chooseEnds, type Ways } from "./ways.ts";
 
@@ -26,10 +26,16 @@ export function keyOf(plan: Plan, { copies, flows }: Result, edition: number): s
     step = (level?: string) => (isPlaced(plan) ? undefined : spreadOf(plan, level));
   return JSON.stringify([
     // Where the page puts the plan in order, the old places do not count.
-    places.map(({ id, source, most, in: level, x, y, z, turn, stack }) => [id, source, most, level, manual ? [x, y, z, turn, stack] : stack?.auto ? undefined : stack]),
+    places.map(({ id, source, most, in: level, x, y, z, turn, stack }) => [
+      id,
+      source,
+      most,
+      level,
+      manual || someFixed(plan) ? [x, y, z, turn, stack] : stack?.auto ? undefined : stack,
+    ]),
     links,
-    outposts?.map((o) => [o.id, o.in, step(o.id), o.reflow]),
-    [manual, reflow, step(), edition],
+    outposts?.map((o) => [o.id, o.in, step(o.id), o.reflow, !!o.fixed]),
+    [manual, reflow, step(), !!plan.fixed, edition],
     [copies, flows],
   ]);
 }

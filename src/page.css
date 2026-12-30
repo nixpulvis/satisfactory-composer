@@ -486,6 +486,11 @@ button.icon {
   padding: 0;
   accent-color: var(--or);
 }
+#fixed-field {
+  min-height: 36px;
+  font-size: 14px;
+  font-weight: 600;
+}
 /* The pictures stand beside the words, so that they are known where there is no room for the words. */
 #controls > [data-a]:not([hidden]) {
   display: inline-flex;
@@ -1003,18 +1008,21 @@ button.open {
 .sure p {
   margin: 8px 0 0;
 }
-.sure .check {
+.check {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+.sure .check {
   margin-top: 14px;
 }
-.sure .check input {
+.check input {
   flex: none;
   width: 20px;
   height: 20px;
   min-height: 0;
   margin: 0;
+  accent-color: var(--or);
 }
 .sure #share-link {
   width: 100%;

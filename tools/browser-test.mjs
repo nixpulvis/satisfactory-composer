@@ -593,6 +593,32 @@ await Promise.all([
     await way.locator("button").first().click();
     const steps = await saved();
     check(`outposts: the factory keeps its step: ${await step()}`, (await step()) === "1" && steps.spread === 1 && steps.outposts[0].spread === 4);
+    // Reflow can be off for an outpost. Then All leaves what is in it, and Here waits.
+    const off = async () => {
+      await page.click("#reflow-name");
+      await page.click("#fixed");
+      await page.keyboard.press("Escape");
+    };
+    await works.locator(".name").dblclick();
+    await off();
+    check("outposts: Here waits while Reflow is off", (await page.locator("#arrange").isDisabled()) && (await saved()).outposts[0].fixed === true);
+    await page.reload();
+    await page.waitForSelector(".card");
+    check("outposts: a reload keeps that it is off", (await saved()).outposts[0].fixed === true);
+    if (await way.isVisible()) await way.locator("button").first().click();
+    await works.locator(".name").waitFor();
+    check("outposts: only for that one", !(await page.locator("#arrange").isDisabled()) && !(await page.locator("#fixed").isChecked()));
+    const own = shape(await spots());
+    await page.click("#arrange-all");
+    await placed(page);
+    check("outposts: All leaves what is in it", shape(await spots()) === own);
+    await works.locator(".name").dblclick();
+    await off();
+    check("outposts: and on again", !(await page.locator("#arrange").isDisabled()) && !(await saved()).outposts[0].fixed);
+    await way.locator("button").first().click();
+    await page.click("#arrange-all");
+    await placed(page);
+    check("outposts: then All changes it", shape(await spots()) !== shape(before) && (await saved()).outposts[0].spread === 4);
     await page.click('#views [value="graph"]');
     await works.locator(".name").click();
     await copyHere(page);
