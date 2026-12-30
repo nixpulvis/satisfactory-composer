@@ -1,7 +1,7 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
-import { LAYERS, chainPower, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import { LAYERS, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import {
   MAT,
   Model,
@@ -1057,14 +1057,11 @@ const mineShapeOf = (s: Source, mark: number, ends: { first: boolean; back: bool
 /** Each opening of a machine has the belt or the pipe that its row needs. */
 const machineShapeOf = (p: Place, s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
   shapeAs([s.key, ...Object.values(marks), first, last, ...(p.turned ?? [])].join(" "), () => machineShape(turnedOf(p, s), marks, first, last, p.turned));
-/** Power goes from machine to machine, and not over poles. It is a setting of the app, and not of a plan. The person's own blueprints stay as they are. */
-const POWER = LIVE + " power";
-let chained = setting(POWER) === "chained";
 function shapeAs(key: string, blueprint: () => Blueprint) {
   let g = shapes.get(key)!;
   if (!g) {
     const m = new Model(document.createElement("div"));
-    const file = chained && !key.startsWith("file:") ? chainPower(blueprint()) : blueprint(),
+    const file = blueprint(),
       own: Parts = new Map();
     drawBlueprint(m, file);
     for (const b of file.buildings) {
@@ -1625,7 +1622,7 @@ function showModel() {
     plan.outposts?.map((o) => ({ ...o, node: 0 })),
     result.copies,
     result.flows,
-    [open, inside, part, chosen, many, wire, joining?.place, joining?.port.id, chained, edition],
+    [open, inside, part, chosen, many, wire, joining?.place, joining?.port.id, edition],
   ]);
   if (now === shown && shownTab === tabs.id()) return;
   shown = now;
@@ -3385,7 +3382,6 @@ $("summary").onclick = () => {
   show();
 };
 $("close").onclick = () => pressOn([]);
-$("menu").onclick = () => $("menu").hidePopover();
 $("undo").onclick = () => {
   if (tabs.canUnclose()) return tabs.unclose();
   const last = past.pop();
@@ -3425,14 +3421,6 @@ $("arrange").onclick = () => change(inOrder);
     whenPlaced(resetView);
   };
 }
-$("chained").ariaPressed = String(chained);
-$("chained").onclick = () => {
-  chained = !chained;
-  $("chained").ariaPressed = String(chained);
-  keepSetting(POWER, chained ? "chained" : "poles");
-  shapes.clear();
-  show();
-};
 function savePlan(withFiles = true) {
   const a = el("a", { href: URL.createObjectURL(new Blob([toFile(withFiles)], { type: "application/json" })), download: `${tabs.name()}.json` });
   a.click();
@@ -3564,7 +3552,7 @@ addEventListener("keydown", (e) => {
     else cut(wire!);
   }
   const key = e.key.toLowerCase();
-  // The letters on the buttons of the details. They wait while a list or the menu is open.
+  // The letters on the buttons of the details. They wait while a list is open.
   if (/^[a-z]$/.test(key) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && !document.querySelector(".chooser, :popover-open")) {
     const b = document.querySelector<HTMLButtonElement>(`#details [data-key="${key}"]`);
     // Without this, the letter goes in a field that the button opens.
