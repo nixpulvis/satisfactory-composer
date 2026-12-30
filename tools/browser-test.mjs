@@ -63,7 +63,11 @@ const visitNow = async (what, address, options, f) => {
   await s.close();
 };
 /** Wait until the layout is there: the page works it out beside all else. */
-const placed = (page) => page.waitForSelector("#model:not([aria-busy=true])", { state: "attached", timeout: 60000 });
+const placed = async (page) => {
+  // A number that a person typed goes in the plan a moment after the field loses the focus.
+  await page.evaluate(() => new Promise((done) => setTimeout(done)));
+  await page.waitForSelector("#model:not([aria-busy=true])", { state: "attached", timeout: 60000 });
+};
 /** Set the slider in the settings of Reflow, close them, and press Here. */
 const setSpread = async (page, v) => {
   await page.click("#reflow-name");
@@ -94,6 +98,8 @@ const rename = async (page, name) => {
   await page.click("#outpost-name");
   await page.keyboard.type(name);
   await page.keyboard.press("Enter");
+  // The page changes the plan a moment after the field loses the focus.
+  await page.locator(".card.outpost.on", { hasText: name }).waitFor();
 };
 /** The details have two halves: "Plan" and "Build". */
 const half = (page, name) => page.click(`#half-${name}`);
@@ -235,6 +241,7 @@ await Promise.all([
     await press("Rotor Assembler");
     await page.fill("#limit", "3");
     await page.press("#limit", "Tab");
+    await placed(page);
     check("app: a limit makes less", /Motor\s+3\.6\/min/.test(await total()));
     await page.click("#undo");
     check("app: undo", (await total()).includes("Iron Ore\n315/min"));
@@ -357,6 +364,7 @@ await Promise.all([
     await add("Iron Plate Constructor x4");
     await page.fill("#goal", "160");
     await page.press("#goal", "Tab");
+    await placed(page);
     await page.locator("[id='connect-Desc_IronIngot']").click();
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).first().click();
     check("app: a connection feeds the plates", /Iron Ore\s+240\/min/.test(await total()) && /Iron Ingot Smelter\s+at 100%\s+−\s+0 of 2/.test(await total()));
@@ -426,6 +434,7 @@ await Promise.all([
     await smelter.locator(".name").click({ button: "right" });
     await page.fill("#limit", "3");
     await page.press("#limit", "Tab");
+    await placed(page);
     const made = await total();
     check(
       `graph: the ends use all that a limit permits: ${made}`,
@@ -833,6 +842,7 @@ await Promise.all([
     const upgrades = async (copies) => {
       await page.fill("#limit", String(copies));
       await page.press("#limit", "Tab");
+      await placed(page);
       await page.fill("#rows", "1");
       await page.press("#rows", "Tab");
       await placed(page);
@@ -1098,6 +1108,55 @@ await Promise.all([
     check("choose on a phone: it fits", await fits(page));
     await more.tap();
     check("choose on a phone: a tap on it opens the details", await showsDetails(page));
+  }),
+  visit("typing", "", { width: 1400, height: 900 }, async (page) => {
+    /** Start with the same numbers, go to the clock, and type a 7 there. */
+    const typed = async (go) => {
+      for (const [id, v] of [
+        ["#limit", 12],
+        ["#clock", 150],
+      ]) {
+        await page.fill(id, String(v));
+        await page.press(id, "Tab");
+        await placed(page);
+      }
+      await page.evaluate(() => document.activeElement.blur());
+      await go();
+      await placed(page);
+      await page.keyboard.type("7");
+      return page.inputValue("#clock");
+    };
+    const at = (x) => page.click("#clock", { position: { x, y: 19 } });
+    await page.click("#example");
+    await placed(page);
+    await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
+    await openDetails(page);
+    for (const [how, go] of [
+      ["a press before the number", () => at(3)],
+      ["a press on the number", () => at(20)],
+      ["a press after the number", () => at(60)],
+      ["a press on its label", () => page.locator("label", { has: page.locator("#clock") }).locator("span").first().click()], // prettier-ignore
+      ["a press after a change of the count", () => page.fill("#limit", "11").then(() => at(60))],
+      ["the Tab key after a change of the count", () => page.fill("#limit", "11").then(() => page.keyboard.press("Tab"))],
+    ]) {
+      const v = await typed(go);
+      check(`typing: replaces the number after ${how}: ${v}`, v === "7");
+    }
+    const second = await typed(async () => {
+      await at(60);
+      // Not a double click, which selects a word.
+      await page.waitForTimeout(700);
+      await at(60);
+    });
+    check(`typing: a second press puts the cursor in the number: ${second}`, second === "1507");
+    const part = await typed(async () => {
+      const b = await page.locator("#clock").boundingBox();
+      await page.mouse.move(b.x + 60, b.y + 19);
+      await page.mouse.down();
+      await page.mouse.move(b.x + 26, b.y + 19, { steps: 4 });
+      await page.mouse.up();
+    });
+    check(`typing: a drag selects a part of the number: ${part}`, /^1.*7$/.test(part));
   }),
   visit("details open at the top", "", { width: 1400, height: 900 }, async (page) => {
     const open = (name) => page.locator(".card", { hasText: name }).first().locator(".name").click({ button: "right" }),
@@ -2471,6 +2530,7 @@ await Promise.all([
     await add("Iron Ingot Smelter");
     await page.fill("#goal", "180");
     await page.press("#goal", "Tab");
+    await placed(page);
     await card("Iron Ingot Smelter").locator(".end.out .dot").click();
     await page.locator(".choices button", { hasText: "Storage Container" }).click();
     const box = page.locator(".card", { hasText: "Storage Container" });
@@ -2504,11 +2564,13 @@ await Promise.all([
     await add("Iron Ingot Smelter");
     await page.fill("#goal", "180");
     await page.press("#goal", "Tab");
+    await placed(page);
     await page.locator("[id='connect-Desc_IronIngot']").click();
     await page.keyboard.type("iron plate constructor x4");
     await page.keyboard.press("Enter");
     await page.fill("#limit", "1");
     await page.press("#limit", "Tab");
+    await placed(page);
     await card("Iron Ingot Smelter").locator(".name").click({ button: "right" });
     await page.locator("#chosen button", { hasText: "Sink the other 60/min" }).click();
     const sink = page.locator(".card.sink");
@@ -2723,6 +2785,7 @@ await Promise.all([
     check("machines: adds one with its recipe", /^Constructor: Iron Plate\s/.test(await chosen()) && (await sizeOf(page)) === "1 at 100%");
     await page.fill("#goal", "90");
     await page.press("#goal", "Tab");
+    await placed(page);
     check("machines: as many as the rate needs", (await sizeOf(page)) === "5 at 90%" && /Iron Ingot\s[^/]*\s135\/min/.test(await chosen()));
     // The list of an input has the order of Add: machines, alternate recipes, blueprints.
     await card("Constructor: Iron Plate").locator(".end.in .dot").click();
