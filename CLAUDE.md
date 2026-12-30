@@ -7,7 +7,7 @@ A general tool that replaces Satisfactory Modeler: people compose factories from
 - The blueprint guide is only an example. Nothing in the app may depend on its lanes, grid or blueprints. Only `tools/example.mjs` knows the guide.
 - Everything runs in the browser. No server, and the user's files never leave it.
 - There is no blueprint editor. Blueprints come from the game.
-- Keep the interface simple. Details show only when something is chosen or needed. Panes split the page with the views and never cover them. A press only chooses. The Details button or a right click opens the details, never a drag.
+- Keep the interface simple. Details show only when something is chosen or needed. Panes split the page with the views and never cover them. A press only chooses. The Details button or a right click opens the details, never a drag. A right click on a connection of the graph removes it.
 - The graph works like Satisfactory Modeler, with blueprints as nodes. All connections have one style, and they should not cross or overlap.
 - Write rates as 30/min or 30 m³/min. A size says what its numbers are, such as "(width × depth × height)".
 - Texts about items and buildings come from the game or the wiki. Do not write your own.

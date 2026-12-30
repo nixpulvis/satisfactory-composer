@@ -1891,12 +1891,13 @@ const graph = createGraph($("graph"), {
     wire = id;
     show();
   },
-  details(id, isWire) {
+  details(id) {
     detailed = true;
     // With several chosen, the details are for all of them.
-    if (isWire ? wire === id : many.includes(id)) show();
-    else pressOn(isWire ? [] : [ofGate(id)], isWire ? id : undefined);
+    if (many.includes(id)) show();
+    else pressOn([ofGate(id)]);
   },
+  cut: (id) => inside || cut(id),
   // Only a press chooses, thus a drag chooses nothing.
   move(moved) {
     const one = openBlueprint();

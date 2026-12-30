@@ -75,8 +75,10 @@ export interface Spot {
 export interface GraphActions {
   choose(ids: string[]): void;
   chooseWire(id: string): void;
-  /** A right click on a card or a connection. */
-  details(id: string, wire?: boolean): void;
+  /** A right click on a card. */
+  details(id: string): void;
+  /** A right click on a connection. */
+  cut(id: string): void;
   move(cards: { id: string; x: number; y: number }[]): void;
   /** The person let go of cards on an outpost. */
   into(ids: string[], outpost: string): void;
@@ -301,7 +303,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         on = l.id === chosenWire,
         hit = svg("path", { d, class: "hit" });
       hit.onpointerdown = (e) => {
-        if (isRight(e)) return details(e, l.id, true);
+        if (isRight(e)) return rightClick(e, () => act.cut(l.id));
         if (e.button) return;
         e.stopPropagation();
         act.chooseWire(l.id);
@@ -381,18 +383,18 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   }
   /** Choose one card, or with Shift or Ctrl one more or one less. */
   const pick = (id: string, e: MouseEvent) => act.choose(e.shiftKey || e.ctrlKey || e.metaKey ? (chosen.includes(id) ? chosen.filter((q) => q !== id) : [...chosen, id]) : [id]);
-  /** A right click opens the details at once. */
-  function details(e: PointerEvent, id: string, wire?: boolean) {
+  /** A right click opens the details of a card at once, and takes a connection away. */
+  function rightClick(e: PointerEvent, run: () => void) {
     e.stopPropagation();
     noMenu();
     follow(
       e,
       () => {},
-      (_, moved, stopped) => moved || stopped || act.details(id, wire),
+      (_, moved, stopped) => moved || stopped || run(),
     );
   }
   function drag(e: PointerEvent, c: Card) {
-    if (isRight(e) && !down.size && !held && !(c.kind === "gate" && c.fixed) && c.kind !== "part") return details(e, c.id);
+    if (isRight(e) && !down.size && !held && !(c.kind === "gate" && c.fixed) && c.kind !== "part") return rightClick(e, () => act.details(c.id));
     // A second finger belongs to the pinch, also on a card.
     if (down.size || e.button || (e.target as Element).closest("input, .dot, .open")) return;
     e.stopPropagation();

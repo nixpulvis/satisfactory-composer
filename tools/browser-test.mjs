@@ -1128,8 +1128,12 @@ await Promise.all([
         }, button); // prettier-ignore
     await line(0);
     check(`choose: a connection: ${await text()}`, !(await shows()) && (await more.isVisible()));
+    await more.click();
+    check("choose: the button opens the details of a connection", await page.isVisible("#way-type"));
     await line(2);
-    check("choose: a right click on a connection opens its details, and cuts nothing", (await page.isVisible("#way-type")) && (await page.locator(".hit").count()) === lines);
+    check("choose: a right click on a connection takes it away", (await page.locator(".hit").count()) === lines - 1);
+    await page.click("#undo");
+    check("choose: and Undo brings it back", (await page.locator(".hit").count()) === lines);
     // The numbers of the plan are not something to choose.
     await page.click("#way [aria-current]");
     await page.click("#close");
@@ -2635,6 +2639,7 @@ await Promise.all([
     const ask = async (v) => {
       await page.fill("#ask-Desc_IronIngot", v);
       await page.press("#ask-Desc_IronIngot", "Tab");
+      await drawn(page, 50);
     };
     await ask("50");
     check("storage: a rate goes to the depot", /50\/min/.test(await depot.innerText()) && /130\/min/.test(await box.innerText()));
@@ -2731,6 +2736,7 @@ await Promise.all([
       set = async (id, v) => {
         await page.fill(id, v);
         await page.press(id, "Tab");
+        await drawn(page, 50);
       };
     await add("Iron Plate Constructor x4");
     await card("Iron Plate Constructor x4").locator(".end.out .dot").click();
