@@ -2347,8 +2347,8 @@ await Promise.all([
     await page.fill("#goal", "180");
     await page.press("#goal", "Tab");
     await card("Iron Ingot Smelter").locator(".end.out .dot").click();
-    await page.locator(".choices button", { hasText: "Storage Container" }).click();
-    const box = page.locator(".card", { hasText: "Storage Container" });
+    await page.locator(".choices button", { hasText: /^Storage Container/ }).click();
+    const box = page.locator(".card", { hasText: /Storage Container|Dimensional Depot/ });
     check("storage: takes what is left over", /Iron Ingot\s+180\/min\s+180\/min/.test(await box.innerText()));
     await box.locator(".name").click();
     const text = await page.locator("#chosen").innerText();
@@ -2357,6 +2357,26 @@ await Promise.all([
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
     check("storage: a reload keeps it", (await saved()).places.some((p) => p.source === "storage") && /180\/min/.test(await box.innerText()));
+    // A Dimensional Depot goes on top, and takes the same.
+    await box.locator(".name").click();
+    await page.check("#depot");
+    check("storage: a depot goes on top", (await saved()).places.some((p) => p.source === "depot") && /Dimensional Depot[^]*180\/min/.test(await box.innerText()));
+    check("storage: the depot tells how much it uploads", /15 to 240\/min/.test(await page.locator("#chosen").innerText()));
+    await page.keyboard.press("Escape");
+    await page.click("#summary");
+    check(
+      "storage: the whole plan lists what is stored",
+      (await page.locator("#storage li").count()) === 1 && /Iron Ingot\s+Dimensional Depot\s+180\/min/.test(await page.locator("#storage").innerText()),
+    );
+    await page.locator("#storage button").click();
+    check("storage: its name in the list goes to it", await page.locator("#depot").isChecked());
+    await page.uncheck("#depot");
+    check("storage: the depot comes off again", (await saved()).places.some((p) => p.source === "storage") && !(await saved()).places.some((p) => p.source === "depot"));
+    // An outpost lists it below its outputs.
+    await page.locator("#chosen label", { hasText: "New outpost" }).locator("select").selectOption("new");
+    await page.keyboard.press("Escape");
+    await page.locator(".card.outpost .name").click();
+    check("storage: so does an outpost", /Storage\s+Iron Ingot\s+Storage Container\s+180\/min/i.test(await page.locator("#chosen").innerText()));
   }),
   visit("sinks", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),

@@ -12,7 +12,7 @@ import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, rotate, useBeside, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, turnedOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
-import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
+import { SINK, sinkSource, sinkWithRoom, storageSource } from "../src/sinks.ts";
 import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
 import { check, finish, looks, near, tidy } from "./looks.mjs";
 
@@ -1006,5 +1006,15 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   );
   steel.clock = held.short[0].by[0].speed;
   check(steel.clock > topSpeed(all.get(steel.source)) || !size().short.length, "clock: the speed that the page offers is not enough");
+}
+// A Dimensional Depot stands on its container, and one lift joins them.
+for (const depot of [false, true]) {
+  const { name, blueprint, piece } = storageSource(depot),
+    count = (type) => blueprint.buildings.filter((b) => b.type.startsWith(type)).length,
+    at = (type) => blueprint.buildings.find((b) => b.type.startsWith(type))?.position;
+  check(piece.ports.length === 1 && piece.min.join() === "0,0,0" && piece.max[0] % 8 === 0 && piece.max[2] % 8 === 0, `${name}: its opening and its size`);
+  check(!piece.notes.length && !clashes(linesIn(blueprint.buildings)).length, `${name}: clashes`);
+  check(count("StorageContainer") === 1 && count("CentralStorage") === +depot && count("ConveyorLift") === +depot, `${name}: its buildings`);
+  if (depot) check(at("CentralStorage")[1] === at("StorageContainer")[1] + 4 && piece.max[1] > at("CentralStorage")[1] + 4, `${name}: the depot is on top`);
 }
 finish(`${EXAMPLES.length} blueprints and ${GUIDE.designs.length} designs agree with the guide`);

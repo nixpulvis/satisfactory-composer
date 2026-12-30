@@ -1023,6 +1023,10 @@ button.open {
   line-height: 1.3;
   color: var(--soft);
 }
+.stored small {
+  display: block;
+  font-size: 14px;
+}
 .pair.built {
   min-height: 44px;
 }
