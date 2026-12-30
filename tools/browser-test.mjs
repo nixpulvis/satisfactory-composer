@@ -531,6 +531,14 @@ await Promise.all([
       "outposts: groups two blueprints",
       (await inside()) === 2 && (await page.locator(".card").count()) === 10 && /Steel works[^]*Coal\s+90[^]*Steel Pipe\s+60/.test(await works.innerText()),
     );
+    // The line around the title has the color of the one around the card.
+    const lines = () =>
+        page.evaluate(() => [getComputedStyle(document.querySelector("#details h2 .kind")).boxShadow, getComputedStyle(document.querySelector(".card.on .outer")).stroke]),
+      same = ([title, line]) => title.startsWith(line);
+    const violet = await lines();
+    await card("Rotor Assembler").locator(".name").click({ button: "right" });
+    const blue = await lines();
+    check(`outposts: the title has the line of the card, as that of a blueprint: ${[violet, blue].join(" / ")}`, same(violet) && same(blue) && violet[1] !== blue[1]);
     check("outposts: change no number", (await sums()) === numbers);
     await works.locator(".name").dblclick();
     check("outposts: show what goes out", (await page.locator(".card").count()) === 4 && /Steel Pipe\s+60/.test(await page.locator(".card.gate").last().innerText()));

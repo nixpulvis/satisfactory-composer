@@ -2465,7 +2465,7 @@ function wayDetails(): Node[] {
     linesUsed = [...new Set(all.flatMap((w) => w.resourceLine ?? []))],
     parts: Node[] = [
       el("h2", {}, itemName(b.item)),
-      el("p", { className: "big" }, rateText(b.item, flow)),
+      el("p", { className: "soft" }, rateText(b.item, flow)),
       el("p", { className: "soft" }, `${title(b.from)} to ${title(b.to)}`),
       el("div", { className: "fields" }, field("Goes on", select, true)),
       ...partLists([], own),
@@ -2781,6 +2781,7 @@ function outpostDetails(o: Outpost): Node[] {
   // The title is the field for the name.
   const name = el("input", {
     id: "outpost-name",
+    className: "kind",
     value: o.name,
     ariaLabel: "Name of the outpost",
     title: "Rename",
@@ -2799,6 +2800,7 @@ function outpostDetails(o: Outpost): Node[] {
       name.blur();
     },
   });
+  name.style.setProperty("--tone", colorOf(plan, o.id));
   const places = placesIn(plan, o.id);
   return [
     el("h2", {}, name),
@@ -2896,8 +2898,13 @@ const heightField = (p: Place) =>
 const layoutPart = (p: Place, rows: Node[] = []) =>
   el("div", { id: "layout" }, el("h3", {}, "Layout"), ...rows, el("div", { className: "fields" }, heightField(p), whereSelect([p.id], p.in)));
 /** One that the plan has only by its name. */
+/** The title of a blueprint or a machine. As on the cards, a blueprint has a line around it. */
+const placeTitle = (p: Place) => {
+  const { name } = sourceOf(p);
+  return el("h2", {}, isSingle(p) ? name : el("span", { className: "kind" }, name));
+};
 const missingDetails = (p: Place): Node[] => [
-  el("h2", {}, sourceOf(p).name),
+  placeTitle(p),
   ...warnings(result.problems.filter((q) => q.place === p.id)),
   el("div", { className: "files" }, ...pickButtons()),
   layoutPart(p),
@@ -2911,7 +2918,7 @@ function sinkDetails(p: Place): Node[] {
     stores = p.source === STORAGE;
   return [
     el("h2", {}, s.name),
-    el("p", { className: "big" }, sinkText(p.id)),
+    el("p", { className: "soft" }, sinkText(p.id)),
     el(
       "p",
       { className: "soft" },
@@ -3127,10 +3134,10 @@ function placeDetails(p: Place): Node[] {
       ", ",
     ),
     head: Node[] = [
-      el("h2", {}, s.name),
+      placeTitle(p),
       el(
         "p",
-        { className: "big" },
+        { className: "soft" },
         // The count and the clock speed are in the fields.
         copies ? size : made.length ? "Not used" : "Makes nothing",
       ),
