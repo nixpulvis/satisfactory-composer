@@ -13,7 +13,7 @@
 <body>
 <main class="stage" id="stage">
 <nav class="plans" id="plans" aria-label="Plans"></nav>
-<section class="panes" aria-label="Factory">
+<section class="panes" aria-label="Plan">
 <div class="pane graph-pane"><div id="graph"></div>
 <p class="bare-outpost" id="bare-outpost" hidden></p>
 <div class="tools"><button id="tidy" title="Put all cards in order">Arrange</button><button id="fit">Show all</button></div></div>
@@ -21,12 +21,12 @@
 <div class="pane model-pane" id="model"><div id="view"></div>
 <div class="working" id="working" role="status" hidden><i></i>Arranging</div>
 <div class="tools" id="controls"><div id="reflow"></div><button data-a="top" title="Look at it from the top">Top</button><button data-a="labels" data-show="Labels" data-hide="Labels" aria-pressed="false" title="The names in the 3D view">Labels</button><button data-a="reset" hidden></button></div></div>
-<div class="empty" id="empty"><h1>Build a factory</h1>
+<div class="empty" id="empty"><h1>Start a plan</h1>
 <p>Add a blueprint or a machine, then drag from its inputs and outputs to add the next.</p>
 <div class="row"><button id="first" class="primary">Add</button><button id="example">Open the example</button></div>
 <p class="soft">You can also drop your own .sbp files here.</p></div>
 <div class="top" id="top"><nav class="way" id="way" aria-label="Open outpost" hidden></nav>
-<button class="summary" id="summary" title="The numbers of the factory"></button>
+<button class="summary" id="summary" title="The numbers of the plan"></button>
 <div class="hint" id="hint" role="status" hidden></div>
 <button class="hint error" id="error" role="alert" title="Close" hidden></button>
 </div>
