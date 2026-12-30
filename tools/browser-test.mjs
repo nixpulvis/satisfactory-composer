@@ -2906,6 +2906,35 @@ await Promise.all([
     await placed(page);
     check("mixed: a chosen belt loses one of its ends", both === 2 && /^Iron Ingot\s/.test(await text()) && (await saved()).places.length === 2);
   }),
+  visit("full storage", "", { width: 1600, height: 900 }, async (page) => {
+    const { saved, card } = toolsOf(page),
+      place = (id, source, x, z, more) => ({ id, source, x, y: 0, z, turn: 0, ...more }),
+      link = (id, from, to, item) => ({ id, from, fromPort: "", to, toPort: "", item }),
+      [iron, copper] = ["Desc_IronIngot", "Desc_CopperIngot"],
+      places = [
+        place("m", "machine:Recipe_IngotIron", 0, 0, { goal: { item: iron, rate: 30 } }),
+        place("n", "machine:Recipe_IngotCopper", 0, 40, { goal: { item: copper, rate: 30 } }),
+        place("box", "storage", 40, 16),
+        place("a", "depot", 80, 0),
+        place("b", "depot", 80, 32),
+      ],
+      links = [link("1", "m", "box", iron), link("2", "n", "box", copper), link("3", "box", "a", iron), link("4", "box", "b", copper)];
+    await page
+      .locator("input[type=file]")
+      .first()
+      .setInputFiles({ name: "full.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ composer: 1, manual: true, places, links })) });
+    await page.locator(".card").nth(4).waitFor({ state: "attached" });
+    await card("Storage Container").locator(".name").click({ button: "right" });
+    const warning = page.locator("#chosen .warn");
+    check("full storage: the container says what stops its belt", /full of Iron Ingot and Copper Ingot, that stops the other items/.test(await warning.innerText()));
+    await warning.locator("button").click();
+    await placed(page);
+    const now = await saved(),
+      sinks = now.places.filter((p) => p.source === "sink");
+    check("full storage: one sink takes the rest of both", sinks.length === 1 && now.links.filter((l) => l.to === sinks[0].id && l.from === "box").length === 2);
+    check("full storage: then nothing is wrong", !(await page.locator("#chosen .warn").count()));
+    check("full storage: the sink says that it gets only the overflow", (await card("AWESOME Sink").innerText()).includes("Only overflow"));
+  }),
   visit("points", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card } = toolsOf(page),
       sink = card("AWESOME Sink"),

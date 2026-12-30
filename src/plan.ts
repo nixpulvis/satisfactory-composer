@@ -156,7 +156,7 @@ export interface Result extends Solution {
   /** The machines of each place, with the power that they need, and the power that its generators make. */
   load: Record<string, { power: number; makes: number; machines: number }>;
   /** sink is an item that can go to a sink, and then the problem is gone. rate is how much of it, if it is not what is left over at the place. */
-  problems: { place?: string; text: string; sink?: string; rate?: number; tight?: boolean; short?: boolean }[];
+  problems: { place?: string; text: string; sink?: string | string[]; rate?: number; tight?: boolean; short?: boolean }[];
   /** The goals that limits hold back: what is possible in a minute, and the places whose limits are too low, with the copies that they need and the speed that would do with the copies that they have. */
   short: Short[];
   /** What each connection carries when the storage is full: what a container or a depot no longer takes goes to the sink beside it. */
@@ -516,6 +516,35 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
         });
     }
   }
+  // Storage takes an item only until it is full. Then that item stands on the belt, and what is behind it can't go on.
+  const carries = (l: Joint) => (s.flows[l.id] ?? 0) > 0.01,
+    nameList = (items: string[]) => listed(items.map(itemName));
+  for (const p of places.filter((p) => isStorage(p.source))) {
+    const into = [...new Set(plan.links.filter((l) => l.to === p.id && carries(l)).map((l) => l.item))];
+    if (into.length < 2) continue;
+    if (!passesOn(p.source)) {
+      problems.push({ place: p.id, text: `When the ${of(p.id).name} is full of one item, that item stops the others on its belt. Give each item a depot of its own.` });
+      continue;
+    }
+    const out = plan.links.filter((l) => l.from === p.id && carries(l)),
+      stops = into.filter((i) => {
+        const ends = endsIn(plan, sources, p.id, i, carries);
+        // What goes to the same storage is not a reason: that is full too.
+        return ends && out.some((l) => l.item !== i && !ends.has(l.to));
+      }),
+      sunk = stops.filter((i) => sinkPoints(i));
+    if (stops.length)
+      problems.push({
+        place: p.id,
+        text:
+          `When the storage is full of ${nameList(stops)}, that stops the other items on the belt from the ${of(p.id).name}.` +
+          stops
+            .filter((i) => !sinkPoints(i))
+            .map((i) => " " + whyNotSunk(i))
+            .join(""),
+        ...(sunk.length && { sink: sunk, rate: out.reduce((sum, l) => sum + (sunk.includes(l.item) && toStorage(plan, l) ? s.flows[l.id] : 0), 0) }),
+      });
+  }
   // All connections at one opening share its belt, and so do the copies. It gets the mark that it needs. If the fastest one is not enough, the
   // copies stand in more rows, thus only what is too much for one copy is a problem.
   for (const p of real.places.filter((p) => sources.has(p.source))) {
@@ -533,7 +562,7 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
         names = items.map(itemName);
       problems.push({
         place: p.id,
-        text: `${number(each)}${unit(items[0])} of ${[names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ")} go ${port.out ? "out of" : "into"} one ${of(p.id).name}. No ${port.pipe ? "pipe" : "belt"} is fast enough for that.`,
+        text: `${number(each)}${unit(items[0])} of ${listed(names)} go ${port.out ? "out of" : "into"} one ${of(p.id).name}. No ${port.pipe ? "pipe" : "belt"} is fast enough for that.`,
       });
     }
   }
@@ -933,6 +962,33 @@ export const toSink = (plan: Plan, sources: Sources, l: Pick<Joint, "to" | "item
   if (!to || !isSink(sources.get(to.source)) || asksOf(plan, to)?.[l.item]) return false;
   return !isStorage(to.source) || !plan.links.some((q) => q.from === to.id && q.item === l.item && !seen.includes(q.to) && !toSink(plan, sources, q, [...seen, to.id]));
 };
+const listed = (names: string[]) => [names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ");
+/**
+ * Where an item of a container ends in storage that takes no more of it when it is full. Nothing if none of it does, or if the rest then has another way:
+ * to a sink, or out of an outpost.
+ */
+function endsIn(plan: Plan, sources: Sources, id: string, item: string, carries: (l: Joint) => boolean): Set<string> | undefined {
+  if (hasWayOut(plan, sources, id, item)) return;
+  const all = new Set([id]);
+  for (const at of all) for (const l of plan.links) if (l.from === at && l.item === item && toStorage(plan, l) && carries(l)) all.add(l.to);
+  all.delete(id);
+  // If all of them bring on the item, it never stays.
+  return [...all].some((q) => !plan.links.some((l) => l.from === q && l.item === item)) ? all : undefined;
+}
+/** If an item can leave a container for a sink or out of an outpost, also through more containers. */
+const hasWayOut = (plan: Plan, sources: Sources, id: string, item: string, seen: string[] = []): boolean =>
+  !seen.includes(id) &&
+  (isOpen(
+    plan,
+    plan.places.find((q) => q.id === id)!,
+    item,
+  ) ||
+    plan.links.some((l) => {
+      const to = plan.places.find((q) => q.id === l.to)!;
+      return (
+        l.from === id && l.item === item && (isStorage(to.source) ? passesOn(to.source) && hasWayOut(plan, sources, to.id, item, [...seen, id]) : isSink(sources.get(to.source)))
+      );
+    }));
 const toStorage = (plan: Plan, l: Pick<Joint, "to">) => isStorage(plan.places.find((p) => p.id === l.to)?.source);
 /** All connections that take what is left over of the same item at the same place, with this one. */
 const restsBeside = (plan: Plan, sources: Sources, l: Joint) => plan.links.filter((q) => q.from === l.from && q.item === l.item && toSink(plan, sources, q));

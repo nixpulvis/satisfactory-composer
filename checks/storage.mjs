@@ -314,6 +314,35 @@ const COPPER = "Desc_CopperIngot",
     if (far) check(answer.resourceLines.map((l) => l.lines).join() === "1", `${own.length} to one far place, ${n}: ${answer.resourceLines.map((l) => l.lines)} belts`);
   }
 }
+// A full storage stops the other items on its belt, unless a sink takes the rest.
+{
+  const notes = (places, lines) =>
+      work(plan({ ...{ m: { of: INGOT }, n: { of: COPPER }, c: { of: STORAGE }, ...places } }, ["m > c", `n > c of ${COPPER}`, ...lines]), sources).problems,
+    d = { of: DEPOT },
+    say = (name, places, lines, want, sinks) => {
+      const have = notes(places, lines);
+      check(have.map((q) => q.text).join("\n") === want && JSON.stringify(have[0]?.sink) === JSON.stringify(sinks), `${name}: ${JSON.stringify(have)}`);
+    },
+    both = ["c > d", `c > e of ${COPPER}`],
+    stops = (what) => `When the storage is full of ${what}, that stops the other items on the belt from the Storage Container.`;
+  say("two depots", { d, e: d }, both, stops("Iron Ingot and Copper Ingot"), [INGOT, COPPER]);
+  say("two depots and a sink", { d, e: d, s: { of: SINK } }, [...both, "c > s", `c > s of ${COPPER}`], "");
+  say("a depot and a machine", { d, u: { of: WIRE, goal: { item: WIRE, rate: 30 } } }, ["c > d", `c > u of ${COPPER}`], stops("Iron Ingot"), [INGOT]);
+  say("a depot with a rate", { d: { ...d, asks: { [INGOT]: 20 } }, u: { of: WIRE, goal: { item: WIRE, rate: 30 } } }, ["c > d", `c > u of ${COPPER}`], stops("Iron Ingot"), [
+    INGOT,
+  ]);
+  say("through one more container", { b: { of: STORAGE }, d, u: { of: WIRE, goal: { item: WIRE, rate: 30 } } }, ["c > b", "b > d", `c > u of ${COPPER}`], stops("Iron Ingot"), [
+    INGOT,
+  ]);
+  say("all in one container", {}, [], "");
+  say("all in one more container", { b: { of: STORAGE } }, ["c > b", `c > b of ${COPPER}`], "");
+  say(
+    "two items in one depot",
+    { d },
+    ["c > d", `c > d of ${COPPER}`],
+    "When the Dimensional Depot is full of one item, that item stops the others on its belt. Give each item a depot of its own.",
+  );
+}
 // Many plans of containers, each with what a random choice gives: no container gives more than it gets, and each splitter lets each item go where it must.
 {
   let seed = 7,

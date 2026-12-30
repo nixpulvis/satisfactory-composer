@@ -596,7 +596,7 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
     return sunk(id) > 0.001 ? (stores ? `${number(sunk(id))}/min` : `${number(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
   };
 /** Send what is left of an item to a sink near its blueprint: one that has room, or a new one. */
-function sinkRest(p: Place, item: string, rate = result.spare[p.id]?.[item] ?? 0) {
+function sinkRest(p: Place, item: string | string[], rate = result.spare[p.id]?.[String(item)] ?? 0) {
   let bad: string | undefined;
   change(() => {
     const old = idsNow();
@@ -605,7 +605,7 @@ function sinkRest(p: Place, item: string, rate = result.spare[p.id]?.[item] ?? 0
       to = { id: newId(plan.places), source: sink().key, x: p.x, y: 0, z: p.z, turn: 0, ...(p.in && { in: p.in }) };
       plan.places.push(to);
     }
-    bad = connect(plan, sources, p, to, item);
+    for (const i of [item].flat()) bad ??= connect(plan, sources, p, to, i);
     giveWork(plan, sources);
     settle(old, p, 1);
   });
