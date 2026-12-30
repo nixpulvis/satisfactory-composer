@@ -1982,6 +1982,24 @@ await Promise.all([
     await page.tap("#example");
     await page.waitForSelector(".card");
     await drawn(page, 200);
+    // The details open below the finger. The end of the same tap must not press their button to close.
+    await page.locator(".card .name").first().tap();
+    await page.waitForSelector("#details:not([hidden])");
+    const cross = await middle("#close");
+    await page.tap("#close");
+    await drawn(page, 200);
+    const name = await middle(".card .name");
+    // Put the card where the button to close comes.
+    await touch("touchStart", { x: 60, y: 150 });
+    for (let i = 1; i <= 10; i++) await touch("touchMove", { x: 60 + ((cross[0] - name[0]) * i) / 10, y: 150 + ((cross[1] - name[1]) * i) / 10 });
+    await touch("touchEnd");
+    await drawn(page, 200);
+    await page.touchscreen.tap(...(await middle(".card .name")));
+    await page.waitForTimeout(300);
+    check("fingers: a tap on a card low on the page opens the details, and they stay", await page.locator("#details").isVisible());
+    if (await page.locator("#details").isVisible()) await page.tap("#close");
+    await page.tap("#fit");
+    await drawn(page, 200);
     for (const at of ["#plans", "#summary", ".bar", "#graph"]) {
       await pinch(await middle(at));
       check(`fingers: a pinch does not zoom the page: ${at} ${await scale()}`, (await scale()) === 1);
