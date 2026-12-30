@@ -646,10 +646,7 @@ function say(text: string) {
   $("hint").textContent = text;
   $("hint").hidden = false;
   clearTimeout(told);
-  told = window.setTimeout(() => {
-    told = 0;
-    $("hint").hidden = !joining;
-  }, 4000);
+  told = window.setTimeout(() => ($("hint").hidden = true), 4000);
 }
 /** node is the middle of the new cards, if the person chose a place for them. */
 async function pasteText(text: string, node?: [number, number]) {
@@ -1677,8 +1674,6 @@ function show() {
   $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $("tidy").hidden = cards.length < 2;
-  $("hint").hidden = !joining && !told;
-  if (joining) $("hint").textContent = `A white opening connects to ${sourceOf(byId(joining.place)).name}. Drag to an empty place to add something there.`;
   showDetails();
   graph.follow();
 }
@@ -1972,6 +1967,8 @@ $("fit").onclick = graph.fit;
 
 /** With both views, they stand side by side, or the graph above the 3D model. The window decides, until the person chooses. That is a setting of the app, and not of a plan. */
 const SIDE = LIVE + " both",
+  /** The views that showed last. This is a setting of the app too. */
+  VIEWS = LIVE + " views",
   // A square window is not landscape.
   landscape = matchMedia("(orientation: landscape)");
 let sideChosen = setting(SIDE),
@@ -1999,9 +1996,14 @@ $("views").onclick = (e) => {
     side = !side;
     keepSetting(SIDE, (sideChosen = side ? "side" : "above"));
   }
+  keepSetting(VIEWS, b.value);
   views(b.value);
 };
-views(innerWidth > 1050 && innerHeight > 650 ? "both" : "graph");
+{
+  // The window decides, until the person presses one.
+  const last = setting(VIEWS);
+  views(last && /^(graph|both|model)$/.test(last) ? last : innerWidth > 1050 && innerHeight > 650 ? "both" : "graph");
+}
 
 // The line between the two views gives one more space, and the other less.
 {

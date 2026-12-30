@@ -1746,6 +1746,35 @@ await Promise.all([
       check(`slide ${where}: and slides back ${JSON.stringify(back)}`, same(back));
     }),
   ),
+  visit("last view", "", { width: 1400, height: 900 }, async (page) => {
+    await page.click("#example");
+    await page.waitForSelector(".card");
+    const shows = () => page.locator("#views [aria-pressed=true]").getAttribute("value"),
+      again = async () => {
+        await page.reload();
+        await page.waitForSelector(".card", { state: "attached" });
+        return shows();
+      };
+    check("last view: both in a large window at first", (await shows()) === "both" && (await again()) === "both");
+    await page.click("#views [value=model]");
+    check("last view: 3D is there after a reload", (await again()) === "model" && !(await page.locator("#graph").isVisible()) && (await drawsModel(page)));
+    // The graph had no size until now.
+    await page.click("#views [value=graph]");
+    await drawn(page, 300);
+    const g = await page.locator("#graph").boundingBox(),
+      cards = await Promise.all((await page.locator(".card").all()).map((c) => c.boundingBox()));
+    check(
+      "last view: the graph then has all cards in sight",
+      cards.length > 1 &&
+        cards.every((c) => c.x >= g.x && c.x + c.width <= g.x + g.width + 1 && c.y >= g.y && c.y + c.height <= g.y + g.height + 1) &&
+        Math.max(...cards.map((c) => c.width)) > 60,
+    );
+    check("last view: the graph is there after a reload", (await again()) === "graph" && !(await page.locator("#view").isVisible()));
+    await page.click("#views [value=both]");
+    check("last view: both are there after a reload", (await again()) === "both");
+    await page.evaluate(() => localStorage.setItem("satisfactory-composer views", "other"));
+    check("last view: an unknown one counts as none", (await again()) === "both");
+  }),
   visit("phone", "", { width: 390, height: 844 }, async (page) => {
     await page.click("#example");
     await page.waitForTimeout(400);
