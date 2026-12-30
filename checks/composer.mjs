@@ -9,7 +9,7 @@ import { insideOf } from "../src/inside.ts";
 import { SPREAD, arrange } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
-import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, work } from "../src/plan.ts";
+import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, useBeside, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
@@ -390,6 +390,41 @@ for (const { id, name } of EXAMPLES) {
     check(near(r.runs.casing, 1) && near(r.runs.solution, 2.25), `sink: scrap in a sink changes the casings: ${JSON.stringify(r.runs)}`);
     check(near(sunk, count ? 225 : 270), `sink: ${sunk} scrap goes to the sink`);
     check(r.problems.length === (count ? 1 : 0), `sink: scrap in a sink says ${JSON.stringify(r.problems)}`);
+  }
+}
+
+// "Add all that it needs" for aluminum ingots: the refineries make all of the silica if that needs fewer machines, and a sink takes the scrap that is too much.
+for (const [rate, machines, sunk] of [
+  [60, 4, 180],
+  [240, 13, 0],
+]) {
+  const all = new Map(),
+    choose = (i) => {
+      const s = RAW.includes(i) ? mineSource(mineKey(i)) : machineSource(machineKey(usualRecipe(i)));
+      if (!all.has(s.key)) all.set(s.key, s);
+      return all.get(s.key);
+    },
+    item = "Desc_AluminumIngot",
+    end = { id: "end", source: choose(item).key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate } },
+    plan = { places: [end], links: [] };
+  fill(plan, all, end, choose);
+  useBeside(plan, all, new Set(["end"]), () => {
+    if (!all.has(SINK)) all.set(SINK, sinkSource());
+    return all.get(SINK);
+  });
+  for (let spread = SPREAD.least; spread <= SPREAD.most; spread++) {
+    plan.spread = spread;
+    arrange(plan, all, work(plan, all));
+    const r = work(plan, all),
+      count = plan.places.filter((p) => !mineOf(p.source) && p.source !== SINK).reduce((n, p) => n + r.load[p.id].machines, 0),
+      name = `all for ${rate} aluminum ingots, step ${spread}`,
+      scrap = plan.links.filter((l) => all.get(plan.places.find((p) => p.id === l.to).source).key === SINK).reduce((n, l) => n + r.flows[l.id], 0);
+    check(count === machines && near(scrap, sunk) && !r.problems.length, `${name}: ${count} machines, ${scrap} scrap in a sink, ${JSON.stringify(r.problems)}`);
+    check(plan.places.includes(end) && near(r.runs.end, rate / 60), `${name}: the end is not the same`);
+    // The scrap goes to the ingots first: the splitter in front of the sink is an overflow splitter.
+    const found = waysOf(plan, all, r);
+    check(found.overflows.length === (sunk ? 1 : 0) && found.overflows.every((o) => o.item === "Desc_AluminumScrap"), `${name}: ${found.overflows.length} overflow splitters`);
+    looks(plan, all, r, name, found);
   }
 }
 

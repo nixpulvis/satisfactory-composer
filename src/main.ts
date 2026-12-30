@@ -127,6 +127,7 @@ import {
   putCards,
   toFree,
   toSink,
+  useBeside,
   unit,
   work,
   type Outpost,
@@ -3104,6 +3105,7 @@ function buildChain(p: Place) {
       delete plan.drawn;
     }
     fill(plan, sources, p, standardFor(p));
+    useBeside(plan, sources, old, sink);
     giveWork(plan, sources);
     settle(old, p, -1);
   });
