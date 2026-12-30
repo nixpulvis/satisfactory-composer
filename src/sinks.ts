@@ -24,10 +24,16 @@ export const ONTOP = "depot on top";
 /** The height of the top of the container. */
 export const ON_TOP = 5;
 export const ON_INDUSTRIAL = 9;
+/** A merger or a splitter of the person (junctions.ts). It works as a container that keeps nothing. */
+export const MERGER = "merger";
+export const SPLITTER = "splitter";
+export const isJunction = (key?: string) => key === MERGER || key === SPLITTER;
 const STORAGES = [STORAGE, INDUSTRIAL, DEPOT, STACK, INDUSTRIAL_STACK, BELOW, INDUSTRIAL_BELOW, ONTOP];
 export const isStorage = (key?: string) => STORAGES.includes(key ?? "");
-/** A container brings on what comes to it. From a depot, nothing comes back. */
-export const passesOn = (key?: string) => key === STORAGE || key === INDUSTRIAL;
+/** It takes any part and gives no points for it: a storage, a merger or a splitter. */
+export const takesParts = (key?: string) => isStorage(key) || isJunction(key);
+/** A container brings on what comes to it, and so do a merger and a splitter. From a depot, nothing comes back. */
+export const passesOn = (key?: string) => key === STORAGE || key === INDUSTRIAL || isJunction(key);
 /** All that this source does is to take what is left over. */
 export const isSink = (s?: Source) => !!s && !Object.keys(s.piece.net).length && s.piece.ports.some((p) => p.sink);
 
@@ -144,7 +150,7 @@ export function stackPart(key: typeof BELOW | typeof INDUSTRIAL_BELOW | typeof O
   };
 }
 /** If this sink or this storage takes an item. */
-export const sinksIt = (s: Source, item: string) => isSink(s) && (isStorage(s.key) ? !isFluid(item) : sinkPoints(item) > 0);
+export const sinksIt = (s: Source, item: string) => isSink(s) && (takesParts(s.key) ? !isFluid(item) : sinkPoints(item) > 0);
 
 /** The items that come to a sink, each one once. */
 export const sunkAt = (plan: Plan, id: string) => [...new Set(plan.links.filter((l) => l.to === id).map((l) => l.item))];
@@ -166,7 +172,7 @@ export function asksOf(plan: Plan, { id, asks, points }: Place): Record<string, 
 }
 /** What the person can do with an item that a sink does not take. */
 export function whyNotSunk(item: string, s?: Source): string {
-  if (isStorage(s?.key)) return `A ${s!.name} takes no fluids.`;
+  if (takesParts(s?.key)) return `A ${s!.name} takes no fluids.`;
   if (!isFluid(item)) return `An ${SINK_NAME} doesn't take ${itemName(item)}.`;
   const packed = Object.values(RECIPES).find((r) => r.machine === "Packager" && r.in.some(([i]) => i === item) && sinkPoints(r.out[0][0]));
   return `An ${SINK_NAME} takes no fluids.` + (packed ? ` It does take ${itemName(packed.out[0][0])}.` : "");
@@ -179,7 +185,7 @@ export function sinkWithRoom(plan: Plan, sources: Map<string, Source>, flows: Re
       p.in === level &&
       !p.asks &&
       !p.points &&
-      !isStorage(p.source) &&
+      !takesParts(p.source) &&
       isSink(sources.get(p.source)) &&
       plan.links.reduce((sum, l) => sum + (l.to === p.id ? (flows[l.id] ?? 0) : 0), rate) <= most,
   );

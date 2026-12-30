@@ -2,9 +2,11 @@
 // The connections between the same two places share one, three on each deck.
 import { beltParts, cornersOf } from "satisfactory-blueprint-viewer/model";
 import { clashes, isFluid, type Gate, type Port } from "satisfactory-blueprint-viewer/plan";
+import { choicesOf } from "./junctions.ts";
 import { mineOf } from "./mines.ts";
 import { EDGE, pathTo, placesIn, shownAs } from "./outposts.ts";
 import { findWay, meets, within, type Area, type Node, type Other, type Shared, type Vec2, type Vec3 } from "./router.ts";
+import { MERGER, isJunction } from "./sinks.ts";
 import { hasRoom, oneRow, space, stackOf } from "./stack.ts";
 import { sameEnd, sameStart, strandsOf, type Strand } from "./strands.ts";
 import { goesFirst, toSink, turnOf, type Joint, type Outpost, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
@@ -260,6 +262,23 @@ export function chooseEnds(plan: Plan, sources: Sources, result: Result): Ways {
       if (l < least - 0.01) [best, least] = [c, l];
     }
     set(best);
+  }
+  // A merger or a splitter has three openings to choose from. The best choice is the one with the shortest belts that are not in the way of each other.
+  for (const p of plan.places) {
+    if (!isJunction(p.source)) continue;
+    const links = plan.links.filter((l) => l.from === p.id || l.to === p.id),
+      port = p.source === MERGER ? "toPort" : "fromPort",
+      set = (ports?: Map<string, string>) => links.forEach((l) => ports?.has(l.id) && (l[port] = ports.get(l.id)!));
+    let best: { ports: Map<string, string>; bad: number; length: number } | undefined;
+    for (const ports of choicesOf(plan, p)) {
+      set(ports);
+      const own = { ...plan, links },
+        found = waysOf(own, sources, result, 0),
+        bad = tangled(own, sources, result, found),
+        length = [...found.ways.values()].reduce((sum, w) => sum + w.length, 0);
+      if (!best || bad < best.bad || (bad === best.bad && length < best.length - 0.01)) best = { ports, bad, length };
+    }
+    set(best?.ports);
   }
   // The inputs come after all mines, because these need no turned splitters.
   for (const p of plan.places)

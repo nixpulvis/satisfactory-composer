@@ -447,7 +447,7 @@ await Promise.all([
     await pull(page.locator(".card .end.in i"), graph.x + 60, graph.y + 60);
     check(
       "graph: offers only what fits",
-      (await page.locator(".choices button").allInnerTexts()).every((t) => /Ingot|^Storage Container/i.test(t)),
+      (await page.locator(".choices button").allInnerTexts()).every((t) => /Ingot|^(Storage Container|Conveyor (Merger|Splitter))/i.test(t)),
     );
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).click();
     let p = await saved();
@@ -2679,6 +2679,41 @@ await Promise.all([
     await page.mouse.up();
     check("loop: the connections depend only on where the cards are", (await ways()) === end);
   }),
+  visit("junctions", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card } = toolsOf(page),
+      merger = page.locator(".card", { hasText: "Conveyor Merger" }),
+      details = () => page.locator("#chosen").innerText();
+    await add("Iron Ore Mine");
+    await page.fill("#limit", "1");
+    await page.press("#limit", "Tab");
+    await placed(page);
+    await card("Iron Ore Mine").locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: /^Conveyor Merger/ }).click();
+    await placed(page);
+    check("junctions: a merger shows what comes in", /Iron Ore\s+120\/min\s+Any item\s+Iron Ore\s+120\/min/.test(await merger.innerText()));
+    // Another miner, with another setting, on the same belt.
+    await merger.locator(".end.in .dot").first().click();
+    await page.locator(".choices button", { hasText: /^Iron Ore Mine/ }).click();
+    await page.fill("#limit", "2");
+    await page.press("#limit", "Tab");
+    await placed(page);
+    check("junctions: it adds the two", /360\/min/.test(await merger.innerText()));
+    // Their belts have openings of their own.
+    const { links } = await saved();
+    check("junctions: each belt has its opening", links.length === 2 && links[0].toPort !== links[1].toPort);
+    await merger.locator(".name").click({ button: "right" });
+    check("junctions: the details count the inputs", /2 of 3 inputs used/.test(await details()) && !/points|MW/.test(await details()));
+    check("junctions: the 3D view shows it", await drawsModel(page));
+    await page.keyboard.press("Escape");
+    await merger.locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: /^Conveyor Splitter/ }).click();
+    await placed(page);
+    const splitter = page.locator(".card", { hasText: "Conveyor Splitter" });
+    check("junctions: a splitter goes on", /360\/min/.test(await splitter.innerText()));
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 4);
+    check("junctions: a reload keeps them", (await saved()).places.filter((p) => ["merger", "splitter"].includes(p.source)).length === 2);
+  }),
   visit("storage", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card, shut } = toolsOf(page);
     await add("Iron Ingot Smelter");
@@ -3325,7 +3360,7 @@ await Promise.all([
     const titles = await page.locator(".choices h3").allInnerTexts();
     check(
       `machines: stand below the name of their machine, and mines are at the top: ${titles}`,
-      titles[0] === "Extractors" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Sinks and storage",
+      titles[0] === "Extractors" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.slice(-2).join() === "Sinks and storage,Mergers and splitters",
     );
     const top = await page
       .locator(".choices")
@@ -3393,10 +3428,10 @@ await Promise.all([
     check("machines: as many as the rate needs", (await sizeOf(page)) === "5 at 90%" && /Iron Ingot\s[^/]*\s135\/min/.test(await chosen()));
     // The list of an input has the order of Add: machines, alternate recipes, blueprints.
     await card("Constructor: Iron Plate").locator(".end.in .dot").click();
-    // A container can bring it too. In Add, a search for the ingot does not find that.
+    // A container, a merger or a splitter can bring it too. In Add, a search for the ingot does not find that.
     const all = await page.locator(".choices h3").allInnerTexts(),
-      groups = all.filter((t) => t !== "Sinks and storage");
-    check("machines: a container can bring what an input needs", all.length === groups.length + 1);
+      groups = all.filter((t) => !["Sinks and storage", "Mergers and splitters"].includes(t));
+    check("machines: a container or a merger can bring what an input needs", all.length === groups.length + 2);
     // Both lists come from the same place in the code. This compares what they show.
     await page.keyboard.press("Escape");
     await page.click("#add");

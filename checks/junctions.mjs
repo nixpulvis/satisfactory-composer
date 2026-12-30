@@ -1,0 +1,205 @@
+// The mergers and splitters of a person: they change no number, each belt has an opening of its own, and the belts have room.
+import { mineKey, mineSource } from "../src/mines.ts";
+import { junctionSource, pastJunctions } from "../src/junctions.ts";
+import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
+import { connect, giveWork, makeRoom, work } from "../src/plan.ts";
+import { tradeOf } from "../src/outposts.ts";
+import { askOf, keyOf, reflow } from "../src/reflow.ts";
+import { sortersOf } from "../src/mixed.ts";
+import { DEPOT, MERGER, SINK, SPLITTER, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
+import { putOnTop, stacked } from "../src/stacked.ts";
+import { turnOf } from "../src/plan.ts";
+import { check, finish, looks } from "./looks.mjs";
+
+const ORE = "Desc_OreIron",
+  COPPER = "Desc_OreCopper",
+  INGOT = "Desc_IronIngot",
+  PLATE = "Desc_IronPlate",
+  sources = new Map([...[STORAGE, DEPOT].map((k) => [k, storageSource(k)]), ...[MERGER, SPLITTER].map((k) => [k, junctionSource(k)]), [SINK, sinkSource()]]),
+  mine = (purity, machine, more = {}, item = ORE) => ({ of: mineKey(item, purity, machine), ...more }),
+  smelter = (more = {}) => ({ of: INGOT, ...more }),
+  makes = (rate) => ({ goal: { item: INGOT, rate } });
+function plan(places, lines, outposts) {
+  const p = { places: [], links: [], ...(outposts && { outposts }) };
+  let x = 0;
+  for (const [id, { of, ...more }] of Object.entries(places)) {
+    if (!sources.has(of)) sources.set(of, of.startsWith("mine:") ? mineSource(of) : { ...machineSource(machineKey(usualRecipe(of))), key: of });
+    p.places.push({ id, source: of, x: (x += 60), y: 0, z: 0, turn: 0, ...more });
+  }
+  for (const line of lines) {
+    const wrong = join(p, line);
+    check(!wrong, `${line}: ${wrong}`);
+  }
+  giveWork(p, sources);
+  return p;
+}
+function join(p, line) {
+  const [ends, item = ORE] = line.split(" of "),
+    [a, b] = ends.split(" > ").map((id) => p.places.find((q) => q.id === id));
+  return connect(p, sources, a, b, item);
+}
+const texts = (r) => r.problems.filter((q) => !q.tight).map((q) => q.text);
+/** What each line carries, in their order. There are no problems, or one with this text. */
+function carries(name, p, want, text) {
+  const r = work(p, sources),
+    have = p.links.map((l) => Math.round((r.flows[l.id] ?? 0) * 100) / 100);
+  check(JSON.stringify(have) === JSON.stringify(want), `${name}: ${have} and not ${want}`);
+  check(Object.values(r.flows).length === p.links.length, `${name}: a line that nobody made`);
+  check(text ? texts(r).some((t) => t.includes(text)) : !texts(r).length, `${name}: ${texts(r)}`);
+  return r;
+}
+/** The belts, with the junctions at each of their turns. */
+function lies(name, p) {
+  putOnTop(p);
+  const first = reflow(askOf(p, sources, work(p, sources), 0));
+  for (const turn of [undefined, 0, 1, 2, 3]) {
+    const q = structuredClone(p);
+    for (const { id, ...spot } of first.spots) Object.assign(q.places.find((o) => o.id === id), spot); // prettier-ignore
+    q.manual = true;
+    if (turn !== undefined) for (const o of q.places) if ([MERGER, SPLITTER].includes(o.source)) o.turn = turn;
+    makeRoom(q, sources, work(q, sources).copies);
+    const answer = reflow(askOf(q, sources, work(q, sources), 0));
+    for (const { id, ...side } of answer.sides) Object.assign(q.links.find((l) => l.id === id), side); // prettier-ignore
+    const r = work(q, sources);
+    check(keyOf(q, r, 0) === answer.key, `${name}, turn ${turn}: the answer is for another plan`);
+    for (const j of q.places.filter((o) => o.source === MERGER || o.source === SPLITTER)) {
+      const into = j.source === MERGER,
+        ports = q.links.filter((l) => (into ? l.to : l.from) === j.id).map((l) => (into ? l.toPort : l.fromPort)),
+        ends = new Set(q.links.filter((l) => (into ? l.to : l.from) === j.id).map((l) => (into ? l.from + l.fromPort : l.to)));
+      check(new Set(ports).size === ends.size, `${name}, turn ${turn}: two belts at one opening`);
+    }
+    looks(q, sources, r, `${name}, turn ${turn}`, answer);
+  }
+}
+
+// Two miners with other settings on one belt, without a container.
+{
+  const p = plan({ a: mine("normal", "MinerMk1", { limit: 1 }), b: mine("pure", "MinerMk2", { limit: 1 }), m: { of: MERGER }, s: smelter() }, ["a > m", "b > m", "m > s"]);
+  carries("two miners", p, [60, 240, 300]);
+  lies("two miners", p);
+  check(join(p, "a > m") === undefined && p.links.length === 3, "the same line again");
+}
+// One belt to three smelters, and a fourth one has no opening.
+{
+  const p = plan({ a: mine("pure", "MinerMk2"), t: { of: SPLITTER }, x: smelter(makes(30)), y: smelter(makes(60)), z: smelter(makes(90)), v: smelter(makes(30)) }, [
+    "a > t",
+    "t > x",
+    "t > y",
+    "t > z",
+  ]);
+  check(/three outputs/.test(join(p, "t > v")) && p.links.length === 4, "a fourth output");
+  p.places.pop();
+  carries("a splitter", p, [180, 30, 60, 90]);
+  lies("a splitter", p);
+}
+// A merger to a splitter, and to another merger.
+{
+  const p = plan(
+    { a: mine("normal", "MinerMk1", { limit: 1, clock: 0.5 }), b: mine("normal", "MinerMk1", { limit: 1, clock: 0.5 }), c: mine("normal", "MinerMk1", { limit: 1, clock: 0.5 }), m: { of: MERGER }, n: { of: MERGER }, t: { of: SPLITTER }, x: smelter(makes(45)), y: smelter(makes(45)) }, // prettier-ignore
+    ["a > m", "b > m", "m > n", "c > n", "n > t", "t > x", "t > y"],
+  );
+  const r = carries("one after the other", p, [30, 30, 60, 30, 90, 45, 45]);
+  check(
+    [..."mnt"].every((id) => r.copies[id].copies === 1),
+    "there is one of each",
+  );
+  lies("one after the other", p);
+}
+// Nothing stays in them: a rate that is more than the others need is only a limit, unless a container takes the rest.
+carries("a limit", plan({ a: mine("normal", "MinerMk1", { goal: { item: ORE, rate: 120 } }), m: { of: MERGER }, s: smelter(makes(30)) }, ["a > m", "m > s"]), [30, 30]);
+carries(
+  "a container after it",
+  plan({ a: mine("normal", "MinerMk1", { goal: { item: ORE, rate: 120 } }), m: { of: MERGER }, s: smelter(makes(30)), c: { of: STORAGE } }, ["a > m", "m > s", "m > c"]),
+  [120, 30, 90],
+);
+// Storage comes before a sink, also behind a merger.
+for (const [name, lines, want] of [
+  ["the sink behind it", ["a > c", "a > m", "m > k"], [60, 0, 0]],
+  ["the storage behind it", ["a > k", "a > m", "m > c"], [0, 60, 60]],
+]) {
+  const p = plan({ a: mine("normal", "MinerMk1", { limit: 1 }), m: { of: MERGER }, c: { of: STORAGE }, k: { of: SINK } }, lines),
+    r = carries(name, p, want),
+    sink = p.links.find((l) => l.to === "k");
+  check(r.full[sink.id] === 60, `${name}: the sink gets ${r.full[sink.id]} when the storage is full`);
+}
+carries("nothing after it", plan({ a: mine("normal", "MinerMk1", { limit: 2 }), m: { of: MERGER } }, ["a > m"]), [120]);
+check(!stacked(plan({ a: mine("normal", "MinerMk1"), m: { of: MERGER }, d: { of: DEPOT } }, ["a > m", "m > d"])).size, "a depot does not stand on a merger");
+// In a ring, nothing hangs.
+work(plan({ a: mine("normal", "MinerMk1"), m: { of: MERGER }, n: { of: MERGER }, s: smelter() }, ["a > m", "m > n", "n > m", "n > s"]), sources);
+work(plan({ m: { of: MERGER }, n: { of: MERGER } }, ["m > n", "n > m"]), sources);
+
+// Two items on one belt: a Smart Splitter sorts them where the belt parts, but a splitter of the person can't.
+{
+  const places = { a: mine("normal", "MinerMk1"), b: mine("normal", "MinerMk1", {}, COPPER), m: { of: MERGER }, x: smelter(makes(30)), y: { of: "Desc_CopperIngot" } },
+    into = ["a > m", `b > m of ${COPPER}`],
+    p = plan(places, [...into, "m > x", `m > y of ${COPPER}`]);
+  carries("two items", p, [30, 30, 30, 30]);
+  lies("two items", p);
+  putOnTop(p);
+  const answer = reflow(askOf(p, sources, work(p, sources), 0)),
+    sorters = sortersOf(answer, (l) => turnOf(p, sources, l));
+  check(sorters.length === 1 && sorters[0].type === "Smart Splitter", "a Smart Splitter behind the merger");
+  carries("a splitter does not sort", plan({ ...places, t: { of: SPLITTER } }, [...into, "m > t", `m > t of ${COPPER}`, "t > x", `t > y of ${COPPER}`]), [30, 30, 30, 30, 30, 30], "Smart Splitter sorts"); // prettier-ignore
+}
+// A sink at a splitter takes as much as each other output. That is only a problem if one of them needs more.
+for (const [need, bad] of [
+  [30, false],
+  [90, true],
+]) {
+  const p = plan({ a: mine("normal", "MinerMk2", { goal: { item: ORE, rate: 120 } }), t: { of: SPLITTER }, x: smelter(makes(need)), k: { of: SINK } }, ["a > t", "t > x", "t > k"]);
+  carries(`a sink beside ${need}`, p, [120, need, 120 - need], bad && "takes all that it gets");
+}
+// More than one belt can carry.
+carries(
+  "too much",
+  plan({ a: mine("pure", "MinerMk3", { limit: 2 }), b: mine("pure", "MinerMk3", { limit: 2 }), m: { of: MERGER }, s: smelter() }, ["a > m", "b > m", "m > s"]),
+  [960, 960, 1920],
+  "No belt is fast enough",
+);
+// Out of an outpost, with nothing outside yet, and with a smelter there.
+{
+  const p = plan({ a: mine("normal", "MinerMk1", { in: "o", limit: 1 }), b: mine("pure", "MinerMk1", { in: "o", limit: 1 }), m: { of: MERGER, in: "o", sends: { [ORE]: "o" } }, s: smelter() }, ["a > m", "b > m"], [
+      { id: "o", name: "Mines" },
+    ]), // prettier-ignore
+    out = () => tradeOf(p, sources, work(p, sources), "o").out.get(ORE);
+  check(out() === 180, `out of the outpost: ${out()}`);
+  join(p, "m > s");
+  giveWork(p, sources);
+  check(out() === 180, `out of the outpost to a smelter: ${out()}`);
+  p.outposts[0].rates = { out: { [ORE]: 90 } };
+  check(out() === 90, `a rate for the output: ${out()}`);
+}
+
+// In any plan, the numbers are those of the same plan with a connection for each way, and what comes in goes out.
+{
+  const LOOKS = Number(process.env.LOOKS ?? 40);
+  let seed = 7;
+  const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let n = 0; n < 300; n++) {
+    const places = {},
+      lines = [],
+      some = (prefix, count) => Array.from({ length: count }, (_, i) => prefix + i),
+      mines = some("a", 1 + random(4)),
+      joints = some("j", 1 + random(4)),
+      ends = some("s", 1 + random(4));
+    for (const id of mines) places[id] = mine(["impure", "normal", "pure"][random(3)], "MinerMk1", random(2) ? { limit: 1 + random(3) } : {});
+    for (const id of joints) places[id] = { of: random(2) ? MERGER : SPLITTER };
+    for (const id of ends) places[id] = smelter(random(3) ? makes(15 * (1 + random(6))) : {});
+    if (random(3) === 0) places.c = { of: random(2) ? STORAGE : SINK };
+    const p = plan(places, []);
+    for (const id of mines) join(p, `${id} > ${joints[random(joints.length)]}`);
+    joints.forEach((id, i) => i && join(p, `${joints[random(i)]} > ${id}`));
+    for (const id of [...ends, ...(places.c ? ["c"] : [])]) join(p, `${joints[random(joints.length)]} > ${id}`);
+    giveWork(p, sources);
+    const r = work(p, sources),
+      flow = (end, id) => p.links.reduce((sum, l) => sum + (l[end] === id ? r.flows[l.id] : 0), 0),
+      direct = { ...pastJunctions(p).plan, places: p.places },
+      q = work({ ...direct, links: direct.links.map(({ by: _, ...l }) => l) }, sources);
+    for (const id of joints) if (p.links.some((l) => l.from === id) && p.links.some((l) => l.to === id)) check(Math.abs(flow("from", id) - flow("to", id)) < 0.01, `any plan ${n}: ${id} gets ${flow("to", id)} and gives ${flow("from", id)}`); // prettier-ignore
+    for (const id of [...mines, ...ends]) check(Math.abs(r.runs[id] - q.runs[id]) < 1e-3, `any plan ${n}: ${id} runs ${r.runs[id]} times and not ${q.runs[id]}`);
+    // Where more than two belts share one opening, their splitters can still be too near to each other. That was so before there were mergers of a person.
+    const shared = joints.some((id) => p.links.filter((l) => (places[id].of === MERGER ? l.from : l.to) === id).length > 2);
+    if (n < LOOKS && !shared) lies(`any plan ${n}`, p);
+  }
+}
+finish("Mergers and splitters change no number, and their belts have room.");

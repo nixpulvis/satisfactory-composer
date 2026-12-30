@@ -2,7 +2,8 @@
 // in a worker (background.ts).
 import { arrange, arrangeIn } from "./arrange.ts";
 import { isPlaced, someFixed, spreadOf, waitingIn } from "./outposts.ts";
-import type { Place, Plan, Result, Source, Sources } from "./plan.ts";
+import type { Joint, Place, Plan, Result, Source, Sources } from "./plan.ts";
+import { isJunction } from "./sinks.ts";
 import { asOne } from "./stacked.ts";
 import { chooseEnds, type Ways } from "./ways.ts";
 
@@ -18,12 +19,15 @@ export type Spot = Pick<Place, "id" | "x" | "y" | "z" | "turn" | "stack" | "back
 export interface Answer extends Ways {
   key: string;
   spots: Spot[];
+  /** Which openings of the mergers and splitters each connection uses. */
+  sides: Pick<Joint, "id" | "fromPort" | "toPort">[];
 }
 
 /** The key of the answer for a plan. edition is another number after a blueprint got another content. */
 export function keyOf(plan: Plan, { copies, flows }: Result, edition: number): string {
   const { places, links, outposts, manual, reflow } = plan,
     // The steps of the slider only matter for a new order.
+    joints = new Set(places.filter((p) => isJunction(p.source)).map((p) => p.id)),
     step = (level?: string) => (isPlaced(plan) ? undefined : spreadOf(plan, level));
   return JSON.stringify([
     // Where the page puts the plan in order, the old places do not count.
@@ -34,7 +38,8 @@ export function keyOf(plan: Plan, { copies, flows }: Result, edition: number): s
       level,
       manual || someFixed(plan) ? [x, y, z, turn, stack] : stack?.auto ? undefined : stack,
     ]),
-    links,
+    // The answer says which openings these connections use.
+    links.map((l) => ({ ...l, ...(joints.has(l.from) && { fromPort: "" }), ...(joints.has(l.to) && { toPort: "" }) })),
     outposts?.map((o) => [o.id, o.in, step(o.id), o.reflow, !!o.fixed]),
     [manual, reflow, step(), !!plan.fixed, edition],
     [copies, flows],
@@ -63,6 +68,8 @@ export function reflow({ key, plan, sources: known, result: some }: Ask): Answer
     for (const o of waitingIn(plan)) arrangeIn(plan, sources, result, o.id, o.reflow!);
     if (plan.reflow) arrange(plan, sources, result, undefined, plan.reflow);
   }
-  const ways = chooseEnds(plan, sources, result);
-  return { key, spots: plan.places.map(({ id, x, y, z, turn, stack, back, front, turned }) => ({ id, x, y, z, turn, stack, back, front, turned })), ...ways };
+  const ways = chooseEnds(plan, sources, result),
+    joints = new Set(plan.places.filter((p) => isJunction(p.source)).map((p) => p.id)),
+    sides = plan.links.filter((l) => joints.has(l.from) || joints.has(l.to)).map(({ id, fromPort, toPort }) => ({ id, fromPort, toPort }));
+  return { key, sides, spots: plan.places.map(({ id, x, y, z, turn, stack, back, front, turned }) => ({ id, x, y, z, turn, stack, back, front, turned })), ...ways };
 }

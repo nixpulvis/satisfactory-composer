@@ -20,10 +20,11 @@ import {
   type Solution,
 } from "satisfactory-blueprint-viewer/plan";
 import { gatesIn, hasRate, solverGates, type Gate } from "./gates.ts";
+import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from "./junctions.ts";
 import { recipeOf } from "./machines.ts";
 import { pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
-import { asksOf, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, whyNotSunk } from "./sinks.ts";
+import { asksOf, isJunction, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, takesParts, whyNotSunk } from "./sinks.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
@@ -208,14 +209,14 @@ export const rateOf = ({ piece }: Source, item: string): number => tradeIn(piece
 /** For the solver, power is an item as each other. */
 const pieceIn = ({ piece }: Source): Piece => (piece.makes > 0 ? { ...piece, net: tradeIn(piece) } : piece);
 export function work(real: Plan, sources: Sources): Result {
-  const first = pastStorage(real, sources);
+  const flat = pastJunctions(real),
+    first = pastStorage(flat.plan, sources);
   // What a container asks for is all that comes to it. Thus the part that it keeps is known only after the others have theirs.
-  if (!first.held.length) return solved(real, first, sources);
-  const { flows } = solved(real, first, sources);
-  return solved(real, pastStorage(real, sources, flows), sources);
+  const result = solved(real, first, sources, flat);
+  return first.held.length ? solved(real, pastStorage(flat.plan, sources, flat.flows), sources, flat) : result;
 }
 /** Solve a plan where the containers are only at the ends, and put what goes through them back. */
-function solved(real: Plan, past: Past, sources: Sources): Result {
+function solved(real: Plan, past: Past, sources: Sources, flat: Flat): Result {
   let { plan } = past;
   const places = plan.places.filter((p) => sources.has(p.source)),
     gates = gatesIn(plan),
@@ -367,6 +368,7 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
   }
   for (const { id, place } of asks) if (s.runs[id] > 1e-6) s.runs[place] ||= 1;
   past.fill(s);
+  flat.fill(s);
   // All nodes that the person has come first, and then the clock speed.
   const copies = Object.fromEntries(places.map((p) => [p.id, copiesOf(s.runs[p.id], { clock: clock(p), have: p.limit })])),
     asked = new Map(all.map((q) => [q.id, q.goal?.rate ?? 0])),
@@ -516,6 +518,7 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
         });
     }
   }
+  problems.push(...splitterProblems(plan, sources, s.flows, (id) => of(id).name));
   // All connections at one opening share its belt, and so do the copies. It gets the mark that it needs. If the fastest one is not enough, the
   // copies stand in more rows, thus only what is too much for one copy is a problem.
   for (const p of real.places.filter((p) => sources.has(p.source))) {
@@ -543,7 +546,7 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
       problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} stand in the same space. One of them must move.`, tight: true });
   return {
     ...s,
-    full: whenFull(plan, sources, s.flows),
+    full: flat.spread(whenFull(flat.plan, sources, flat.flows)),
     copies,
     power,
     machines,
@@ -653,8 +656,15 @@ export function connect(plan: Plan, sources: Sources, from: Place, to: Place, it
   if (isSink(b) && !sinksIt(b, item)) return whyNotSunk(item, b);
   if (!out) return `${a.name} has no opening where ${itemName(item)} comes out.`;
   if (!into) return `${b.name} has no opening that takes ${itemName(item)}.`;
-  plan.links = plan.links.filter((l) => !(l.from === from.id && l.to === to.id && l.item === item));
-  plan.links.push({ id: newId(plan.links), from: from.id, fromPort: out.id, to: to.id, toPort: into.id, item });
+  const old = plan.links,
+    link = { id: newId(old), from: from.id, fromPort: out.id, to: to.id, toPort: into.id, item };
+  plan.links = [...old.filter((l) => !(l.from === from.id && l.to === to.id && l.item === item)), link];
+  const full = whyFull(plan, from) ?? whyFull(plan, to);
+  if (full) {
+    plan.links = old;
+    return full;
+  }
+  setSides(plan);
 }
 
 /** What a blueprint is for: the first product of one of its machines that it does not use itself. If there is none, it is the power. */
@@ -931,9 +941,15 @@ export function useBeside(plan: Plan, sources: Sources, old: Set<string>, sink: 
 export const toSink = (plan: Plan, sources: Sources, l: Pick<Joint, "to" | "item">, seen: string[] = []): boolean => {
   const to = plan.places.find((p) => p.id === l.to);
   if (!to || !isSink(sources.get(to.source)) || asksOf(plan, to)?.[l.item]) return false;
-  return !isStorage(to.source) || !plan.links.some((q) => q.from === to.id && q.item === l.item && !seen.includes(q.to) && !toSink(plan, sources, q, [...seen, to.id]));
+  return !takesParts(to.source) || !plan.links.some((q) => q.from === to.id && q.item === l.item && !seen.includes(q.to) && !toSink(plan, sources, q, [...seen, to.id]));
 };
-const toStorage = (plan: Plan, l: Pick<Joint, "to">) => isStorage(plan.places.find((p) => p.id === l.to)?.source);
+/** If a connection goes to a storage, also past mergers and splitters. One of these that leads nowhere keeps the item back, as a storage does. */
+const toStorage = (plan: Plan, l: Pick<Joint, "to" | "item">, seen: string[] = []): boolean => {
+  const source = plan.places.find((p) => p.id === l.to)?.source;
+  if (!isJunction(source) || seen.includes(l.to)) return isStorage(source);
+  const on = plan.links.filter((q) => q.from === l.to && q.item === l.item);
+  return !on.length || on.some((q) => toStorage(plan, q, [...seen, l.to]));
+};
 /** All connections that take what is left over of the same item at the same place, with this one. */
 const restsBeside = (plan: Plan, sources: Sources, l: Joint) => plan.links.filter((q) => q.from === l.from && q.item === l.item && toSink(plan, sources, q));
 /** Of those that take what is left over, the storage, or all if there is none. */
@@ -971,8 +987,8 @@ export function goesFirst(plan: Plan, sources: Sources): Set<string> {
   const back = goesAround(plan, sources),
     main = (l: Joint, seen: string[] = []): boolean => {
       const { source } = plan.places.find((p) => p.id === l.from)!;
-      // What comes out of a container is what goes in.
-      if (isStorage(source)) return seen.includes(l.from) || plan.links.filter((q) => q.to === l.from && q.item === l.item).every((q) => main(q, [...seen, l.from]));
+      // What comes out of a container or a merger is what goes in.
+      if (takesParts(source)) return seen.includes(l.from) || plan.links.filter((q) => q.to === l.from && q.item === l.item).every((q) => main(q, [...seen, l.from]));
       return mainItem(sources.get(source)!) === l.item;
     };
   return new Set([

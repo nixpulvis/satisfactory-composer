@@ -1,6 +1,6 @@
 // Outposts: a part of the factory with a name, such as a mine or a steel works. An outpost is like a folder: it holds blueprints and
 // other outposts. The connections always join two blueprints, thus an outpost changes no number.
-import { isSink, isStorage } from "./sinks.ts";
+import { isSink, takesParts } from "./sinks.ts";
 import type { Joint, Outpost, Place, Plan, Result, Sources } from "./plan";
 
 /** The outpost that is open. Without one, it is the whole factory. */
@@ -178,7 +178,7 @@ export function endsFor(plan: Plan, sources: Sources, result: Result, id: string
   if (p) return [p];
   // A container is only an end if the person sends the item out of it.
   const sends = (q: Place) => !!q.sends?.[item] || plan.links.some((l) => l.from === q.id && l.item === item && !shownAs(plan, l.to, id)),
-    all = placesIn(plan, id).filter((q) => (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0 || (out && isStorage(q.source) && sends(q))),
+    all = placesIn(plan, id).filter((q) => (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0 || (out && takesParts(q.source) && sends(q))),
     free = all.filter((q) => (out && outOf(plan, q, item).some((o) => o.id === id)) || !plan.links.some((l) => l.item === item && (out ? l.from : l.to) === q.id)),
     rest = all.filter((q) => (result[out ? "spare" : "needs"][q.id]?.[item] ?? 0) > 0);
   if (free.length || rest.length) return free.length ? free : rest;
