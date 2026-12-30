@@ -212,9 +212,10 @@ const pieceIn = ({ piece }: Source): Piece => (piece.makes > 0 ? { ...piece, net
 export function work(real: Plan, sources: Sources): Result {
   const first = pastStorage(real, sources);
   // What a container asks for is all that comes to it. Thus the part that it keeps is known only after the others have theirs.
-  if (!first.held.length) return solved(real, first, sources);
-  const { flows } = solved(real, first, sources);
-  return solved(real, pastStorage(real, sources, flows), sources);
+  let r = solved(real, first, sources);
+  if (first.held.length) r = solved(real, pastStorage(real, sources, r.flows), sources);
+  for (const id of first.fills) (delete r.flows[id], delete r.full[id]);
+  return r;
 }
 /** Solve a plan where the containers are only at the ends, and put what goes through them back. */
 function solved(real: Plan, past: Past, sources: Sources): Result {
@@ -503,13 +504,14 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
   // From here on, the containers are where they are.
   plan = real;
   // Each output of a container gives all of its items. With several items on one belt, one that can't go on is in the way of the others.
-  for (const p of places.filter((p) => passesOn(p.source))) {
+  for (const p of plan.places.filter((p) => passesOn(p.source))) {
     const items = storedAt(plan, p),
       flow = (id: "from" | "to", item: string) => plan.links.reduce((sum, l) => sum + (l[id] === p.id && l.item === item ? (s.flows[l.id] ?? 0) : 0), 0),
       sent = new Map(items.map((i) => [i, flow("from", i) + (s.spare[p.id]?.[i] ?? 0)]));
     if (items.length < 2 || ![...sent.values()].some((v) => v > 0.01)) continue;
     for (const [i, out] of sent) {
-      const stays = flow("to", i) - out;
+      // What the person wants to keep has a warning of its own below.
+      const stays = flow("to", i) - out - (p.fills?.[i] ?? 0);
       if (stays > 0.01)
         problems.push({
           place: p.id,
@@ -523,7 +525,7 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
   // Storage takes an item only until it is full. Then that item stands on the belt, and what is behind it can't go on.
   const carries = (l: Joint) => (s.flows[l.id] ?? 0) > 0.01,
     nameList = (items: string[]) => listed(items.map(itemName));
-  for (const p of places.filter((p) => isStorage(p.source))) {
+  for (const p of plan.places.filter((p) => isStorage(p.source))) {
     const into = [...new Set(plan.links.filter((l) => l.to === p.id && carries(l)).map((l) => l.item))];
     if (into.length < 2) continue;
     if (!passesOn(p.source)) {
@@ -546,7 +548,13 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
             .filter((i) => !sinkPoints(i))
             .map((i) => " " + whyNotSunk(i))
             .join(""),
-        ...(sunk.length && { sink: sunk, rate: out.reduce((sum, l) => sum + (sunk.includes(l.item) && toStorage(plan, l) ? s.flows[l.id] : 0), 0) }),
+        ...(sunk.length && {
+          sink: sunk,
+          rate: out.reduce(
+            (sum, l) => sum + (sunk.includes(l.item) && toStorage(plan, l) ? s.flows[l.id] : 0),
+            sunk.reduce((sum, i) => sum + (p.fills?.[i] ?? 0), 0),
+          ),
+        }),
       });
   }
   // All connections at one opening share its belt, and so do the copies. It gets the mark that it needs. If the fastest one is not enough, the
@@ -976,9 +984,10 @@ function endsIn(plan: Plan, sources: Sources, id: string, item: string, carries:
   if (hasWayOut(plan, sources, id, item)) return;
   const all = new Set([id]);
   for (const at of all) for (const l of plan.links) if (l.from === at && l.item === item && toStorage(plan, l) && carries(l)) all.add(l.to);
+  // If all of them bring on the item, it never stays. But one with a rate to fill it gets more than it brings on.
+  const stays = [...all].some((q) => plan.places.find((p) => p.id === q)!.fills?.[item] || (q !== id && !plan.links.some((l) => l.from === q && l.item === item)));
   all.delete(id);
-  // If all of them bring on the item, it never stays.
-  return [...all].some((q) => !plan.links.some((l) => l.from === q && l.item === item)) ? all : undefined;
+  return stays ? all : undefined;
 }
 /** If an item can leave a container for a sink or out of an outpost, also through more containers. */
 const hasWayOut = (plan: Plan, sources: Sources, id: string, item: string, seen: string[] = []): boolean =>
@@ -1007,6 +1016,13 @@ export const turnOf = (plan: Plan, sources: Sources, l: Joint) => (!toSink(plan,
 /** What the connections carry when the storage is full. */
 function whenFull(plan: Plan, sources: Sources, flows: Record<string, number>): Record<string, number> {
   const full = { ...flows };
+  // What filled a container then goes to the sinks at its output.
+  for (const p of plan.places)
+    for (const item of Object.keys(p.fills ?? {})) {
+      const sum = (end: "from" | "to") => plan.links.reduce((n, l) => n + (l[end] === p.id && l.item === item ? (flows[l.id] ?? 0) : 0), 0),
+        sinks = plan.links.filter((l) => l.from === p.id && l.item === item && toSink(plan, sources, l) && !toStorage(plan, l));
+      for (const l of sinks) full[l.id] = (full[l.id] ?? 0) + Math.min(p.fills![item], Math.max(0, sum("to") - sum("from"))) / sinks.length;
+    }
   for (const l of plan.links) {
     if (!isOverflow(plan, sources, l)) continue;
     const beside = plan.links.filter((q) => q.from === l.from && q.item === l.item),

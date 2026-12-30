@@ -2741,9 +2741,10 @@ await Promise.all([
     };
     await fill("20");
     check("storage: a rate to fill it", (await saved()).places.some((p) => p.fills?.Desc_IronIngot === 20) && !(await page.locator("#asks .error").count()));
-    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    check("storage: the card has the rate to fill it", /180\/min\s*20\/min fill/.test(await large.locator(".foot").innerText()));
     await fill("500");
     check("storage: a rate to fill it that is too high says so", /Only \d+\/min is possible/.test(await page.locator("#asks").innerText()));
+    check("storage: and so does the card", /\d of 500\/min fill/.test(await large.locator(".foot").innerText()));
     for (let i = 0; i < 2; i++) await page.click("#undo");
     check("storage: without the rate again", !(await saved()).places.some((p) => p.fills));
     await page.uncheck("#industrial");

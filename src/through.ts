@@ -24,6 +24,8 @@ export interface Past {
   plan: Plan;
   /** The place of the person that a place of the solver stands for. */
   ownerOf(id: string): string;
+  /** The connections that only the solver has, for what fills the containers. */
+  fills: string[];
   caps: Cap[];
   held: Held[];
   /** Send some of what a place makes out of the outpost of a rate, if a container does that. */
@@ -60,7 +62,7 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
     isStore = new Set(stores.map((p) => p.id)),
     outOfStore = plan.links.filter((l) => isStore.has(l.from)),
     sending = stores.filter((p) => p.sends);
-  if (!outOfStore.length && !sending.length) return { plan, ownerOf, caps: [], held: [], sendOut: () => false, fill: () => {} };
+  if (!outOfStore.length && !sending.length) return { plan, ownerOf, fills: [], caps: [], held: [], sendOut: () => false, fill: () => {} };
   const rests = new Set(outOfStore.filter((l) => toSink(plan, sources, l)).map((l) => l.id)),
     into = (id: string, item: string) => plan.links.filter((l) => l.to === id && l.item === item),
     outFrom = (id: string, item: string) => plan.links.filter((l) => l.from === id && l.item === item),
@@ -138,6 +140,7 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
   return {
     plan: past,
     ownerOf,
+    fills: [...owner.keys()],
     caps: held.map((h) => ({ id: h.id, rate: h.rate, links: vias.filter((v) => v.item === h.item && v.by.some((q) => q.from === h.place)).map((v) => v.id), rest: [] })),
     held,
     sendOut(_, from, gate, rate) {
@@ -200,7 +203,6 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
       // A sink that gets nothing yet is there for when the storage is full.
       for (const l of outOfStore) if (isOverflow(plan, sources, l)) s.runs[l.to] ||= 1;
       for (const l of plan.links) if ((isStore.has(l.from) || isStore.has(l.to)) && s.flows[l.id] > 1e-6) for (const id of [l.from, l.to]) s.runs[id] ||= 1;
-      for (const id of owner.keys()) delete s.flows[id];
     },
   };
 }

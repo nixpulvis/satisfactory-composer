@@ -595,6 +595,14 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
     if (!stores && sunk(id) <= 0.001 && plan.links.some((l) => l.to === id && result.full[l.id] > 0.001)) return "Only overflow";
     return sunk(id) > 0.001 ? (stores ? `${number(sunk(id))}/min` : `${number(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
   };
+/** What a container keeps to fill it, of all items with a rate for that. */
+function fillText({ id, fills }: Place): { rate: string; set?: string } | undefined {
+  const some = Object.entries(fills ?? {});
+  if (!some.length) return;
+  const set = some.reduce((sum, [, rate]) => sum + rate, 0),
+    now = some.reduce((sum, [item, rate]) => sum + Math.min(rate, Math.max(0, sunk(id, item) - sentFrom(id, item))), 0);
+  return now > set * 0.9995 ? { rate: `${number(set)}/min` } : { rate: number(now), set: `${number(set)}/min` };
+}
 /** Send what is left of an item to a sink near its blueprint: one that has room, or a new one. */
 function sinkRest(p: Place, item: string | string[], rate = result.spare[p.id]?.[String(item)] ?? 0) {
   let bad: string | undefined;
@@ -2221,6 +2229,7 @@ function showGraph() {
         title: s.name,
         h: cardHeight(plan, sources, result, c.id),
         count: sinkText(c.id),
+        fill: fillText(c),
         ...(c.points && { set: { count: true, speed: false }, held: heldPoints(c) }),
         warn: problems([c.id]),
         inputs: side(

@@ -79,7 +79,11 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
   carries("filling alone", plan({ m: { of: INGOT }, c: box() }, ["m > c"]), [15], { m: 0.5 });
   carries("filling the second of two", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: box(), u: plates(40) }, ["m > c", "c > d", "d > u"]), [75, 75, 60]);
   carries("filling, with a rate for all", plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 100 } }), u: plates(40) }, lines), [100, 60]);
-  r = carries("filling, with a rate that is too low", plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 60 } }), u: plates(40) }, lines), [60, 45]);
+  r = carries("filling, with a rate that is too low", plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 60 } }), u: plates(40) }, lines), [60, 48]);
+  check(
+    ["c", "u"].every((id) => r.problems.some((q) => q.place === id)),
+    `filling, with a rate that is too low: ${r.problems.map((q) => q.text)}`,
+  );
   r = work(plan({ m: { of: INGOT, limit: 1 }, c: box(), u: plates(40) }, lines), sources);
   check(
     r.short.every((q) => ["c", "u"].includes(q.id)) && r.problems.some((q) => q.place === "c" && q.text.includes("fills with only")),
@@ -355,6 +359,19 @@ const COPPER = "Desc_CopperIngot",
   say("through one more container", { b: { of: STORAGE }, d, u: { of: WIRE, goal: { item: WIRE, rate: 30 } } }, ["c > b", "b > d", `c > u of ${COPPER}`], stops("Iron Ingot"), [
     INGOT,
   ]);
+  // A container with a rate to fill it gets more than goes on.
+  {
+    const c = { of: STORAGE, fills: { [INGOT]: 100 } },
+      u = plates(40),
+      v = { of: WIRE, goal: { item: WIRE, rate: 30 } },
+      lines = ["c > u", `c > v of ${COPPER}`];
+    say("a container that fills", { c, u, v }, lines, stops("Iron Ingot"), [INGOT]);
+    say("a container that fills, and a sink", { c, u, v, s: { of: SINK } }, [...lines, "c > s"], "");
+    say("a container that fills after another one", { b: c, u, v }, ["c > b", "b > u", lines[1]], stops("Iron Ingot"), [INGOT]);
+    const p = plan({ m: { of: INGOT }, c, u, s: { of: SINK } }, ["m > c", "c > u", "c > s"]),
+      r = work(p, sources);
+    check(r.flows[p.links[2].id] === 0 && Math.abs(r.full[p.links[2].id] - 100) < 0.01, `the belt to the sink is fast enough for a full container: ${r.full[p.links[2].id]}`);
+  }
   say("all in one container", {}, [], "");
   say("all in one more container", { b: { of: STORAGE } }, ["c > b", `c > b of ${COPPER}`], "");
   say(

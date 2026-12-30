@@ -35,6 +35,8 @@ export interface Card {
   count: string;
   /** How fast its copies are. */
   speed?: string;
+  /** How much a container keeps to fill it. If that is less than the person set, set is the text of what the person set. */
+  fill?: { rate: string; set?: string };
   /** How much of it the person built. */
   built?: string;
   /** Which of the two the person set. If the copies don't need all of the speed that is set, it is a text of its own. */
@@ -539,6 +541,17 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
                 { className: "foot" },
                 el("b", { className: c.held ? "held" : c.set?.count ? "set" : "", title: c.held ?? "" }, c.count),
                 ...(c.built ? [el("span", { className: "is-built", title: "Built" }, c.built)] : []),
+                ...(c.fill
+                  ? [
+                      el(
+                        "span",
+                        { className: "speed fill" },
+                        el("span", { className: c.fill.set ? "held" : "set" }, c.fill.rate),
+                        ...(c.fill.set ? [" of ", el("span", { className: "set" }, c.fill.set)] : []),
+                        " fill",
+                      ),
+                    ]
+                  : []),
                 ...(c.speed
                   ? [
                       el(
