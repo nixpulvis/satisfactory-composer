@@ -197,6 +197,8 @@ export const outputRun = ({ goal }: Place, { piece: { net } }: Source) => (goal 
 export function work(plan: Plan, sources: Sources): Result {
   const places = plan.places.filter((p) => sources.has(p.source)),
     gates = gatesIn(plan),
+    /** If a connection goes out of the outpost of a rate. */
+    leavesFrom = (g: Gate, l: Joint) => l.item === g.item && !!shownAs(plan, l.from, g.outpost) && !shownAs(plan, l.to, g.outpost),
     of = (id: string) => sources.get(plan.places.find((p) => p.id === id)!.source)!,
     back = goesAround(plan, sources),
     early = goesFirst(plan, sources),
@@ -209,6 +211,23 @@ export function work(plan: Plan, sources: Sources): Result {
     extra = solverGates(plan, sources, (l) => toSink(plan, sources, l), isLoose),
     /** If an output with a rate says how much of its item it makes. */
     isAsked = (p: Place, item: string) => extra.links.some((l) => l.from === p.id && l.item === item),
+    /** If the outpost whose rate asks for this item has a sink for what the place makes more. */
+    sinksRest = (p: Place, item: string) =>
+      extra.links.some(
+        (l) =>
+          l.from === p.id &&
+          l.item === item &&
+          plan.links.some(
+            (q) =>
+              q.from === p.id &&
+              q.item === item &&
+              toSink(plan, sources, q) &&
+              !leavesFrom(
+                gates.find((g) => g.id === l.to)!,
+                q,
+              ),
+          ),
+      ),
     /** All that is left of an item goes out of an outpost. */
     leaves = (p: Place, item: string) => isOpen(plan, p, item) && !hasRate(plan, p, item),
     /** If the item of its goal goes to others. Then the goal is only a limit, and the ends after it say how much they need. */
@@ -238,7 +257,11 @@ export function work(plan: Plan, sources: Sources): Result {
     s = solve(all, links, extra.caps),
     // Where a set output also goes to a sink, or out of an outpost, it makes all of that output, after the ends of the plan have what they get without that.
     toSinks = places.filter(
-      (p) => passes(p) && !isAsked(p, p.goal!.item) && (leaves(p, p.goal!.item) || plan.links.some((l) => l.from === p.id && l.item === p.goal!.item && toSink(plan, sources, l))),
+      (p) =>
+        passes(p) &&
+        (isAsked(p, p.goal!.item)
+          ? sinksRest(p, p.goal!.item)
+          : leaves(p, p.goal!.item) || plan.links.some((l) => l.from === p.id && l.item === p.goal!.item && toSink(plan, sources, l))),
     );
   /** Solve again with some goals that are as large as possible. All others stay as they are, also those in kept, and so do the runs in most. */
   const again = (large: Map<string, string>, kept: Map<string, string>, most: Map<string, number>) => {
@@ -273,17 +296,34 @@ export function work(plan: Plan, sources: Sources): Result {
   if (sunk.size) againInTurn(new Map([...sunk, ...set]), new Map(over.map((p) => [p.id, s.runs[p.id]])));
   const through = (id: string) => {
       const cap = extra.caps.find((c) => c.id === id);
-      return cap ? throughCap(cap, s) : (s.reached[id] ?? 0) * gates.find((g) => g.id === id)!.rate;
+      return cap ? Math.min(cap.rate, throughCap(cap, s)) : (s.reached[id] ?? 0) * gates.find((g) => g.id === id)!.rate;
     },
     now = new Map(gates.map((g) => [g.id, through(g.id)]));
   // What goes out of an outpost is left over in the plan, or goes to a sink there.
   for (const l of extra.links) {
     const out = s.flows[l.id] ?? 0,
-      sinks = plan.links.filter((q) => q.from === l.from && q.item === l.item && toSink(plan, sources, q));
+      gate = gates.find((g) => g.id === l.to)!,
+      sinks = plan.links.filter((q) => q.from === l.from && toSink(plan, sources, q) && leavesFrom(gate, q));
     for (const q of sinks) s.flows[q.id] = (s.flows[q.id] ?? 0) + out / sinks.length;
     if (!sinks.length && out > 1e-6) s.spare[l.from][l.item] = (s.spare[l.from][l.item] ?? 0) + out;
     for (const q of sinks) if (out > 1e-6) s.runs[q.to] ||= 1;
     delete s.flows[l.id];
+  }
+  // The solver gives all sinks the same. Those outside an outpost get no more than its rate, and those in it get the rest.
+  for (const g of gates.filter((g) => g.out)) {
+    const crossing = plan.links.filter((l) => leavesFrom(g, l)),
+      total = (some: Joint[]) => some.reduce((sum, l) => sum + (s.flows[l.id] ?? 0), 0),
+      sinks = crossing.filter((l) => toSink(plan, sources, l)),
+      all = total(sinks),
+      over = all - Math.max(0, g.rate - (total(crossing) - all));
+    if (!(over > 1e-6)) continue;
+    for (const l of sinks) {
+      const own = plan.links.filter((q) => q.from === l.from && q.item === l.item && toSink(plan, sources, q) && !leavesFrom(g, q)),
+        part = (s.flows[l.id] * over) / all;
+      if (!own.length) continue;
+      s.flows[l.id] -= part;
+      for (const q of own) s.flows[q.id] = (s.flows[q.id] ?? 0) + part / own.length;
+    }
   }
   // All nodes that the person has come first, and then the clock speed.
   const copies = Object.fromEntries(places.map((p) => [p.id, copiesOf(s.runs[p.id], { clock: clock(p), have: p.limit })])),

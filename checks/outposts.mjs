@@ -27,7 +27,7 @@ import {
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, makersOf, newId, work } from "../src/plan.ts";
 import { setRate } from "../src/gates.ts";
-import { SINK, sinkSource } from "../src/sinks.ts";
+import { SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { space } from "../src/stack.ts";
 import { reflow } from "../src/reflow.ts";
 import { check, finish, looks } from "./looks.mjs";
@@ -336,6 +336,39 @@ for (const o of [inner, other, outer, inner])
   giveWork(p, more);
   r = work(p, more);
   check(near(r.flows[p.links[1].id], 45) && near(tradeOf(p, more, r, b.id).out.get(INGOT), 45), `${r.flows[p.links[1].id]} of 45 go to the sink`);
+  // A storage in the outpost gets the rest of a set output: with a sink outside, with nothing outside, and with a place that takes only a part.
+  const box = { id: "box", source: STORAGE, in: smelter.in, x: 0, y: 0, z: 0, turn: 0 },
+    before = structuredClone({ places: p.places, links: p.links }),
+    goalOf = () => p.places.find((q) => q.id === smelter.id);
+  more.set(STORAGE, storageSource());
+  p.places.push(box);
+  connect(p, more, goalOf(), box, INGOT);
+  const toBox = p.links.at(-1).id,
+    toSink = p.links.at(-2).id,
+    look = (what, inside, outside, made) => {
+      const r = work(p, more),
+        got = [r.flows[toBox] ?? 0, tradeOf(p, more, r, b.id).out.get(INGOT), r.runs[smelter.id] * more.get(smelter.source).piece.net[INGOT]];
+      check(
+        [inside, outside, made].every((n, i) => near(got[i], n)),
+        `${what}: ${got} and not ${[inside, outside, made]}`,
+      );
+      return r;
+    };
+  p.places = p.places.filter((q) => q.id !== rods.id);
+  p.links = p.links.filter((l) => l.to !== rods.id);
+  goalOf().goal = { item: INGOT, rate: 90 };
+  look("a storage inside and a sink outside", 45, 45, 90);
+  p.links = p.links.filter((l) => l.id !== toSink);
+  p.places = p.places.filter((q) => q.id !== "sink");
+  look("a storage inside", 45, 45, 90);
+  goalOf().goal.rate = 30;
+  look("a storage inside, and too little for the rate", 0, 30, 30);
+  goalOf().goal.rate = 90;
+  p.places.push(sink, { ...plates, goal: { item: "Desc_IronPlate", rate: 20 } });
+  connect(p, more, goalOf(), sink, INGOT);
+  connect(p, more, goalOf(), plates, INGOT);
+  look("a storage inside, a sink and a machine outside", 45, 45, 90);
+  Object.assign(p, before);
   const [twin] = paste(p, copyOf(p, [b.id]), undefined, newId);
   check(twin.rates.out[INGOT] === 45, "a copy loses its rates");
 }
