@@ -47,7 +47,7 @@ import {
 } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
 import { openChooser, type Choice, type Facts } from "./chooser";
-import { $, el, follow, hoverPanel, isRight, MAC, openDialog, pullLine, splitButton, type Child } from "./dom";
+import { $, el, follow, hoverPanel, isRight, MAC, openDialog, pullLine, selectFields, splitButton, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
   GATE,
@@ -1803,6 +1803,7 @@ function showDetails() {
   about = now;
 }
 
+selectFields();
 /** The person typed something that the plan does not have yet. */
 let typed = false;
 $("details").addEventListener("input", () => (typed = true));
@@ -2455,7 +2456,8 @@ function numberInput(id: string, value: number | undefined, set: (v: number | un
           wrong = text || input.validity.badInput ? (check?.(v) ?? wrongNumber(v, options)) : undefined;
         if (wrong) input.dataset.wrong = "";
         if (wrong) return showError(input, wrong, ...(why && v > max! ? [" " + why] : []));
-        run(() => set(text ? v : undefined));
+        // This draws the details again. If the person goes on to another field, that one must have the focus first, or it gets lost.
+        setTimeout(() => run(() => set(text ? v : undefined)));
       },
     });
   return input;
@@ -2848,7 +2850,6 @@ function outpostDetails(o: Outpost): Node[] {
     value: o.name,
     autocomplete: "off",
     onchange: () => change(() => (o.name = name.value.trim() || o.name)),
-    onfocus: () => name.select(),
     onkeydown(e: KeyboardEvent) {
       if (e.key === "Enter") name.blur();
     },
@@ -3597,7 +3598,7 @@ $("share").onclick = () =>
   // Before that, the blueprints of a new plan have no places.
   whenPlaced(() => {
     const own = filesFor(plan.places).length,
-      link = el("input", { id: "share-link", readOnly: true, ariaLabel: "Link", onfocus: () => link.select() }),
+      link = el("input", { id: "share-link", readOnly: true, ariaLabel: "Link" }),
       size = el("p", { className: "soft", id: "share-size" }),
       include = el("input", { type: "checkbox", id: "share-files", checked: true, onchange: () => make() }),
       copy = button("Copy link", copyLink, { className: "primary", id: "copy-link", autofocus: true });
