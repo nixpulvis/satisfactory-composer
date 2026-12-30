@@ -507,6 +507,13 @@ button.icon {
 }
 /* Here the slider is as short as it can be. */
 @container (max-width: 356px) {
+  #reflow .split button {
+    padding-inline: 5px;
+  }
+  #spread-field {
+    min-width: 0;
+    padding-inline: 6px;
+  }
   #reflow {
     flex-shrink: 0;
   }

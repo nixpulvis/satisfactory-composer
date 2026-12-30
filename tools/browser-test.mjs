@@ -1357,7 +1357,7 @@ await Promise.all([
         const all = [...document.querySelectorAll("#spread, #reflow button, #controls > button")].map((e) => e.getBoundingClientRect());
         return { apart: all.every((b, i) => !i || b.left >= all[i - 1].right), left: Math.min(...all.map((b) => b.left)), right: Math.max(...all.map((b) => b.right)) };
       });
-      check(`layout: the controls are one row at ${width} px: ${JSON.stringify(row)}`, row.apart && row.left >= 0 && (width < 360 || row.right <= width));
+      check(`layout: the controls are one row at ${width} px: ${JSON.stringify(row)}`, row.apart && row.left >= 0 && (width < 360 || row.right <= width - 8));
     }
     await page.setViewportSize({ width: 1280, height: 900 });
     check("layout: draws it", await drawsModel(page));
