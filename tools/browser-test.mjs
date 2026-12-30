@@ -723,7 +723,7 @@ await Promise.all([
     {
       before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(
         JSON.stringify({
-          planner: 1,
+          composer: 1,
           manual: true,
           places: [
             { id: "p1", source: "example:iron-ingot", x: 0, y: 0, z: 0, turn: 0, in: "inner" },
@@ -823,7 +823,7 @@ await Promise.all([
     {
       before: () =>
         (localStorage["satisfactory-composer"] = JSON.stringify({
-          planner: 1,
+          composer: 1,
           places: [
             { id: "p1", source: "example:wire:2", x: 58, y: 0, z: -10, turn: 2, limit: 2 },
             { id: "p2", source: "example:stator:2", x: 0, y: 0, z: 0, turn: 0, limit: 2 },
@@ -1250,7 +1250,7 @@ await Promise.all([
     await page.evaluate(
       (text) => (localStorage["satisfactory-composer"] = text),
       JSON.stringify({
-        planner: 1,
+        composer: 1,
         places: [
           { id: "a", source: "example:steel-ingot", x: 0, z: 0, ...at },
           { id: "b", source: "example:steel-pipe:4", x: 80, z: -40, ...at, goal: { item: "Desc_SteelPipe", rate: 15 } },
@@ -1393,7 +1393,7 @@ await Promise.all([
       mines = (await saved()).places.filter((p) => p.source.startsWith("mine:Desc_Coal")).length;
     check(`stays: another mine moves nothing: ${await moved(order, n)}`, mines === 2 && !(await moved(order, n)));
     // A file has the whole layout: it comes back in an empty plan.
-    const text = JSON.stringify({ planner: 1, ...(await saved()) });
+    const text = JSON.stringify({ composer: 1, ...(await saved()) });
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#save")]),
       file = await download.path(),
       kept = await saved();
@@ -1830,7 +1830,7 @@ await Promise.all([
     {
       before: () => {
         // What the live app and another preview keep: two plans, and all settings.
-        const plan = JSON.stringify({ planner: 1, places: [{ id: "p1", source: "example:motor:2", x: 0, y: 0, z: 0, turn: 0 }], links: [] });
+        const plan = JSON.stringify({ composer: 1, places: [{ id: "p1", source: "example:motor:2", x: 0, y: 0, z: 0, turn: 0 }], links: [] });
         for (const key of ["satisfactory-composer", "satisfactory-composer/pr-preview/pr-8/"])
           Object.assign(localStorage, {
             [key]: plan,
@@ -1868,7 +1868,7 @@ await Promise.all([
       before: () => {
         if (!Object.keys(localStorage).length)
           localStorage["satisfactory-composer"] = JSON.stringify({
-            planner: 1,
+            composer: 1,
             places: [{ id: "p1", source: "example:motor:2", x: 40, y: 0, z: 80, turn: 1, node: [300, 200] }],
             links: [],
             manual: true,
@@ -1990,7 +1990,7 @@ await Promise.all([
       await other.evaluate(() => {
         const key = "satisfactory-composer plans",
           l = JSON.parse(localStorage[key]);
-        localStorage["satisfactory-composer plan other"] = JSON.stringify({ planner: 1, places: [], links: [] });
+        localStorage["satisfactory-composer plan other"] = JSON.stringify({ composer: 1, places: [], links: [] });
         localStorage[key] = JSON.stringify({ ...l, tabs: [...l.tabs, { id: "other", name: "Other window" }] });
       });
       await page.waitForFunction(() => document.querySelectorAll(".tab").length === 4);
@@ -3045,7 +3045,7 @@ await Promise.all([
     });
     // Somebody changed the plan by hand, or a program damaged it. The page shows what it can.
     const damaged = {
-      planner: 1,
+      composer: 1,
       manual: true,
       places: [
         { id: "a", source: "example:iron-ingot", x: 0, y: 0, z: 0, turn: 0, clock: 0, stack: { rows: -1, floors: null } },

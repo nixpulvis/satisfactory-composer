@@ -530,7 +530,7 @@ const filesFor = (places: Place[]) => {
   return [...files].filter(([k]) => used.has(k)).map(([, f]) => f);
 };
 /** The plan as text. Without the files, it has the blueprints of the person only by their names. */
-const toFile = (withFiles = true) => JSON.stringify({ planner: 1, ...plan, ...(withFiles && { files: filesFor(plan.places) }) });
+const toFile = (withFiles = true) => JSON.stringify({ composer: 1, ...plan, ...(withFiles && { files: filesFor(plan.places) }) });
 /** Get the blueprints, the machines and the mines that some places need. This gives the places that have theirs. old is the plan that they come to. */
 async function withSources({ places, links, files: own = [] }: Pick<Plan, "places" | "links"> & { files?: OwnFile[] }, ...old: Plan[]) {
   await loadExample();

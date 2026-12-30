@@ -10,7 +10,7 @@ import { STORAGE, storageSource } from "../src/sinks.ts";
 import { check, finish } from "./looks.mjs";
 
 const same = (a, b, text) => check(JSON.stringify(a) === JSON.stringify(b), `${text}: ${JSON.stringify(a)}, and not ${JSON.stringify(b)}`),
-  text = (data) => JSON.stringify({ planner: 1, places: [], links: [], ...data }),
+  text = (data) => JSON.stringify({ composer: 1, places: [], links: [], ...data }),
   place = (id, more) => ({ id, source: "storage", x: 0, y: 0, z: 0, turn: 0, ...more });
 
 // A good plan comes back as it was.
@@ -28,6 +28,8 @@ const same = (a, b, text) => check(JSON.stringify(a) === JSON.stringify(b), `${t
     same(sorted(plan[k]), sorted(v), `a good plan keeps its ${k}`);
   }
 }
+// Older plans have the first name of Composer.
+same(readPlan(JSON.stringify({ planner: 1, places: [place("a")], links: [] })).places.length, 1, "a plan with the old name");
 // In older plans, all outposts have the step of the factory.
 for (const spread of [undefined, 4]) same(readPlan(text({ places: [], outposts: [{ id: "o", name: "O" }], spread })).outposts[0].spread, spread ?? 2, "the step of an old outpost");
 // Bad values go, and the rest stays.
@@ -48,7 +50,7 @@ for (const spread of [undefined, 4]) same(readPlan(text({ places: [], outposts: 
   const loop = readPlan(text({ places: [place("a", { in: "p" }), place("b", { in: "?" })], outposts: [{ id: "p", name: 5, in: "q" }, { id: "q", name: "Q", in: "p" }, null] })); // prettier-ignore
   mendOutposts(loop);
   same([loop.outposts.filter((o) => o.in).length, loop.outposts[0].name, loop.places.map((p) => p.in)], [1, "Outpost", ["p", undefined]], "outposts in each other");
-  for (const t of ["", "5", "null", "{}", text({ planner: 2 }), text({ places: {} }), text({ places: [null, { id: "z" }] })]) {
+  for (const t of ["", "5", "null", "{}", text({ composer: 2 }), text({ places: {} }), text({ places: [null, { id: "z" }] })]) {
     let ok = false;
     try {
       readPlan(t);
