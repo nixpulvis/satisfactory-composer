@@ -333,7 +333,7 @@ await Promise.all([
     // Disconnect, and send an item to a new blueprint.
     await press("Motor Assembler");
     await page.locator("#chosen .off").first().click();
-    check("app: disconnects", /Rotor\s+20\/min/.test((await total()).split("Needs from outside")[1]));
+    check("app: disconnects", /Rotor\s+20\/min/.test((await total()).split(/^Inputs$/m)[1]));
     await page.click("#undo");
     await press("Motor Assembler");
     await page.locator("[id='connect-Desc_Motor']").click();
@@ -741,7 +741,7 @@ await Promise.all([
     // Mines and resource lines: the example has both. A mine changes with its node, and a connection can go on the ground.
     await flatExample(page);
     const lines = async () => [...(await total()).matchAll(/ m, (\d+) lines?/g)].reduce((sum, m) => sum + +m[1], 0);
-    check("mines: the example has three", (await page.locator(".name", { hasText: / Mine$/ }).count()) === 3 && !(await sums()).includes("Needs from outside"));
+    check("mines: the example has three", (await page.locator(".name", { hasText: / Mine$/ }).count()) === 3 && !(await sums()).match(/^Inputs$/m));
     check("resource lines: join the mines", (await lines()) === 4 && /Resource lines[^]*Coal Mine to Steel Ingot Foundry\s+\d+ m/.test(await total()));
     await card("Iron Ore Mine").locator(".name").click();
     check("mines: count their nodes", (await sizeOf(page)) === "3 at 87.5%");
@@ -2429,6 +2429,36 @@ await Promise.all([
     await page.keyboard.press("Escape");
     await page.locator(".card.outpost .name").click();
     check("storage: so does an outpost", /Storage\s+Iron Ingot\s+Dimensional Depot\s+50\/min/i.test(await page.locator("#chosen").innerText()));
+  }),
+  visit("points", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card } = toolsOf(page),
+      sink = card("AWESOME Sink"),
+      set = async (id, v) => {
+        await page.fill(id, v);
+        await page.press(id, "Tab");
+      };
+    await add("Iron Plate Constructor x4");
+    await card("Iron Plate Constructor x4").locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: /^AWESOME Sink/ }).click();
+    await set("#points", "300");
+    check("points: the factory makes what the points need", /Iron Plate\s+50\/min[^]*300 points\/min/.test(await sink.innerText()));
+    await page.locator("#points").waitFor();
+    check(
+      "points: the plan keeps them",
+      (await saved()).places.some((p) => p.points === 300),
+    );
+    await set("#ask-Desc_IronPlate", "20");
+    check(
+      "points: a rate of the only item comes first",
+      /The rates that are set give 120 points\/min/.test(await page.locator("#chosen").innerText()) && /120 points\/min/.test(await sink.innerText()),
+    );
+    await set("#points", "");
+    check(
+      "points: a rate alone",
+      !(await saved()).places.some((p) => p.points) &&
+        /Iron Plate\s+20\/min/.test(await sink.innerText()) &&
+        !/The rates that are set/.test(await page.locator("#chosen").innerText()),
+    );
   }),
   visit("any item", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card } = toolsOf(page),

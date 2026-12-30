@@ -25,7 +25,7 @@ import {
 import { gatesIn, hasRate, solverGates, type Gate } from "./gates.ts";
 import { recipeOf } from "./machines.ts";
 import { mineOf } from "./mines.ts";
-import { isSink, sinkWithRoom, sinksIt, sunkAt, whyNotSunk } from "./sinks.ts";
+import { asksOf, isSink, sinkWithRoom, sinksIt, sunkAt, whyNotSunk } from "./sinks.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import type { Vec3 } from "./router.ts";
 import { bundlesAt, isOpen, outpostOf, pathTo, shownAs, tradeOf, type Bundle, type Level } from "./outposts.ts";
@@ -81,8 +81,10 @@ export interface Place {
   in?: string;
   /** The items that the person sent to the output of an outpost around it, each with the outermost outpost that it goes out of. */
   sends?: Record<string, string>;
-  /** Only for a storage: how much of an item it asks for in a minute. It takes the others only as a sink does: what is left over. */
+  /** Only for a sink or a storage: how much of an item it asks for in a minute. Of the others, it takes what is left over. */
   asks?: Record<string, number>;
+  /** Only for a sink: how many points it asks for in a minute (asksOf in sinks.ts). */
+  points?: number;
 }
 export interface Outpost {
   id: string;
@@ -178,7 +180,8 @@ export function topSpeed({ key, blueprint }: Source): number {
 }
 /** How fast a place can go. Only a mine is overclocked without a word of the person, and only if its nodes are not enough for an output that is set. */
 function mostClock(plan: Plan, p: Place, s: Source) {
-  const needed = () => plan.places.some((q) => ((q.goal && !q.goal.most) || Object.keys(s.piece.net).some((i) => hasRate(plan, q, i)) || q.asks) && comesAfter(plan, p.id, q.id)),
+  const needed = () =>
+      plan.places.some((q) => ((q.goal && !q.goal.most) || Object.keys(s.piece.net).some((i) => hasRate(plan, q, i)) || q.asks || q.points) && comesAfter(plan, p.id, q.id)),
     clock = p.clock ?? (mineOf(p.source) && p.limit !== undefined && needed() ? MOST_CLOCK : 1);
   return clock > 1 ? Math.min(clock, topSpeed(s)) : clock;
 }
@@ -238,7 +241,7 @@ export function work(plan: Plan, sources: Sources): Result {
       if (of(p.id).missing || (p.goal && isAsked(p, p.goal.item))) return;
       if (p.goal?.most) return { ...p.goal, rate: p.goal.rate * clock(p) };
       if (!p.goal || !passes(p)) return p.goal;
-      if (places.some((q) => ((q.goal && !passes(q)) || q.asks) && comesAfter(plan, p.id, q.id))) return;
+      if (places.some((q) => ((q.goal && !passes(q)) || q.asks || q.points) && comesAfter(plan, p.id, q.id))) return;
       return { item: p.goal.item, rate: sources.get(p.source)!.piece.net[p.goal.item], most: true };
     },
     stops = places.map((p) => ({
@@ -251,8 +254,8 @@ export function work(plan: Plan, sources: Sources): Result {
       goal: aims(p),
       open: Object.keys(sources.get(p.source)!.piece.net).filter((i) => isLoose(p, i)),
     })),
-    /** What each storage asks for is an end of its own, which needs all of it. */
-    asks = places.flatMap((p) => Object.entries(p.asks ?? {}).map(([item, rate]) => ({ id: `ask ${p.id} ${item}`, place: p.id, item, rate }))),
+    /** What each sink or storage asks for is an end of its own, which needs all of it. */
+    asks = places.flatMap((p) => Object.entries(asksOf(plan, p) ?? {}).map(([item, rate]) => ({ id: `ask ${p.id} ${item}`, place: p.id, item, rate }))),
     links = [...plan.links.map((l) => ({ ...l, to: asks.find((q) => q.place === l.to && q.item === l.item)?.id ?? l.to, first: early.has(l.id) })), ...extra.links],
     all = [...stops, ...extra.stops, ...asks.map(({ id, item, rate }) => ({ id, piece: { net: { [item]: -rate, [id]: rate } }, goal: { item: id, rate } }))],
     /** Who gets an item that a place has left over. */
@@ -590,8 +593,9 @@ export function mainItem({ piece: { machines, net } }: Source): string | undefin
 export const feedsOthers = (plan: Plan, sources: Sources, id: string) => plan.links.some((l) => l.from === id && !comesBack(plan, sources, l) && !toSink(plan, sources, l));
 /** Each blueprint that feeds nothing has work of its own: as much as the limits permit, until the person says how much it should make. */
 export function giveWork(plan: Plan, sources: Sources) {
-  // A storage asks only for what is connected to it.
+  // A sink or a storage asks only for what is connected to it.
   for (const p of plan.places) {
+    if (p.points && !plan.links.some((l) => l.to === p.id)) delete p.points;
     if (!p.asks) continue;
     const some = Object.entries(p.asks).filter(([i]) => plan.links.some((l) => l.to === p.id && l.item === i));
     if (some.length) p.asks = Object.fromEntries(some);
@@ -616,11 +620,11 @@ export function giveWork(plan: Plan, sources: Sources) {
     delete p.goal;
     if (item && !feeds) p.goal = workOf(p, s, item);
   }
-  // In a loop, each blueprint feeds another one. The first one that has no goal behind it, and no storage that asks for a rate, is then the end.
+  // In a loop, each blueprint feeds another one. The first one that has no goal behind it, and no sink or storage that asks for a rate, is then the end.
   for (const p of plan.places) {
     const s = sources.get(p.source),
       item = s && mainItem(s);
-    if (item && !plan.places.some((q) => (q.goal || q.asks) && comesAfter(plan, p.id, q.id))) p.goal = workOf(p, s, item);
+    if (item && !plan.places.some((q) => (q.goal || q.asks || q.points) && comesAfter(plan, p.id, q.id))) p.goal = workOf(p, s, item);
   }
 }
 /** The places that only feed this one, directly or through others. One that also sends something out of its outpost is not one of them. */
@@ -846,7 +850,7 @@ export function useBeside(plan: Plan, sources: Sources, old: Set<string>, sink: 
 /** A connection that takes what is left over. */
 export const toSink = (plan: Plan, sources: Sources, l: Pick<Joint, "to" | "item">) => {
   const to = plan.places.find((p) => p.id === l.to);
-  return isSink(sources.get(to?.source ?? "")) && !to!.asks?.[l.item];
+  return isSink(sources.get(to?.source ?? "")) && !asksOf(plan, to!)?.[l.item];
 };
 /** A connection that brings back what a machine only has left, such as the water of aluminum scrap. */
 function comesBack(plan: Plan, sources: Sources, l: Joint) {

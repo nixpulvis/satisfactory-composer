@@ -423,4 +423,38 @@ for (const o of [inner, other, outer, inner])
   giveWork(p, sources);
   check(Object.keys(box.asks).join() === INGOT, "a storage asks for what is not connected");
 }
+// A sink asks for a rate of an item, for points, or for both.
+{
+  const PLATE = "Desc_IronPlate",
+    ROD = "Desc_IronRod",
+    sources = new Map([...all, [SINK, sinkSource()]]),
+    p = { places: [], links: [] },
+    put = (source) => {
+      const q = { id: "p" + (p.places.length + 1), source, x: 0, y: 0, z: 0, turn: 0 };
+      p.places.push(q);
+      return q;
+    },
+    plates = put(makersOf(PLATE, all.values())[0].key),
+    rods = put(makersOf(ROD, all.values())[0].key),
+    sink = put(SINK),
+    look = (what, asks, points, plate, rod) => {
+      Object.assign(sink, { asks, points });
+      giveWork(p, sources);
+      const r = work(p, sources),
+        got = [PLATE, ROD].map((item) => r.flows[p.links.find((l) => l.item === item)?.id] ?? 0);
+      check(
+        [plate, rod].every((n, i) => Math.abs(got[i] - n) < 0.01 * (1 + n)),
+        `${what}: ${got} and not ${[plate, rod]}`,
+      );
+    };
+  // A plate gives 6 points, and a rod 4.
+  connect(p, sources, plates, sink, PLATE);
+  look("points of one item", undefined, 120, 20, 0);
+  connect(p, sources, rods, sink, ROD);
+  look("points of two items", undefined, 200, 20, 20);
+  look("a rate and points", { [PLATE]: 10 }, 200, 10, 35);
+  look("two rates", { [PLATE]: 10, [ROD]: 5 }, undefined, 10, 5);
+  plates.limit = 0.01;
+  look("points, and a limit", undefined, 200, 0.01 * sources.get(plates.source).piece.net[PLATE], 20);
+}
 finish("Outposts: Reflow in one moves nothing else.");

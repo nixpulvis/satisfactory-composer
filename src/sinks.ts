@@ -95,6 +95,17 @@ export const sinksIt = (s: Source, item: string) => isSink(s) && (isStorage(s.ke
 
 /** The items that come to a sink, each one once. */
 export const sunkAt = (plan: Plan, id: string) => [...new Set(plan.links.filter((l) => l.to === id).map((l) => l.item))];
+/**
+ * How much of each item a sink or a storage asks for in a minute: the rates that the person set. If the person set points, the items without a rate
+ * bring the rest of them, all with the same rate.
+ */
+export function asksOf(plan: Plan, { id, asks, points }: Place): Record<string, number> | undefined {
+  if (!points) return asks;
+  const free = sunkAt(plan, id).filter((i) => !asks?.[i] && sinkPoints(i) > 0),
+    rest = points - Object.entries(asks ?? {}).reduce((sum, [i, rate]) => sum + rate * sinkPoints(i), 0),
+    each = rest / free.reduce((sum, i) => sum + sinkPoints(i), 0);
+  return rest > 1e-6 && free.length ? { ...asks, ...Object.fromEntries(free.map((i) => [i, each])) } : asks;
+}
 /** What the person can do with an item that a sink does not take. */
 export function whyNotSunk(item: string, s?: Source): string {
   if (isStorage(s?.key)) return `A ${s!.name} takes no fluids.`;
@@ -102,10 +113,16 @@ export function whyNotSunk(item: string, s?: Source): string {
   const packed = Object.values(RECIPES).find((r) => r.machine === "Packager" && r.in.some(([i]) => i === item) && sinkPoints(r.out[0][0]));
   return `An ${SINK_NAME} takes no fluids.` + (packed ? ` It does take ${itemName(packed.out[0][0])}.` : "");
 }
-/** The sink that is best for more items: one at the same level that has room on its belt. */
+/** The sink that is best for more items: one at the same level that has room on its belt, and no rate of the person. */
 export function sinkWithRoom(plan: Plan, sources: Map<string, Source>, flows: Record<string, number>, level: Place["in"], rate: number): Place | undefined {
   const most = BELTS.at(-1)!;
   return plan.places.find(
-    (p) => p.in === level && !isStorage(p.source) && isSink(sources.get(p.source)) && plan.links.reduce((sum, l) => sum + (l.to === p.id ? (flows[l.id] ?? 0) : 0), rate) <= most,
+    (p) =>
+      p.in === level &&
+      !p.asks &&
+      !p.points &&
+      !isStorage(p.source) &&
+      isSink(sources.get(p.source)) &&
+      plan.links.reduce((sum, l) => sum + (l.to === p.id ? (flows[l.id] ?? 0) : 0), rate) <= most,
   );
 }
