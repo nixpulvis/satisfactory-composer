@@ -1,5 +1,5 @@
 // The tabs with the plans, and where the browser keeps them. It knows nothing about what is in a plan.
-import { el } from "./dom";
+import { el, openDialog } from "./dom";
 
 interface Tab<Visit> {
   id: string;
@@ -175,28 +175,12 @@ export function createTabs<Visit>(box: HTMLElement, key: string, from: string, p
   }
   /** Ask before a plan closes. */
   function sure(name: string) {
-    const title = el("h2", { id: "sure-title" }, `Close ${name}?`),
-      form = el(
-        "form",
-        { method: "dialog" },
-        title,
-        el("p", {}, "This removes the plan from your browser. Undo can bring it back only right after."),
-        el("div", { className: "row" }, el("button", { value: "", autofocus: true }, "Cancel"), el("button", { value: "close", className: "primary" }, "Close plan")),
-      ),
-      ask = el("dialog", { className: "sure" }, form);
-    ask.setAttribute("aria-labelledby", title.id);
-    // A press beside the question is a no.
-    ask.onclick = (e) => {
-      if (e.target === ask) ask.close();
-    };
-    document.body.append(ask);
-    ask.showModal();
-    return new Promise<boolean>((done) => {
-      ask.onclose = () => {
-        ask.remove();
-        done(ask.returnValue === "close");
-      };
-    });
+    const ask = openDialog(
+      `Close ${name}?`,
+      el("p", {}, "This removes the plan from your browser. Undo can bring it back only right after."),
+      el("div", { className: "row" }, el("button", { value: "", autofocus: true }, "Cancel"), el("button", { value: "close", className: "primary" }, "Close plan")),
+    );
+    return new Promise<boolean>((done) => ask.addEventListener("close", () => done(ask.returnValue === "close")));
   }
   /** Bring back the plan that the person just closed. */
   async function unclose() {

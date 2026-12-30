@@ -1,19 +1,7 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
-import {
-  BlueprintError,
-  LAYERS,
-  chainPower,
-  drawBlueprint,
-  fromDrop,
-  fromInput,
-  kindOf,
-  markOf,
-  readBlueprint,
-  type Added,
-  type Blueprint,
-} from "satisfactory-blueprint-viewer/blueprint";
+import { LAYERS, chainPower, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import {
   MAT,
   Model,
@@ -41,23 +29,26 @@ import {
   BELTS,
   MOST_CLOCK,
   RECIPES,
+  SINK_POWER,
+  hasPlan,
   isFluid,
   itemName,
-  pieceOf,
-  rateText,
-  ratesOf,
-  pieceShards,
-  SINK_POWER,
+  linkTo,
   perMinute,
+  pieceOf,
   piecePower,
+  pieceShards,
+  planIn,
   powerAt,
   powerOf,
+  rateText,
+  ratesOf,
   sinkPoints,
   type Port,
 } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
 import { openChooser, type Choice, type Facts } from "./chooser";
-import { $, el, follow, pullLine, type Child } from "./dom";
+import { $, el, follow, openDialog, pullLine, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
   GATE,
@@ -66,6 +57,7 @@ import {
   copyOf,
   dissolve,
   endsFor,
+  mendOutposts,
   moveInto,
   outpostOf,
   outpostsIn,
@@ -78,10 +70,13 @@ import {
   type Clip,
 } from "./outposts";
 import { INSIDE, insideOf, type Inside } from "./inside";
+import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } from "./loaders";
+import { mendParts, readPlan } from "./mend";
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
+import { missingSource } from "./missing";
 import { ALTERNATES, BLUEPRINTS, MACHINERY, groupsOf, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
-import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
+import { SINK, SINK_NAME, STORAGE, STORAGE_NAME, isSink, sinkSource, sinkWithRoom, sinksIt, storageSource, sunkAt } from "./sinks";
 import { SPREAD, spreadOf, stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { beltMark, canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf, withMarks } from "./stack";
@@ -107,6 +102,7 @@ import {
   fill,
   giveWork,
   itemAt,
+  knownItems,
   layout,
   mainItem,
   mendLinks,
@@ -124,6 +120,7 @@ import {
   rowsOf,
   rotate,
   snap,
+  MOST_COUNT,
   takes,
   putCards,
   toFree,
@@ -150,35 +147,61 @@ const sources = new Map<string, Source>(),
   answers = new Map<string, Answer>(),
   /** The files that a person added, to save them with the plan. */
   files = new Map<string, OwnFile>();
-interface OwnFile {
-  name: string;
-  main: string;
-  config?: string;
-}
 /** Another file with the same name came in. What the page knows about the old one does not count for it. */
 let edition = 0;
-function addSource(key: string, name: string, blueprint: Blueprint, built?: number) {
-  const s = { key, name, blueprint, piece: pieceOf(blueprint), built };
-  if (sources.has(key)) edition++;
-  sources.set(key, s);
-  forgetShapes(key);
-  return s;
+const addSource = (key: string, name: string, blueprint: Blueprint, built?: number) => putSource({ key, name, blueprint, piece: pieceOf(blueprint), built });
+function putSource(s: Source) {
+  if (sources.has(s.key)) edition++;
+  sources.set(s.key, s);
+  forgetShapes(s.key);
 }
-const toText = (b: ArrayBuffer) => {
-    let s = "";
-    for (const c of new Uint8Array(b)) s += String.fromCharCode(c);
-    return btoa(s);
-  },
-  toBuffer = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
-
-/** Add a blueprint from a plan. Another plan can have another file with the same name. */
-function addFile(f: OwnFile) {
-  const key = "file:" + f.name,
-    old = files.get(key);
-  if (old?.main === f.main && old.config === f.config) return;
-  addSource(key, f.name, readBlueprint(f.name, toBuffer(f.main), f.config ? toBuffer(f.config) : undefined));
-  files.set(key, f);
+/** Take in what a loader brings. keysFor says which blueprints of the page a file is for. */
+async function bring(loader: BlueprintLoader, keysFor: (name: string) => string[]) {
+  const { blueprints, problems, bad } = await loader.load();
+  let found = 0;
+  for (const { file, blueprint } of blueprints)
+    for (const key of keysFor(file.name)) {
+      const name = key.slice(5);
+      if (sources.get(key)?.missing && plan.places.some((p) => p.source === key)) found++;
+      addSource(key, name, blueprint);
+      files.set(key, { ...file, name });
+    }
+  return { count: blueprints.length, found, problems, bad };
 }
+const fileKey = (name: string) => "file:" + name;
+/** The files in a plan. Another plan can have another file with the same name. */
+async function bringFrom(list: OwnFile[]) {
+  const news = list.filter((f) => {
+      const old = files.get(fileKey(f.name));
+      return old?.main !== f.main || old.config !== f.config;
+    }),
+    { problems, bad } = await bring(new PlanFiles(news), (name) => [fileKey(name)]);
+  // The plan keeps a file that the page can't read, thus a later version of the page can.
+  for (const f of bad) {
+    files.set(fileKey(f.name), f);
+    sources.delete(fileKey(f.name));
+  }
+  return problems;
+}
+/** The files that a person picked. One goes to each blueprint of the plan that waits for this name, whatever its capitals. */
+const bringPicked = (added: Added[]) =>
+  bring(new PickedFiles(added), (name) => {
+    const waiting = [...new Set(plan.places.map((p) => p.source))].filter((k) => sources.get(k)?.missing && sameName(k.slice(5), name)),
+      own = fileKey(name);
+    return !waiting.length || files.has(own) ? [...new Set([...waiting, own])] : waiting;
+  });
+/** The plans that Undo and Redo can bring back. */
+const parsed = (...steps: string[][]) => steps.flat().map((t): Plan => JSON.parse(t));
+/** Put something in the place of each blueprint of the plan that the page has only by its name. The others are more places where its connections show. */
+function putMissing(now: Pick<Plan, "places" | "links">, ...others: Pick<Plan, "places" | "links">[]) {
+  for (const key of new Set(now.places.map((p) => p.source))) {
+    if (!key.startsWith("file:")) continue;
+    const s = sources.get(key);
+    if (!s || s.missing) putSource(missingSource(key, key.slice(5), [now, ...others]));
+  }
+}
+/** The blueprints of the person that are there, and not only their names. */
+const ownSources = () => [...sources.values()].filter((s) => s.key.startsWith("file:") && !s.missing);
 
 // The page gets the example only when it needs it.
 let example: typeof import("./example") | undefined;
@@ -221,29 +244,19 @@ function sink() {
   if (!sources.has(SINK)) sources.set(SINK, sinkSource());
   return sources.get(SINK)!;
 }
+/** The same for the storage. */
+function storage() {
+  if (!sources.has(STORAGE)) sources.set(STORAGE, storageSource());
+  return sources.get(STORAGE)!;
+}
 
 async function addFiles(added: Added[]) {
-  const problems: string[] = [],
-    stem = (p: string) => p.replace(/\.sbp(cfg)?$/i, ""),
-    configs = new Map(added.filter((a) => /\.sbpcfg$/i.test(a.path)).map((a) => [stem(a.path), a.file]));
-  let n = 0;
-  for (const { path, file } of added.filter((a) => /\.sbp$/i.test(a.path))) {
-    const name = stem(path).split("/").at(-1)!,
-      main = await file.arrayBuffer(),
-      config = await configs.get(stem(path))?.arrayBuffer();
-    try {
-      addSource("file:" + name, name, readBlueprint(name, main, config));
-      files.set("file:" + name, { name, main: toText(main), ...(config && { config: toText(config) }) });
-      n++;
-    } catch (e) {
-      if (!(e instanceof BlueprintError)) throw e;
-      problems.push(`${name}: ${e.message}`);
-    }
-  }
-  if (!n && !problems.length) problems.push("Choose files that end in .sbp. The game makes one for each blueprint.");
+  const { count, found, problems } = await bringPicked(added);
   fail(problems.join(" "));
-  if (!n) return;
-  change(() => {}, false);
+  if (count) change(() => mendLinks(plan, sources), false);
+  if (asking) return askForFiles(!found);
+  if (!count) return;
+  if (found) return say(`${counted(found, "blueprint")} found ${found === 1 ? "its" : "their"} place.`);
   addTab = BLUEPRINTS;
   addFromList();
 }
@@ -297,6 +310,7 @@ const mineOffer = (item: string): Offer => {
     source: () => machine(machineKey(recipe))!,
   }),
   sinkOffer = (needs: string, gives: string): Offer => ({ kind: "sink", name: SINK_NAME, words: "", facts: () => sinkFacts(needs, gives), source: sink }),
+  storageOffer = (needs: string): Offer => ({ kind: "sink", name: STORAGE_NAME, words: "", facts: () => ({ needs }), source: storage }),
   exampleOffer = (g: { id: string; name: string; alt?: unknown }): Offer => {
     const source = () => fromExample(g.id)!;
     return { kind: g.alt ? "exampleAlternate" : "example", name: g.name, words: "", facts: () => sourceFacts(source()), source };
@@ -313,7 +327,8 @@ const allOffers = (search: boolean): Offer[] => [
   // Add has a heading for each machine.
   ...MACHINES.flatMap(({ name, recipes }) => recipes.map((r) => ({ ...recipeOffer(r, name), title: name }))),
   sinkOffer(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"),
-  ...[...sources.values()].filter((s) => s.key.startsWith("file:")).map(offerOf),
+  storageOffer("Leftover parts, to build with"),
+  ...ownSources().map(offerOf),
   ...(example?.EXAMPLES ?? [])
     .filter((g) => search || (g.full && !g.alt))
     .sort((a, b) => +!!b.full - +!!a.full)
@@ -457,7 +472,10 @@ function runLater() {
 /** What a sink gets in a minute: of one item, or of all. */
 const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + (l.to === id && (!item || l.item === item) ? (result.flows[l.id] ?? 0) : 0), 0),
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
-  sinkText = (id: string) => (sunk(id) > 0.001 ? `${number(pointsAt(id))} points/min` : "Nothing to sink");
+  sinkText = (id: string) => {
+    const stores = byId(id).source === STORAGE;
+    return sunk(id) > 0.001 ? (stores ? `${number(sunk(id))}/min` : `${number(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
+  };
 /** Send what is left of an item to a sink near its blueprint: one that has room, or a new one. */
 function sinkRest(p: Place, item: string, rate = result.spare[p.id]?.[item] ?? 0) {
   let bad: string | undefined;
@@ -494,32 +512,33 @@ const filesFor = (places: Place[]) => {
   const used = new Set(places.map((p) => p.source));
   return [...files].filter(([k]) => used.has(k)).map(([, f]) => f);
 };
-const toFile = () => JSON.stringify({ planner: 1, ...plan, files: filesFor(plan.places) });
-/** Get the blueprints, the machines and the mines that some places need. This gives the places that have theirs. */
-async function withSources(places: Place[], own: OwnFile[] = []) {
+/** The plan as text. Without the files, it has the blueprints of the person only by their names. */
+const toFile = (withFiles = true) => JSON.stringify({ planner: 1, ...plan, ...(withFiles && { files: filesFor(plan.places) }) });
+/** Get the blueprints, the machines and the mines that some places need. This gives the places that have theirs. old is the plan that they come to. */
+async function withSources({ places, links, files: own = [] }: Pick<Plan, "places" | "links"> & { files?: OwnFile[] }, ...old: Plan[]) {
   await loadExample();
-  own.forEach(addFile);
+  fail((await bringFrom(own)).join(" "));
+  putMissing({ places, links }, ...old);
   for (const p of places)
     if (p.source.startsWith("example:")) fromExample(p.source.slice(8));
     else if (p.source === SINK) sink();
+    else if (p.source === STORAGE) storage();
     else mine(p.source) ?? machine(p.source);
   return places.filter((p) => sources.has(p.source));
 }
 async function fromFile(text: string) {
-  // Older plans have another name for the example.
-  const data = JSON.parse(text.replaceAll('"guide:', '"example:')) as Plan & { planner: number; files?: OwnFile[] };
-  if (data.planner !== 1 || !Array.isArray(data.places) || !Array.isArray(data.links)) throw new Error("not a plan");
-  const places = await withSources(data.places, data.files),
+  const data = readPlan(text);
+  mendOutposts(data);
+  const places = await withSources(data),
     has = new Set(places.map((p) => p.id));
   change(() => {
     plan = {
       places,
-      // Older plans have other names for a resource line.
-      links: data.links.filter((l) => has.has(l.from) && has.has(l.to)).map((l) => (["skyway", "utility"].includes(l.way as string) ? { ...l, way: "resource" as const } : l)),
-      manual: !!data.manual,
-      ...(Number.isFinite(data.spread) && { spread: data.spread }),
-      drawn: !!data.drawn || places.some((p) => p.node),
-      outposts: Array.isArray(data.outposts) ? data.outposts : [],
+      links: data.links.filter((l) => has.has(l.from) && has.has(l.to)),
+      manual: data.manual,
+      ...(data.spread !== undefined && { spread: data.spread }),
+      drawn: data.drawn || places.some((p) => p.node),
+      outposts: data.outposts,
     };
     mendLinks(plan, sources);
     if (plan.manual || places.length < 2) return;
@@ -573,10 +592,11 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
       summary = false;
       open = inside = undefined;
       if (visit) {
-        visit.files.forEach(([, f]) => addFile(f));
+        await bringFrom(visit.files.map(([, f]) => f));
+        putMissing(visit.plan, ...parsed(visit.past, visit.next));
         ({ open, chosen } = visit);
         later.push(...visit.later);
-        change(() => (plan = visit.plan), false);
+        change(() => mendLinks((plan = visit.plan), sources), false);
         past.push(...visit.past);
         next.push(...visit.next);
         show();
@@ -636,7 +656,8 @@ async function pasteText(text: string, node?: [number, number]) {
   if (inside) return;
   // The clipboard has something else.
   if (data?.composer !== 1 || ![data.places, data.links, data.outposts].every(Array.isArray)) return;
-  const places = await withSources(data.places, data.files);
+  data = { ...data, ...mendParts(data) };
+  const places = await withSources(data, plan, ...parsed(past, next));
   if (!places.length && !data.outposts.length) return;
   whenPlaced(() =>
     change(() => {
@@ -806,6 +827,8 @@ function goTo(id: string) {
 /** Open an outpost, a blueprint, or the whole factory. */
 function enter(id: string | undefined) {
   const p = id ? byId(id) : undefined;
+  // Without its file, there is nothing to look at.
+  if (p && sourceOf(p).missing) return askForFiles();
   inside = p?.id;
   if (p) {
     pick();
@@ -871,6 +894,7 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           if (out ? net < 0 : net > 0) add({ ...o, name: `${name}: ${o.name}` });
         }
         if (out && sinkPoints(e.item)) add(sinkOffer("Leftover parts", `${points(e.item)} each`));
+        if (out && !isFluid(e.item)) add(storageOffer("Leftover parts"));
         const self = shownAs(plan, e.id, open) ?? e.id;
         for (const card of cards) {
           if (card.id === self || !((out ? card.inputs : card.outputs).some((q) => q.item === e.item) || (out && card.accepts?.(e.item)))) continue;
@@ -957,10 +981,7 @@ function removePlace(id: string, feeders: boolean) {
 function candidates(item: string): Source[] {
   // On a normal node. The details can change that.
   const ground = RAW.includes(item) ? [mine(mineKey(item))!] : [];
-  const own = makersOf(
-    item,
-    [...sources.values()].filter((s) => s.key.startsWith("file:")),
-  );
+  const own = makersOf(item, ownSources());
   const examples = (example?.EXAMPLES ?? []).filter((g) => g.full).map((g) => ({ g, s: fromExample(g.id)! }));
   return [
     ...own,
@@ -978,10 +999,7 @@ function candidates(item: string): Source[] {
 /** The blueprints that need an item: those of the person, and then the example. */
 function users(item: string, alternates = false) {
   const needs = (l: Source[]) => l.filter((s) => s.piece.net[item] < 0).sort((a, b) => a.name.localeCompare(b.name));
-  return [
-    ...needs([...sources.values()].filter((s) => s.key.startsWith("file:"))),
-    ...needs((example?.EXAMPLES ?? []).filter((g) => g.full && (alternates || !g.alt)).map((g) => fromExample(g.id)!)),
-  ];
+  return [...needs(ownSources()), ...needs((example?.EXAMPLES ?? []).filter((g) => g.full && (alternates || !g.alt)).map((g) => fromExample(g.id)!))];
 }
 /** The best one that is not an alternate, because a person has to find those first. */
 const standardBlueprint = (item: string) => {
@@ -1071,7 +1089,7 @@ function shapesOf(p: Place) {
     // Nothing comes to the first node from another one of its row. At the other end, the row is the other way round.
     return (i: number) => mineShapeOf(s, mark, { first: back ? isLast(i) : isFirst(i), back, front: inFront(p, n) && (back ? isFirst(i) : isLast(i)) });
   }
-  if (s.key === SINK) {
+  if (s.key === SINK || s.key === STORAGE) {
     const mark = beltMark((sunk(p.id) / n) * stack.columns, false),
       shape = shapeOf(p, s, new Map(s.blueprint.buildings.flatMap((b) => (b.path ? [[b.id, mark]] : []))));
     return () => shape;
@@ -1221,7 +1239,8 @@ const FLOOR = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
 
 function ground(root: THREE.Object3D, x0: number, x1: number, z0: number, z1: number) {
   const p: number[] = [],
-    step = Math.max(x1 - x0, z1 - z0) > 800 ? 32 : 8;
+    size = Math.max(x1 - x0, z1 - z0),
+    step = size > 800 ? 32 * Math.ceil(size / 32_000) : 8;
   for (let x = x0; x <= x1; x += step) p.push(x, 0, z0, x, 0, z1);
   for (let z = z0; z <= z1; z += step) p.push(x0, 0, z, x1, 0, z);
   const g = new THREE.BufferGeometry();
@@ -1365,7 +1384,10 @@ function build(model: Model) {
         });
     if (p.id === chosen || many.includes(p.id)) f.material = PICKED;
     const top = toWorld(p, s, [(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2], [far[0] / 2, far[1] / 2, far[2]]);
-    model.label(s.name, top, { sub: isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "", color: p.id === chosen ? "#fa9549" : undefined });
+    model.label(s.name, top, {
+      sub: s.missing ? "Needs its file" : isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "",
+      color: p.id === chosen ? "#fa9549" : undefined,
+    });
     for (const port of s.piece.ports) {
       const used = plan.links.some((q) => (port.out ? q.from === p.id && q.fromPort === port.id : q.to === p.id && q.toPort === port.id)),
         wait = joining?.place === p.id && joining.port.id === port.id,
@@ -1657,7 +1679,7 @@ function countText(places: Place[]) {
 }
 const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
   /** One that is not in a blueprint: a machine, a miner, a pump or a sink. */
-  isSingle = (p: Place) => !!recipeOf(p.source) || !!mineOf(p.source) || p.source === SINK;
+  isSingle = (p: Place) => !!recipeOf(p.source) || !!mineOf(p.source) || p.source === SINK || p.source === STORAGE;
 
 // ---- The graph ----
 const graph = createGraph($("graph"), {
@@ -1816,10 +1838,12 @@ function showGraph() {
         side(
           c.id,
           out,
-          Object.entries(s.piece.net)
-            .filter(([, v]) => v > 0 === out)
-            .map(([item, v]) => [item, Math.abs(v) * (result.runs[c.id] ?? 0)]),
-        );
+          s.missing
+            ? knownItems(s.piece, out).map((item) => [item, 0])
+            : Object.entries(s.piece.net)
+                .filter(([, v]) => v > 0 === out)
+                .map(([item, v]) => [item, Math.abs(v) * (result.runs[c.id] ?? 0)]),
+        ).map((q) => (s.missing ? { ...q, rate: "" } : q));
     if (isSink(s))
       return {
         ...at,
@@ -1834,15 +1858,16 @@ function showGraph() {
           sunkAt(plan, c.id).map((item) => [item, sunk(c.id, item)]),
         ),
         outputs: [],
-        accepts: (item) => sinkPoints(item) > 0,
+        accepts: (item) => sinksIt(s, item),
       };
     return {
       ...at,
       kind: recipeOf(c.source) || mineOf(c.source) ? "machine" : "blueprint",
       title: s.name,
+      missing: s.missing,
       h: cardHeight(plan, sources, result, c.id),
-      count: copies ? `${number(copies)} ×` : "Not used",
-      speed: copies ? `at ${percent(speed)}` : undefined,
+      count: s.missing ? "Needs its file" : copies ? `${number(copies)} ×` : "Not used",
+      speed: copies && !s.missing ? `at ${percent(speed)}` : undefined,
       // A clock speed is only the highest one. If less is enough, the card shows both.
       built: !copies || !c.built ? undefined : isBuilt(c) ? "✓" : `${number(c.built)} built`,
       set: { count: c.limit !== undefined, speed: c.clock !== undefined && (speed > c.clock * 0.9995 || percent(c.clock)) },
@@ -2615,6 +2640,7 @@ function outpostDetails(o: Outpost): Node[] {
 function details(): Node[] {
   const o = outpostOf(plan, chosen);
   if (o) return outpostDetails(o);
+  if (chosen && sourceOf(byId(chosen)).missing) return missingDetails(byId(chosen));
   if (chosen) return (isSink(sourceOf(byId(chosen))) ? sinkDetails : placeDetails)(byId(chosen));
   return wire ? wayDetails() : many.length ? severalDetails() : [];
 }
@@ -2668,7 +2694,7 @@ const placeButtons = (p: Place) =>
   el(
     "div",
     { className: "actions" },
-    ...(isSingle(p) ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
+    ...(isSingle(p) || sourceOf(p).missing ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
     keyed("Rotate", "R", () => byHand(p, (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
     copyButton(),
     keyed("Remove", "Del", () => removePlace(p.id, false), { id: "remove" }),
@@ -2683,22 +2709,37 @@ const heightField = (p: Place) =>
 /** How the copies stand, and where. This changes no rate. */
 const layoutPart = (p: Place, rows: Node[] = []) =>
   el("div", { id: "layout" }, el("h3", {}, "Layout"), ...rows, el("div", { className: "fields" }, heightField(p), whereSelect([p.id], p.in)));
+/** One that the plan has only by its name. */
+const missingDetails = (p: Place): Node[] => [
+  el("h2", {}, sourceOf(p).name),
+  ...warnings(result.problems.filter((q) => q.place === p.id)),
+  el("div", { className: "files" }, ...pickButtons()),
+  layoutPart(p),
+  placeButtons(p),
+];
 /** What a sink takes, and from where. */
 function sinkDetails(p: Place): Node[] {
   const s = sourceOf(p),
     items = sunkAt(plan, p.id),
-    working = result.copies[p.id].copies > 0;
+    working = result.copies[p.id].copies > 0,
+    stores = p.source === STORAGE;
   return [
     el("h2", {}, s.name),
     el("p", { className: "big" }, sinkText(p.id)),
     el(
       "p",
       { className: "soft" },
-      items.length ? `${number(sunk(p.id))}/min, ${number(result.load[p.id].power)} MW` : "Drag an output here. The sink takes only what the other connections leave over.",
+      items.length
+        ? `${stores ? counted(items.length, "item") : `${number(sunk(p.id))}/min, ${number(result.load[p.id].power)} MW`}`
+        : `Drag an output here. The ${stores ? "container" : "sink"} takes only what the other connections leave over.`,
     ),
+    ...(stores && items.length ? [el("p", { className: "soft" }, "When it is full, the machines that only fill it stop.")] : []),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(items.length
-      ? [el("h3", {}, "Takes"), el("ul", { className: "items" }, ...items.map((i) => itemRow(p, i, false, sunk(p.id, i), working ? points(i, sunk(p.id, i)) : undefined)))]
+      ? [
+          el("h3", {}, "Takes"),
+          el("ul", { className: "items" }, ...items.map((i) => itemRow(p, i, false, sunk(p.id, i), working && !stores ? points(i, sunk(p.id, i)) : undefined))),
+        ]
       : []),
     layoutPart(p),
     placeButtons(p),
@@ -2966,6 +3007,7 @@ function placeDetails(p: Place): Node[] {
       "Count",
       withUnit(
         numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), {
+          max: MOST_COUNT,
           props: { placeholder: number(copies), title: "Leave it empty to take as many as needed. The whole factory keeps to what you set." },
         }),
         copyWord(p, 2),
@@ -3053,7 +3095,7 @@ function placeDetails(p: Place): Node[] {
         { className: "note", id: "unused" },
         `Only ${percent(speed)} is needed`,
         ...(makesAll(p) ? [` for ${rateText(item, p.goal!.rate)}.`] : because),
-        ...(byClock && p.limit === undefined && !makesAll(p)
+        ...(byClock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)
           ? [
               button(`Use ${percent(p.clock!)} here instead`, () => change(() => (p.limit = copies)), {
                 id: "size-by",
@@ -3132,7 +3174,8 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
   sizeText = (places: Place[]) => {
     const sum = (f: (p: Place) => number) => places.reduce((a, p) => a + f(p), 0),
       nodes = sum((p) => (mineOf(p.source) ? result.copies[p.id].copies : 0)),
-      sinks = sum((p) => (isSink(sourceOf(p)) ? result.copies[p.id].copies : 0)),
+      stores = sum((p) => (p.source === STORAGE ? result.copies[p.id].copies : 0)),
+      sinks = sum((p) => (isSink(sourceOf(p)) ? result.copies[p.id].copies : 0)) - stores,
       copies = sum((p) => (isSingle(p) ? 0 : result.copies[p.id].copies)),
       machines = sum((p) => result.load[p.id].machines) - nodes;
     return el(
@@ -3142,6 +3185,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(copies || !places.some(isSingle) ? [counted(copies, "blueprint")] : []),
         ...(nodes ? [counted(nodes, "miner or pump").replace("miner or pumps", "miners and pumps")] : []),
         ...(sinks ? [counted(sinks, SINK_NAME)] : []),
+        ...(stores ? [counted(stores, STORAGE_NAME)] : []),
         counted(machines, "machine"),
         `${number(sum((p) => result.load[p.id].power))} MW`,
         ...(sum((p) => result.load[p.id].makes) ? [`makes ${number(sum((p) => result.load[p.id].makes))} MW`] : []),
@@ -3195,9 +3239,13 @@ function toBuild(places: Place[]): Node[] {
 }
 function total(): Node[] {
   const gone = new Map<string, number>(),
+    stored = new Map<string, number>(),
     mined = new Map<string, number>(),
     n = result.problems.length;
-  for (const l of plan.links) if (toSink(plan, sources, l) && result.flows[l.id] > 0.001) gone.set(l.item, (gone.get(l.item) ?? 0) + result.flows[l.id]);
+  for (const l of plan.links) {
+    const to = byId(l.to).source === STORAGE ? stored : gone;
+    if (toSink(plan, sources, l) && result.flows[l.id] > 0.001) to.set(l.item, (to.get(l.item) ?? 0) + result.flows[l.id]);
+  }
   for (const p of plan.places) for (const [i, v] of mineOf(p.source) ? Object.entries(sourceOf(p).piece.net) : []) mined.set(i, (mined.get(i) ?? 0) + v * (result.runs[p.id] ?? 0));
   const problems = warnings(result.problems).map((w, i) => {
     const { place } = result.problems[i];
@@ -3218,6 +3266,7 @@ function total(): Node[] {
         ...(missing().length ? [el("div", { className: "files" }, button("Add mines for these", addMines, { id: "add-mines", className: "primary" }))] : []),
         ...constraints(plan.places),
         ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
+        ...(stored.size ? [el("h3", {}, "To storage"), ul(rates(Object.fromEntries(stored)))] : []),
         ...(mined.size ? [el("h3", {}, "From the ground"), ul(rates(Object.fromEntries(mined)))] : []),
       ],
       [
@@ -3294,16 +3343,109 @@ $("chained").onclick = () => {
   show();
 };
 $("clear").onclick = () => change(() => (plan = { places: [], links: [] }));
-$("save").onclick = () => {
-  const a = el("a", { href: URL.createObjectURL(new Blob([toFile()], { type: "application/json" })), download: `${tabs.name()}.json` });
+function savePlan(withFiles = true) {
+  const a = el("a", { href: URL.createObjectURL(new Blob([toFile(withFiles)], { type: "application/json" })), download: `${tabs.name()}.json` });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-};
+}
+$("save").onclick = () => savePlan();
+/** Longer links do not fit in a message of some chats, and link shorteners refuse them. */
+const LONG = 2000;
+$("share").onclick = () =>
+  // Before that, the blueprints of a new plan have no places.
+  whenPlaced(() => {
+    const own = filesFor(plan.places).length,
+      link = el("input", { id: "share-link", readOnly: true, ariaLabel: "Link", onfocus: () => link.select() }),
+      size = el("p", { className: "soft", id: "share-size" }),
+      include = el("input", { type: "checkbox", id: "share-files", checked: true, onchange: () => make() }),
+      copy = button("Copy link", copyLink, { className: "primary", id: "copy-link", autofocus: true });
+    let last = 0;
+    async function make() {
+      const n = ++last;
+      copy.disabled = true;
+      const url = await linkTo(location.href, { name: tabs.name(), text: toFile(include.checked) });
+      if (n !== last) return;
+      link.value = url;
+      copy.disabled = false;
+      copy.textContent = "Copy link";
+      size.textContent =
+        `${url.length.toLocaleString("en")} characters.` + (url.length > LONG ? " Some chats and link shorteners don't take a link this long. A file always works." : "");
+    }
+    async function copyLink() {
+      try {
+        await navigator.clipboard.writeText(link.value);
+      } catch {
+        link.select();
+        document.execCommand("copy");
+      }
+      copy.textContent = "Copied";
+    }
+    openDialog(
+      `Share ${tabs.name()}`,
+      el("p", {}, "The whole plan is in the link, and nothing goes to a server. Whoever opens it gets a copy."),
+      ...(own
+        ? [
+            el("label", { className: "check" }, include, `Include ${own === 1 ? "your blueprint file" : `your ${own} blueprint files`}`),
+            el("p", { className: "soft" }, "Without them, the plan has only the names. The other person adds the files, and each one goes to its place."),
+          ]
+        : []),
+      link,
+      size,
+      el(
+        "div",
+        { className: "row" },
+        button("Save as a file", () => savePlan(include.checked), { id: "share-save" }),
+        copy,
+      ),
+    );
+    make();
+  });
+/** The names of the blueprints that the plan has without their files. */
+const lacking = () => [...new Set(plan.places.map(sourceOf).flatMap((s) => (s.missing ? [s.name] : [])))].sort((a, b) => a.localeCompare(b));
+const pickButtons = () => [button("Choose folder", () => $("folder").click()), button("Choose files", () => $("file").click(), { className: "primary", autofocus: true })];
+/** The question for the files, while it is open. */
+let asking: HTMLDialogElement | undefined;
+/** Ask for the files that the plan needs. none says that the person chose some, but not one of these. */
+function askForFiles(none = false) {
+  asking?.close();
+  const names = lacking();
+  if (!names.length) return;
+  const box = openDialog(
+    names.length === 1 ? "Add 1 blueprint file" : `Add ${names.length} blueprint files`,
+    el("p", {}, "This plan has only the names of these blueprints. Choose their .sbp files, and each one goes to its place."),
+    el("ul", { id: "lacking" }, ...names.map((n) => el("li", {}, n))),
+    ...(none ? [el("p", { className: "warn" }, "None of the files that you chose has one of these names.")] : []),
+    el("div", { className: "row" }, el("button", { value: "" }, "Later"), ...pickButtons()),
+  );
+  asking = box;
+  box.addEventListener("close", () => asking === box && (asking = undefined));
+}
+/** Open a plan from a file or a link in a tab of its own. */
+async function openShared(name: string, text: string) {
+  if (!(await tabs.add(name, text))) return false;
+  askForFiles();
+  return true;
+}
+/** Open the plan of a link. The address loses it, so that the page does not open it again when it loads again. */
+async function openLink() {
+  const { hash } = location;
+  if (!hasPlan(hash)) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  const bad = "This link has no plan that Composer can read. A part of it can be missing. Ask for it again, or for the plan as a file.";
+  try {
+    const { name, text } = await planIn(hash);
+    if (!(await openShared(name, text))) fail(bad);
+  } catch (e) {
+    console.error(e);
+    fail(bad);
+  }
+}
+addEventListener("hashchange", openLink);
 $<HTMLInputElement>("open").onchange = async (e) => {
   const input = e.target as HTMLInputElement,
     file = input.files![0];
   input.value = "";
-  if (!(await tabs.add(file.name.replace(/\.json$/i, ""), await file.text()))) fail(`${file.name} is not a plan of this page.`);
+  if (!(await openShared(file.name.replace(/\.json$/i, ""), await file.text()))) fail(`${file.name} is not a plan of this page.`);
 };
 $("example").onclick = async () => {
   await loadExample();
@@ -3316,7 +3458,7 @@ $("example").onclick = async () => {
   whenPlaced(resetView);
 };
 addEventListener("keydown", (e) => {
-  // The question before a plan closes has its own keys.
+  // A question has its own keys.
   if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") {
     if (joining) stopJoining();
@@ -3355,4 +3497,7 @@ addEventListener("drop", async (e) => {
 });
 
 change(() => {}, false);
-loadExample().then(tabs.start, () => fail("A part of the page did not load. Your plans are still in the browser. Load the page again."));
+loadExample().then(
+  () => tabs.start().then(openLink),
+  () => fail("A part of the page did not load. Your plans are still in the browser. Load the page again."),
+);

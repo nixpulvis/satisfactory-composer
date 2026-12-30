@@ -1,8 +1,10 @@
 // Opens the built app in a real browser. With words after the command, only the visits with one of them in their name run.
 //
 //   npm run build && node tools/browser-test.mjs phone
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { linkTo } from "satisfactory-blueprint-viewer/plan";
 import { folder, launch, open } from "./browser.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, ".."),
@@ -1020,7 +1022,8 @@ await Promise.all([
     for (const [id, v, text] of [
       ["#goal", 0, "This must be more than 0. Leave it empty to make as much as possible."],
       ["#goal", -5, "This must be more than 0. Leave it empty to make as much as possible."],
-      ["#limit", -1, "This must be 0 or more."],
+      ["#limit", -1, "This must be from 0 to 1,000."],
+      ["#limit", 1001, "This must be from 0 to 1,000."],
       ["#clock", 400, "This must be from 1 to 250."],
     ]) {
       await put(id, v);
@@ -1714,6 +1717,23 @@ await Promise.all([
     await page.mouse.up();
     check("loop: the connections depend only on where the cards are", (await ways()) === end);
   }),
+  visit("storage", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card } = toolsOf(page);
+    await add("Iron Ingot Smelter");
+    await page.fill("#goal", "180");
+    await page.press("#goal", "Tab");
+    await card("Iron Ingot Smelter").locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: "Storage Container" }).click();
+    const box = page.locator(".card", { hasText: "Storage Container" });
+    check("storage: takes what is left over", /Iron Ingot\s+180\/min\s+180\/min/.test(await box.innerText()));
+    await box.locator(".name").click();
+    const text = await page.locator("#chosen").innerText();
+    check("storage: has no points and no power", /1 item/.test(text) && !/points|MW/.test(text));
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
+    check("storage: a reload keeps it", (await saved()).places.some((p) => p.source === "storage") && /180\/min/.test(await box.innerText()));
+  }),
   visit("sinks", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       card = (name) => page.locator(".card", { hasText: name }),
@@ -1854,7 +1874,7 @@ await Promise.all([
     const titles = await page.locator(".choices h3").allInnerTexts();
     check(
       `machines: stand below the name of their machine, and mines are at the top: ${titles}`,
-      titles[0] === "Mines and pumps" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Sinks",
+      titles[0] === "Mines and pumps" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Sinks and storage",
     );
     const top = await page
       .locator(".choices")
@@ -1991,6 +2011,143 @@ await Promise.all([
     await half(page, "Build");
     const sum = await page.locator("#total").innerText();
     check("machines: do not count as blueprints", /^Machines$/m.test(sum) && !/blueprint/i.test(sum));
+  }),
+  visit("share", "", { width: 1400, height: 900 }, async (page) => {
+    const { add, saved, card, press, total, drop } = toolsOf(page),
+      FRAME = "Modular Frame Assembler",
+      ROTOR = "Rotor Assembler Mk.2",
+      own = (name) => fixture(name + ".sbp"),
+      cards = (p) => p.locator(".card").count(),
+      /** What must be the same for the other person. */
+      core = ({ places, links }) => JSON.stringify([places.map(({ id, source, x, y, z, turn, node, goal, limit }) => [id, source, x, y, z, turn, node, goal, limit]), links]),
+      share = async (withFiles) => {
+        await page.click("#menu-button");
+        await page.click("#share");
+        if (withFiles !== undefined) await page.setChecked("#share-files", withFiles);
+        await page.waitForSelector("#copy-link:enabled");
+        const link = await page.inputValue("#share-link");
+        await page.keyboard.press("Escape");
+        return link;
+      },
+      /** Another person, with nothing in the browser. */
+      other = async (link, f) => {
+        const s = await open(browser, files, { address: link, width: 1400, height: 900 });
+        try {
+          await f(s.page, toolsOf(s.page));
+        } finally {
+          await s.close();
+        }
+        check(`share: no errors for the other person ${s.errors.join(" ")}`, !s.errors.length);
+      };
+    // A plan with only blueprints of the example.
+    await add("Iron Ingot Smelter");
+    await placed(page);
+    const small = await share();
+    check(`share: a small plan has a short link: ${small.length}`, small.length < 1000);
+    await page.setInputFiles("#file", [own(FRAME), own(ROTOR)]);
+    await page.locator(".choices button", { hasText: FRAME }).first().waitFor();
+    await page.keyboard.press("Escape");
+    for (const name of [FRAME, ROTOR]) {
+      await page.click("#add");
+      await page.keyboard.type(name);
+      await page.locator(".choices button", { hasText: name }).first().click();
+      await placed(page);
+    }
+    await drop(card("Iron Ingot Smelter").locator(".end.out .dot"), card(FRAME));
+    await drop(card("Iron Ingot Smelter").locator(".end.out .dot"), card(ROTOR));
+    await press(FRAME);
+    await page.fill("#goal", "4");
+    await page.press("#goal", "Tab");
+    await placed(page);
+    const mine = await saved(),
+      numbers = await total();
+    check(
+      `share: the plan has its own blueprints: ${mine.places.map((p) => p.source)}`,
+      mine.places.filter((p) => p.source.startsWith("file:")).length === 2 && mine.links.length === 2,
+    );
+
+    const whole = await share(true),
+      names = await share(false);
+    check(`share: a link with only the names is much shorter: ${names.length} and ${whole.length}`, names.length < 1500 && whole.length > 5 * names.length);
+    await other(whole, async (page, { saved, total }) => {
+      await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+      await placed(page);
+      check("share: the link has the whole plan", core(await saved()) === core(mine) && (await total()) === numbers);
+      check("share: with the files, it asks for nothing", !(await page.locator("dialog").count()));
+      check("share: the address does not keep the plan", !new URL(page.url()).hash);
+      await page.reload();
+      await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+      check("share: a reload opens it only once", (await page.locator(".tab").count()) === 1);
+      // A link to a page that is open comes as a new plan.
+      await page.evaluate((hash) => (location.hash = hash), new URL(small).hash);
+      await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
+      check("share: a link does not touch the plans that are there", (await page.locator(".tab").count()) === 2);
+    });
+    await other(names, async (page, { saved, total, card }) => {
+      await page.waitForSelector("#lacking");
+      check("share: asks for the files by their names", (await page.locator("#lacking li").allInnerTexts()).join() === [FRAME, ROTOR].join());
+      check("share: all blueprints keep their places without the files", core(await saved()) === core(mine));
+      await page.setInputFiles("#file", fixture("container-and-belts.sbp"));
+      check("share: says that no file has the right name", /None of the files/.test(await page.locator("dialog .warn").innerText()));
+      // The name of a file on another computer can have other capitals.
+      await page.setInputFiles("#file", { name: ROTOR.toUpperCase() + ".sbp", mimeType: "", buffer: fs.readFileSync(own(ROTOR)) });
+      await page.waitForFunction(() => document.querySelectorAll("#lacking li").length === 1);
+      await page.locator("dialog button", { hasText: "Later" }).click();
+      check("share: the card says what it needs", /Needs its file/.test(await card(FRAME).innerText()) && !/Needs its file/.test(await card(ROTOR).innerText()));
+      await page.reload();
+      await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+      check("share: a reload keeps what still needs its file", (await saved()).links.length === 2 && /Needs its file/.test(await card(FRAME).innerText()));
+      // Its connections come back after Undo, and after a look at another plan.
+      await card(FRAME).locator(".name").click();
+      await page.keyboard.press("Delete");
+      await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
+      await page.keyboard.press("Control+z");
+      await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+      check("share: Undo brings back what needs its file, with its connection", core(await saved()) === core(mine));
+      await page.evaluate((hash) => (location.hash = hash), new URL(small).hash);
+      await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
+      await page.locator(".tab").first().click();
+      await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+      check("share: another plan does not change what needs its file", core(await saved()) === core(mine) && /Needs its file/.test(await card(FRAME).innerText()));
+      await placed(page);
+      // The press from before must not count for the double click.
+      await page.waitForTimeout(450);
+      await card(FRAME).locator(".name").dblclick();
+      await page.waitForSelector("#lacking");
+      check("share: a double click asks for the file", (await cards(page)) === 3);
+      await page.locator("dialog button", { hasText: "Later" }).click();
+      await page.waitForFunction(() => document.getElementById("chosen").textContent);
+      check("share: the details say so too", /needs its file/.test(await page.locator("#chosen").innerText()));
+      await page.setInputFiles("#file", own(FRAME));
+      await page.waitForFunction(() => !/Needs its file/.test(document.getElementById("graph").textContent));
+      await placed(page);
+      check("share: with the files, the plan is the same", core(await saved()) === core(mine) && (await total()) === numbers);
+      check("share: the 3D view has them too", await drawsModel(page));
+    });
+    // Somebody changed the plan by hand, or a program damaged it. The page shows what it can.
+    const damaged = {
+      planner: 1,
+      manual: true,
+      places: [
+        { id: "a", source: "example:iron-ingot", x: 0, y: 0, z: 0, turn: 0, clock: 0, stack: { rows: -1, floors: null } },
+        { id: "b", source: "example:iron-rod:2", x: 1e12, y: "5", z: 48, turn: 9, limit: 1e9, goal: {} },
+        { id: "c", source: "file:<img src=x onerror=alert(1)>", x: 80, y: 0, z: 0, turn: 0 },
+        null,
+      ],
+      links: [null, { id: "l", from: "a", to: "b", item: "Desc_IronIngot" }],
+      files: [{ name: "<img src=x onerror=alert(1)>", main: "%%%" }],
+    };
+    await other(await linkTo("http://site.test/", { name: "<img src=x>", text: JSON.stringify(damaged) }), async (page, { saved }) => {
+      await page.waitForSelector("#lacking");
+      await page.locator("dialog button", { hasText: "Later" }).click();
+      check("share: a damaged plan shows what is good in it", (await cards(page)) === 3 && (await drawsModel(page)));
+      check("share: names are only text", !(await page.locator("img[src=x]").count()) && /<img/.test(await page.locator(".tab").innerText()));
+      check("share: a file that the page can't read stays in the plan", (await saved()).files.length === 1);
+    });
+    await other(whole.slice(0, -400), async (page) => {
+      await page.waitForSelector("#error:not([hidden])");
+      check("share: says when a part of the link is gone", /no plan that Composer can read/.test(await page.locator("#error").innerText()) && !(await cards(page)));
+    });
   }),
 ]);
 await browser.close();

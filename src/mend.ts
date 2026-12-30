@@ -1,0 +1,77 @@
+// Makes a plan from outside safe to use. A link or a file can be damaged, or somebody changed it by hand, and one bad number must not stop the page.
+import type { OwnFile } from "./loaders.ts";
+import { MOST_COUNT, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
+
+/** Farther than this from the middle, nothing can be. The map of the game is about 7,500 m wide. */
+const FAR = 100_000,
+  isNumber = (v: unknown, min = -Infinity, max = Infinity): v is number => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max,
+  isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v),
+  isId = (v: unknown): v is string => typeof v === "string" && v !== "" && v !== "__proto__",
+  listOf = (v: unknown) => (Array.isArray(v) ? v.filter(isRecord) : []),
+  isPoint = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every((n) => isNumber(n, -1e6, 1e6)),
+  distance = (v: unknown) => (isNumber(v, -FAR, FAR) ? v : 0),
+  isWhole = (v: unknown) => isNumber(v, 1, 1000) && Number.isInteger(v),
+  isGoal = (v: unknown) => isRecord(v) && typeof v.item === "string" && isNumber(v.rate, 0),
+  isStack = (v: unknown) => isRecord(v) && isWhole(v.rows) && isWhole(v.floors);
+
+/** Leave out the values that are not good. The page then takes what it takes for a new blueprint. */
+function mendPlace(p: Record<string, unknown>) {
+  const good: Record<string, (v: unknown) => boolean> = {
+    limit: (v) => isNumber(v, 0),
+    clock: (v) => isNumber(v) && v > 0,
+    built: (v) => isNumber(v, 0),
+    goal: isGoal,
+    stack: isStack,
+    most: isRecord,
+    node: isPoint,
+    in: isId,
+  };
+  const kept = Object.entries(p).filter(([k, v]) => !(k in good) || good[k](v)),
+    turn = isNumber(p.turn) && Number.isInteger(p.turn) ? ((p.turn % 4) + 4) % 4 : 0;
+  return {
+    ...Object.fromEntries(kept),
+    ...(isNumber(p.limit, MOST_COUNT) && { limit: MOST_COUNT }),
+    x: distance(p.x),
+    y: distance(p.y),
+    z: distance(p.z),
+    turn,
+  } as unknown as Place;
+}
+const mendOutpost = ({ node, in: up, drawn, id, name }: Record<string, unknown>) =>
+  ({ id, name: typeof name === "string" ? name : "Outpost", ...(isId(up) && { in: up }), ...(isPoint(node) && { node }), ...(drawn === true && { drawn }) }) as Outpost;
+
+type Parts = Pick<Plan, "places" | "links"> & { outposts: Outpost[]; files: OwnFile[] };
+/** The parts of a plan, without what the page can't use. */
+export function mendParts(data: Partial<Record<keyof Parts, unknown>>): Parts {
+  const ids = new Set<unknown>(),
+    joints = new Set<unknown>(),
+    isNew = ({ id }: Record<string, unknown>, seen = ids) => isId(id) && !seen.has(id) && !!seen.add(id),
+    port = (v: unknown) => (typeof v === "string" ? v : "");
+  return {
+    places: listOf(data.places)
+      .filter((p) => typeof p.source === "string" && isNew(p))
+      .map(mendPlace),
+    links: listOf(data.links)
+      .filter((l) => [l.from, l.to, l.item].every(isId) && isNew(l, joints))
+      .map(({ way, ...l }) => {
+        // Older plans have other names for a resource line.
+        const now = ["skyway", "utility"].includes(way as string) ? "resource" : way;
+        return { ...l, fromPort: port(l.fromPort), toPort: port(l.toPort), ...((now === "belt" || now === "resource") && { way: now }) } as Joint;
+      }),
+    outposts: listOf(data.outposts)
+      .filter((o) => isNew(o))
+      .map(mendOutpost),
+    files: listOf(data.files).filter((f) => typeof f.name === "string" && typeof f.main === "string" && ["string", "undefined"].includes(typeof f.config)) as unknown as OwnFile[],
+  };
+}
+
+/** The plan in some text. It throws if the text is not a plan. */
+export function readPlan(text: string): Plan & Parts {
+  // Older plans have another name for the example.
+  const data = JSON.parse(text.replaceAll('"guide:', '"example:'));
+  if (!isRecord(data) || data.planner !== 1 || !Array.isArray(data.places) || !Array.isArray(data.links)) throw new Error("not a plan");
+  const parts = mendParts(data);
+  // A plan can be empty, but not all of it bad.
+  if (data.places.length && !parts.places.length) throw new Error("not a plan");
+  return { ...parts, manual: !!data.manual, drawn: !!data.drawn, ...(isNumber(data.spread) && { spread: data.spread }) };
+}
