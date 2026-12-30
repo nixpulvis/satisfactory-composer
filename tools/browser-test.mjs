@@ -2630,13 +2630,24 @@ await Promise.all([
         return [q.x + q.width / 2, q.y + q.height / 2];
       },
       links = async () => (await saved()).links.map((l) => l.item).join();
-    await pull(any, await middle(outpost.locator(".name")));
+    // What has the outline while the person drags to a place, and then lets go there. Only what the connection goes to has it.
+    const over = async (o) => {
+      const [from, to] = [await middle(any), await middle(o)];
+      await page.mouse.move(...from);
+      await page.mouse.down();
+      await page.mouse.move(...to, { steps: 6 });
+      const found = await page.locator("#graph .over").evaluateAll((l) => l.map((e) => (e.matches(".end") ? e.dataset.item : "card")).join());
+      await page.mouse.up();
+      return found;
+    };
+    check("any item: on the name of a card, the card has the outline", (await over(outpost.locator(".name"))) === "card");
     check("any item: a drop on the name of a card with two outputs asks", (await titles()).length === 2 && (await links()) === "");
     await page.keyboard.press("Escape");
-    await pull(any, await middle(copper));
+    check("any item: on an output, only that output has the outline", (await over(copper)) === "Desc_CopperIngot");
     check("any item: a drop on an output connects it, and asks nothing", (await links()) === "Desc_CopperIngot" && !(await titles()).length);
-    await pull(any, await middle(copper));
+    check("any item: an output that goes there already has no outline", (await over(copper)) === "");
     check("any item: a second drop there changes nothing", (await links()) === "Desc_CopperIngot" && !(await titles()).length);
+    check("any item: no outline stays", !(await page.locator("#graph .over").count()));
     // The same in 3D.
     await page.click("#new-plan");
     await add("Storage Container");

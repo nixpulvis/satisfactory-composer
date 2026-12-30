@@ -80,7 +80,7 @@ export interface GraphActions {
   /** The person let go of cards on an outpost. */
   into(ids: string[], outpost: string): void;
   open(id: string): void;
-  /** The person let go of a connection on a card, and maybe on the output of this item. */
+  /** The person let go of a connection on a card, and maybe on the input or output of this item. */
   join(end: End, id: string, at: [number, number], item?: string): void;
   /** The person let go of a connection where nothing is, or pressed an input or an output. */
   pull(end: End, spot: Spot): void;
@@ -333,13 +333,22 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     e.stopPropagation();
     const q = box.getBoundingClientRect(),
       [x, y] = point(end);
-    let line: ReturnType<typeof pullLine> | undefined, over: string | undefined;
-    /** The item of the output below the pointer, for an input that takes any. */
-    const itemUnder = (p: PointerEvent) => {
-      const { item, out } = (document.elementFromPoint(p.clientX, p.clientY)?.closest(".end") as HTMLElement | null)?.dataset ?? {};
-      return !end.item && item && out === "1" && fits(end, { item }) ? item : undefined;
-    };
-    const under = (p: PointerEvent) => (document.elementFromPoint(p.clientX, p.clientY)?.closest(".card") as HTMLElement | null)?.dataset.id;
+    let line: ReturnType<typeof pullLine> | undefined, over: HTMLElement | undefined;
+    const at = (p: PointerEvent, what: string) => document.elementFromPoint(p.clientX, p.clientY)?.closest<HTMLElement>(what) ?? undefined,
+      under = (p: PointerEvent) => at(p, ".card")?.dataset.id,
+      /** If the connection can go to this input or output of a card. */
+      takesAt = (id: string, h: HTMLElement) =>
+        takes(end, card(id)) && (h.dataset.out === "1") !== end.out && (fits(end, { item: h.dataset.item! }) || (end.out && !h.dataset.item)),
+      /** An output that goes to this sink already. */
+      has = (id: string, h: HTMLElement) => !end.item && links.some((l) => l.from === id && l.to === end.id && l.item === h.dataset.item),
+      /** What the connection goes to if the person lets go here: one input or output, or else the whole card. */
+      target = (p: PointerEvent) => {
+        const id = under(p),
+          h = at(p, ".end");
+        if (!id || id === end.id || !takes(end, card(id))) return;
+        if (!h || !takesAt(id, h)) return at(p, ".card");
+        return has(id, h) ? undefined : h;
+      };
     follow(
       e,
       (p) => {
@@ -347,25 +356,28 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
           line = pullLine(q.left + X + x * K, q.top + Y + y * K, end.out);
           for (const c of cards) {
             nodes.get(c.id)!.classList.toggle("no", c.id !== end.id && !takes(end, c));
-            for (const h of nodes.get(c.id)!.querySelectorAll<HTMLElement>(".end"))
-              h.classList.toggle("fits", takes(end, c) && (fits(end, { item: h.dataset.item! }) || (end.out && !h.dataset.item)) && (h.dataset.out === "1") !== end.out);
+            for (const h of nodes.get(c.id)!.querySelectorAll<HTMLElement>(".end")) h.classList.toggle("fits", takesAt(c.id, h) && !has(c.id, h));
           }
         }
         line.to(p.clientX, p.clientY);
-        const id = under(p);
-        if (id === over) return;
-        if (over) nodes.get(over)?.classList.remove("over");
-        over = id && takes(end, card(id)) ? id : undefined;
-        if (over) nodes.get(over)!.classList.add("over");
+        const next = target(p);
+        if (next === over) return;
+        over?.classList.remove("over");
+        over = next;
+        over?.classList.add("over");
       },
       (p, moved, stopped) => {
         line?.end();
-        for (const n of nodes.values()) n.classList.remove("no", "over");
+        over?.classList.remove("over");
+        for (const n of nodes.values()) n.classList.remove("no");
         for (const h of box.querySelectorAll(".fits")) h.classList.remove("fits");
         if (!moved || stopped) return;
         const id = under(p),
           r = box.getBoundingClientRect();
-        if (id) return id !== end.id && takes(end, card(id)) ? act.join(end, id, [p.clientX, p.clientY], itemUnder(p)) : undefined;
+        if (id) {
+          const goal = target(p);
+          return goal && act.join(end, id, [p.clientX, p.clientY], goal.dataset.item || undefined);
+        }
         if (p.clientX > r.left && p.clientX < r.right && p.clientY > r.top && p.clientY < r.bottom) act.pull(end, spot(p.clientX, p.clientY));
       },
     );

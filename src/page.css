@@ -695,6 +695,11 @@ button.icon {
   --line: var(--edge-4);
   stroke: #fff;
 }
+/* Only the one input or output that the connection goes to. */
+.end.over {
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 2px #fff;
+}
 .card.no {
   opacity: 0.35;
 }
