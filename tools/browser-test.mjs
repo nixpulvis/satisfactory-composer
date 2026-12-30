@@ -1869,6 +1869,33 @@ await Promise.all([
     await page.waitForSelector("#details:not([hidden])");
     await pinch(await middle("#details"));
     check(`fingers: a pinch on the details does not zoom the page: ${await scale()}`, (await scale()) === 1);
+    // Chromium can't show what Safari does: there each part that scrolls starts again with the default, and only "none" stops a double tap,
+    // or a press that can do something.
+    const wrong = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll("body *")]
+          .filter((e) => {
+            const scrolls = (q) => /auto|scroll/.test(getComputedStyle(q).overflow),
+              touch = getComputedStyle(e).touchAction;
+            let part = e;
+            while (part && !scrolls(part)) part = part.parentElement;
+            // Buttons and the menu do something wherever a press lands.
+            return part ? touch !== "pan-x pan-y" || !(part.onclick || part.popover) : touch !== "none";
+          })
+          .map((e) => e.id || e.className || e.tagName),
+      );
+    let bad = await wrong();
+    check(`fingers: the details let fingers only scroll, and the rest nothing ${bad.slice(0, 5)}`, !bad.length);
+    const [dx, dy] = await middle("#details");
+    await touch("touchStart", { x: dx, y: dy });
+    for (let i = 1; i <= 10; i++) {
+      await touch("touchMove", { x: dx, y: dy - 10 * i });
+      await page.waitForTimeout(16);
+    }
+    await touch("touchEnd");
+    await page.waitForTimeout(100);
+    const down = await page.locator("#details").evaluate((d) => d.scrollTop);
+    check(`fingers: a finger still scrolls the details: ${down}`, down > 50);
     await page.tap("#close");
     await drawn(page, 200);
     const wide = () => page.evaluate(() => document.querySelector(".card").getBoundingClientRect().width),
@@ -1945,11 +1972,8 @@ await Promise.all([
     await page.waitForSelector(".chooser");
     await pinch(await middle(".chooser"));
     check("fingers: a pinch does not zoom the list", (await scale()) === 1);
-    // In Safari, each part that scrolls starts again with the default. Chromium takes the setting of the page, so the pinches above can't show that.
-    const zooms = await page.evaluate(() =>
-      [...document.querySelectorAll("*")].filter((e) => /auto|manipulation|pinch/.test(getComputedStyle(e).touchAction)).map((e) => e.id || e.className || e.tagName),
-    );
-    check(`fingers: no part of the page lets fingers zoom it ${zooms.slice(0, 5)}`, !zooms.length);
+    bad = await wrong();
+    check(`fingers: the list lets fingers only scroll ${bad.slice(0, 5)}`, !bad.length);
     const own = await page.evaluate(() => ["#graph", "#view canvas", "#divide"].map((s) => getComputedStyle(document.querySelector(s)).touchAction));
     check(
       `fingers: the views and the line between them do all themselves: ${own}`,
