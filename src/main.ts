@@ -3317,7 +3317,6 @@ function sinkDetails(p: Place): Node[] {
         ? `${stores ? counted(items.length, "item") : `${number(sunk(p.id))}/min, ${number(result.load[p.id].power)} MW`}`
         : `Drag an output here. It takes what the other connections leave over, or a rate that you set.`,
     ),
-    ...(stores && items.some((i) => sunk(p.id, i) - sentFrom(p.id, i) > 1e-3) ? [el("p", { className: "soft" }, "When it is full, the machines that only fill it stop.")] : []),
     ...(p.source === DEPOT ? [depotSpeed(items)] : []),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(passesOn(p.source) && items.length
