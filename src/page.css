@@ -458,6 +458,9 @@ button.icon {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+[aria-expanded="true"] > .chevron {
+  transform: rotate(180deg);
+}
 #reflow-settings {
   --width: min(300px, 100vw - 16px);
   position: fixed;

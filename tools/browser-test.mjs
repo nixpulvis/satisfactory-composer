@@ -1373,19 +1373,21 @@ await Promise.all([
       away = () => page.mouse.move(640, 300),
       later = () => page.waitForTimeout(500),
       places = async () => JSON.stringify((await saved()).places),
-      still = await places();
+      still = await places(),
+      turned = () => page.locator("#reflow-name .chevron").evaluate((c) => new DOMMatrix(getComputedStyle(c).transform).d === -1);
     await away();
     await later();
-    check("reflow settings: closed at first", !(await shows()));
+    check("reflow settings: closed at first", !(await shows()) && !(await turned()));
     await page.hover("#reflow-name");
     const box = await settings.boundingBox();
     check("reflow settings: the mouse opens them, above the button", !!box && box.y + box.height <= reflow.y && Math.abs(box.x - reflow.x) < 20);
+    check("reflow settings: the chevron turns", await turned());
     await page.hover("#spread");
     await later();
     check("reflow settings: they stay while the mouse is on them", await shows());
     await away();
     await later();
-    check("reflow settings: they close when it leaves", !(await shows()));
+    check("reflow settings: they close when it leaves, and the chevron turns back", !(await shows()) && !(await turned()));
     await page.hover("#reflow-name");
     await page.click("#reflow-name");
     await away();

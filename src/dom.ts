@@ -43,7 +43,9 @@ export function hoverPanel(button: HTMLButtonElement, panel: HTMLElement) {
   // A drag in it can go outside of it. What the person changed there, they may change again.
   panel.onpointerdown = () => (stays = true);
   panel.addEventListener("beforetoggle", (e) => {
-    if ((e as ToggleEvent).newState === "closed") return void (stays = false);
+    const opens = (e as ToggleEvent).newState === "open";
+    button.ariaExpanded = String(opens);
+    if (!opens) return void (stays = false);
     const b = button.getBoundingClientRect();
     panel.style.setProperty("--x", `${b.left}px`);
     panel.style.bottom = `${innerHeight - b.top + 6}px`;
