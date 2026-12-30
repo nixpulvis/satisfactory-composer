@@ -822,12 +822,13 @@ function addAt(s: Source, end: End, drop: Drop) {
   });
   fail(bad);
 }
-/** Join two cards. If they are joined already, this takes the connection away. */
-function joinCards(end: End, other: string, at?: [number, number]) {
+/** Join two cards. If they are joined already, this takes the connection away. For a sink that takes any item, on is the output that the person let go on. */
+function joinCards(end: End, other: string, at?: [number, number], on?: string): void {
   if (!end.item) {
-    // If the other card has more than one item for a sink, the person chooses.
+    // If the other card has more than one item for a sink, and the person let go on none of them, the person chooses.
     const to = sourceOf(byId(end.id)),
       items = cards.find((c) => c.id === other)!.outputs.filter((q) => sinksIt(to, q.item) && !bundles.some((l) => l.item === q.item && l.from === other && l.to === end.id));
+    if (on) return items.some((q) => q.item === on) ? joinCards({ ...end, item: on }, other) : undefined;
     if (items.length === 1) return joinCards({ ...end, item: items[0].item }, other);
     return items.length ? askForAny(end.id, at!, {}, undefined, other) : undefined;
   }
@@ -1879,7 +1880,7 @@ const graph = createGraph($("graph"), {
   },
   into: (ids, outpost) => inside || moveTo(ids, outpost, false),
   open: enter,
-  join: (end, id, at) => inside || joinCards(end, id, at),
+  join: (end, id, at, item) => inside || joinCards(end, id, at, item),
   pull: (end, { at, to }) => inside || askFor([end], at, { node: to }),
   add: ({ at, to }) => inside || askAny(at, to),
   above: () => $("top").offsetTop + $("top").offsetHeight + 6,
@@ -2955,13 +2956,21 @@ const jointOf = (out: boolean, name: string, go: () => void, off: () => void) =>
     button(name, go, { ariaLabel: `${out ? "to" : "from"} ${name}` }),
     button("×", off, { ariaLabel: `Disconnect ${name}`, title: "Disconnect", className: "off" }),
   );
+/** The blueprint at the other end of a connection. */
+const linkJoint = (l: Plan["links"][number], out: boolean) =>
+  jointOf(
+    out,
+    sourceOf(byId(out ? l.to : l.from)).name,
+    () => goTo(out ? l.to : l.from),
+    () => change(() => (plan.links = plan.links.filter((q) => q !== l))),
+  );
+/** What one input or output is connected to, below the field of its rate. */
+const endsBelow = (ends: { show: Child; rate: string }[], ...more: Child[]) => el("div", { className: "items all" }, ...ends.map((e) => pair(e.show, e.rate)), ...more);
 /** What an input or an output of an outpost is connected to, and the button for one more. */
 function outpostEnds(o: Outpost, item: string, out: boolean) {
   const all = bundlesAt(plan, o.in).filter((b) => b.item === item && (out ? b.from : b.to) === o.id);
-  return el(
-    "div",
-    { className: "items all" },
-    ...all.map((b) => {
+  return endsBelow(
+    all.map((b) => {
       const id = out ? b.to : b.from,
         outside = id === GATE.out || id === GATE.in,
         name = outside ? `${out ? "Output" : "Input"} of ${outpostOf(plan, o.in)!.name}` : nameOf(id),
@@ -2972,28 +2981,21 @@ function outpostEnds(o: Outpost, item: string, out: boolean) {
           () => (outside ? enter(o.in) : goTo(id)),
           () => cut(b.id, o.in),
         );
-      return pair(show, rateText(item, rate));
+      return { show, rate: rateText(item, rate) };
     }),
     ...(out || !all.length ? [connectButton({ id: o.id, item, out }, all.length > 0)] : []),
   );
 }
 /** An item of a blueprint, with the blueprints at the other end. One connection is on the line of the item, and more of them are below it. */
-function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string) {
+function itemRow(p: Place, i: string, out: boolean, rate: number) {
   const links = plan.links.filter((l) => (out ? l.from : l.to) === p.id && l.item === i),
-    one = (l: Plan["links"][number]) =>
-      jointOf(
-        out,
-        sourceOf(byId(out ? l.to : l.from)).name,
-        () => goTo(out ? l.to : l.from),
-        () => change(() => (plan.links = plan.links.filter((q) => q !== l))),
-      ),
     row = (left: Child[], right: string) => el("div", { className: "pair" }, el("span", { className: "goes" }, ...left), el("span", {}, right)),
     connect = connectButton({ id: p.id, item: i, out }, links.length > 0),
     // Something is left, and it is not what the blueprint is for.
     // What goes to the output of an outpost where nothing is connected yet.
     outer = out && isOpen(plan, p, i) ? outOf(plan, p, i)[0] : undefined,
     ends = [
-      ...links.map((l) => ({ show: one(l), rate: result.flows[l.id] ?? 0 })),
+      ...links.map((l) => ({ show: linkJoint(l, out), rate: result.flows[l.id] ?? 0 })),
       ...(outer
         ? [
             {
@@ -3019,7 +3021,7 @@ function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string)
   return el(
     "li",
     {},
-    row([el("span", {}, itemName(i)), ...(ends.length === 1 ? [ends[0].show] : ends.length ? [] : [connect])], rateText(i, rate) + (more ? `, ${more}` : "")),
+    row([el("span", {}, itemName(i)), ...(ends.length === 1 ? [ends[0].show] : ends.length ? [] : [connect])], rateText(i, rate)),
     ...(ends.length > 1 ? ends.map((e) => row([e.show], rateText(i, e.rate))) : []),
     // An output can go to as many others as the person wants.
     ...(out && ends.length ? [connect] : []),
@@ -3081,8 +3083,8 @@ function heldPoints(p: Place): string | undefined {
   // Then no item is there that can bring more or less.
   return own > p.points || sunkAt(plan, p.id).every((i) => p.asks?.[i]) ? `The rates that are set give ${number(own)} points/min.` : `Only ${number(now)} points/min is possible.`;
 }
-/** How much of each item a sink or a storage asks for, and for a sink, how many points. */
-function askFields(p: Place, items: string[]): Node[] {
+/** What comes to a sink or a storage: how much of each item it asks for, and from where. */
+function sinkInputs(p: Place, items: string[]): Node[] {
   if (!items.length) return [];
   const fields = el("div", { className: "fields", id: "asks" });
   for (const item of items) {
@@ -3100,19 +3102,27 @@ function askFields(p: Place, items: string[]): Node[] {
           props: { placeholder: number(now), title: "How much it asks for. Leave it empty to take only what the others leave over." },
         },
       );
-    fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true));
+    const ends = plan.links
+      .filter((l) => l.to === p.id && l.item === item)
+      .map((l) => {
+        const rate = result.flows[l.id] ?? 0;
+        return { show: linkJoint(l, false), rate: rateText(item, rate) + (isStorage(p.source) || !rate ? "" : `, ${points(item, rate)}`) };
+      });
+    fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true), endsBelow(ends));
     if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is possible.`);
   }
-  if (!isStorage(p.source)) {
-    const input = numberInput("points", p.points, (v) => (v ? (p.points = v) : delete p.points), {
-        check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
-        props: { placeholder: number(pointsAt(p.id)), title: "How many points it asks for. The items without a rate bring them, all with the same rate." },
-      }),
-      held = heldPoints(p);
-    fields.append(field("Points", withUnit(input, "points/min"), true));
-    if (held) showError(input, held);
-  }
-  return [el("h3", {}, "Rates"), fields];
+  return [el("h3", {}, "Inputs"), fields];
+}
+/** How many points a sink asks for, from all its items. */
+function pointsField(p: Place): Node {
+  const input = numberInput("points", p.points, (v) => (v ? (p.points = v) : delete p.points), {
+      check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
+      props: { placeholder: number(pointsAt(p.id)), title: "How many points it asks for. The items without a rate bring them, all with the same rate." },
+    }),
+    held = heldPoints(p),
+    fields = el("div", { className: "fields" }, field("Points", withUnit(input, "points/min"), true));
+  if (held) showError(input, held);
+  return fields;
 }
 /** What goes to the storage in some places, and to which kind. A part that only goes to a container is not in the Dimensional Depot. */
 function storageList(places: Place[]): Node[] {
@@ -3147,7 +3157,6 @@ function storageList(places: Place[]): Node[] {
 function sinkDetails(p: Place): Node[] {
   const s = sourceOf(p),
     items = sunkAt(plan, p.id),
-    working = result.copies[p.id].copies > 0,
     stores = isStorage(p.source);
   return [
     el("h2", {}, s.name),
@@ -3162,13 +3171,8 @@ function sinkDetails(p: Place): Node[] {
     ...(stores && items.length ? [el("p", { className: "soft" }, "When it is full, the machines that only fill it stop.")] : []),
     ...(stores ? depotSwitch(p, items) : []),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
-    ...askFields(p, items),
-    ...(items.length
-      ? [
-          el("h3", {}, "Inputs"),
-          el("ul", { className: "items" }, ...items.map((i) => itemRow(p, i, false, sunk(p.id, i), working && !stores ? points(i, sunk(p.id, i)) : undefined))),
-        ]
-      : []),
+    ...(stores || !items.length ? [] : [pointsField(p)]),
+    ...sinkInputs(p, items),
     layoutPart(p),
     placeButtons(p),
   ];

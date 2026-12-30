@@ -350,8 +350,11 @@ button.icon {
   min-height: 36px;
   font-size: 24px;
 }
+/* Each heading has a line below it, whatever comes next. */
 .details h3 {
-  margin: 14px 0 4px;
+  margin: 14px 0 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
   font-size: 15px;
   color: var(--soft);
 }
@@ -1292,9 +1295,11 @@ button.open {
   padding: 3px 0;
   border: 0;
 }
-.details .items {
+.details ul.items {
   padding-top: 4px;
-  border-top: 1px solid var(--line);
+}
+.details :is(h3, .titled) + ul > li:first-child {
+  border-top: 0;
 }
 .goes {
   display: flex;
@@ -1448,11 +1453,6 @@ input[aria-invalid="true"] {
   color: var(--soft);
   pointer-events: none;
 }
-#layout h3 {
-  margin-bottom: 0;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--line);
-}
 .info > button {
   justify-content: center;
   width: 20px;
@@ -1497,10 +1497,14 @@ input[aria-invalid="true"] {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 14px 0 4px;
+  margin: 14px 0 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
 }
 .titled h3 {
   margin: 0;
+  padding: 0;
+  border: 0;
 }
 .titled .info > button {
   margin-block: 0;

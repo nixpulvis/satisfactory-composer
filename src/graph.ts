@@ -80,8 +80,8 @@ export interface GraphActions {
   /** The person let go of cards on an outpost. */
   into(ids: string[], outpost: string): void;
   open(id: string): void;
-  /** The person let go of a connection on a card. */
-  join(end: End, id: string, at: [number, number]): void;
+  /** The person let go of a connection on a card, and maybe on the output of this item. */
+  join(end: End, id: string, at: [number, number], item?: string): void;
   /** The person let go of a connection where nothing is, or pressed an input or an output. */
   pull(end: End, spot: Spot): void;
   /** Add a blueprint here. */
@@ -334,6 +334,11 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     const q = box.getBoundingClientRect(),
       [x, y] = point(end);
     let line: ReturnType<typeof pullLine> | undefined, over: string | undefined;
+    /** The item of the output below the pointer, for an input that takes any. */
+    const itemUnder = (p: PointerEvent) => {
+      const { item, out } = (document.elementFromPoint(p.clientX, p.clientY)?.closest(".end") as HTMLElement | null)?.dataset ?? {};
+      return !end.item && item && out === "1" && fits(end, { item }) ? item : undefined;
+    };
     const under = (p: PointerEvent) => (document.elementFromPoint(p.clientX, p.clientY)?.closest(".card") as HTMLElement | null)?.dataset.id;
     follow(
       e,
@@ -360,7 +365,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         if (!moved || stopped) return;
         const id = under(p),
           r = box.getBoundingClientRect();
-        if (id) return id !== end.id && takes(end, card(id)) ? act.join(end, id, [p.clientX, p.clientY]) : undefined;
+        if (id) return id !== end.id && takes(end, card(id)) ? act.join(end, id, [p.clientX, p.clientY], itemUnder(p)) : undefined;
         if (p.clientX > r.left && p.clientX < r.right && p.clientY > r.top && p.clientY < r.bottom) act.pull(end, spot(p.clientX, p.clientY));
       },
     );

@@ -2536,6 +2536,18 @@ await Promise.all([
       "points: the plan keeps them",
       (await saved()).places.some((p) => p.points === 300),
     );
+    // One section has the rates and where the items come from, and all headings look the same.
+    const inputs = await page.locator("#asks").innerText();
+    check(
+      "points: Inputs has the rates and the connections",
+      /Iron Plate[^]*←/.test(inputs) &&
+        !(await page.locator("#chosen h3", { hasText: "Rates" }).count()) &&
+        (await page.locator("#chosen h3", { hasText: "Inputs" }).count()) === 1,
+    );
+    check(
+      "points: each heading has its line",
+      await page.evaluate(() => [...document.querySelectorAll("#chosen h3")].every((h) => getComputedStyle(h).borderBottomWidth === "1px")),
+    );
     await set("#ask-Desc_IronPlate", "20");
     check(
       "points: a rate of the only item comes first",
@@ -2550,7 +2562,7 @@ await Promise.all([
     );
   }),
   visit("any item", "", { width: 1600, height: 900 }, async (page) => {
-    const { add, saved, card } = toolsOf(page),
+    const { add, saved, card, clear, shut } = toolsOf(page),
       any = card("Dimensional Depot").locator(".end", { hasText: "Any item" }).locator(".dot"),
       titles = () => page.locator(".choices button b").allInnerTexts(),
       pull = async (from, [x, y]) => {
@@ -2586,6 +2598,35 @@ await Promise.all([
     await any.click();
     check("any item: a press opens the list too", (await titles()).length > 10);
     await page.keyboard.press("Escape");
+    // An outpost with two outputs: only a drop beside both asks which one.
+    await clear();
+    for (const name of ["Iron Ingot Smelter", "Copper Ingot Smelter"]) {
+      await add(name);
+      await shut();
+    }
+    await card("Iron Ingot Smelter").locator(".name").click();
+    await card("Copper Ingot Smelter")
+      .locator(".name")
+      .click({ modifiers: ["Shift"] });
+    await page.keyboard.press("g");
+    await page.keyboard.press("Enter");
+    await shut();
+    await add("Dimensional Depot");
+    await shut();
+    const outpost = page.locator(".card.outpost"),
+      copper = outpost.locator(".end.out", { hasText: "Copper Ingot" }).locator(".dot"),
+      middle = async (o) => {
+        const q = await o.boundingBox();
+        return [q.x + q.width / 2, q.y + q.height / 2];
+      },
+      links = async () => (await saved()).links.map((l) => l.item).join();
+    await pull(any, await middle(outpost.locator(".name")));
+    check("any item: a drop on the name of a card with two outputs asks", (await titles()).length === 2 && (await links()) === "");
+    await page.keyboard.press("Escape");
+    await pull(any, await middle(copper));
+    check("any item: a drop on an output connects it, and asks nothing", (await links()) === "Desc_CopperIngot" && !(await titles()).length);
+    await pull(any, await middle(copper));
+    check("any item: a second drop there changes nothing", (await links()) === "Desc_CopperIngot" && !(await titles()).length);
     // The same in 3D.
     await page.click("#new-plan");
     await add("Storage Container");
