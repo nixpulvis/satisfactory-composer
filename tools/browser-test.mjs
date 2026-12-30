@@ -222,7 +222,7 @@ await Promise.all([
     await page.locator("[data-a=reset]").dispatchEvent("click");
     check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /Motor 10\/min\s+401\.7 MW/.test(await text("#summary")));
     const sum = await total();
-    // The details take a part of the page, and all cards are still in sight.
+    // The details take a part of the page, and the views get the rest.
     await press("Motor Assembler");
     // The views get their new size a moment after the details open, and on a busy computer later.
     const free = await page
@@ -230,7 +230,7 @@ await Promise.all([
         () => {
           const box = (q) => document.querySelector(q).getBoundingClientRect(),
             side = box("#details").left;
-          return box(".card.on").right <= side && box(".panes").width <= side + 1;
+          return box(".panes").width <= side + 1;
         },
         undefined,
         { timeout: 5000 },
@@ -1752,6 +1752,136 @@ await Promise.all([
       top = (await page.locator(".panes").boundingBox()).y;
     check(`both views: the line moves up and down too: ${high}`, Math.abs(high + top - 300) < 3);
   }),
+  // When the details open, the views keep their zoom and slide, and they slide back when the details close.
+  ...[
+    ["on a computer", { width: 1400, height: 900 }, ["graph", "both", "model"]],
+    ["on a phone", { width: 390, height: 844 }, ["graph", "model"]],
+  ].map(([where, size, all]) =>
+    visit(`slide ${where}`, "", size, async (page) => {
+      await page.click("#example");
+      await page.click("#views [value=model]");
+      check(`slide ${where}: draws the model`, await drawsModel(page));
+      /** Keep what the views show now. */
+      const keep = async () => {
+          await drawn(page, 300);
+          await page.evaluate(() => {
+            const c = document.querySelector("#view canvas"),
+              g = document.querySelector("#graph");
+            window.kept = {
+              look: g.dataset.look,
+              size: [g.clientWidth, g.clientHeight],
+              w: c.width,
+              h: c.height,
+              data: c.getContext("2d").getImageData(0, 0, c.width, c.height).data,
+            };
+          });
+        },
+        /** How far the cards are from where they would be if the middle of the graph stayed in the middle, the change of the zoom, and the same for the model as a part of its picture. */
+        moved = async () => {
+          await drawn(page, 300);
+          return page.evaluate(() => {
+            const c = document.querySelector("#view canvas"),
+              g = document.querySelector("#graph"),
+              { look, size, w, h, data } = window.kept,
+              now = c.getContext("2d").getImageData(0, 0, c.width, c.height).data,
+              [X, Y, K] = look.split(",").map(Number),
+              [x1, y1, k1] = g.dataset.look.split(",").map(Number),
+              [dx, dy] = [Math.round((w - c.width) / 2), Math.round((h - c.height) / 2)];
+            let n = 0;
+            for (let y = 0; y < c.height; y++)
+              for (let x = 0; x < c.width; x++) if ([0, 1, 2].some((k) => Math.abs(now[(y * c.width + x) * 4 + k] - data[((y + dy) * w + x + dx) * 4 + k]) > 24)) n++;
+            const off = Math.hypot(X - x1 - (g.clientWidth && (size[0] - g.clientWidth) / 2), Y - y1 - (g.clientWidth && (size[1] - g.clientHeight) / 2));
+            return { graph: +off.toFixed(2), zoom: k1 - K, model: +(n / (c.width * c.height)).toFixed(4), size: w !== c.width || h !== c.height };
+          });
+        },
+        // An odd number of pixels has its middle between two of them.
+        good = (m) => m.graph < 1 && !m.zoom && m.model < 0.02,
+        same = (m) => m.graph < 0.01 && !m.zoom && m.model < 0.001 && !m.size,
+        inSight = async (q) => {
+          const [g, c] = [await page.locator("#graph").boundingBox(), await page.locator(q).boundingBox()];
+          return c.x >= g.x && c.x + c.width <= g.x + g.width && c.y >= g.y && c.y + c.height <= g.y + g.height;
+        };
+      for (const view of all) {
+        await page.click(`#views [value=${view}]`);
+        for (const zoomed of [false, true]) {
+          if (zoomed)
+            for (const q of ["#graph", "#view canvas"])
+              if (await page.locator(q).isVisible()) {
+                await page.locator(q).hover();
+                await page.mouse.wheel(0, -200);
+              }
+          const what = `slide ${where}: ${view}${zoomed ? ", zoomed in" : ""}`;
+          await keep();
+          await page.click("#summary");
+          const opened = await moved();
+          check(`${what}: the middle stays the middle beside the details ${JSON.stringify(opened)}`, good(opened) && (view === "graph" || opened.size));
+          await page.click("#close");
+          const closed = await moved();
+          check(`${what}: slides back ${JSON.stringify(closed)}`, same(closed));
+        }
+        if (view === "model") continue;
+        // Each card that a person chooses stays in sight, also one at the edge.
+        await page.click("#fit");
+        for (const name of ["Motor Assembler", "Copper Ore Mine", "Iron Ingot Smelter"]) {
+          await keep();
+          await page.locator(".card .name", { hasText: name }).click();
+          const { zoom } = await moved(),
+            seen = await inSight(".card.on");
+          await page.click("#close");
+          const closed = await moved();
+          check(`slide ${where}: ${view}: ${name} stays in sight ${JSON.stringify(closed)}`, !zoom && seen && same(closed));
+        }
+        // A link in the details brings its card in sight.
+        await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
+        await drawn(page, 200);
+        for (const name of ["Stator Assembler x2", "Wire Constructor x4", "Copper Ingot Smelter", "Copper Ore Mine"])
+          await page.locator("#chosen button", { hasText: name }).first().click();
+        check(`slide ${where}: ${view}: a link brings its card in sight`, await inSight(".card.on"));
+        await page.click("#close");
+      }
+      await keep();
+      const { x, y, width, height } = await page.locator("#view canvas").boundingBox();
+      for (let i = 0.3; i < 0.7 && !(await page.locator("#details").isVisible()); i += 0.05) await page.mouse.click(x + width * 0.5, y + height * i);
+      const cam = await page.locator("#view canvas").getAttribute("data-cam");
+      await drawn(page, 300);
+      check(
+        `slide ${where}: a click in the 3D view keeps the camera`,
+        (await page.locator("#details").isVisible()) && cam === (await page.locator("#view canvas").getAttribute("data-cam")),
+      );
+      await page.click("#close");
+      const back = await moved();
+      check(`slide ${where}: and slides back ${JSON.stringify(back)}`, same(back));
+    }),
+  ),
+  visit("last view", "", { width: 1400, height: 900 }, async (page) => {
+    await page.click("#example");
+    await page.waitForSelector(".card");
+    const shows = () => page.locator("#views [aria-pressed=true]").getAttribute("value"),
+      again = async () => {
+        await page.reload();
+        await page.waitForSelector(".card", { state: "attached" });
+        return shows();
+      };
+    check("last view: both in a large window at first", (await shows()) === "both" && (await again()) === "both");
+    await page.click("#views [value=model]");
+    check("last view: 3D is there after a reload", (await again()) === "model" && !(await page.locator("#graph").isVisible()) && (await drawsModel(page)));
+    // The graph had no size until now.
+    await page.click("#views [value=graph]");
+    await drawn(page, 300);
+    const g = await page.locator("#graph").boundingBox(),
+      cards = await Promise.all((await page.locator(".card").all()).map((c) => c.boundingBox()));
+    check(
+      "last view: the graph then has all cards in sight",
+      cards.length > 1 &&
+        cards.every((c) => c.x >= g.x && c.x + c.width <= g.x + g.width + 1 && c.y >= g.y && c.y + c.height <= g.y + g.height + 1) &&
+        Math.max(...cards.map((c) => c.width)) > 60,
+    );
+    check("last view: the graph is there after a reload", (await again()) === "graph" && !(await page.locator("#view").isVisible()));
+    await page.click("#views [value=both]");
+    check("last view: both are there after a reload", (await again()) === "both");
+    await page.evaluate(() => localStorage.setItem("satisfactory-composer views", "other"));
+    check("last view: an unknown one counts as none", (await again()) === "both");
+  }),
   visit("phone", "", { width: 390, height: 844 }, async (page) => {
     await page.click("#example");
     await page.waitForTimeout(400);
@@ -1761,10 +1891,8 @@ await Promise.all([
     await page.waitForSelector(".card");
     check("phone: fits", await fits(page));
     await page.locator(".card .name", { hasText: "Stator" }).click();
-    // The graph moves the card when its own size changes.
     await drawn(page, 200);
-    const [d, c] = [await page.locator("#details").boundingBox(), await page.locator(".card.on").boundingBox()];
-    check("phone: the details do not cover the blueprint", c.y > 0 && c.y + c.height <= d.y);
+    const d = await page.locator("#details").boundingBox();
     const views = await page.locator(".panes").boundingBox();
     check("phone: the details are below the views", Math.abs(views.y + views.height - d.y) < 2 && views.height > 300);
     await page.click("#close");
@@ -1796,13 +1924,83 @@ await Promise.all([
       await page.click(`#views [value="${v}"]`);
       await drawn(page, 200);
       const [way, sum] = [await page.locator("#way").boundingBox(), await page.locator("#summary").boundingBox()];
-      check(`phone: the numbers do not cover the way back: ${v}`, sum.y + sum.height <= way.y);
+      check(`phone: the numbers do not cover the way back: ${v}`, sum.y >= way.y + way.height);
+      const views = await page.locator(".panes").boundingBox();
+      check(`phone: the way back is at the top: ${v}`, Math.abs(way.y - views.y - 10) < 2);
       const tops = await page.locator(".card:visible").evaluateAll((l) => l.map((c) => c.getBoundingClientRect().top));
       check(
         `phone: the way back covers no card: ${v}`,
         tops.every((y) => y >= way.y + way.height),
       );
     }
+    // Also in a blueprint, where the numbers of the factory do not show.
+    await page.locator(".card", { hasText: "Steel Ingot Foundry" }).getByRole("button", { name: "Open" }).click();
+    for (const v of ["model", "graph"]) {
+      await page.click(`#views [value="${v}"]`);
+      const [way, views] = [await page.locator("#way").boundingBox(), await page.locator(".panes").boundingBox()];
+      check(`phone: the way back is at the top in a blueprint: ${v}`, Math.abs(way.y - views.y - 10) < 2);
+    }
+  }),
+  visit("fingers", "", { width: 390, height: 844, isMobile: true, hasTouch: true }, async (page) => {
+    const finger = await page.context().newCDPSession(page),
+      scale = () => page.evaluate(() => visualViewport.scale),
+      middle = async (at) => {
+        const b = await page.locator(at).first().boundingBox();
+        return [b.x + b.width / 2, b.y + b.height / 2];
+      },
+      touch = (type, ...touchPoints) => finger.send("Input.dispatchTouchEvent", { type, touchPoints }),
+      // Two fingers move apart.
+      pinch = async ([x, y]) => {
+        const two = (d) => [
+          { x: x - d, y, id: 0 },
+          { x: x + d, y, id: 1 },
+        ];
+        await touch("touchStart", two(15)[0]);
+        await touch("touchStart", ...two(15));
+        for (let d = 20; d <= 80; d += 5) {
+          await touch("touchMove", ...two(d));
+          await page.waitForTimeout(16);
+        }
+        await touch("touchEnd");
+        await page.waitForTimeout(100);
+      };
+    await page.tap("#example");
+    await page.waitForSelector(".card");
+    await drawn(page, 200);
+    for (const at of ["#plans", "#summary", ".bar", "#graph"]) {
+      await pinch(await middle(at));
+      check(`fingers: a pinch does not zoom the page: ${at} ${await scale()}`, (await scale()) === 1);
+    }
+    await page.locator(".card .name").first().tap();
+    await page.waitForSelector("#details:not([hidden])");
+    await pinch(await middle("#details"));
+    check(`fingers: a pinch on the details does not zoom the page: ${await scale()}`, (await scale()) === 1);
+    await page.tap("#close");
+    await drawn(page, 200);
+    const wide = () => page.evaluate(() => document.querySelector(".card").getBoundingClientRect().width),
+      before = await wide(),
+      [x, y] = await page.evaluate(() => {
+        const b = document.getElementById("graph").getBoundingClientRect();
+        for (let y = b.top + 60; y < b.bottom - 60; y += 10)
+          for (let x = b.left + 60; x < b.right - 60; x += 10)
+            if ([-15, 0, 15].every((d) => document.elementFromPoint(x + d, y)?.closest("#graph") && !document.elementFromPoint(x + d, y).closest(".card, .hit"))) return [x, y];
+      });
+    await pinch([x, y]);
+    check(`fingers: a pinch still zooms the graph: ${before} to ${await wide()}`, (await wide()) > before * 1.1 && (await scale()) === 1);
+    await page.tap("#add");
+    await page.waitForSelector(".chooser");
+    await pinch(await middle(".chooser"));
+    check("fingers: a pinch does not zoom the list", (await scale()) === 1);
+    // In Safari, each part that scrolls starts again with the default. Chromium takes the setting of the page, so the pinches above can't show that.
+    const zooms = await page.evaluate(() =>
+      [...document.querySelectorAll("*")].filter((e) => /auto|manipulation|pinch/.test(getComputedStyle(e).touchAction)).map((e) => e.id || e.className || e.tagName),
+    );
+    check(`fingers: no part of the page lets fingers zoom it ${zooms.slice(0, 5)}`, !zooms.length);
+    const own = await page.evaluate(() => ["#graph", "#view canvas", "#divide"].map((s) => getComputedStyle(document.querySelector(s)).touchAction));
+    check(
+      `fingers: the views and the line between them do all themselves: ${own}`,
+      own.every((t) => t === "none"),
+    );
   }),
   visit("pipes", "", {}, async (page) => {
     await page.click("#add");

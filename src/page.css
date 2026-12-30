@@ -2,6 +2,11 @@
 [hidden] {
   display: none !important;
 }
+/* Fingers scroll the page, but never zoom it: the views have their own zoom. The zoom of a browser on a computer still works.
+   This is for all elements, because each part that scrolls on its own starts again with the default, which zooms. */
+* {
+  touch-action: pan-x pan-y;
+}
 /* The views are always dark, and so is all that lies on them. */
 :root {
   color-scheme: dark;
@@ -171,12 +176,25 @@ select {
   border-color: var(--or);
   color: var(--dk);
 }
+/* The way back is always first. The numbers of the factory go below it if one line has no room for both. */
+.top {
+  position: absolute;
+  inset: 10px 10px auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 8px;
+  pointer-events: none;
+}
+.top > * {
+  pointer-events: auto;
+}
 .hint {
   position: absolute;
   z-index: 2;
-  top: 60px;
-  left: 12px;
-  right: 12px;
+  top: calc(100% + 14px);
+  left: 2px;
+  right: 2px;
   width: fit-content;
   margin: auto;
   padding: 8px 14px;
@@ -280,10 +298,8 @@ button.icon {
   transform: rotate(90deg);
 }
 .summary {
-  position: absolute;
   z-index: 2;
-  top: 10px;
-  right: 10px;
+  margin-inline-start: auto;
   gap: 12px;
   min-height: 36px;
   background: #26272d;
@@ -869,9 +885,7 @@ button.open {
   outline: 2px dashed var(--or);
 }
 .way {
-  position: absolute;
-  top: 10px;
-  left: 10px;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   gap: 8px 24px;
@@ -1565,13 +1579,6 @@ kbd {
   }
   #views [value="both"] {
     display: none;
-  }
-  /* There is no room for both the way back and the numbers of the factory in one line. */
-  .way {
-    top: 54px;
-  }
-  .panes:has(.way:not([hidden])) .hint {
-    top: 104px;
   }
 }
 /* On a phone, the list comes up from the bottom, above the keyboard. */

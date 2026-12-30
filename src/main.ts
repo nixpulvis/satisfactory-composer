@@ -648,10 +648,7 @@ function say(text: string) {
   $("hint").textContent = text;
   $("hint").hidden = false;
   clearTimeout(told);
-  told = window.setTimeout(() => {
-    told = 0;
-    $("hint").hidden = !joining;
-  }, 4000);
+  told = window.setTimeout(() => ($("hint").hidden = true), 4000);
 }
 /** node is the middle of the new cards, if the person chose a place for them. */
 async function pasteText(text: string, node?: [number, number]) {
@@ -832,6 +829,7 @@ function goTo(id: string) {
   pick(id);
   if (inside || !shownAs(plan, id, open)) enter((byId(id) ?? outpostOf(plan, id))?.in);
   else show();
+  graph.reveal();
 }
 /** Open an outpost, a blueprint, or the whole factory. */
 function enter(id: string | undefined) {
@@ -1593,7 +1591,12 @@ function tubeAlong(path: Vec2[], y: number): THREE.CurvePath<THREE.Vector3> {
 }
 const percent = (v: number) => (Math.abs(v - 1) < 5e-4 ? "100%" : `${+(v * 100).toFixed(1)}%`);
 
-const viewer = createViewer($("view"), { controls: $("controls"), onPress: press, wheel: "always" });
+/** What gives the views their size, without the details. While it is the same, they keep their zoom. */
+function viewFrame() {
+  const { views, side } = $("stage").dataset;
+  return [innerWidth, innerHeight, views, side, $("divide").parentElement!.style.getPropertyValue("--share")].join();
+}
+const viewer = createViewer($("view"), { controls: $("controls"), onPress: press, wheel: "always", frame: viewFrame });
 // The graph beside the model has the names. In a small view, they would cover the model.
 $("view").classList.add("bare");
 {
@@ -1640,7 +1643,15 @@ function showModel() {
       return { az: -2.85, el: 0.8, dist: Math.max(piece ? 45 : 70, Math.hypot(size.x, size.z) * 1.5), cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2 };
     },
     height: () => 6,
+    focus: chosenBox,
   });
+}
+/** The space that the chosen things take in the 3D view. */
+function chosenBox() {
+  const ids = chosen ? [chosen, ...many] : many;
+  return [...placesIn(plan, open).map((p) => ({ id: p.id, box: all([p]) })), ...areas, ...(inside ? partBoxes : [])]
+    .filter(({ id }) => (inside ? id === part : ids.includes(id)))
+    .reduce((b, q) => b.union(q.box), new THREE.Box3());
 }
 const showUndo = () => ($("undo").hidden = !past.length && !tabs.canUnclose());
 function show() {
@@ -1676,9 +1687,8 @@ function show() {
   $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $("tidy").hidden = cards.length < 2;
-  $("hint").hidden = !joining && !told;
-  if (joining) $("hint").textContent = `A white opening connects to ${sourceOf(byId(joining.place)).name}. Drag to an empty place to add something there.`;
   showDetails();
+  graph.follow();
 }
 /** The details of what the person chose, or the numbers of the factory if they opened those. Without both, nothing covers the views. */
 function showDetails() {
@@ -1757,7 +1767,8 @@ const graph = createGraph($("graph"), {
   join: (end, id) => inside || joinCards(end, id),
   pull: (end, { at, to }) => inside || askFor([end], at, { node: to }),
   add: ({ at, to }) => inside || askAny(at, to),
-  above: () => Math.max(52, $("way").offsetTop + $("way").offsetHeight + 6),
+  above: () => $("top").offsetTop + $("top").offsetHeight + 6,
+  frame: viewFrame,
 });
 /** What the graph shows now. */
 let cards: Card[] = [],
@@ -1969,6 +1980,8 @@ $("fit").onclick = graph.fit;
 
 /** With both views, they stand side by side, or the graph above the 3D model. The window decides, until the person chooses. That is a setting of the app, and not of a plan. */
 const SIDE = LIVE + " both",
+  /** The views that showed last. This is a setting of the app too. */
+  VIEWS = LIVE + " views",
   // A square window is not landscape.
   landscape = matchMedia("(orientation: landscape)");
 let sideChosen = setting(SIDE),
@@ -1983,8 +1996,6 @@ function views(what: string) {
   $("stage").dataset.views = what;
   $("stage").dataset.side = String(side);
   $("divide").ariaOrientation = side ? "vertical" : "horizontal";
-  // The way back is at the graph. If only the 3D model shows, it is there.
-  $(what === "model" ? "view" : "graph").after($("way"));
   for (const b of $("views").querySelectorAll("button")) {
     b.ariaPressed = String(b.value === what);
     if (b.value === "both") b.title = what !== "both" ? "" : side ? "Press again to put one view above the other" : "Press again to put the views side by side";
@@ -1998,9 +2009,14 @@ $("views").onclick = (e) => {
     side = !side;
     keepSetting(SIDE, (sideChosen = side ? "side" : "above"));
   }
+  keepSetting(VIEWS, b.value);
   views(b.value);
 };
-views(innerWidth > 1050 && innerHeight > 650 ? "both" : "graph");
+{
+  // The window decides, until the person presses one.
+  const last = setting(VIEWS);
+  views(last && /^(graph|both|model)$/.test(last) ? last : innerWidth > 1050 && innerHeight > 650 ? "both" : "graph");
+}
 
 // The line between the two views gives one more space, and the other less.
 {

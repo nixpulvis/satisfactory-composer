@@ -1,5 +1,6 @@
 // The factory as a graph: a card for each blueprint, with its inputs on the left and its outputs on the right.
 // It knows only what it draws. The page says what a drop or a press does.
+import { along } from "satisfactory-blueprint-viewer/model";
 import { bent, el, follow, pullLine, svg } from "./dom";
 import { CARD } from "./plan";
 import { labelsOf, wideOf, wiresOf } from "./wires";
@@ -84,6 +85,8 @@ export interface GraphActions {
   add(spot: Spot): void;
   /** The room that the buttons above the cards need. */
   above(): number;
+  /** What gives the views their size, without the details. While it is the same, the graph keeps its zoom. */
+  frame(): string;
 }
 
 /** Blueprints and outposts have something inside to open. Thus they have a second line around them, each kind in its color. */
@@ -110,6 +113,13 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     K = 1,
     /** The person has not moved the view, thus it shows all cards. */
     whole = true,
+    /** The size of the graph without the details, what gave it that size, and the space that the cards took when it last showed all of them. */
+    base = { size: [0, 0], frame: "", cards: "" },
+    /** The last size of the graph, and how far the cards slid to the left and up because of the details. */
+    last = [0, 0],
+    slid = [0, 0],
+    /** The last cards have a new one. */
+    added = false,
     chosen: string[] = [];
   const nodes = new Map<string, HTMLElement>(),
     card = (id: string) => cards.find((c) => c.id === id)!;
@@ -120,6 +130,14 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       onPixel = (v: number, from: number) => Math.round((v + from) * devicePixelRatio) / devicePixelRatio - from;
     return [onPixel(X, left), onPixel(Y, top)];
   };
+  const size = () => [box.clientWidth, box.clientHeight],
+    /** The details take nothing from the graph. */
+    full = () => base.size.join() === size().join(),
+    /** The space that the cards take. */
+    space = (of = cards) => [Math.min(...of.map((c) => c.x)), Math.min(...of.map((c) => c.y)), Math.max(...of.map((c) => c.x + widthOf(c))), Math.max(...of.map((c) => c.y + c.h))],
+    ends = () => space().join(),
+    /** The lengths of a graph of this size across and down, without the buttons above and below the cards. */
+    rooms = ([w, h]: number[]) => [w, h - act.above() - 52];
   /** The zoom that the cards have now. */
   let settled = "";
   /**
@@ -183,7 +201,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         for (const c of cards) if (nodes.has(c.id)) settle(c);
       }
       drawDots();
-      box.dataset.whole = String(whole);
+      box.dataset.whole = String(whole && full());
       box.dataset.look = [X, Y, K].map((v) => v.toFixed(3)).join();
     },
     spot = (x: number, y: number): Spot => {
@@ -201,33 +219,50 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     },
     fit = () => {
       whole = true;
+      // A graph that is not on the page does this when it comes back.
+      base.frame = "";
       if (!cards.length || !box.clientWidth) return;
-      const x0 = Math.min(...cards.map((c) => c.x)),
-        y0 = Math.min(...cards.map((c) => c.y)),
-        w = Math.max(...cards.map((c) => c.x + widthOf(c))) - x0,
-        h = Math.max(...cards.map((c) => c.y + c.h)) - y0,
-        // Room for the buttons above and below the cards.
-        top = act.above(),
-        [W, H] = [box.clientWidth, box.clientHeight - top - 52];
+      const [x0, y0, x1, y1] = space(),
+        [w, h] = [x1 - x0, y1 - y0],
+        [W, H] = rooms(size());
       K = Math.max(0.15, Math.min(1, (W - 48) / w, H / h));
       X = (W - w * K) / 2 - x0 * K;
-      Y = top + (H - h * K) / 2 - y0 * K;
+      Y = act.above() + (H - h * K) / 2 - y0 * K;
+      last = size();
+      base = { size: last, frame: act.frame(), cards: ends() };
+      slid = [0, 0];
       look();
     };
-  /** Move the view if the chosen card is not in sight, because the details take a part of the page. */
-  const reveal = () => {
-    const c = chosen.length === 1 && cards.find((q) => q.id === chosen[0]);
-    if (!c || !box.clientWidth) return;
-    const into = (at: number, size: number, from: number, to: number) => Math.max(from - at, Math.min(0, to - at - size));
-    X += into(X + c.x * K, widthOf(c) * K, 16, box.clientWidth - 16);
-    Y += into(Y + c.y * K, c.h * K, act.above(), box.clientHeight - 52);
-    look();
-  };
-  new ResizeObserver(() => {
-    drawDots();
-    if (whole) fit();
-    else reveal();
-  }).observe(box);
+  /** The least space between a card that comes into sight and the end of the graph. */
+  const EDGE = 16;
+  /** Where the chosen cards are, and their size. */
+  const chosenAt = () => {
+      const those = cards.filter((c) => chosen.includes(c.id)),
+        [x0, y0, x1, y1] = space(those);
+      if (!those.length) return;
+      return { at: [X + x0 * K, Y + y0 * K - act.above()], size: [(x1 - x0) * K, (y1 - y0) * K] };
+    },
+    /**
+     * The graph has a new size. When the details open, it keeps its zoom, and slides so that the chosen cards or its middle stay in sight.
+     * When they close, it slides back.
+     */
+    resize = () => {
+      if (!box.clientWidth) return;
+      if (base.frame !== act.frame()) {
+        if (whole) return fit();
+        base = { ...base, size: size(), frame: act.frame() };
+        slid = [0, 0];
+      }
+      const now = size(),
+        it = chosenAt(),
+        to = full() ? [0, 0] : rooms(last).map((room, i) => slid[i] + (last[i] - now[i]) * (it ? along(it.at[i], it.size[i], room) : 0.5));
+      X += slid[0] - to[0];
+      Y += slid[1] - to[1];
+      slid = to;
+      last = now;
+      look();
+    };
+  new ResizeObserver(resize).observe(box);
 
   /** The point of an input or an output on the graph. */
   function point({ id, item, out }: End): [number, number] {
@@ -551,20 +586,42 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       }
       drawWires();
       if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
-      if (whole && box.clientWidth) fit();
-      else if (more && box.clientWidth) {
+      added ||= more;
+    },
+    /** Look at the cards again if they changed. Call this when the details are there too, because they take a part of the page. */
+    follow() {
+      resize();
+      const c = added && cards.findLast((q) => q.kind !== "gate"),
+        seen = box.clientWidth;
+      added = false;
+      if (whole) {
+        // While the details cut off a part of the graph, only a new card moves it.
+        if (c || (base.cards !== ends() && (full() || !seen))) fit();
+      } else if (c && seen) {
         // A new card must be in sight.
-        const c = cards.findLast((q) => q.kind !== "gate")!,
-          [x, y] = [X + c.x * K, Y + c.y * K];
-        if (x < 0 || y < 0 || x + CARD.w * K > box.clientWidth || y + c.h * K > box.clientHeight) fit();
+        const [x, y] = [X + c.x * K, Y + c.y * K];
+        if (x < 0 || y < 0 || x + CARD.w * K > seen || y + c.h * K > box.clientHeight) fit();
       }
     },
     fit,
+    /** Slide the chosen cards into sight, if they are not. */
+    reveal() {
+      const it = chosenAt();
+      if (!it || !box.clientWidth) return;
+      const [x, y] = rooms(size()).map((room, i) => Math.max(EDGE - it.at[i], Math.min(0, room - EDGE - it.at[i] - it.size[i])));
+      if (!x && !y) return;
+      X += x;
+      Y += y;
+      whole = false;
+      look();
+    },
     /** Remember what is in sight. The answer shows it again. */
     look() {
-      const old = [X, Y, K, whole] as const;
+      const old = [X + slid[0], Y + slid[1], K, whole] as const;
       return () => {
         [X, Y, K, whole] = old;
+        X -= slid[0];
+        Y -= slid[1];
         if (whole) fit();
         else look();
       };
