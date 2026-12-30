@@ -2773,6 +2773,8 @@ await Promise.all([
     await openDetails(page);
     await page.fill("#goal", "1500");
     await page.press("#goal", "Tab");
+    // The page changes the plan a moment after the field loses the focus.
+    await page.waitForFunction(() => document.getElementById("limit").placeholder !== "1");
     check(`power: as many as the output needs: ${await sizeOf(page)}`, (await sizeOf(page)) === "20 at 100%" && /300\/min/.test(await chosen()));
     check("power: the output is in MW", /MW/.test(await text(page.locator("label:has(#goal)"))));
     await page.getByRole("button", { name: "Add all that it needs" }).click();
@@ -2787,6 +2789,7 @@ await Promise.all([
     await openDetails(page);
     await page.fill("#goal", "1000");
     await page.press("#goal", "Tab");
+    await page.waitForFunction(() => document.getElementById("limit").placeholder !== "1");
     await page.getByRole("button", { name: "Connect Fuel" }).click();
     await choice(/^Refinery: Fuel/).click();
     await card("Fuel Generator").first().locator(".name").click();
