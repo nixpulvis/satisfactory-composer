@@ -504,8 +504,11 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         const old = down.get(q.pointerId)!,
           other = [...down].find(([id]) => id !== q.pointerId)?.[1];
         if (other) {
+          // The view goes along with the middle of the two fingers, and changes its size around it.
           const far = (a: [number, number]) => Math.hypot(a[0] - other[0], a[1] - other[1]);
-          zoom(far([q.clientX, q.clientY]) / Math.max(1, far(old)), other[0], other[1]);
+          X += (q.clientX - old[0]) / 2;
+          Y += (q.clientY - old[1]) / 2;
+          zoom(far([q.clientX, q.clientY]) / Math.max(1, far(old)), (q.clientX + other[0]) / 2, (q.clientY + other[1]) / 2);
         } else {
           X += q.clientX - old[0];
           Y += q.clientY - old[1];
