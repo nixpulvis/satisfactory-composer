@@ -2631,21 +2631,29 @@ await Promise.all([
       },
       links = async () => (await saved()).links.map((l) => l.item).join();
     // What has the outline while the person drags to a place, and then lets go there. Only what the connection goes to has it.
+    let white;
     const over = async (o) => {
       const [from, to] = [await middle(any), await middle(o)];
       await page.mouse.move(...from);
       await page.mouse.down();
       await page.mouse.move(...to, { steps: 6 });
+      // The squares that are white: only the one that the connection goes to.
+      white = await page.locator("#graph .end i").evaluateAll((l) =>
+        l
+          .filter((e) => getComputedStyle(e).borderTopColor === "rgb(255, 255, 255)")
+          .map((e) => e.closest(".end").dataset.item)
+          .join(),
+      );
       const found = await page.locator("#graph .over").evaluateAll((l) => l.map((e) => (e.matches(".end") ? e.dataset.item : "card")).join());
       await page.mouse.up();
       return found;
     };
-    check("any item: on the name of a card, the card has the outline", (await over(outpost.locator(".name"))) === "card");
+    check("any item: on the name of a card, the card has the outline", (await over(outpost.locator(".name"))) === "card" && white === "");
     check("any item: a drop on the name of a card with two outputs asks", (await titles()).length === 2 && (await links()) === "");
     await page.keyboard.press("Escape");
-    check("any item: on an output, only that output has the outline", (await over(copper)) === "Desc_CopperIngot");
+    check("any item: on an output, only its square is white", (await over(copper)) === "Desc_CopperIngot" && white === "Desc_CopperIngot");
     check("any item: a drop on an output connects it, and asks nothing", (await links()) === "Desc_CopperIngot" && !(await titles()).length);
-    check("any item: an output that goes there already has no outline", (await over(copper)) === "");
+    check("any item: an output that goes there already is not white", (await over(copper)) === "" && white === "");
     check("any item: a second drop there changes nothing", (await links()) === "Desc_CopperIngot" && !(await titles()).length);
     check("any item: no outline stays", !(await page.locator("#graph .over").count()));
     // The same in 3D.

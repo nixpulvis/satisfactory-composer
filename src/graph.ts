@@ -354,9 +354,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       (p) => {
         if (!line) {
           line = pullLine(q.left + X + x * K, q.top + Y + y * K, end.out);
+          box.classList.add("pulls");
           for (const c of cards) {
             nodes.get(c.id)!.classList.toggle("no", c.id !== end.id && !takes(end, c));
-            for (const h of nodes.get(c.id)!.querySelectorAll<HTMLElement>(".end")) h.classList.toggle("fits", takesAt(c.id, h) && !has(c.id, h));
           }
         }
         line.to(p.clientX, p.clientY);
@@ -368,9 +368,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       },
       (p, moved, stopped) => {
         line?.end();
+        box.classList.remove("pulls");
         over?.classList.remove("over");
         for (const n of nodes.values()) n.classList.remove("no");
-        for (const h of box.querySelectorAll(".fits")) h.classList.remove("fits");
         if (!moved || stopped) return;
         const id = under(p),
           r = box.getBoundingClientRect();
