@@ -5,7 +5,7 @@ import { clashes, isFluid, type Gate, type Port } from "satisfactory-blueprint-v
 import { mineOf } from "./mines.ts";
 import { pathTo, placesIn, shownAs } from "./outposts.ts";
 import { findWay, meets, type Area, type Node, type Other, type Shared, type Vec2, type Vec3 } from "./router.ts";
-import { oneRow, space, stackOf } from "./stack.ts";
+import { hasRoom, oneRow, space, stackOf } from "./stack.ts";
 import { sameEnd, sameStart, strandsOf, type Strand } from "./strands.ts";
 import { goesFirst, toSink, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 
@@ -215,7 +215,7 @@ export function chooseEnds(plan: Plan, sources: Sources, result: Result): Ways {
     for (const c of choices) {
       set(c);
       const l = length(links);
-      if (l <= least - 4) [best, least] = [c, l];
+      if (l < least - 0.01) [best, least] = [c, l];
     }
     set(best);
   }
@@ -227,17 +227,22 @@ export function chooseEnds(plan: Plan, sources: Sources, result: Result): Ways {
       const usual = p.turned,
         least = length(links);
       p.turned = [...(usual ?? []), port.id];
-      if (length(links) > least - 0.01) p.turned = usual;
+      if (!hasRoom(stackOf(p, sources.get(p.source)!, result.copies[p.id].copies)) || length(links) > least - 0.01) p.turned = usual;
     }
-  const ways = waysOf(plan, sources, result),
-    turned = plan.places.filter((p) => p.turned).map((p) => [p, p.turned] as const),
+  // Alone, each of these inputs is better there. One that is in the way of others goes back to the usual end.
+  const turned = plan.places.flatMap((p) => (p.turned ?? []).map((id) => [p, id] as const));
+  let ways = waysOf(plan, sources, result),
     knots = turned.length && tangled(plan, sources, result, ways);
-  if (!knots) return ways;
-  // Alone, each of these belts is better there, but together they are in the way of each other. Then all inputs stay at the usual end, if that helps.
-  for (const [p] of turned) p.turned = undefined;
-  const usual = waysOf(plan, sources, result);
-  if (tangled(plan, sources, result, usual) < knots) return usual;
-  for (const [p, ids] of turned) p.turned = ids;
+  for (const [p, id] of turned) {
+    if (!knots) break;
+    const old = p.turned,
+      rest = old!.filter((o) => o !== id);
+    p.turned = rest.length ? rest : undefined;
+    const other = waysOf(plan, sources, result),
+      left = tangled(plan, sources, result, other);
+    if (left < knots) [ways, knots] = [other, left];
+    else p.turned = old;
+  }
   return ways;
 }
 

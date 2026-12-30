@@ -171,7 +171,7 @@ for (const { id, name } of EXAMPLES) {
           if (!back && !front) continue;
           const other = waysOf(plan, sources, r);
           looks(plan, sources, r, `mine at ${x}, ${z}, turn ${turn}, the other end`, other);
-          check(other.ways.get("l").length <= before - 4, `mine at ${x}, ${z}, turn ${turn}: the other end is not better`);
+          check(other.ways.get("l").length < before, `mine at ${x}, ${z}, turn ${turn}: the other end is not better`);
           if (front) fronts++;
           else others++;
         }
@@ -235,28 +235,46 @@ for (const { id, name } of EXAMPLES) {
 
 // An input takes its items at the other end of its row if that is shorter, wherever the blueprint that brings them stands.
 {
-  const [a, b] = ["Wire Constructor x2", "Stator Assembler x2"].map((name) => EXAMPLES.find((e) => e.name === name)),
-    sources = new Map([a, b].map(({ id, name }) => [id, { key: id, name, blueprint: exampleBlueprint(id), piece: pieceOf(exampleBlueprint(id)) }]));
   let turned = 0;
-  for (const stack of [undefined, { rows: 2, floors: 2 }])
+  for (const [from, to, item, stack] of [
+    ["Wire Constructor x2", "Stator Assembler x2", "Desc_Wire"],
+    ["Wire Constructor x2", "Stator Assembler x2", "Desc_Wire", { rows: 2, floors: 2 }],
+  ]) {
+    const [a, b] = [from, to].map((name) => EXAMPLES.find((e) => e.name === name)),
+      sources = new Map([a, b].map(({ id, name }) => [id, { key: id, name, blueprint: exampleBlueprint(id), piece: pieceOf(exampleBlueprint(id)) }]));
     for (let turn = 0; turn < 4; turn++)
       for (let x = -80; x <= 80; x += 16)
         for (let z = -80; z <= 80; z += 16) {
-          const end = { id: "b", source: b.id, x: 0, y: 0, z: 0, turn: 0, limit: stack ? 4 : 1, stack },
+          const end = { id: "b", source: b.id, x: 0, y: 0, z: 0, turn: 0, limit: stack ? stack.rows * stack.floors : 1, stack },
             plan = { manual: true, places: [{ id: "a", source: a.id, x, y: 0, z, turn }, end], links: [] };
-          connect(plan, sources, plan.places[0], end, "Desc_Wire");
+          connect(plan, sources, plan.places[0], end, item);
           const r = work(plan, sources),
             [p, q] = plan.places.map((o) => space(o, sources.get(o.source), r.copies[o.id].copies));
           if ([0, 2].every((k) => p.min[k] < q.max[k] + 7.9 && q.min[k] < p.max[k] + 7.9)) continue;
           const length = ({ ways }) => [...ways.values()].reduce((sum, w) => sum + w.length, 0),
             before = length(waysOf(plan, sources, r)),
             found = chooseEnds(plan, sources, r),
-            name = `wire at ${x}, ${z}, turn ${turn}${stack ? ", more rows and floors" : ""}`;
+            name = `${from} at ${x}, ${z}, turn ${turn}, for ${to}${stack ? ` with ${stack.rows} rows and ${stack.floors} floors` : ""}`;
           looks(plan, sources, r, name, found);
           if (!end.turned) continue;
           turned++;
           check(length(found) < before, `${name}: the other end is not better`);
         }
+  }
+  // All inputs of a stack are nearer at the other end, but there is no room for all of their lines in front of its rows.
+  for (const rows of [1, 2])
+    for (const floors of [2, 3]) {
+      const names = ["Computer Manufacturer", "Cable Constructor", "Circuit Board Assembler x2", "Plastic Refinery"],
+        found = names.map((name) => EXAMPLES.find((e) => e.name === name)),
+        sources = new Map(found.map(({ id, name }) => [id, { key: id, name, piece: pieceOf(exampleBlueprint(id)) }])),
+        end = { id: "0", source: found[0].id, x: 0, y: 0, z: 0, turn: 0, limit: 2 * rows * floors, stack: { rows, floors } },
+        plan = { manual: true, places: [end, ...found.slice(1).map(({ id }, i) => ({ id: String(i + 1), source: id, x: 320, y: 0, z: 160 * (i - 1), turn: 2 }))], links: [] };
+      ["Desc_Cable", "Desc_CircuitBoard", "Desc_Plastic"].forEach((item, i) => connect(plan, sources, plan.places[i + 1], end, item));
+      const r = work(plan, sources),
+        ways = chooseEnds(plan, sources, r);
+      check(end.turned, `computers in ${rows} rows and ${floors} floors: no input uses the other end`);
+      looks(plan, sources, r, `computers in ${rows} rows and ${floors} floors`, ways);
+    }
   check(turned > 200, `only ${turned} inputs use the other end`);
   // The blueprint for it takes the same items there, and nothing in it stands in something else.
   for (const { id, name } of EXAMPLES) {

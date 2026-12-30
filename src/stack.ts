@@ -1,6 +1,19 @@
 // The copies of a place, as a stack of the library. A place without rows and floors is one row on the ground.
 import { markOf, withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
-import { BELTS, Stack, canHaveRows as fitsRows, flowsOf, lanesOf, markFor, turnLanes, type Gate, type Lane, type Port, type Spot } from "satisfactory-blueprint-viewer/plan";
+import {
+  BELTS,
+  Stack,
+  canHaveRows as fitsRows,
+  clashes,
+  flowsOf,
+  lanesOf,
+  markFor,
+  turnLanes,
+  type Gate,
+  type Lane,
+  type Port,
+  type Spot,
+} from "satisfactory-blueprint-viewer/plan";
 import { mineOf } from "./mines.ts";
 import type { Vec3 } from "./router.ts";
 import type { Place, Source } from "./plan.ts";
@@ -41,6 +54,13 @@ export function stackOf(p: Place, s: Source, copies: number) {
     least = Math.ceil(copies / longest(p)),
     size = canHaveRows(s) ? { rows: Math.max(rows, Math.ceil(least / floors)), floors } : { rows: 1, floors: Math.max(floors, least) };
   return new (inFront(p, copies) ? FrontRow : Stack)(s.piece, { copies, ...size, most: p.most, at: [p.x, p.y, p.z], turns: p.turn, back: p.turned ?? p.back });
+}
+/** If the lines in front of the rows and floors have room for each other. */
+export function hasRoom({ feeds }: Stack): boolean {
+  const [belts, pipes] = [false, true].map((pipe) => feeds.filter((f) => f.port.pipe === pipe)),
+    paths = (list: typeof feeds) => list.flatMap((f) => f.parts.map((p) => p.path)),
+    joints = (list: typeof feeds) => list.flatMap((f) => f.joints);
+  return !clashes({ belts: paths(belts), pipes: paths(pipes), splitters: joints(belts), junctions: joints(pipes) }).length;
 }
 /** The place of a point of a blueprint in the plan. */
 export const toWorld = (p: Place, s: Source, point: Vec3, spot?: Spot) => stackOf(p, s, 1).toWorld(point, spot);
