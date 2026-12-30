@@ -138,10 +138,10 @@ export function arrange(plan: Plan, sources: Sources, result: Pick<Result, "copi
   found.set(key, places.map(({ id, x, y, z, turn, stack }) => ({ id, x, y, z, turn, stack }))); // prettier-ignore
 }
 
-/** The space of some places. */
-function spaceOf(places: Place[], sources: Sources, { copies }: Pick<Result, "copies">): Box {
+/** The space of some places, if one of them has its blueprint. */
+function spaceOf(places: Place[], sources: Sources, { copies }: Pick<Result, "copies">): Box | undefined {
   const all = places.flatMap((p) => (sources.has(p.source) ? [space(p, sources.get(p.source)!, Math.max(1, copies[p.id]?.copies ?? 1))] : []));
-  if (!all.length) return { x0: 0, z0: 0, w: 0, l: 0 };
+  if (!all.length) return;
   const [x0, z0] = [0, 2].map((k) => Math.min(...all.map((b) => b.min[k]))),
     [x1, z1] = [0, 2].map((k) => Math.max(...all.map((b) => b.max[k])));
   return { x0, z0, w: x1 - x0, l: z1 - z0 };
@@ -150,9 +150,9 @@ function spaceOf(places: Place[], sources: Sources, { copies }: Pick<Result, "co
 export function arrangeIn(plan: Plan, sources: Sources, result: Pick<Result, "copies" | "flows">, id: string, what: Reflow) {
   const inside = placesIn(plan, id),
     old = spaceOf(inside, sources, result);
-  if (!inside.some((p) => sources.has(p.source))) return;
+  if (!old) return;
   arrange(plan, sources, result, id, what);
-  const now = spaceOf(inside, sources, result),
+  const now = spaceOf(inside, sources, result)!,
     // The same foundation as before. Thus it does not creep away when the person moves the slider to and fro.
     corner = (a: number, b: number) => (Math.floor(a / GRID + 0.01) - Math.floor(b / GRID + 0.01)) * GRID,
     start: Vec2 = [corner(old.x0, now.x0), corner(old.z0, now.z0)],
@@ -161,7 +161,7 @@ export function arrangeIn(plan: Plan, sources: Sources, result: Pick<Result, "co
     others = path.flatMap(({ id: own, in: level }) => [
       ...plan.places.filter((p) => p.in === level).map((p) => [p]),
       ...plan.outposts!.filter((o) => o.in === level && o.id !== own).map((o) => placesIn(plan, o.id)),
-    ]).filter((l) => l.some((p) => sources.has(p.source))).map((l) => spaceOf(l, sources, result)), // prettier-ignore
+    ]).flatMap((l) => spaceOf(l, sources, result) ?? []), // prettier-ignore
     free = ([dx, dz]: Vec2) =>
       others.every(
         (b) => now.x0 + dx >= b.x0 + b.w + GAP - 0.1 || now.x0 + dx + now.w + GAP <= b.x0 + 0.1 || now.z0 + dz >= b.z0 + b.l + GAP - 0.1 || now.z0 + dz + now.l + GAP <= b.z0 + 0.1,
@@ -238,7 +238,7 @@ function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flow
   for (const o of plan.outposts ?? []) {
     const inside = placesIn(plan, o.id);
     if (o.in !== id || !inside.length) continue;
-    const box = what === "all" ? level(plan, sources, work, spreadOf(plan, o.id), o.id, what) : spaceOf(inside, sources, work),
+    const box = what === "all" ? level(plan, sources, work, spreadOf(plan, o.id), o.id, what) : (spaceOf(inside, sources, work) ?? boxOf([])),
       by = APART[spread],
       [x0, z0] = [box.x0 - by, box.z0 - by],
       at = inside.map((p): Vec2 => [p.x, p.z]);

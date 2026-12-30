@@ -8,8 +8,8 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<
   return e;
 }
 /** A button with smaller ones in it, for the ways to do the same thing. A press on its own name does the usual one, if there is one. */
-export function splitButton(title: string, usual: (() => void) | undefined, parts: { name: string; label?: string; run(): void }[]) {
-  const button = (name: string, onclick?: () => void, ariaLabel?: string) => el("button", { type: "button", ...(onclick && { onclick }), ...(ariaLabel && { ariaLabel }) }, name),
+export function splitButton(title: string, usual: (() => void) | null, parts: { name: string; label?: string; run(): void }[]) {
+  const button = (name: string, onclick: (() => void) | null, ariaLabel: string | null = null) => el("button", { type: "button", onclick, ariaLabel }, name),
     main = button(title, usual),
     all = parts.map((p) => button(p.name, p.run, p.label));
   return { whole: el("div", { className: "split", role: "group", ariaLabel: title }, main, ...all), main, parts: all };

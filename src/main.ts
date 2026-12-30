@@ -1599,10 +1599,8 @@ function viewFrame() {
 const viewer = createViewer($("view"), { controls: $("controls"), onPress: press, wheel: "always", frame: viewFrame });
 // The graph beside the model has the names. In a small view, they would cover the model.
 $("view").classList.add("bare");
-{
-  const b = $("controls").querySelector("[data-a=labels]")!;
-  b.addEventListener("click", () => (b.ariaPressed = String(b.ariaPressed !== "true")));
-}
+// The viewer listens there too, and comes first.
+$("controls").addEventListener("click", () => ($("controls").querySelector("[data-a=labels]")!.ariaPressed = String(!$("view").classList.contains("bare"))));
 
 /** See all of it again. Only the page does this, with a hidden button, because that is how the viewer takes it. */
 const resetView = () => $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
@@ -1676,13 +1674,14 @@ function show() {
   showUndo();
   $("redo").hidden = !next.length;
   $("reflow").hidden = !!inside || placesIn(plan, open).length < 2;
+  if ($("reflow").hidden) $("reflow-settings").hidePopover();
   // Without outposts, there is nothing more than what is here.
   const parted = withOutposts();
   reflowButton.parts[1].hidden = !parted;
   reflowButton.parts[0].title =
-    `Put ${open ? "what is in this outpost" : "the factory"} in order.` +
+    `Put ${open ? "what is in this outpost" : "the plan"} in order.` +
     (parted ? " Each outpost in it moves as one piece, and stays as it is inside." : "") +
-    (open ? " The rest of the factory stays where it is." : "");
+    (open ? " The rest of the plan stays where it is." : "");
   reflowButton.parts[1].title = `The same, but also put in order what is in the outposts${open ? " in this one" : ""}, each with its own step of the slider`;
   $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
@@ -3421,7 +3420,7 @@ const reflowNow = (what: Reflow) => {
   whenPlaced(resetView);
 };
 // Its name opens the settings, and the parts do it.
-const reflowButton = splitButton("Reflow", undefined, [
+const reflowButton = splitButton("Reflow", null, [
   { name: "Here", label: "Reflow here", run: () => reflowNow("level") },
   { name: "All", label: "Reflow all", run: () => reflowNow("all") },
 ]);
@@ -3440,7 +3439,8 @@ $("reflow").append(reflowButton.whole);
     change(() => ((outpostOf(plan, open) ?? plan).spread = +input.value), !going);
     going = true;
   };
-  input.onchange = () => (going = false);
+  // A drag that ends where it started brings no change event.
+  input.onchange = input.onpointerdown = input.onkeydown = () => void (going = false);
 }
 $("chained").ariaPressed = String(chained);
 $("chained").onclick = () => {

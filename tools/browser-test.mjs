@@ -1405,6 +1405,10 @@ await Promise.all([
     check("reflow settings: the keyboard opens them", await shows());
     await page.keyboard.press("Tab");
     check("reflow settings: the slider is next", (await page.evaluate(() => document.activeElement.id)) === "spread");
+    await page.keyboard.press("ArrowLeft");
+    const left = await page.inputValue("#spread");
+    await page.keyboard.press("ArrowRight");
+    check(`reflow settings: the arrow keys move the slider: ${left}`, left === "3" && (await page.inputValue("#spread")) === "4");
     await page.keyboard.press("Escape");
     check("reflow settings: Esc closes them", !(await shows()));
     check("reflow settings: to open them moves nothing", (await places()) === still);
@@ -1417,6 +1421,25 @@ await Promise.all([
     await page.click("#arrange");
     await placed(page);
     check("reflow settings: Here uses them", (await places()) !== still);
+    // A drag away and back is no change. The next one is still a step of its own for Undo.
+    const drag = async (...stops) => {
+      await page.click("#reflow-name");
+      const { x, y, width, height } = await page.locator("#spread").boundingBox();
+      for (const [i, part] of stops.entries()) {
+        await page.mouse.move(x + 8 + (width - 16) * part, y + height / 2);
+        if (!i) await page.mouse.down();
+      }
+      await page.mouse.up();
+      await page.keyboard.press("Escape");
+    };
+    await drag(0, 1, 0);
+    await page.click("#undo");
+    await page.click("#redo");
+    const mid = (await saved()).spread;
+    await drag(0, 1);
+    const end = (await saved()).spread;
+    await page.click("#undo");
+    check(`reflow settings: each drag is one step for Undo: ${mid}, ${end}, ${(await saved()).spread}`, mid === 0 && end === 4 && (await saved()).spread === 0);
     // The controls stay in one row, however narrow the view is.
     await page.evaluate(() => document.querySelectorAll("#reflow button").forEach((b) => (b.hidden = false)));
     for (const width of [1280, 700, 600, 390, 360, 320]) {
