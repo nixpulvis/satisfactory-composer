@@ -3,7 +3,7 @@
 import { arrange, arrangeIn } from "./arrange.ts";
 import { isPlaced, someFixed, spreadOf, waitingIn } from "./outposts.ts";
 import type { Joint, Place, Plan, Result, Source, Sources } from "./plan.ts";
-import { isJunction } from "./sinks.ts";
+import { picksSides } from "./sinks.ts";
 import { asOne } from "./stacked.ts";
 import { chooseEnds, type Ways } from "./ways.ts";
 
@@ -27,7 +27,7 @@ export interface Answer extends Ways {
 export function keyOf(plan: Plan, { copies, flows }: Result, edition: number): string {
   const { places, links, outposts, manual, reflow } = plan,
     // The steps of the slider only matter for a new order.
-    joints = new Set(places.filter((p) => isJunction(p.source)).map((p) => p.id)),
+    joints = new Set(places.filter((p) => picksSides(p.source)).map((p) => p.id)),
     step = (level?: string) => (isPlaced(plan) ? undefined : spreadOf(plan, level));
   return JSON.stringify([
     // Where the page puts the plan in order, the old places do not count.
@@ -69,7 +69,7 @@ export function reflow({ key, plan, sources: known, result: some }: Ask): Answer
     if (plan.reflow) arrange(plan, sources, result, undefined, plan.reflow);
   }
   const ways = chooseEnds(plan, sources, result),
-    joints = new Set(plan.places.filter((p) => isJunction(p.source)).map((p) => p.id)),
+    joints = new Set(plan.places.filter((p) => picksSides(p.source)).map((p) => p.id)),
     sides = plan.links.filter((l) => joints.has(l.from) || joints.has(l.to)).map(({ id, fromPort, toPort }) => ({ id, fromPort, toPort }));
   return { key, sides, spots: plan.places.map(({ id, x, y, z, turn, stack, back, front, turned }) => ({ id, x, y, z, turn, stack, back, front, turned })), ...ways };
 }

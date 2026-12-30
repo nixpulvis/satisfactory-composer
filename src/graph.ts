@@ -18,6 +18,10 @@ export interface Side {
   joined: boolean;
   /** Nothing can connect here, such as at the power of a generator. */
   free?: boolean;
+  /** An output that can carry several items, or that two connections of the same item can start at. */
+  port?: string;
+  /** More about it than its name says. */
+  hint?: string;
 }
 export interface Card {
   id: string;
@@ -63,12 +67,16 @@ export interface Wire {
   /** What it carries. It shows only if the card does not say the same. */
   text: string;
   idle: boolean;
+  /** The output where it starts, if the card has them by their ports. */
+  port?: string;
 }
 export interface End {
   id: string;
   /** Without a text, it is the input of a sink for any item that it takes. */
   item: string;
   out: boolean;
+  /** The output, if the card has them by their ports. */
+  port?: string;
 }
 export interface Spot {
   /** On the window. */
@@ -88,7 +96,7 @@ export interface GraphActions {
   into(ids: string[], outpost: string): void;
   open(id: string): void;
   /** The person let go of a connection on a card, and maybe on the input or output of this item. */
-  join(end: End, id: string, at: [number, number], item?: string): void;
+  join(end: End, id: string, at: [number, number], item?: string, port?: string): void;
   /** The person let go of a connection where nothing is, or pressed an input or an output. */
   pull(end: End, spot: Spot): void;
   /** Add a blueprint here. */
@@ -275,9 +283,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   new ResizeObserver(resize).observe(box);
 
   /** The point of an input or an output on the graph. */
-  function point({ id, item, out }: End): [number, number] {
+  function point({ id, item, out, port }: End): [number, number] {
     const c = card(id),
-      i = (out ? c.outputs : c.inputs).findIndex((s) => s.item === item);
+      i = (out ? c.outputs : c.inputs).findIndex((s) => (port ? s.port === port : s.item === item));
     return [c.x + (out ? widthOf(c) : 0), c.y + inputY(Math.max(0, i), c.head)];
   }
   let chosenWires: string[] = [];
@@ -289,9 +297,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     layer.querySelectorAll(".flow").forEach((e) => e.remove());
     const runs = links.map((l) => ({
         id: l.id,
-        out: l.from + " " + l.item,
+        out: l.from + " " + (l.port ?? l.item),
         into: l.to + " " + l.item,
-        from: point({ id: l.from, item: l.item, out: true }),
+        from: point({ id: l.from, item: l.item, out: true, port: l.port }),
         to: point({ id: l.to, item: l.item, out: false }),
         wide: l.text ? wideOf(l.text) : undefined,
         idle: l.idle,
@@ -379,7 +387,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
           r = box.getBoundingClientRect();
         if (id) {
           const goal = target(p);
-          return goal && act.join(end, id, [p.clientX, p.clientY], goal.dataset.item || undefined);
+          return goal && act.join(end, id, [p.clientX, p.clientY], goal.dataset.item || undefined, goal.dataset.port);
         }
         if (p.clientX > r.left && p.clientX < r.right && p.clientY > r.top && p.clientY < r.bottom) act.pull(end, spot(p.clientX, p.clientY));
       },
@@ -481,14 +489,16 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
 
   function draw(c: Card, on: boolean) {
     const end = (s: Side, out: boolean) => {
-        const e: End = { id: c.id, item: s.item, out },
+        const e: End = { id: c.id, item: s.item, out, ...(s.port && { port: s.port }) },
           title = c.fixed
             ? s.name
-            : !s.item
-              ? `Drag to choose what ${out ? "goes out" : "comes in"}`
-              : out
-                ? `Drag to choose where the ${s.name} goes`
-                : `Drag to choose where the ${s.name} comes from`,
+            : s.hint
+              ? s.hint
+              : !s.item
+                ? `Drag to choose what ${out ? "goes out" : "comes in"}`
+                : out
+                  ? `Drag to choose where the ${s.name} goes`
+                  : `Drag to choose where the ${s.name} comes from`,
           // Only the square starts a connection. The rest moves the card.
           dot = el(
             "button",
@@ -520,6 +530,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
             ),
           );
         b.dataset.item = s.item;
+        if (s.port) b.dataset.port = s.port;
         b.dataset.out = out ? "1" : "0";
         dot.onpointerdown = (p) => pull(p, e);
         return b;

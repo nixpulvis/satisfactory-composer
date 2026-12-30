@@ -4,10 +4,10 @@ import type { Blueprint, Building } from "satisfactory-blueprint-viewer/blueprin
 import { BELTS, itemName, number, pieceOf } from "satisfactory-blueprint-viewer/plan";
 import { toSink, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";
-import { MERGER, SPLITTER, isJunction, storedAt } from "./sinks.ts";
+import { MERGER, SMART, SPLITTER, isJunction, picksSides, storedAt } from "./sinks.ts";
 import type { Via } from "./through.ts";
 
-const NAMES: Record<string, string> = { [MERGER]: "Conveyor Merger", [SPLITTER]: "Conveyor Splitter" },
+const NAMES: Record<string, string> = { [MERGER]: "Conveyor Merger", [SPLITTER]: "Conveyor Splitter", [SMART]: "Smart Splitter" },
   /** The most belts at the side that has more than one. */
   MOST = 3,
   /** The sides of the building, in the order in which they get their belts: the back or the front first. */
@@ -26,7 +26,7 @@ export function junctionSource(key: string): Source {
       buildings.push(b);
       return b;
     },
-    body = add(merges ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter", [4, 2, 4], { ends: [] }),
+    body = add(merges ? "ConveyorAttachmentMerger" : key === SMART ? "ConveyorAttachmentSplitterSmart" : "ConveyorAttachmentSplitter", [4, 2, 4], { ends: [] }),
     /** A belt between the edge and an opening. It begins where the items come from. */
     belt = (name: string, x: number, z: number, out: boolean) => {
       const near = [4 + x, 4 + z],
@@ -59,7 +59,7 @@ export function junctionSource(key: string): Source {
 /** The openings at the side with three of them, by the kind of the building. */
 const sides = new Map<string, string[]>();
 export function sidesOf(key: string): string[] {
-  if (!sides.has(key)) sides.set(key, junctionSource(key).piece.ports.flatMap((q) => (q.out === (key === SPLITTER) ? [q.id] : []))); // prettier-ignore
+  if (!sides.has(key)) sides.set(key, junctionSource(key).piece.ports.flatMap((q) => (q.out === (key !== MERGER) ? [q.id] : []))); // prettier-ignore
   return sides.get(key)!;
 }
 /** The connections that share an opening there: what comes from one output, or goes to one place, is on one belt. */
@@ -74,11 +74,11 @@ export function beltsAt(plan: Plan, { id, source }: Place): Joint[][] {
 }
 /** Why a merger or a splitter has no opening for one more belt. */
 export const whyFull = (plan: Plan, p: Place) =>
-  isJunction(p.source) && beltsAt(plan, p).length > MOST ? `A ${NAMES[p.source]} has only three ${p.source === MERGER ? "inputs" : "outputs"}. Add another one.` : undefined;
+  picksSides(p.source) && beltsAt(plan, p).length > MOST ? `A ${NAMES[p.source]} has only three ${p.source === MERGER ? "inputs" : "outputs"}. Add another one.` : undefined;
 /** Give each belt an opening of its own. One that has a good one keeps it. */
 export function setSides(plan: Plan) {
   for (const p of plan.places) {
-    if (!isJunction(p.source)) continue;
+    if (!picksSides(p.source)) continue;
     const port = p.source === MERGER ? "toPort" : "fromPort",
       free = new Set(sidesOf(p.source)),
       wait: Joint[][] = [];
@@ -168,7 +168,7 @@ export function splitterProblems(plan: Plan, sources: Sources, flows: Record<str
           return [
             {
               place: p.id,
-              text: `A ${NAMES[SPLITTER]} sends all its items to each output, but ${nameOf(to)} does not get ${itemName(other)} here, so that stops its belt. Connect it to what comes before the splitter. Then a Smart Splitter sorts the items.`,
+              text: `A ${NAMES[SPLITTER]} sends all its items to each output, but ${nameOf(to)} does not get ${itemName(other)} here, so that stops its belt. Use a Smart Splitter to sort them.`,
             },
           ];
       }
@@ -179,7 +179,7 @@ export function splitterProblems(plan: Plan, sources: Sources, flows: Record<str
       return [
         {
           place: p.id,
-          text: `A ${NAMES[SPLITTER]} sends the same to each output, until one has enough. ${nameOf(greedy.to)} takes all that it gets, so ${nameOf(most.to)} does not get its ${rate(most.flow)}. Connect ${nameOf(greedy.to)} to what comes before the splitter. Then it gets only the rest.`,
+          text: `A ${NAMES[SPLITTER]} sends the same to each output, until one has enough. ${nameOf(greedy.to)} takes all that it gets, so ${nameOf(most.to)} does not get its ${rate(most.flow)}. Use a Smart Splitter, with Overflow for ${nameOf(greedy.to)}. Then that gets only the rest.`,
         },
       ];
     });

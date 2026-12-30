@@ -24,7 +24,8 @@ import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from ".
 import { recipeOf } from "./machines.ts";
 import { pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
-import { asksOf, isJunction, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, takesParts, whyNotSunk } from "./sinks.ts";
+import { asksOf, isJunction, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, takesParts, whyNotSunk, SMART } from "./sinks.ts";
+import { OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Rules } from "./smart.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
@@ -86,6 +87,8 @@ export interface Place {
   asks?: Record<string, number>;
   /** Only for a sink: how many points it asks for in a minute (asksOf in sinks.ts). */
   points?: number;
+  /** Only for a Smart Splitter: what each output lets through. */
+  rules?: Rules;
 }
 export interface Outpost {
   id: string;
@@ -501,7 +504,7 @@ function solved(real: Plan, past: Past, sources: Sources, flat: Flat): Result {
   // From here on, the containers are where they are.
   plan = real;
   // Each output of a container gives all of its items. With several items on one belt, one that can't go on is in the way of the others.
-  for (const p of places.filter((p) => passesOn(p.source))) {
+  for (const p of places.filter((p) => passesOn(p.source) && p.source !== SMART)) {
     const items = storedAt(plan, p),
       flow = (id: "from" | "to", item: string) => plan.links.reduce((sum, l) => sum + (l[id] === p.id && l.item === item ? (s.flows[l.id] ?? 0) : 0), 0),
       sent = new Map(items.map((i) => [i, flow("from", i) + (s.spare[p.id]?.[i] ?? 0)]));
@@ -518,6 +521,7 @@ function solved(real: Plan, past: Past, sources: Sources, flat: Flat): Result {
         });
     }
   }
+  problems.push(...smartProblems(plan, sources, s.flows, (id) => of(id).name));
   problems.push(...splitterProblems(plan, sources, s.flows, (id) => of(id).name));
   // All connections at one opening share its belt, and so do the copies. It gets the mark that it needs. If the fastest one is not enough, the
   // copies stand in more rows, thus only what is too much for one copy is a problem.
@@ -599,7 +603,9 @@ export function mendLinks(plan: Plan, sources: Sources) {
   const end = (id: string, port: string, item: string, out: boolean) => {
     const p = plan.places.find((q) => q.id === id),
       s = p && sources.get(p.source);
-    return !s || s.piece.ports.some((q) => q.out === out && q.id === port) ? port : (portFor(plan, p, s, item, out)?.id ?? port);
+    if (!s || s.piece.ports.some((q) => q.out === out && q.id === port)) return port;
+    const side = p.source === SMART && out && outputFor(p, item);
+    return side ? portOf(side) : (portFor(plan, p, s, item, out)?.id ?? port);
   };
   for (const l of plan.links) {
     l.fromPort = end(l.from, l.fromPort, l.item, true);
@@ -608,10 +614,12 @@ export function mendLinks(plan: Plan, sources: Sources) {
 }
 /** If something can come in: the blueprint needs it, or a sink takes it. */
 export const takes = (s: Source, item: string) => s.piece.net[item] < 0 || sinksIt(s, item);
+/** If an output of a Smart Splitter lets an item through, or can still get a rule for it. */
+const comesOut = (p: Place, { id }: Port, item: string) => p.source !== SMART || !p.rules?.[sideOf(id)!] || lets(p, sideOf(id)!, item);
 /** The items that can go from one opening to the other. */
 export function common(plan: Plan, sources: Sources, p: Place, from: Port, q: Place, to: Port): string[] {
   const b = sources.get(q.source)!;
-  return itemsFrom(plan, sources, p, b).filter((i) => takes(b, i) && canCarry(from, i) && canCarry(to, i));
+  return itemsFrom(plan, sources, p, b).filter((i) => takes(b, i) && comesOut(p, from, i) && canCarry(from, i) && canCarry(to, i));
 }
 /** What can come out of a place. A container without anything for the other one can still get what that one needs. */
 export function itemsFrom(plan: Plan, sources: Sources, p: Place, to?: Source): string[] {
@@ -654,17 +662,22 @@ export function connect(plan: Plan, sources: Sources, from: Place, to: Place, it
     out = ports.from ?? portFor(plan, from, a, item, true),
     into = ports.to ?? portFor(plan, to, b, item, false);
   if (isSink(b) && !sinksIt(b, item)) return whyNotSunk(item, b);
+  // The output of a Smart Splitter follows from its rules, and one without a rule gets one.
+  const side = from.source === SMART ? outputFor(from, item, ports.from?.id) : undefined;
+  if (from.source === SMART && !side) return whyClosed(from, item, ports.from?.id);
   if (!out) return `${a.name} has no opening where ${itemName(item)} comes out.`;
   if (!into) return `${b.name} has no opening that takes ${itemName(item)}.`;
   const old = plan.links,
-    link = { id: newId(old), from: from.id, fromPort: out.id, to: to.id, toPort: into.id, item };
+    link = { id: newId(old), from: from.id, fromPort: side ? portOf(side) : out.id, to: to.id, toPort: into.id, item };
   plan.links = [...old.filter((l) => !(l.from === from.id && l.to === to.id && l.item === item)), link];
   const full = whyFull(plan, from) ?? whyFull(plan, to);
   if (full) {
     plan.links = old;
     return full;
   }
+  if (side && !from.rules?.[side]) from.rules = { ...from.rules, [side]: item };
   setSides(plan);
+  sortSmart(plan, sources);
 }
 
 /** What a blueprint is for: the first product of one of its machines that it does not use itself. If there is none, it is the power. */
@@ -1139,6 +1152,7 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
   // The last row is for any other item.
   if (isSink(sources.get(p.source))) {
     const has = storedAt(plan, p).length;
+    if (p.source === SMART) return rowsHeight(has + 1, 3);
     return passesOn(p.source) ? rowsHeight(has + 1, Math.max(1, has)) : rowsHeight(sunkAt(plan, id).length + 1, 0);
   }
   const { piece, missing } = sources.get(p.source)!;
@@ -1180,6 +1194,13 @@ export function layout(plan: Plan, sources: Sources, result: Result, level: Leve
     beside = (id: string) =>
       plan.links.some((l) => !back.has(l.id) && shownAs(plan, l.from, level) === id && plan.links.some((q) => back.has(q.id) && q.to === l.to && q.item === l.item)),
     cards = cardsAt(plan, level).sort((a, b) => +beside(b.id) - +beside(a.id));
+  // What the outputs of a Smart Splitter go to is in the order of these, thus the connections do not cross.
+  for (const p of plan.places.filter((p) => p.source === SMART)) {
+    const rank = (id: string) => OUTPUTS.findIndex(({ side }) => plan.links.some((l) => l.from === p.id && l.fromPort === portOf(side) && shownAs(plan, l.to, level) === id)),
+      at = cards.flatMap((c, i) => (rank(c.id) < 0 ? [] : [i])),
+      some = at.map((i) => cards[i]).sort((a, b) => rank(a.id) - rank(b.id));
+    at.forEach((i, k) => (cards[i] = some[k]));
+  }
   const ahead = forward(plan, sources)(level),
     pairs = pairsOf(bundlesAt(plan, level)),
     goesOn = (id: string) => ahead.some((l) => l.from === id && l.to !== pairs.get(id)),

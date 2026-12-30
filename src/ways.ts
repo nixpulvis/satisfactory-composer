@@ -6,7 +6,7 @@ import { choicesOf } from "./junctions.ts";
 import { mineOf } from "./mines.ts";
 import { EDGE, pathTo, placesIn, shownAs } from "./outposts.ts";
 import { findWay, meets, within, type Area, type Node, type Other, type Shared, type Vec2, type Vec3 } from "./router.ts";
-import { MERGER, isJunction } from "./sinks.ts";
+import { MERGER, picksSides } from "./sinks.ts";
 import { hasRoom, oneRow, space, stackOf } from "./stack.ts";
 import { sameEnd, sameStart, strandsOf, type Strand } from "./strands.ts";
 import { goesFirst, toSink, turnOf, type Joint, type Outpost, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
@@ -265,7 +265,7 @@ export function chooseEnds(plan: Plan, sources: Sources, result: Result): Ways {
   }
   // A merger or a splitter has three openings to choose from. The best choice is the one with the shortest belts that are not in the way of each other.
   for (const p of plan.places) {
-    if (!isJunction(p.source)) continue;
+    if (!picksSides(p.source)) continue;
     const links = plan.links.filter((l) => l.from === p.id || l.to === p.id),
       port = p.source === MERGER ? "toPort" : "fromPort",
       set = (ports?: Map<string, string>) => links.forEach((l) => ports?.has(l.id) && (l[port] = ports.get(l.id)!));

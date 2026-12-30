@@ -6,7 +6,8 @@ import { connect, giveWork, makeRoom, work } from "../src/plan.ts";
 import { tradeOf } from "../src/outposts.ts";
 import { askOf, keyOf, reflow } from "../src/reflow.ts";
 import { sortersOf } from "../src/mixed.ts";
-import { DEPOT, MERGER, SINK, SPLITTER, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
+import { portOf, setRule, withBelt, withRules } from "../src/smart.ts";
+import { DEPOT, MERGER, SINK, SMART, SPLITTER, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { putOnTop, stacked } from "../src/stacked.ts";
 import { turnOf } from "../src/plan.ts";
 import { check, finish, looks } from "./looks.mjs";
@@ -15,7 +16,7 @@ const ORE = "Desc_OreIron",
   COPPER = "Desc_OreCopper",
   INGOT = "Desc_IronIngot",
   PLATE = "Desc_IronPlate",
-  sources = new Map([...[STORAGE, DEPOT].map((k) => [k, storageSource(k)]), ...[MERGER, SPLITTER].map((k) => [k, junctionSource(k)]), [SINK, sinkSource()]]),
+  sources = new Map([...[STORAGE, DEPOT].map((k) => [k, storageSource(k)]), ...[MERGER, SPLITTER, SMART].map((k) => [k, junctionSource(k)]), [SINK, sinkSource()]]),
   mine = (purity, machine, more = {}, item = ORE) => ({ of: mineKey(item, purity, machine), ...more }),
   smelter = (more = {}) => ({ of: INGOT, ...more }),
   makes = (rate) => ({ goal: { item: INGOT, rate } });
@@ -56,7 +57,7 @@ function lies(name, p) {
     const q = structuredClone(p);
     for (const { id, ...spot } of first.spots) Object.assign(q.places.find((o) => o.id === id), spot); // prettier-ignore
     q.manual = true;
-    if (turn !== undefined) for (const o of q.places) if ([MERGER, SPLITTER].includes(o.source)) o.turn = turn;
+    if (turn !== undefined) for (const o of q.places) if ([MERGER, SPLITTER, SMART].includes(o.source)) o.turn = turn;
     makeRoom(q, sources, work(q, sources).copies);
     const answer = reflow(askOf(q, sources, work(q, sources), 0));
     for (const { id, ...side } of answer.sides) Object.assign(q.links.find((l) => l.id === id), side); // prettier-ignore
@@ -139,7 +140,86 @@ work(plan({ m: { of: MERGER }, n: { of: MERGER } }, ["m > n", "n > m"]), sources
   const answer = reflow(askOf(p, sources, work(p, sources), 0)),
     sorters = sortersOf(answer, (l) => turnOf(p, sources, l));
   check(sorters.length === 1 && sorters[0].type === "Smart Splitter", "a Smart Splitter behind the merger");
-  carries("a splitter does not sort", plan({ ...places, t: { of: SPLITTER } }, [...into, "m > t", `m > t of ${COPPER}`, "t > x", `t > y of ${COPPER}`]), [30, 30, 30, 30, 30, 30], "Smart Splitter sorts"); // prettier-ignore
+  carries("a splitter does not sort", plan({ ...places, t: { of: SPLITTER } }, [...into, "m > t", `m > t of ${COPPER}`, "t > x", `t > y of ${COPPER}`]), [30, 30, 30, 30, 30, 30], "Use a Smart Splitter"); // prettier-ignore
+}
+// A Smart Splitter sorts them. Each output has one rule: an item, or a general one.
+{
+  const COPPER_INGOT = "Desc_CopperIngot",
+    SCREW = "Desc_IronScrew",
+    places = { a: mine("normal", "MinerMk1"), b: mine("normal", "MinerMk1", {}, COPPER), m: { of: MERGER }, t: { of: SMART }, x: smelter(makes(30)), y: { of: COPPER_INGOT }, k: { of: SINK }, c: { of: STORAGE } }, // prettier-ignore
+    into = ["a > m", `b > m of ${COPPER}`, "m > t", `m > t of ${COPPER}`],
+    made = (lines, rules = {}, more = {}) => {
+      const p = plan({ ...places, ...more }, into),
+        t = p.places.find((q) => q.id === "t");
+      for (const line of lines) check(!join(p, line), `smart: ${line}`);
+      for (const [side, rule] of Object.entries(rules)) setRule(p, sources, t, side, rule);
+      giveWork(p, sources);
+      return { p, t };
+    },
+    out = (p) => p.links.filter((l) => l.from === "t").map((l) => `${["left", "center", "right"].find((side) => portOf(side) === l.fromPort)} ${l.to} ${l.item}`).sort().join(); // prettier-ignore
+  // A connection gives an output its item.
+  const { p, t } = made(["t > x", `t > y of ${COPPER}`]);
+  check(JSON.stringify(t.rules) === JSON.stringify({ left: ORE, center: COPPER }), `smart: ${JSON.stringify(t.rules)}`);
+  carries("smart", p, [30, 30, 30, 30, 30, 30]);
+  lies("smart", p);
+  check(!join(p, "t > c") && out(p) === `center y ${COPPER},left c ${ORE},left x ${ORE}`, `smart: two at one output: ${out(p)}`);
+  check(
+    /no output of the Smart Splitter lets Iron Screw|No output/i.test((setRule(p, sources, t, "right", ORE), join(p, `t > c of ${SCREW}`))),
+    "smart: all outputs are for other items",
+  );
+  // The signs of the model.
+  const [body] = withRules(junctionSource(SMART).blueprint, { left: ORE, right: "overflow" }).buildings;
+  check(body.rules.map((r) => `${r.output} ${r.rule} ${r.item ?? ""}`.trim()).join() === `Output3 item ${ORE},Output1 none,Output2 overflow`, "smart: the signs");
+
+  // The rest goes to a sink, with each item that comes in, also a later one.
+  const rest = made(["t > x", `t > k of ${COPPER}`], { center: "undefined" });
+  check(out(rest.p) === `center k ${COPPER},left x ${ORE}`, `smart: undefined: ${out(rest.p)}`);
+  setRule(rest.p, sources, rest.t, "center", "overflow");
+  check(out(rest.p) === `center k ${COPPER},center k ${ORE},left x ${ORE}`, `smart: overflow: ${out(rest.p)}`);
+  lies("smart, overflow", rest.p);
+  check(!texts(work(rest.p, sources)).length, `smart, overflow: ${texts(work(rest.p, sources))}`);
+  sources.set(SCREW, { ...machineSource(machineKey(usualRecipe(SCREW))), key: SCREW });
+  rest.p.places.push({ id: "s", source: SCREW, x: 900, y: 0, z: 0, turn: 0 });
+  check(!join(rest.p, `s > t of ${SCREW}`), "smart: one more item");
+  check(out(rest.p).includes(`center k ${SCREW}`), "smart: a new item");
+  check(withBelt(rest.p, [rest.p.links.find((l) => l.to === "k")]).length === 3, "smart: the belt of a general rule goes away as one");
+  setRule(rest.p, sources, rest.t, "center", undefined);
+  check(out(rest.p) === `left x ${ORE}` && !rest.t.rules.center, "smart: none");
+
+  // What can stop it.
+  const stops = (name, { p }, text) => check(texts(work(p, sources)).some((q) => q.includes(text)), `${name}: ${texts(work(p, sources))}`); // prettier-ignore
+  stops("no output", made(["t > x"]), "No output lets Copper Ore through, so it stops the others");
+  stops("nothing there", made(["t > x"], { right: COPPER }), "The right output lets Copper Ore through, but nothing is connected there");
+  stops("not for it", made(["t > x"], { left: "any" }), "but Iron Ingot does not take it".replace("Iron Ingot", sources.get(INGOT).name));
+  const full = { a: mine("normal", "MinerMk2", { goal: { item: ORE, rate: 120 } }), x: smelter(makes(90)) };
+  {
+    const { p, t } = made(["t > x", `t > y of ${COPPER}`], {}, full);
+    setRule(p, sources, t, "right", ORE);
+    connect(
+      p,
+      sources,
+      t,
+      p.places.find((q) => q.id === "k"),
+      ORE,
+      { from: { id: portOf("right") } },
+    );
+    stops("a sink", { p }, "Set the right output to Overflow");
+    setRule(p, sources, t, "right", "overflow");
+    check(!texts(work(p, sources)).length, `a sink for the rest: ${texts(work(p, sources))}`);
+    lies("smart, three outputs", p);
+  }
+  // One after the other, and in a ring.
+  {
+    const p = plan({ ...places, u: { of: SMART } }, [...into, `t > y of ${COPPER}`]),
+      t = p.places.find((q) => q.id === "t");
+    join(p, "t > u");
+    setRule(p, sources, t, "center", "any");
+    check(p.links.filter((l) => l.to === "u").length === 2, "smart: all go on to the next one");
+    join(p, "u > t");
+    join(p, "u > x");
+    giveWork(p, sources);
+    work(p, sources);
+  }
 }
 // A sink at a splitter takes as much as each other output. That is only a problem if one of them needs more.
 for (const [need, bad] of [
@@ -183,7 +263,7 @@ carries(
       joints = some("j", 1 + random(4)),
       ends = some("s", 1 + random(4));
     for (const id of mines) places[id] = mine(["impure", "normal", "pure"][random(3)], "MinerMk1", random(2) ? { limit: 1 + random(3) } : {});
-    for (const id of joints) places[id] = { of: random(2) ? MERGER : SPLITTER };
+    for (const id of joints) places[id] = { of: [MERGER, SPLITTER, SMART][random(3)] };
     for (const id of ends) places[id] = smelter(random(3) ? makes(15 * (1 + random(6))) : {});
     if (random(3) === 0) places.c = { of: random(2) ? STORAGE : SINK };
     const p = plan(places, []);

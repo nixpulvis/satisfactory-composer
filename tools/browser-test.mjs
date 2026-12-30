@@ -447,7 +447,7 @@ await Promise.all([
     await pull(page.locator(".card .end.in i"), graph.x + 60, graph.y + 60);
     check(
       "graph: offers only what fits",
-      (await page.locator(".choices button").allInnerTexts()).every((t) => /Ingot|^(Storage Container|Conveyor (Merger|Splitter))/i.test(t)),
+      (await page.locator(".choices button").allInnerTexts()).every((t) => /Ingot|^(Storage Container|Conveyor (Merger|Splitter)|Smart Splitter)/i.test(t)),
     );
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).click();
     let p = await saved();
@@ -2713,6 +2713,66 @@ await Promise.all([
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 4);
     check("junctions: a reload keeps them", (await saved()).places.filter((p) => ["merger", "splitter"].includes(p.source)).length === 2);
+  }),
+  visit("smart", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card } = toolsOf(page),
+      smart = page.locator(".card", { hasText: "Smart Splitter" }),
+      out = (n) => smart.locator(".end.out").nth(n),
+      choose = async (name) => {
+        await page.locator(".choices button", { hasText: name }).first().click();
+        await placed(page);
+      },
+      state = async () => {
+        const { places, links } = await saved(),
+          { id, rules } = places.find((p) => p.source === "smart splitter");
+        return { rules, out: links.filter((l) => l.from === id), ways: new Set(links.filter((l) => l.from === id).map((l) => l.fromPort)).size };
+      };
+    await add("Iron Ore Mine");
+    await card("Iron Ore Mine").locator(".end.out .dot").click();
+    await choose(/^Smart Splitter/);
+    check("smart: three outputs without a rule", /Left output\s+Center output\s+Right output/.test(await smart.innerText()));
+    // Something else comes on the same belt.
+    await smart.locator(".end.in .dot").last().click();
+    await choose(/^Copper Ore Mine/);
+    await out(0).locator(".dot").click();
+    check("smart: an output offers what comes in", /Iron Ore or Copper Ore/.test(await page.locator(".chooser").innerText()));
+    await choose(/^Smelter: Iron Ingot/);
+    check("smart: a connection sets the item", (await state()).rules.left === "Desc_OreIron" && /^Iron Ore/.test((await out(0).innerText()).trim()));
+    await out(2).locator(".dot").click();
+    await choose(/^AWESOME Sink/);
+    // The rule in the details decides what goes there.
+    await page.keyboard.press("Escape");
+    await smart.locator(".name").click({ button: "right" });
+    await page.selectOption("#output-right", "overflow");
+    await placed(page);
+    const rest = await state();
+    check("smart: overflow brings all items to the sink", rest.rules.right === "overflow" && rest.out.length === 3 && rest.ways === 2);
+    check("smart: the 3D view shows it", await drawsModel(page));
+    await page.selectOption("#output-left", "Desc_OreCopper");
+    await placed(page);
+    check("smart: what does not take the new item is not connected any more", (await state()).out.length === 2);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+z");
+    await placed(page);
+    check("smart: undo", (await state()).rules.left === "Desc_OreIron" && (await state()).out.length === 3);
+    // From one card to the other: the output that the person lets go on, or starts at.
+    const drag = async (from, to) => {
+      const [a, b] = [await from.boundingBox(), await to.boundingBox()];
+      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 8 });
+      await page.mouse.up();
+      await placed(page);
+    };
+    await drag(out(1).locator(".dot"), card("AWESOME Sink").locator(".name"));
+    check("smart: a sink asks which items", /Any Undefined/.test(await page.locator(".chooser").innerText()));
+    await choose(/^Any Undefined/);
+    const both = await state();
+    check("smart: the items without an output go there", both.rules.center === "undefined" && both.out.length >= 3);
+    // A right click on one of the lines of a general rule takes the whole belt away.
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 5);
+    check("smart: a reload keeps the rules", JSON.stringify((await state()).rules) === JSON.stringify(both.rules));
   }),
   visit("storage", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card, shut } = toolsOf(page);
