@@ -15,7 +15,6 @@
 <nav class="plans" id="plans" aria-label="Plans"></nav>
 <section class="panes" aria-label="Factory">
 <div class="pane graph-pane"><div id="graph"></div>
-<nav class="way" id="way" aria-label="Open outpost" hidden></nav>
 <p class="bare-outpost" id="bare-outpost" hidden></p>
 <div class="tools"><button id="tidy" title="Put all cards in order">Arrange</button><button id="fit">Show all</button></div></div>
 <div id="divide" role="separator" tabindex="0" aria-label="Size of the graph" title="Drag to resize. Double-click for the usual size."></div>
@@ -26,9 +25,11 @@
 <p>Add a blueprint or a machine, then drag from its inputs and outputs to add the next.</p>
 <div class="row"><button id="first" class="primary">Add</button><button id="example">Open the example</button></div>
 <p class="soft">You can also drop your own .sbp files here.</p></div>
+<div class="top" id="top"><nav class="way" id="way" aria-label="Open outpost" hidden></nav>
+<button class="summary" id="summary" title="The numbers of the factory"></button>
 <div class="hint" id="hint" role="status" hidden></div>
 <button class="hint error" id="error" role="alert" title="Close" hidden></button>
-<button class="summary" id="summary" title="The numbers of the factory"></button>
+</div>
 </section>
 <section class="details" id="details" aria-label="Details" hidden><button class="icon" id="close" aria-label="Close" aria-keyshortcuts="Escape"><kbd aria-hidden="true">Esc</kbd><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
 <div id="chosen"></div><div id="total"></div></section>

@@ -1788,12 +1788,21 @@ await Promise.all([
       await page.click(`#views [value="${v}"]`);
       await drawn(page, 200);
       const [way, sum] = [await page.locator("#way").boundingBox(), await page.locator("#summary").boundingBox()];
-      check(`phone: the numbers do not cover the way back: ${v}`, sum.y + sum.height <= way.y);
+      check(`phone: the numbers do not cover the way back: ${v}`, sum.y >= way.y + way.height);
+      const views = await page.locator(".panes").boundingBox();
+      check(`phone: the way back is at the top: ${v}`, Math.abs(way.y - views.y - 10) < 2);
       const tops = await page.locator(".card:visible").evaluateAll((l) => l.map((c) => c.getBoundingClientRect().top));
       check(
         `phone: the way back covers no card: ${v}`,
         tops.every((y) => y >= way.y + way.height),
       );
+    }
+    // Also in a blueprint, where the numbers of the factory do not show.
+    await page.locator(".card", { hasText: "Steel Ingot Foundry" }).getByRole("button", { name: "Open" }).click();
+    for (const v of ["model", "graph"]) {
+      await page.click(`#views [value="${v}"]`);
+      const [way, views] = [await page.locator("#way").boundingBox(), await page.locator(".panes").boundingBox()];
+      check(`phone: the way back is at the top in a blueprint: ${v}`, Math.abs(way.y - views.y - 10) < 2);
     }
   }),
   visit("pipes", "", {}, async (page) => {
