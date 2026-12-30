@@ -1724,6 +1724,8 @@ function show() {
   showDetails();
   graph.follow();
 }
+/** What the open details are about. */
+let about = "";
 /** The details of what the person chose, or the numbers of the factory if they opened those. Without both, nothing covers the views. */
 function showDetails() {
   typed = false;
@@ -1737,6 +1739,10 @@ function showDetails() {
   $("total").replaceChildren(...(summary ? total() : []));
   $("details").hidden = !parts.length && !summary;
   if (focus && !at!.isConnected) document.getElementById(focus)?.focus();
+  // Details that open start at the top. A change in open details keeps what the person looks at.
+  const now = $("details").hidden ? "" : JSON.stringify([tabs.id(), summary, chosen, many, wire]);
+  if (now && now !== about) $("details").scrollTop = 0;
+  about = now;
 }
 
 /** The person typed something that the plan does not have yet. */
