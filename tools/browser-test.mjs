@@ -1387,6 +1387,8 @@ await Promise.all([
     await page.focus("#reflow-name");
     await page.keyboard.press("Enter");
     check("reflow settings: the keyboard opens them", await shows());
+    await later();
+    check("reflow settings: the mouse that just left does not close them", await shows());
     await page.keyboard.press("Tab");
     check("reflow settings: the slider is next", (await page.evaluate(() => document.activeElement.id)) === "spread");
     await page.keyboard.press("ArrowLeft");
@@ -1986,6 +1988,24 @@ await Promise.all([
     await page.tap("#example");
     await page.waitForSelector(".card");
     await drawn(page, 200);
+    // The details open below the finger. The end of the same tap must not press their button to close.
+    await page.locator(".card .name").first().tap();
+    await page.waitForSelector("#details:not([hidden])");
+    const cross = await middle("#close");
+    await page.tap("#close");
+    await drawn(page, 200);
+    const name = await middle(".card .name");
+    // Put the card where the button to close comes.
+    await touch("touchStart", { x: 60, y: 150 });
+    for (let i = 1; i <= 10; i++) await touch("touchMove", { x: 60 + ((cross[0] - name[0]) * i) / 10, y: 150 + ((cross[1] - name[1]) * i) / 10 });
+    await touch("touchEnd");
+    await drawn(page, 200);
+    await page.touchscreen.tap(...(await middle(".card .name")));
+    await page.waitForTimeout(300);
+    check("fingers: a tap on a card low on the page opens the details, and they stay", await page.locator("#details").isVisible());
+    if (await page.locator("#details").isVisible()) await page.tap("#close");
+    await page.tap("#fit");
+    await drawn(page, 200);
     for (const at of ["#plans", "#summary", ".bar", "#graph"]) {
       await pinch(await middle(at));
       check(`fingers: a pinch does not zoom the page: ${at} ${await scale()}`, (await scale()) === 1);
@@ -1994,6 +2014,32 @@ await Promise.all([
     await page.waitForSelector("#details:not([hidden])");
     await pinch(await middle("#details"));
     check(`fingers: a pinch on the details does not zoom the page: ${await scale()}`, (await scale()) === 1);
+    // Chromium can't show what Safari does: there each part that scrolls starts again with the default, and only "none" stops a double tap,
+    // or a press that can do something.
+    const wrong = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll("body *")]
+          .filter((e) => {
+            const scrolls = (q) => /auto|scroll/.test(getComputedStyle(q).overflow),
+              touch = getComputedStyle(e).touchAction;
+            let part = e;
+            while (part && !scrolls(part)) part = part.parentElement;
+            return part ? touch !== "pan-x pan-y" || !part.onclick : touch !== "none";
+          })
+          .map((e) => e.id || e.className || e.tagName),
+      );
+    let bad = await wrong();
+    check(`fingers: the details let fingers only scroll, and the rest nothing ${bad.slice(0, 5)}`, !bad.length);
+    const [dx, dy] = await middle("#details");
+    await touch("touchStart", { x: dx, y: dy });
+    for (let i = 1; i <= 10; i++) {
+      await touch("touchMove", { x: dx, y: dy - 10 * i });
+      await page.waitForTimeout(16);
+    }
+    await touch("touchEnd");
+    await page.waitForTimeout(100);
+    const down = await page.locator("#details").evaluate((d) => d.scrollTop);
+    check(`fingers: a finger still scrolls the details: ${down}`, down > 50);
     await page.tap("#close");
     await drawn(page, 200);
     const wide = () => page.evaluate(() => document.querySelector(".card").getBoundingClientRect().width),
@@ -2070,11 +2116,8 @@ await Promise.all([
     await page.waitForSelector(".chooser");
     await pinch(await middle(".chooser"));
     check("fingers: a pinch does not zoom the list", (await scale()) === 1);
-    // In Safari, each part that scrolls starts again with the default. Chromium takes the setting of the page, so the pinches above can't show that.
-    const zooms = await page.evaluate(() =>
-      [...document.querySelectorAll("*")].filter((e) => /auto|manipulation|pinch/.test(getComputedStyle(e).touchAction)).map((e) => e.id || e.className || e.tagName),
-    );
-    check(`fingers: no part of the page lets fingers zoom it ${zooms.slice(0, 5)}`, !zooms.length);
+    bad = await wrong();
+    check(`fingers: the list lets fingers only scroll ${bad.slice(0, 5)}`, !bad.length);
     const own = await page.evaluate(() => ["#graph", "#view canvas", "#divide"].map((s) => getComputedStyle(document.querySelector(s)).touchAction));
     check(
       `fingers: the views and the line between them do all themselves: ${own}`,

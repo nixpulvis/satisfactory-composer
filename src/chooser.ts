@@ -51,8 +51,9 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
   shut?.();
   const back = document.activeElement as HTMLElement | null,
     input = el("input", { type: "search", placeholder: "Name or item", ariaLabel: "Find a blueprint or a machine", autocomplete: "off" }),
-    list = el("div", { className: "choices" }),
-    rest = el("div", { className: "choices rest" }),
+    // Without an onclick, a double tap zooms the page on an iPhone. See touch-action in page.css.
+    list = el("div", { className: "choices", onclick: () => {} }),
+    rest = el("div", { className: "choices rest", onclick: () => {} }),
     head = tabs?.head.element,
     home = head?.parentElement,
     known = (tabs?.list ?? []).flatMap((t) => t.parts.map((p) => p.part)),

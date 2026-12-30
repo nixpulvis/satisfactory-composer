@@ -3596,6 +3596,22 @@ addEventListener("keydown", (e) => {
   }
 });
 const over = (on: boolean) => document.body.classList.toggle("over", on);
+/**
+ * A press in the views can open something below the finger, such as the details. The click that a phone sends after it must not reach that.
+ * A click from the keyboard or from this page has no detail.
+ */
+let inViews = false;
+const isInViews = (e: Event) => !!(e.target as Element).closest?.(".panes");
+addEventListener("pointerdown", (e) => (inViews = isInViews(e)), true);
+addEventListener(
+  "click",
+  (e) => {
+    if (!inViews || !e.detail || isInViews(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  },
+  true,
+);
 addEventListener("dragover", (e) => {
   e.preventDefault();
   over(true);
