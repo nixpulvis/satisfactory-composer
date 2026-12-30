@@ -893,14 +893,6 @@ function moveTo(ids: string[], where: string, choose = true) {
     moveInto(plan, ids, to);
     if (where && choose) pick(to!);
   });
-  if (where === "new") nameOutpost();
-}
-/** The person gives a new outpost its name. The field for it is in Plan. */
-function nameOutpost() {
-  tab = "Plan";
-  detailed = true;
-  showDetails();
-  $("outpost-name").focus();
 }
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
@@ -974,7 +966,6 @@ function askAny(at: [number, number], node?: [number, number]) {
                       pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
                       if (node) drawn();
                     });
-                    nameOutpost();
                   },
                 },
               ]
@@ -2785,23 +2776,33 @@ function buildFor(places: Place[]): Node[] {
   ];
 }
 function outpostDetails(o: Outpost): Node[] {
+  // The title is the field for the name.
   const name = el("input", {
     id: "outpost-name",
     value: o.name,
+    ariaLabel: "Name of the outpost",
+    title: "Rename",
     autocomplete: "off",
-    onchange: () => change(() => (o.name = name.value.trim() || o.name)),
+    onchange() {
+      const text = name.value.trim();
+      if (text && text !== o.name) change(() => (o.name = text));
+      else name.value = o.name;
+    },
     onfocus: () => name.select(),
     onkeydown(e: KeyboardEvent) {
-      if (e.key === "Enter") name.blur();
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      // Esc keeps the old name, as in the tabs, and the details stay open.
+      e.stopPropagation();
+      if (e.key === "Escape") name.value = o.name;
+      name.blur();
     },
   });
   const places = placesIn(plan, o.id);
   return [
-    el("h2", {}, o.name),
+    el("h2", {}, name),
     places.length ? sizeText(places) : el("p", { className: "soft" }, "It is empty. Drag cards onto it, or open it and add some."),
     ...tabbed(
       [
-        el("div", { className: "fields" }, field("Name", name, true)),
         ...tradeLists(tradeOf(plan, sources, result, o.id), "Needs"),
         ...constraints(places),
         el(

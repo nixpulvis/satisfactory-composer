@@ -87,6 +87,14 @@ const holdWorker = () => {
 };
 /** The count and the clock speed in the details, also if the page works them out: "3 at 87.5%". */
 const sizeOf = (page) => page.evaluate(() => ["limit", "clock"].map((id) => ((i) => i.value || i.placeholder)(document.getElementById(id))).join(" at ") + "%");
+/** The title of the open details. That of an outpost is a field. */
+const titleOf = (page) => page.evaluate(() => [...document.querySelectorAll("#details h2")].map((h) => h.querySelector("input")?.value ?? h.textContent).join());
+/** Give the outpost that is chosen a name. */
+const rename = async (page, name) => {
+  await page.click("#outpost-name");
+  await page.keyboard.type(name);
+  await page.keyboard.press("Enter");
+};
 /** The details have two halves: "Plan" and "Build". */
 const half = (page, name) => page.click(`#half-${name}`);
 /** Wait until the page has drawn after a change of size. The views follow their size only with a frame, and a busy computer can need long for one. */
@@ -472,10 +480,7 @@ await Promise.all([
     check("graph: closing them does not go back to the factory", !(await page.isVisible("#details")));
     await card("Iron Plate Constructor x4").locator(".name").click({ button: "right" });
     await page.click("#way [aria-current]");
-    check(
-      "graph: the factory takes the place of a blueprint too",
-      (await page.locator("#details h2").allInnerTexts()).join() === "Plan 1" && !(await page.locator(".card.on").count()),
-    );
+    check("graph: the factory takes the place of a blueprint too", (await titleOf(page)) === "Plan 1" && !(await page.locator(".card.on").count()));
     // The keys still work after a press on a box.
     await half(page, "Build");
     await page.locator("#total [type=checkbox]").first().check();
@@ -504,10 +509,15 @@ await Promise.all([
       .locator(".name")
       .click({ modifiers: ["Shift"] });
     await page.keyboard.press("g");
-    await page.keyboard.type("Steel works");
-    await page.keyboard.press("Enter");
+    const title = page.locator(".details h2 input");
+    check("outposts: a new one does not wait for a name", (await title.inputValue()) === "Outpost 1" && (await page.evaluate(() => !document.activeElement.closest("input"))));
+    await title.click();
+    await page.keyboard.type("Not this");
+    await page.keyboard.press("Escape");
+    check("outposts: Esc in the title keeps the old name", (await title.inputValue()) === "Outpost 1" && (await saved()).outposts[0].name === "Outpost 1");
+    await rename(page, "Steel works");
     const works = page.locator(".card.outpost");
-    check("keys: G makes an outpost, and is not in its name", (await saved()).outposts[0].name === "Steel works");
+    check("keys: G makes an outpost, and its title is the field for its name", (await saved()).outposts[0].name === "Steel works");
     check(
       "outposts: groups two blueprints",
       (await inside()) === 2 && (await page.locator(".card").count()) === 10 && /Steel works[^]*Coal\s+90[^]*Steel Pipe\s+60/.test(await works.innerText()),
@@ -526,7 +536,7 @@ await Promise.all([
     const powers = (await way.locator("span").allInnerTexts()).map(parseFloat);
     check(`outposts: the way back has the power of each level: ${powers}`, powers.length === 2 && powers[1] > 0 && powers[1] < powers[0]);
     await way.locator("[aria-current]").click();
-    check("outposts: the last step opens the details of the outpost", (await page.locator("#details h2").allInnerTexts()).join() === "Steel works");
+    check("outposts: the last step opens the details of the outpost", (await titleOf(page)) === "Steel works");
     await page.click("#close");
     check(`outposts: each view has the way back: ${ways}`, ways.length === 3 && ways.every((w) => w === "Plan 1 Steel works"));
     // The color of its level is the same in the graph and in the way back, and an outpost in it has another one.
@@ -720,7 +730,7 @@ await Promise.all([
       await page.waitForTimeout(400);
       const { x, y, width, height } = await page.locator("#view canvas").boundingBox(),
         middle = [x + width / 2, y + height / 2],
-        name = () => page.locator("#chosen h2").innerText(),
+        name = () => titleOf(page),
         names = [];
       for (let i = 0; i < 4; i++) {
         await page.mouse.click(...middle);
@@ -1766,7 +1776,7 @@ await Promise.all([
       await page.keyboard.press("Enter");
       check("tabs: Enter ends the rename", !(await page.locator(".tab input").count()));
       await page.click("#way [aria-current]");
-      check("tabs: the details have the name of the plan", (await page.locator("#details h2").allInnerTexts()).join() === "Motors");
+      check("tabs: the details have the name of the plan", (await titleOf(page)) === "Motors");
       await page.click("#close");
       await page.reload();
       await cards(9);
@@ -2594,8 +2604,7 @@ await Promise.all([
         .locator(".name")
         .click({ modifiers: ["Shift"] });
       await page.keyboard.press("g");
-      await page.keyboard.type(name);
-      await page.keyboard.press("Enter");
+      await rename(page, name);
       await card(name).locator(".name").dblclick();
     }
     await card("Motor Assembler").getByRole("button", { name: "Open" }).click();
@@ -2608,7 +2617,7 @@ await Promise.all([
     await esc();
     check("inside: Esc closes the details before the outpost", details && !(await page.locator("#details").isVisible()) && (await where()) === "Plan 1 Outer");
     // The last step opens the details of what is open, also in a blueprint.
-    const here = async () => (await page.locator("#way [aria-current]").click(), (await page.locator("#details h2").allInnerTexts()).join());
+    const here = async () => (await page.locator("#way [aria-current]").click(), await titleOf(page));
     await card("Inner").getByRole("button", { name: "Open" }).click();
     await card("Motor Assembler").getByRole("button", { name: "Open" }).click();
     check("inside: the last step opens the details of the blueprint", (await here()) === "Motor Assembler x2");
