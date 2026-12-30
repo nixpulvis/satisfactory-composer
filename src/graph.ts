@@ -16,6 +16,8 @@ export interface Side {
   held?: string;
   fluid: boolean;
   joined: boolean;
+  /** Nothing can connect here, such as at the power of a generator. */
+  free?: boolean;
 }
 export interface Card {
   id: string;
@@ -460,7 +462,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
           b = el(
             "div",
             { className: ["end", out ? "out" : "in", s.fluid ? "fluid" : "", s.joined ? "joined" : ""].join(" ") },
-            dot,
+            ...(s.free ? [] : [dot]),
             el("span", {}, s.name),
             el(
               "small",

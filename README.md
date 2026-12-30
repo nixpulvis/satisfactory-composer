@@ -18,6 +18,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - If things overlap in the 3D view, click again at the same spot to choose the next one there. Then drag to move it.
 - Each outpost has its own settings for Reflow. A new one starts with those of the outpost or the plan that it is in. While an outpost is open, Reflow changes only what is in it, and the rest of the plan stays where it is. If the outpost then needs more space than there is, all of it goes to the nearest free place. Here puts in order only what is directly in the open outpost or plan, and moves each outpost in it as one piece, so an outpost that you arranged by hand stays as it is inside. + Nested shows only if there are such outposts, and puts in order what is in them too, and in the outposts in those, each with its own step. Check Disable reflow, and what is on that level stays where you put it, also with + Nested. An outpost in it has its own setting.
 - Press Add all that it needs, and the page brings the rest of the line. If a machine that is there already can make an item beside its product, and that needs fewer machines, it makes all of it, and a sink takes the product that is too much. Extractors and sinks do not count as machines for this.
+- Add generators, single or in a blueprint. They burn what you connect, and their output is in MW. The game does not save the fuel in a blueprint file, so choose it in the details. The way back at the top left shows how much power the plan needs, and how much its generators make.
 - Send what is left over to an AWESOME Sink, if the game lets you sink it. A fluid that is left over becomes more of what is made from it, if that goes to a sink.
 - Or send it to a Storage Container, for parts that you build with.
 - See the graph, the 3D view, or both. The two are side by side in a wide window, and one above the other in a tall one. Press Both again to change that, and drag the line between them to give one more space. The browser remembers your last choice.
@@ -55,6 +56,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/strands.ts` | How many belts or pipes a connection has, and which rows they join |
 | `src/offers.ts` | What a person can add, with one order and the same headings for all lists |
 | `src/machines.ts` | The single machines, each with the belts and pipes for its recipe |
+| `src/power.ts`, `src/fuels.ts` | The power of generators as an output, and what the generators in a blueprint burn |
 | `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts` | What else is not a blueprint of the game |
 | `src/inside.ts` | The machines in a blueprint, for when it is open |
 | `src/graph.ts`, `src/wires.ts` | The graph |

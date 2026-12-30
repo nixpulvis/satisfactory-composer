@@ -236,7 +236,9 @@
     {"id":"heat-fused-frame","in":[2,2],"out":[1,0],"more":true,"needs":[3,24,30,150],"makes":3},
     {"id":"instant-scrap","in":[2,2],"out":[1,1],"more":true,"needs":[10,50,100,150],"makes":300},
     {"id":"nitro-rocket-fuel","in":[2,2],"out":[1,1],"more":true,"needs":[50,75,100,100],"makes":150},
-    {"id":"turbo-blend-fuel","in":[2,2],"out":[0,1],"more":true,"needs":[15,22.5,22.5,30],"makes":45}
+    {"id":"turbo-blend-fuel","in":[2,2],"out":[0,1],"more":true,"needs":[15,22.5,22.5,30],"makes":45},
+    {"id":"coal-generator","in":[1,1],"out":[0,0],"needs":[30,90],"power":150},
+    {"id":"fuel-generator","in":[0,1],"out":[0,0],"needs":[20],"power":250}
   ],
   "designs": [
     {"name":"smart-plating 2/min","end":"smart-plating:2","item":"Desc_SpaceElevatorPart_1","rate":2,"makes":{"reinforced-plate":2,"rotor":2,"smart-plating:2":2}},

@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { readBlueprint, usualPaint } from "satisfactory-blueprint-viewer/blueprint";
 import { pieceOf } from "satisfactory-blueprint-viewer/plan";
 
 const GUIDE_DIR = path.resolve(process.argv[2] ?? "../satisfactory-guide"),
@@ -19,6 +20,7 @@ const GUIDE_DIR = path.resolve(process.argv[2] ?? "../satisfactory-guide"),
   { ALTS, itemOf } = await data("35-alternates.js"),
   { flow, lanesOf } = await data("4-lanes.js"),
   { DESIGNS, PLAN, needs } = await data("5-designs.js"),
+  { GEN } = await data("8-power.js"),
   { blueprintName } = await data("93-folders.js"),
   // The files of the guide, with the recipes of each item. pack has each building once, because most of them are in many blueprints.
   { pack } = await load("tools/factory.mjs"),
@@ -34,6 +36,35 @@ const GUIDE = [
   ...ALTS.map((it) => ({ id: it.id, item: it, full: true, alt: true })),
 ].map((e) => ({ ...e, name: blueprintName(e.item), size: (BLUEPRINTS[e.item.c].size ?? 32) / 8 }));
 
+/** The power blueprints of the guide. Its files for them are not among those of the items, and they do not say the fuel. */
+const PLANTS = [
+  { id: "coal-generator", name: "Coal Generator", gens: 2, of: GEN.coal },
+  { id: "fuel-generator", name: "Fuel Generator", gens: 1, of: GEN.fuel },
+].map((g) => {
+  const file = fs.readFileSync(path.join(GUIDE_DIR, "blueprints/general", g.name + ".sbp")),
+    b = readBlueprint(g.name, new Uint8Array(file).buffer),
+    round = (v) => (typeof v === "number" ? +v.toFixed(4) : Array.isArray(v) ? v.map(round) : v),
+    // The ids of a file are different each time that somebody saves it.
+    ids = new Map(b.buildings.map((q, i) => [q.id, `${g.id} ${i}`]));
+  files[g.name] = b.buildings.map(
+    ({ id, type, position, rotation, scale, path, top, topTurn, holes, length, paint, ends, wire, line }) =>
+      buildings.push(
+        JSON.parse(
+          JSON.stringify({
+            ...{ id: ids.get(id), type, position: round(position), path: round(path), top: round(top), topTurn: round(topTurn), length, line: round(line) },
+            rotation: rotation.join() === "0,0,0,1" ? undefined : round(rotation),
+            scale: scale.join() === "1,1,1" ? undefined : round(scale),
+            paint: paint === usualPaint(type) ? undefined : paint,
+            wire: wire?.map((end) => ids.get(end)),
+            holes: holes?.map((hole) => hole && ids.get(hole)),
+            ends: ends?.map(({ name, pipe, to }) => ({ name, pipe, to: to && [ids.get(to[0]), to[1]] })),
+          }),
+        ),
+      ) - 1,
+  );
+  return { ...g, full: true, size: b.designer[0] };
+});
+
 const write = (file, lines) => {
   const to = path.join(import.meta.dirname, "..", file);
   fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -47,10 +78,24 @@ const numbers = new Map(),
     if (!numbers.has(i)) numbers.set(i, numbers.size);
     return numbers.get(i);
   };
-const examples = GUIDE.map(({ id, name, full, alt, size }) => ({ id, name, ...(full && { full }), ...(alt && { alt }), size, buildings: files[name].map(numberOf) }));
+const examples = [...GUIDE, ...PLANTS].map(({ id, name, full, alt, size }) => ({
+  id,
+  name,
+  ...(full && { full }),
+  ...(alt && { alt }),
+  size,
+  buildings: files[name].map(numberOf),
+}));
 write("src/example/blueprints.json", `{\n  "buildings": ${rows([...numbers.keys()].map((i) => buildings[i]))},\n  "examples": ${rows(examples)}\n}\n`);
 
 // The numbers of the guide.
+const plants = PLANTS.map(({ id, gens, of: { mw, burn, water } }) => ({
+  id,
+  in: water ? [1, 1] : [0, 1],
+  out: [0, 0],
+  needs: [burn, water].flatMap((v) => (v ? [v * gens] : [])).sort((x, y) => x - y),
+  power: mw * gens,
+}));
 const blueprints = GUIDE.map(({ id, item }) => {
   const lanes = lanesOf(item),
     { i, out } = flow(item),
@@ -93,4 +138,4 @@ const designs = Object.entries(DESIGNS).flatMap(([id, list]) =>
     };
   }),
 );
-write("checks/guide.json", `{\n  "blueprints": ${rows(blueprints)},\n  "designs": ${rows(designs)}\n}\n`);
+write("checks/guide.json", `{\n  "blueprints": ${rows([...blueprints, ...plants])},\n  "designs": ${rows(designs)}\n}\n`);
