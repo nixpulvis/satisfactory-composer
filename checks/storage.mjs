@@ -79,11 +79,14 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
   carries("filling alone", plan({ m: { of: INGOT }, c: box() }, ["m > c"]), [15], { m: 0.5 });
   carries("filling the second of two", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: box(), u: plates(40) }, ["m > c", "c > d", "d > u"]), [75, 75, 60]);
   carries("filling, with a rate for all", plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 100 } }), u: plates(40) }, lines), [100, 60]);
-  r = carries("filling, with a rate that is too low", plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 60 } }), u: plates(40) }, lines), [60, 48]);
-  check(
-    ["c", "u"].every((id) => r.problems.some((q) => q.place === id)),
-    `filling, with a rate that is too low: ${r.problems.map((q) => q.text)}`,
-  );
+  r = carries("filling, with a rate that is too low", plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 60 } }), u: plates(40) }, lines), [60, 60]);
+  check(r.problems.filter((q) => !q.tight).length === 1 && r.problems.some((q) => q.place === "c"), `filling, with a rate that is too low: ${r.problems.map((q) => q.text)}`);
+  // The output comes first, also to one that has no number.
+  carries("filling, with too few machines", plan({ m: { of: INGOT, limit: 2.2 }, c: box(), u: plates(40) }, lines), [66, 60]);
+  carries("filling, and what goes on takes all", plan({ m: { of: INGOT, limit: 6 }, c: box(), u: { of: PLATE } }, lines), [180, 180]);
+  carries("filling, and what goes on has no number", plan({ m: { of: INGOT }, c: box(), u: { of: PLATE } }, lines), [45, 30]);
+  carries("filling beside another user", plan({ m: { of: INGOT, limit: 2 }, c: box(), u: plates(20), v: plates(18) }, [...lines, "m > v"]), [33, 30, 27]);
+  carries("filling, and a depot with a rate", plan({ m: { of: INGOT, limit: 1 }, c: box(), d: { of: DEPOT, asks: { [INGOT]: 25 } } }, ["m > c", "c > d"]), [30, 25]);
   r = work(plan({ m: { of: INGOT, limit: 1 }, c: box(), u: plates(40) }, lines), sources);
   check(
     r.short.every((q) => ["c", "u"].includes(q.id)) && r.problems.some((q) => q.place === "c" && q.text.includes("fills with only")),

@@ -282,7 +282,13 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
     /** Who gets an item that a place has left over. */
     usersOf = (p: Place, item: string) =>
       s.spare[p.id][item] > 0.01 && !leaves(p, item) ? plan.links.filter((l) => l.from === p.id && l.item === item && !toSink(plan, sources, l)).map((l) => l.to) : [],
-    s = solve(all, links, caps),
+    /** What fills a container. Nobody can stop its output, thus this comes after all others. */
+    fillers = new Set(asks.filter((q) => past.fills.includes(q.place)).map((q) => q.id)),
+    s = solve(
+      all.map((q) => (fillers.has(q.id) ? { ...q, goal: undefined } : q)),
+      links,
+      caps,
+    ),
     // Where a set output also goes to a sink, or out of an outpost, it makes all of that output, after the ends of the plan have what they get without that.
     toSinks = places.filter(
       (p) =>
@@ -315,6 +321,10 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
       rest = rest.filter((q) => !last.includes(q));
     }
   };
+  if (fillers.size) {
+    again(new Map([...fillers].map((id) => [id, id])), new Map(), new Map([...fillers].map((id) => [id, 1])));
+    for (const id of fillers) s.reached[id] = s.runs[id];
+  }
   const set = toSinks.map((p) => [p.id, p.goal!.item] as const);
   againInTurn(new Map(set));
   // What a machine makes too much of beside its other product stops it. If something that is made from that goes to a sink, more of it is made.

@@ -24,7 +24,7 @@ export interface Past {
   plan: Plan;
   /** The place of the person that a place of the solver stands for. */
   ownerOf(id: string): string;
-  /** The connections that only the solver has, for what fills the containers. */
+  /** The ends that only the solver has, for what fills the containers, and their connections. */
   fills: string[];
   caps: Cap[];
   held: Held[];
@@ -35,7 +35,7 @@ export interface Past {
 }
 const sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
 
-/** What a container keeps to fill up is an end after it, which asks for that rate. Thus it comes on top of what goes on. */
+/** What a container keeps to fill up is an end after it, which asks for that rate. The id of the end is also that of its connection. */
 function withFills(plan: Plan): { plan: Plan; owner: Map<string, string> } {
   const owner = new Map<string, string>(),
     links: Joint[] = [],

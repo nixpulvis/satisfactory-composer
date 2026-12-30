@@ -3458,11 +3458,11 @@ function addFill(fields: Element, p: Place, item: string) {
       {
         check: (v) =>
           !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v > (p.asks?.[item] ?? Infinity) ? `Only ${rateText(item, p.asks![item])} comes in.` : undefined,
-        props: { placeholder: number(now), title: "How much stays here to fill it, on top of what goes on. Leave it empty to keep only what is left over." },
+        props: { placeholder: number(now), title: "How much stays here to fill it, on top of what goes on, which comes first. Leave it empty to keep only what is left over." },
       },
     );
   fields.append(field("Fill", withUnit(input, unit(item).trim()), true));
-  if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is possible.`);
+  if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is left after what goes on.`);
 }
 /** How many points a sink asks for, from all its items. */
 function pointsField(p: Place): Node {

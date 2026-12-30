@@ -2733,18 +2733,25 @@ await Promise.all([
     check("storage: an industrial one has a depot on top and another connection", (await on()) && (await saved()).links.length === 3);
     await page.keyboard.press("Escape");
     await large.locator(".name").click({ button: "right" });
-    // What fills it comes on top of what goes on, up to what the smelter can make.
+    // What goes on comes first, and what fills it is only what is left.
     const fill = async (v) => {
-      await page.fill("#fill-Desc_IronIngot", v);
-      await page.press("#fill-Desc_IronIngot", "Tab");
-      await drawn(page, 50);
-    };
+        await page.fill("#fill-Desc_IronIngot", v);
+        await page.press("#fill-Desc_IronIngot", "Tab");
+        await drawn(page, 50);
+      },
+      foot = () => large.locator(".foot").innerText();
     await fill("20");
-    check("storage: a rate to fill it", (await saved()).places.some((p) => p.fills?.Desc_IronIngot === 20) && !(await page.locator("#asks .error").count()));
-    check("storage: the card has the rate to fill it", /180\/min\s*20\/min fill/.test(await large.locator(".foot").innerText()));
-    await fill("500");
-    check("storage: a rate to fill it that is too high says so", /Only \d+\/min is possible/.test(await page.locator("#asks").innerText()));
-    check("storage: and so does the card", /\d of 500\/min fill/.test(await large.locator(".foot").innerText()));
+    check("storage: what goes on takes all, thus nothing fills it", /180\/min\s*0 of 20\/min fill/.test(await foot()) && /180/.test(await large.locator(".end.out").innerText()));
+    check("storage: the field says so", /Only 0\/min is left/.test(await page.locator("#asks").innerText()));
+    await page.keyboard.press("Escape");
+    await page.locator(".card", { hasText: "Constructor: Iron Plate" }).locator(".name").click({ button: "right" });
+    await page.fill("#goal", "80");
+    await page.press("#goal", "Tab");
+    await placed(page);
+    check("storage: with less that goes on, it fills", /180\/min\s*20\/min fill/.test(await foot()));
+    await page.keyboard.press("Escape");
+    await large.locator(".name").click({ button: "right" });
+    check("storage: then the field has no error", !(await page.locator("#asks .error").count()));
     for (let i = 0; i < 2; i++) await page.click("#undo");
     check("storage: without the rate again", !(await saved()).places.some((p) => p.fills));
     await page.uncheck("#industrial");
