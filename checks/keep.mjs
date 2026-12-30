@@ -72,7 +72,7 @@ for (let n = 0; n < COUNT; n++) {
     check(now[0] === was[0], `factory ${n}, Here in ${level} at step ${spread}: something outside moved`);
     check(now.slice(1).join() === was.slice(1).join(), `factory ${n}, Here in ${level ?? "the factory"} at step ${spread}: an outpost changed inside`);
   }
-  // Where Reflow is off, what is directly there stays also with All. What is in an outpost there gets an order, unless it is off in it too.
+  // Where Reflow is off, what is directly there stays also with + Nested. What is in an outpost there gets an order, unless it is off in it too.
   for (let press = 0; press < 4; press++) {
     for (const o of [plan, ...plan.outposts]) o.fixed = int(2) === 0;
     for (let i = 0; i < 3; i++) {
@@ -89,7 +89,7 @@ for (let n = 0; n < COUNT; n++) {
       others = level ? plan.places.filter((p) => !placesIn(plan, level).includes(p)) : [],
       was = [spots(others), look(), spots(plan.places)],
       meant = pairs(plan, r.copies),
-      name = `factory ${n}, All in ${level ?? "the plan"} with Reflow off in ${still.map((id) => id ?? "the plan")}`;
+      name = `factory ${n}, + Nested in ${level ?? "the plan"} with Reflow off in ${still.map((id) => id ?? "the plan")}`;
     (outpostOf(plan, level) ?? plan).reflow = "all";
     run();
     check(spots(others) === was[0], `${name}: something outside moved`);

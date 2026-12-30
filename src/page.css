@@ -520,6 +520,16 @@ button.icon {
 #controls > [data-a="labels"][aria-pressed="true"] {
   border-color: var(--or);
 }
+/* On a phone, the words need the room at their sides. */
+@container (max-width: 430px) {
+  #reflow .split button {
+    padding-inline: 6px;
+  }
+  #controls > [data-a] {
+    padding-inline: 9px;
+    gap: 5px;
+  }
+}
 /* In a narrow view, only the pictures show. The words are still there for a screen reader. */
 @container (max-width: 364px) {
   #controls > [data-a]:not([hidden]) {

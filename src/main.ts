@@ -1691,7 +1691,7 @@ function show() {
     : `Put ${open ? "what is in this outpost" : "the plan"} in order.` +
       (parted ? " Each outpost in it moves as one piece, and stays as it is inside." : "") +
       (open ? " The rest of the plan stays where it is." : "");
-  reflowButton.parts[1].title = `Put in order what is in the outposts${open ? " in this one" : ""} too, each with its own settings. Where Reflow is off, all stays`;
+  reflowButton.parts[1].title = `Put ${open ? "this outpost" : "the plan"} in order, and also what is in the outposts in it, each with its own settings. Where Reflow is off, all stays`;
   $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $<HTMLInputElement>("fixed").checked = $<HTMLInputElement>("spread").disabled = reflowButton.parts[0].disabled = isFixed(plan, open);
@@ -3431,7 +3431,7 @@ const reflowNow = (what: Reflow) => {
 // Its name opens the settings, and the parts do it.
 const reflowButton = splitButton("Reflow", null, [
   { name: "Here", label: "Reflow here", run: () => reflowNow("level") },
-  { name: "All", label: "Reflow all", run: () => reflowNow("all") },
+  { name: "+ Nested", label: "Reflow here and in nested outposts", run: () => reflowNow("all") },
 ]);
 reflowButton.main.id = "reflow-name";
 reflowButton.main.ariaLabel = "Reflow settings";
@@ -3442,7 +3442,7 @@ $("reflow").append(reflowButton.whole);
 {
   const input = $<HTMLInputElement>("spread");
   Object.assign(input, { min: SPREAD.least, max: SPREAD.most, step: 1 });
-  // A setting moves nothing. Here and All use it. One drag over some steps is one change to undo.
+  // A setting moves nothing. Here and + Nested use it. One drag over some steps is one change to undo.
   let going = false;
   input.oninput = () => {
     change(() => ((outpostOf(plan, open) ?? plan).spread = +input.value), !going);
