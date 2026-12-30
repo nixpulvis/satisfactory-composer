@@ -11,7 +11,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Say how many nodes you have. If they are not enough, the miners get a higher clock speed, up to the one that you permit.
 - Add mines, pumps and outposts, and join them with belts, pipes and resource lines. Move or rotate an outpost, and all that is in it goes with it.
 - Stack the copies of a blueprint in rows, columns and floors. If one belt is not enough for a row, the copies stand in more rows, each with a belt of its own.
-- Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Press Reflow or Arrange to put things in order again.
+- Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Then an outpost in the way moves as one piece. Press Reflow or Arrange to put things in order again.
 - Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own. The slider is in the settings that open from the word Reflow, with the mouse on it or a press.
 - Each outpost in the factory has a color of its own, and the outposts in it have a shade near to that. It is the same in the graph, in the 3D view and in the way back. In the 3D view, the box of each blueprint and machine has the color of its outpost too. Blue is only for blueprints: the box of one that is in no outpost is blue.
 - If things overlap in the 3D view, click again at the same spot to choose the next one there. Then drag to move it.
