@@ -1,5 +1,5 @@
 // The list that opens where a person lets go of a connection: the blueprints and the machines that fit there.
-import { el, svg } from "./dom";
+import { el, splitButton, svg } from "./dom";
 
 /** What a row says about its choice, in as few words as possible. */
 export interface Facts {
@@ -68,9 +68,15 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
     },
     halves = (tabs?.list ?? []).map(({ title, parts }) => {
       let last = parts[0].part;
-      const main = el("button", { type: "button", onclick: () => go(last) }, title),
-        some = parts.length > 1 ? parts.map(({ part, name }) => ({ part, b: el("button", { type: "button", onclick: () => go(part) }, name) })) : [],
-        whole = some.length ? el("div", { className: "split", role: "group", ariaLabel: title }, main, ...some.map((s) => s.b)) : main;
+      const ways = parts.length > 1 ? parts : [],
+        split = splitButton(
+          title,
+          () => go(last),
+          ways.map(({ part, name }) => ({ name, run: () => go(part) })),
+        ),
+        { main } = split,
+        some = ways.map(({ part }, i) => ({ part, b: split.parts[i] })),
+        whole = some.length ? split.whole : main;
       return {
         whole,
         /** Without an open part, a search shows all of them, and found has those with results. */

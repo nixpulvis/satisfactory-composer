@@ -12,13 +12,15 @@ export const SPREAD = { least: 0, usual: 2, most: 4 };
 export const outpostOf = (plan: Plan, id: Level): Outpost | undefined => plan.outposts?.find((o) => o.id === id);
 /** The step of an outpost, or of the factory. */
 export const spreadOf = (plan: Plan, level?: Level) => Math.min(SPREAD.most, Math.max(SPREAD.least, Math.round((outpostOf(plan, level) ?? plan).spread ?? SPREAD.usual)));
-/** The outposts that wait for a new order. One that is in another one of them gets it together with that one. */
-export const waitingIn = (plan: Plan) => (plan.outposts ?? []).filter((o) => o.reflow && !pathTo(plan, o.in).some((q) => q.reflow));
+/** The outposts that wait for a new order, the inner ones first, because the order around them needs their size. */
+export const waitingIn = (plan: Plan) =>
+  (plan.outposts ?? []).filter((o) => o.reflow && !pathTo(plan, o.in).some((q) => q.reflow === "all")).sort((a, b) => pathTo(plan, b.id).length - pathTo(plan, a.id).length);
 /** If all blueprints have their places. */
-export const isPlaced = (plan: Plan) => !!plan.manual && !waitingIn(plan).length;
+export const isPlaced = (plan: Plan) => !!plan.manual && !plan.reflow && !waitingIn(plan).length;
 /** All blueprints stay where they are now. */
 export function keepPlaces(plan: Plan) {
   plan.manual = true;
+  delete plan.reflow;
   for (const o of plan.outposts ?? []) delete o.reflow;
 }
 const holder = (plan: Plan, id: string): Level => (plan.places.find((p) => p.id === id) ?? outpostOf(plan, id))?.in;

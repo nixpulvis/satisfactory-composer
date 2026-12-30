@@ -26,7 +26,7 @@ import { mineOf } from "./mines.ts";
 import { isSink, sinkWithRoom, sinksIt, sunkAt, whyNotSunk } from "./sinks.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import type { Vec3 } from "./router.ts";
-import { bundlesAt, outpostOf, shownAs, tradeOf, type Bundle, type Level } from "./outposts.ts";
+import { bundlesAt, outpostOf, pathTo, shownAs, tradeOf, type Bundle, type Level } from "./outposts.ts";
 
 /** A blueprint that a person can use in a plan. */
 export interface Source {
@@ -90,8 +90,10 @@ export interface Outpost {
   /** How far apart the blueprints in it stand, as in Plan. Each outpost has its own. */
   spread?: number;
   /** The person asked for a new order of what is in it, and the page has not done that yet. The rest of the factory stays where it is. */
-  reflow?: boolean;
+  reflow?: Reflow;
 }
+/** What gets a new order: only the level, where each outpost in it moves as one piece, or also all that is in those outposts. */
+export type Reflow = "level" | "all";
 export interface Joint {
   id: string;
   from: string;
@@ -108,6 +110,8 @@ export interface Plan {
   outposts?: Outpost[];
   /** The blueprints have their places, and stay there. Without this, the page puts all of them in order: at first, and when the person asks for it. */
   manual?: boolean;
+  /** The person asked for a new order of the factory without what is in the outposts, and the page has not done that yet. */
+  reflow?: "level";
   /** The same for the cards of the graph. */
   drawn?: boolean;
   /** How far apart the page puts the blueprints: a step of SPREAD in outposts.ts. Without it, the middle one. */
@@ -546,7 +550,8 @@ const overlaps = (boxes: Box[]) =>
 
 /**
  * Move blueprints away from the ones that they stand in. All that is behind a blueprint moves with it, so that the person's order stays, and
- * nothing comes into the space of another one. If before has the old spaces, only those that grew since then make room.
+ * nothing comes into the space of another one. An outpost moves as one piece, unless both blueprints are in it. If before has the old spaces, only
+ * those that grew since then make room.
  */
 export function makeRoom(plan: Plan, sources: Sources, copies: Result["copies"], before?: Spaces) {
   const boxes = boxesOf(plan, sources, copies),
@@ -556,21 +561,36 @@ export function makeRoom(plan: Plan, sources: Sources, copies: Result["copies"],
         // A turn makes nothing larger. The person chose it, and can turn it back.
         return old && old.turn === b.p.turn && [0, 1, 2].some((k) => sizeIn(b, k) > sizeIn(old, k) + 0.1);
       }),
-    );
+    ),
+    name = ([a, b]: readonly [Box, Box]) => a.p.id + " " + b.p.id,
+    // What the person put in the same space stays there.
+    meant = new Set(before && overlaps(boxes).filter((q) => !q.some((b) => grown.has(b))).map(name)), // prettier-ignore
+    paths = new Map(boxes.map((b) => [b, pathTo(plan, b.p.in).map((o) => o.id)]));
   for (;;) {
-    const pair = overlaps(boxes).find((q) => !before || q.some((b) => grown.has(b)));
+    const pair = overlaps(boxes).find((q) => !meant.has(name(q)));
     if (!pair) return;
-    // To the right, or to the front: the one that needs fewer metres.
-    const [move] = [0, 2]
-      .map((k) => {
-        const [a, b] = [...pair].sort((p, q) => p.min[k] - q.min[k]);
-        return { k, a, from: b.min[k], by: Math.ceil((a.max[k] + (k ? GAP : AISLE) - b.min[k]) / GRID) * GRID };
-      })
-      .sort((p, q) => p.by - q.by);
+    // The outposts that have both stay open. Each other one is a piece, and so is a blueprint that is in none of the others.
+    const [p, q] = pair.map((b) => paths.get(b)!),
+      pieces = new Map<string, Box[]>();
     for (const b of boxes) {
-      if (b === move.a || b.min[move.k] < move.from) continue;
-      b.p[move.k ? "z" : "x"] += move.by;
-      for (const v of [b.min, b.max, b.full.min, b.full.max]) v[move.k] += move.by;
+      const id = paths.get(b)!.find((o) => !(p.includes(o) && q.includes(o))) ?? " " + b.p.id;
+      pieces.set(id, [...(pieces.get(id) ?? []), b]);
+    }
+    const all = [...pieces.values()].map((own) => ({ own, min: [0, 1, 2].map((k) => Math.min(...own.map((b) => b.min[k]))) })),
+      two = pair.map((b) => ({ b, piece: all.find((c) => c.own.includes(b))! })),
+      // To the right, or to the front: the one that needs fewer metres.
+      [move] = [0, 2]
+        .map((k) => {
+          const [a, b] = [...two].sort((c, d) => c.piece.min[k] - d.piece.min[k]);
+          return { k, stays: a.piece, from: b.piece.min[k], by: Math.ceil((a.b.max[k] + (k ? GAP : AISLE) - b.b.min[k]) / GRID) * GRID };
+        })
+        .sort((c, d) => c.by - d.by);
+    for (const piece of all) {
+      if (piece === move.stays || piece.min[move.k] < move.from) continue;
+      for (const b of piece.own) {
+        b.p[move.k ? "z" : "x"] += move.by;
+        for (const v of [b.min, b.max, b.full.min, b.full.max]) v[move.k] += move.by;
+      }
     }
   }
 }

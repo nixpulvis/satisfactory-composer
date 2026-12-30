@@ -22,6 +22,15 @@ const r = work(plan, all),
   inner = addOutpost(plan, outer.id),
   other = addOutpost(plan, undefined);
 check([outer, inner, other].map((o) => o.spread).join() === "1,1,1", "a new outpost has the step of where it is");
+{
+  // A copy: a later change of the one around it does not change it.
+  const p = { places: [], links: [], spread: 3 },
+    a = addOutpost(p, undefined);
+  a.spread = 0;
+  const b = addOutpost(p, a.id);
+  a.spread = 4;
+  check([p, a, b].map((o) => o.spread).join() === "3,4,0", `a new outpost has not the step of the outpost around it, but ${b.spread}`);
+}
 // Colors: each outpost in the factory has a hue of its own, keeps it, and gives it to those in it, a little turned. None of them is blue.
 const small = { places: [], links: [] },
   top = HUES.map(() => addOutpost(small, undefined)),
@@ -65,6 +74,7 @@ for (const o of [outer, inner, other]) check(placesIn(plan, o.id).length > 1, `$
 const run = () => {
     const { spots } = reflow({ key: "", plan, sources: all, result: r });
     plan.manual = true;
+    delete plan.reflow;
     for (const o of plan.outposts) delete o.reflow;
     return spots;
   },
@@ -82,7 +92,7 @@ const run = () => {
 run();
 const first = spots();
 for (const o of [outer, inner, other]) {
-  o.reflow = true;
+  o.reflow = "all";
   run();
   check(JSON.stringify([...spots()]) === JSON.stringify([...first]), `${o.id}: Reflow moves what is in order already`);
 }
@@ -92,7 +102,7 @@ for (const o of [inner, other, outer, inner])
       own = new Set(placesIn(plan, o.id).map((p) => p.id)),
       old = spots(),
       others = plan.outposts.filter((q) => q !== o).map((q) => q.spread);
-    Object.assign(o, { spread, reflow: true });
+    Object.assign(o, { spread, reflow: spread % 2 ? "level" : "all" });
     run();
     const now = spots();
     check(
@@ -108,12 +118,12 @@ for (const o of [inner, other, outer, inner])
 // The slider to and fro: with enough space around, the outpost is where it was.
 {
   for (const p of plan.places) if (!placesIn(plan, other.id).includes(p)) p.x -= 4000;
-  other.reflow = true;
+  other.reflow = "level";
   run();
   const start = JSON.stringify([...spots()]);
   for (let i = 0; i < 3; i++)
     for (const spread of [SPREAD.most, SPREAD.least, 1]) {
-      Object.assign(other, { spread, reflow: true });
+      Object.assign(other, { spread, reflow: "level" });
       run();
     }
   check(JSON.stringify([...spots()]) === start, "the outpost creeps away");
@@ -127,8 +137,44 @@ for (const o of [inner, other, outer, inner])
   const sizes = () => boxOf(placesIn(plan, other.id)).map(([a, b]) => Math.round(b - a)).join(), // prettier-ignore
     size = sizes(),
     place = JSON.stringify([...spots()]);
-  arrangeIn(plan, all, r, other.id);
+  arrangeIn(plan, all, r, other.id, "all");
   check(sizes() === size && JSON.stringify([...spots()]) === place, "Reflow in the factory and in the outpost give another order");
   check(!work(plan, all).problems.some((q) => q.tight), "Reflow of the factory: two are in the same space");
+}
+// What the person arranged in an outpost stays when the level around it gets a new order, in the factory and in an outpost with another one in it.
+{
+  const shape = (o) => {
+      const own = placesIn(plan, o.id),
+        [a] = own;
+      return JSON.stringify(own.map((p) => [p.x - a.x, p.y, p.z - a.z, p.turn, p.stack]));
+    },
+    byHand = (o) => {
+      const [a] = placesIn(plan, o.id);
+      a.z += 400;
+      a.turn = (a.turn + 1) % 4;
+    };
+  byHand(inner);
+  byHand(other);
+  for (const [level, kept] of [
+    [plan, [outer, inner, other]],
+    [outer, [inner, other]],
+  ])
+    for (const spread of [4, 0, 2, 1]) {
+      const name = `${level.id ?? "the factory"} around what is arranged by hand, step ${spread}`,
+        was = kept.map(shape);
+      Object.assign(level, { spread, reflow: "level" });
+      run();
+      check(kept.every((o, i) => shape(o) === was[i]), `${name}: an outpost changed inside`); // prettier-ignore
+      check(!work(plan, all).problems.some((q) => q.tight), `${name}: two are in the same space`);
+      looks(plan, all, r, name);
+      const once = JSON.stringify([...spots()]);
+      level.reflow = "level";
+      run();
+      check(JSON.stringify([...spots()]) === once, `${name}: another order the second time`);
+    }
+  const was = shape(other);
+  delete plan.manual;
+  run();
+  check(shape(other) !== was, "Reflow all leaves what is in an outpost");
 }
 finish("Outposts: Reflow in one moves nothing else.");
