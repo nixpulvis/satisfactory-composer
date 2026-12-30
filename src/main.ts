@@ -894,14 +894,6 @@ function moveTo(ids: string[], where: string, choose = true) {
     moveInto(plan, ids, to);
     if (where && choose) pick(to!);
   });
-  if (where === "new") nameOutpost();
-}
-/** The person gives a new outpost its name. The field for it is in Plan. */
-function nameOutpost() {
-  tab = "Plan";
-  detailed = true;
-  showDetails();
-  $("outpost-name").focus();
 }
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
@@ -975,7 +967,6 @@ function askAny(at: [number, number], node?: [number, number]) {
                       pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
                       if (node) drawn();
                     });
-                    nameOutpost();
                   },
                 },
               ]
@@ -2470,7 +2461,7 @@ function wayDetails(): Node[] {
     linesUsed = [...new Set(all.flatMap((w) => w.resourceLine ?? []))],
     parts: Node[] = [
       el("h2", {}, itemName(b.item)),
-      el("p", { className: "big" }, rateText(b.item, flow)),
+      el("p", { className: "soft" }, rateText(b.item, flow)),
       el("p", { className: "soft" }, `${title(b.from)} to ${title(b.to)}`),
       el("div", { className: "fields" }, field("Goes on", select, true)),
       ...partLists([], own),
@@ -2785,22 +2776,35 @@ function buildFor(places: Place[]): Node[] {
   ];
 }
 function outpostDetails(o: Outpost): Node[] {
+  // The title is the field for the name.
   const name = el("input", {
     id: "outpost-name",
+    className: "kind",
     value: o.name,
+    ariaLabel: "Name of the outpost",
+    title: "Rename",
     autocomplete: "off",
-    onchange: () => change(() => (o.name = name.value.trim() || o.name)),
+    onchange() {
+      const text = name.value.trim();
+      // As with the numbers, the next field gets the focus first.
+      if (text && text !== o.name) setTimeout(() => change(() => (o.name = text)));
+      else name.value = o.name;
+    },
     onkeydown(e: KeyboardEvent) {
-      if (e.key === "Enter") name.blur();
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      // Esc keeps the old name, as in the tabs, and the details stay open.
+      e.stopPropagation();
+      if (e.key === "Escape") name.value = o.name;
+      name.blur();
     },
   });
+  name.style.setProperty("--tone", colorOf(plan, o.id));
   const places = placesIn(plan, o.id);
   return [
-    el("h2", {}, o.name),
+    el("h2", {}, name),
     places.length ? sizeText(places) : el("p", { className: "soft" }, "It is empty. Drag cards onto it, or open it and add some."),
     ...tabbed(
       [
-        el("div", { className: "fields" }, field("Name", name, true)),
         ...tradeLists(tradeOf(plan, sources, result, o.id), "Needs"),
         ...constraints(places),
         el(
@@ -2892,8 +2896,13 @@ const heightField = (p: Place) =>
 const layoutPart = (p: Place, rows: Node[] = []) =>
   el("div", { id: "layout" }, el("h3", {}, "Layout"), ...rows, el("div", { className: "fields" }, heightField(p), whereSelect([p.id], p.in)));
 /** One that the plan has only by its name. */
+/** The title of a blueprint or a machine. As on the cards, a blueprint has a line around it. */
+const placeTitle = (p: Place) => {
+  const { name } = sourceOf(p);
+  return el("h2", {}, isSingle(p) ? name : el("span", { className: "kind" }, name));
+};
 const missingDetails = (p: Place): Node[] => [
-  el("h2", {}, sourceOf(p).name),
+  placeTitle(p),
   ...warnings(result.problems.filter((q) => q.place === p.id)),
   el("div", { className: "files" }, ...pickButtons()),
   layoutPart(p),
@@ -2907,7 +2916,7 @@ function sinkDetails(p: Place): Node[] {
     stores = p.source === STORAGE;
   return [
     el("h2", {}, s.name),
-    el("p", { className: "big" }, sinkText(p.id)),
+    el("p", { className: "soft" }, sinkText(p.id)),
     el(
       "p",
       { className: "soft" },
@@ -3134,10 +3143,10 @@ function placeDetails(p: Place): Node[] {
       ", ",
     ),
     head: Node[] = [
-      el("h2", {}, s.name),
+      placeTitle(p),
       el(
         "p",
-        { className: "big" },
+        { className: "soft" },
         // The count and the clock speed are in the fields.
         copies ? size : made.length ? "Not used" : "Makes nothing",
       ),
