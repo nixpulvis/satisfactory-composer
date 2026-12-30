@@ -716,8 +716,9 @@ button.open {
   min-height: 32px;
   font-size: 14px;
 }
+/* graph.ts and main.ts give each outpost its color. */
 .card.outpost {
-  background: #2f3140;
+  background: color-mix(in srgb, var(--tone) 17%, #2a2c33);
 }
 /* The second line of blueprints and outposts. */
 .edge .outer {
@@ -728,13 +729,13 @@ button.open {
   width: calc(var(--w) + 2 * var(--far));
   height: calc(var(--h) + 2 * var(--far));
   rx: 12px;
-  stroke: #6d7189;
+  stroke: var(--tone);
 }
 .card.blueprint .outer {
   stroke: #4a78a8;
 }
 .card.outpost .name {
-  background: #474b63;
+  background: color-mix(in srgb, var(--tone) 58%, #2a2c33);
 }
 .card.gate {
   background: #1b1c20;
@@ -775,7 +776,7 @@ button.open {
   left: 10px;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 20px;
+  gap: 8px 24px;
 }
 .way button {
   position: relative;
@@ -787,8 +788,17 @@ button.open {
 .way button + button::before {
   content: "/";
   position: absolute;
-  left: -14px;
+  left: -16px;
   color: #b3b5be;
+}
+/* As the cards: a second line around what can be open, in the color of its kind. */
+.way :is(.outpost, .blueprint) {
+  box-shadow:
+    0 0 0 2px var(--dk),
+    0 0 0 4px var(--tone, #4a78a8);
+}
+.way .outpost {
+  background: color-mix(in srgb, var(--tone) 58%, #2a2c33);
 }
 .way [aria-current] {
   border-color: var(--or);

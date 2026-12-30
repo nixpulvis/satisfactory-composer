@@ -526,8 +526,27 @@ await Promise.all([
       ways.push((await way.isVisible()) && (await way.innerText()).replace(/\s+/g, " "));
     }
     check(`outposts: each view has the way back: ${ways}`, ways.length === 3 && ways.every((w) => w === "Factory Steel works"));
+    // The color of its level is the same in the graph and in the way back, and an outpost in it has another one.
+    const tone = (e) => e.evaluate((n) => getComputedStyle(n).getPropertyValue("--tone")),
+      outer = await tone(way.locator("button").last());
+    await page.click('#views [value="both"]');
+    await card("Steel Ingot Foundry").locator(".name").click();
+    await card("Steel Pipe Constructor")
+      .locator(".name")
+      .click({ modifiers: ["Shift"] });
+    await page.keyboard.press("g");
+    await page.keyboard.press("Enter");
+    const inner = await tone(works);
+    await works.locator(".name").dblclick();
+    check(`outposts: each level has its color: ${outer} ${inner}`, outer && inner && outer !== inner && (await tone(way.locator("button").last())) === inner);
+    await way.locator("button").nth(1).click();
+    await page.click("#undo");
+    await page.click('#views [value="model"]');
     await way.locator("button").first().click();
     check("outposts: the way back works in the 3D view", !(await way.isVisible()));
+    await page.click('#views [value="both"]');
+    check("outposts: an outer one has the same color as in the way back", (await tone(works)) === outer);
+    await page.click('#views [value="model"]');
     await page.click('#views [value="graph"]');
     await drop(card("Iron Ingot Smelter").locator(".name"), works);
     check("outposts: a drag puts a blueprint in", (await inside()) === 3 && (await sums()) === numbers);
@@ -615,6 +634,58 @@ await Promise.all([
     await page.click("#add-mines");
     check("mines: a button adds them for the raw items", (await saved()).places[1].source === "mine:Desc_OreIron normal MinerMk2" && (await saved()).links.length === 1);
   }),
+  visit(
+    "overlap",
+    "",
+    {
+      before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(
+        JSON.stringify({
+          planner: 1,
+          manual: true,
+          places: [
+            { id: "p1", source: "example:iron-ingot", x: 0, y: 0, z: 0, turn: 0, in: "inner" },
+            { id: "p2", source: "example:iron-ingot", x: 0, y: 0, z: 32, turn: 0, in: "other" },
+          ],
+          links: [],
+          outposts: [
+            { id: "inner", name: "Inner", in: "outer" },
+            { id: "outer", name: "Outer" },
+            { id: "other", name: "Other" },
+          ],
+        }),
+      )}`,
+    },
+    async (page) => {
+      // The ground of the outposts overlaps in the middle of the view. Each click there chooses the next one.
+      const { saved } = toolsOf(page);
+      await page.click("#views [value=model]");
+      await placed(page);
+      await page.click("[data-a=reset]");
+      await page.click("[data-a=top]");
+      await page.waitForTimeout(400);
+      const { x, y, width, height } = await page.locator("#view canvas").boundingBox(),
+        middle = [x + width / 2, y + height / 2],
+        name = () => page.locator("#chosen h2").innerText(),
+        names = [];
+      for (let i = 0; i < 4; i++) {
+        await page.mouse.click(...middle);
+        await page.waitForTimeout(150);
+        names.push(await name());
+      }
+      check(`overlap: clicks choose one after the other: ${names}`, names.join() === "Inner,Other,Outer,Inner");
+      await page.mouse.click(...middle);
+      // The pointer can move a little.
+      await page.mouse.click(middle[0] + 40, middle[1]);
+      check("overlap: a click beside it goes on", (await name()) === "Outer");
+      for (let i = 0; i < 2; i++) await page.mouse.click(...middle);
+      await page.mouse.move(...middle);
+      await page.mouse.down();
+      await page.mouse.move(middle[0] + 150, middle[1], { steps: 4 });
+      await page.mouse.up();
+      const [p1, p2] = (await saved()).places;
+      check(`overlap: a drag moves the one that the click chose: ${[p1.x, p1.z, p2.x, p2.z]}`, p1.x === 0 && p1.z === 0 && (p2.x !== 0 || p2.z !== 32));
+    },
+  ),
   visit("model", "", {}, async (page) => {
     const { add, saved, pull } = toolsOf(page),
       graph = await page.locator("#graph").boundingBox();
