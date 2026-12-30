@@ -865,7 +865,10 @@ button.open {
   background: #fa954922;
   outline: 2px dashed var(--or);
 }
+/* It is as wide as the views, thus a name knows how much room there is. Only the names take a press. */
 .way {
+  flex: 1;
+  pointer-events: none;
   z-index: 2;
   display: flex;
   flex-wrap: wrap;
@@ -874,6 +877,7 @@ button.open {
 }
 .way button {
   position: relative;
+  pointer-events: auto;
   display: grid;
   grid: auto auto / minmax(0, auto) auto;
   max-width: calc(100% - 24px);

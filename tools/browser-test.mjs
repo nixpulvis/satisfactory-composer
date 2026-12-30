@@ -1977,6 +1977,17 @@ await Promise.all([
     await page.setViewportSize(size);
     await page.locator(".chooser .shut").click();
     check("phone: closes the list", !(await page.locator(".chooser").count()));
+    // Each step is as wide as its text, also the only one.
+    const cut = () =>
+      page.locator("#way button").evaluateAll(
+        (all) =>
+          all.filter((b) => {
+            const right = b.getBoundingClientRect().right,
+              range = document.createRange();
+            return [...b.children].some((c) => (range.selectNodeContents(c), c.scrollWidth > c.clientWidth || range.getBoundingClientRect().right > right - 8));
+          }).length,
+      );
+    check("phone: the text of the plan fits in the way back", (await cut()) === 0);
     // The way back from an outpost does not cover the cards.
     await page.locator(".card.outpost").getByRole("button", { name: "Open" }).click();
     for (const v of ["model", "graph"]) {
@@ -1992,6 +2003,7 @@ await Promise.all([
         tops.every((y) => y >= way.y + way.height),
       );
     }
+    check("phone: the text of each step fits", (await cut()) === 0);
     // A long way back takes more than one row, with space between the lines around the names.
     const rows = await page.evaluate(() => {
       const way = document.querySelector("#way"),
@@ -2057,7 +2069,7 @@ await Promise.all([
     if (await page.locator("#details").isVisible()) await page.tap("#close");
     await page.tap("#fit");
     await drawn(page, 200);
-    for (const at of ["#plans", "#way", ".bar", "#graph"]) {
+    for (const at of ["#plans", "#way button", ".bar", "#graph"]) {
       await pinch(await middle(at));
       check(`fingers: a pinch does not zoom the page: ${at} ${await scale()}`, (await scale()) === 1);
     }
