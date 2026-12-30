@@ -507,6 +507,9 @@ await Promise.all([
       outer = await tone(way.locator("button").last());
     await page.click('#views [value="both"]');
     await card("Steel Ingot Foundry").locator(".name").click();
+    // Orange is for what is chosen. The open outpost is not.
+    const edges = await way.locator("button").evaluateAll((all) => all.map((b) => getComputedStyle(b).borderColor));
+    check(`outposts: the way back does not look chosen: ${edges}`, edges.length === 2 && edges[0] === edges[1]);
     await card("Steel Pipe Constructor")
       .locator(".name")
       .click({ modifiers: ["Shift"] });
