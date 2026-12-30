@@ -510,7 +510,17 @@ await Promise.all([
     check("outposts: change no number", (await sums()) === numbers);
     await works.locator(".name").dblclick();
     check("outposts: show what goes out", (await page.locator(".card").count()) === 4 && /Steel Pipe\s+60/.test(await page.locator(".card.gate").last().innerText()));
-    await page.locator("#way button").first().click();
+    // The way back shows once in each view.
+    const way = page.locator("#way"),
+      ways = [];
+    for (const v of ["both", "graph", "model"]) {
+      await page.click(`#views [value="${v}"]`);
+      ways.push((await way.isVisible()) && (await way.innerText()).replace(/\s+/g, " "));
+    }
+    check(`outposts: each view has the way back: ${ways}`, ways.length === 3 && ways.every((w) => w === "Factory Steel works"));
+    await way.locator("button").first().click();
+    check("outposts: the way back works in the 3D view", !(await way.isVisible()));
+    await page.click('#views [value="graph"]');
     await drop(card("Iron Ingot Smelter").locator(".name"), works);
     check("outposts: a drag puts a blueprint in", (await inside()) === 3 && (await sums()) === numbers);
     // The Iron Ingot connection of the outpost goes away, and comes back.
@@ -519,6 +529,23 @@ await Promise.all([
     check("outposts: a pull disconnects", (await saved()).links.length === 10);
     await drop(works.locator(".end.out", { hasText: "Iron Ingot" }).locator("i"), card("Rotor Assembler"));
     check("outposts: a pull connects", (await saved()).links.length === 11 && (await sums()) === numbers);
+    await works.locator(".name").click();
+    // R rotates all that is in it, and nothing else. Four times is all the way round.
+    const spots = async () => (await saved()).places.map(({ id, in: level, x, z, turn }) => ({ id, level, at: [x, z, turn].join() })),
+      before = await spots();
+    await page.keyboard.press("r");
+    await placed(page);
+    const after = await spots();
+    check(
+      "outposts: R rotates all in it, and only that",
+      after.every((q, i) => (q.at !== before[i].at) === (q.level === "o1")),
+    );
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press("r");
+      await placed(page);
+    }
+    check("outposts: four times R changes nothing", JSON.stringify(await spots()) === JSON.stringify(before));
+    check("outposts: rotating changes no number", (await sums()) === numbers);
     await works.locator(".name").click();
     await page.click("#copy");
     await page.keyboard.press("Control+v");
@@ -1530,6 +1557,24 @@ await Promise.all([
     await page.setViewportSize(size);
     await page.locator(".chooser .shut").click();
     check("phone: closes the list", !(await page.locator(".chooser").count()));
+    // The way back from an outpost and the numbers of the factory do not cover each other, nor the cards.
+    await page.locator(".card .name", { hasText: "Steel Ingot Foundry" }).click();
+    await page.locator(".card .name", { hasText: "Steel Pipe Constructor" }).click({ modifiers: ["Shift"] });
+    await page.keyboard.press("g");
+    await page.keyboard.type("Steel works");
+    await page.keyboard.press("Enter");
+    await page.locator(".card.outpost .name").dblclick();
+    for (const v of ["model", "graph"]) {
+      await page.click(`#views [value="${v}"]`);
+      await drawn(page, 200);
+      const [way, sum] = [await page.locator("#way").boundingBox(), await page.locator("#summary").boundingBox()];
+      check(`phone: the numbers do not cover the way back: ${v}`, sum.y + sum.height <= way.y);
+      const tops = await page.locator(".card:visible").evaluateAll((l) => l.map((c) => c.getBoundingClientRect().top));
+      check(
+        `phone: the way back covers no card: ${v}`,
+        tops.every((y) => y >= way.y + way.height),
+      );
+    }
   }),
   visit("pipes", "", {}, async (page) => {
     await page.click("#add");

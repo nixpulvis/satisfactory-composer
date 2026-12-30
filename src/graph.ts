@@ -80,6 +80,8 @@ export interface GraphActions {
   pull(end: End, spot: Spot): void;
   /** Add a blueprint here. */
   add(spot: Spot): void;
+  /** The room that the buttons above the cards need. */
+  above(): number;
 }
 
 /** Blueprints and outposts have something inside to open. Thus they have a second line around them, each kind in its color. */
@@ -203,10 +205,11 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         w = Math.max(...cards.map((c) => c.x + widthOf(c))) - x0,
         h = Math.max(...cards.map((c) => c.y + c.h)) - y0,
         // Room for the buttons above and below the cards.
-        [W, H] = [box.clientWidth, box.clientHeight - 104];
+        top = act.above(),
+        [W, H] = [box.clientWidth, box.clientHeight - top - 52];
       K = Math.max(0.15, Math.min(1, (W - 48) / w, H / h));
       X = (W - w * K) / 2 - x0 * K;
-      Y = 52 + (H - h * K) / 2 - y0 * K;
+      Y = top + (H - h * K) / 2 - y0 * K;
       look();
     };
   /** Move the view if the chosen card is not in sight, because the details take a part of the page. */
@@ -215,7 +218,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     if (!c || !box.clientWidth) return;
     const into = (at: number, size: number, from: number, to: number) => Math.max(from - at, Math.min(0, to - at - size));
     X += into(X + c.x * K, widthOf(c) * K, 16, box.clientWidth - 16);
-    Y += into(Y + c.y * K, c.h * K, 52, box.clientHeight - 52);
+    Y += into(Y + c.y * K, c.h * K, act.above(), box.clientHeight - 52);
     look();
   };
   new ResizeObserver(() => {
