@@ -20,6 +20,8 @@ export interface Card {
   id: string;
   /** A mine is a machine too. A part is a machine in a blueprint: it only shows what is there. A gate stands for what is outside the open outpost. It stays where it is. */
   kind: "blueprint" | "machine" | "part" | "outpost" | "gate" | "sink";
+  /** Which color an outpost has. */
+  tone?: number;
   title: string;
   x: number;
   y: number;
@@ -438,7 +440,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       },
       n = el(
         "div",
-        { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : ""), title: c.warn ?? "" },
+        { className: `card ${c.kind}` + (c.tone === undefined ? "" : ` tone-${c.tone}`) + (on ? " on" : "") + (c.warn ? " warned" : ""), title: c.warn ?? "" },
         edge(opens(c)),
         el("button", { type: "button", className: "name", title: c.title, onclick: (e: MouseEvent) => e.detail || pick(c.id, e) }, c.title),
         el("div", { className: "ends" }, el("div", {}, ...c.inputs.map((s) => end(s, false))), el("div", {}, ...c.outputs.map((s) => end(s, true)))),

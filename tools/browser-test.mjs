@@ -518,8 +518,27 @@ await Promise.all([
       ways.push((await way.isVisible()) && (await way.innerText()).replace(/\s+/g, " "));
     }
     check(`outposts: each view has the way back: ${ways}`, ways.length === 3 && ways.every((w) => w === "Factory Steel works"));
+    // The color of its level is the same in the graph and in the way back, and an outpost in it has another one.
+    const tone = (e) => e.evaluate((n) => getComputedStyle(n).getPropertyValue("--tone")),
+      outer = await tone(way.locator("button").last());
+    await page.click('#views [value="both"]');
+    await card("Steel Ingot Foundry").locator(".name").click();
+    await card("Steel Pipe Constructor")
+      .locator(".name")
+      .click({ modifiers: ["Shift"] });
+    await page.keyboard.press("g");
+    await page.keyboard.press("Enter");
+    const inner = await tone(works);
+    await works.locator(".name").dblclick();
+    check(`outposts: each level has its color: ${outer} ${inner}`, outer && inner && outer !== inner && (await tone(way.locator("button").last())) === inner);
+    await way.locator("button").nth(1).click();
+    await page.click("#undo");
+    await page.click('#views [value="model"]');
     await way.locator("button").first().click();
     check("outposts: the way back works in the 3D view", !(await way.isVisible()));
+    await page.click('#views [value="both"]');
+    check("outposts: an outer one has the same color as in the way back", (await tone(works)) === outer);
+    await page.click('#views [value="model"]');
     await page.click('#views [value="graph"]');
     await drop(card("Iron Ingot Smelter").locator(".name"), works);
     check("outposts: a drag puts a blueprint in", (await inside()) === 3 && (await sums()) === numbers);

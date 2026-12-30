@@ -72,6 +72,8 @@ import {
   tradeOf,
   type Bundle,
   type Clip,
+  TONES,
+  toneOf,
 } from "./outposts";
 import { INSIDE, insideOf, type Inside } from "./inside";
 import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } from "./loaders";
@@ -1235,9 +1237,9 @@ let balls: { place: string; port: Port; at: THREE.Vector3; r: number }[] = [],
   groups = new Map<string, THREE.Object3D>(),
   areas: { id: string; box: THREE.Box3; parts: THREE.Object3D[] }[] = [];
 const FLOOR = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-  EDGE = new THREE.LineBasicMaterial({ color: 0x8d919e }),
+  EDGES = TONES.map((color) => new THREE.LineBasicMaterial({ color })),
   AREA = {
-    off: new THREE.MeshBasicMaterial({ color: 0x2b2e37 }),
+    off: TONES.map((color) => new THREE.MeshBasicMaterial({ color: new THREE.Color(0x26272d).lerp(new THREE.Color(color), 0.16) })),
     on: new THREE.MeshBasicMaterial({ color: 0x3d3327 }),
   };
 
@@ -1325,20 +1327,21 @@ function build(model: Model) {
     const { min, max } = all(places).expandByScalar(12),
       [w, l] = [max.x - min.x, max.z - min.z],
       on = o.id === chosen,
-      floor = new THREE.Mesh(FLOOR, on ? AREA.on : AREA.off),
+      tone = toneOf(plan, o.id),
+      floor = new THREE.Mesh(FLOOR, on ? AREA.on : AREA.off[tone]),
       points = [
         [min.x, min.z],
         [max.x, min.z],
         [max.x, max.z],
         [min.x, max.z],
       ].map(([x, z]) => new THREE.Vector3(x, 0.1, z)),
-      line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), on ? PICKED : EDGE);
+      line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), on ? PICKED : EDGES[tone]);
     floor.scale.set(w, 1, l);
     // The floor of an inner outpost is above the one of the outer outpost.
     floor.position.set(min.x + w / 2, 0.02 * pathTo(plan, o.id).length, min.z + l / 2);
     model.root.add(floor, line);
     areas.push({ id: o.id, box: new THREE.Box3(new THREE.Vector3(min.x, -1, min.z), new THREE.Vector3(max.x, 0, max.z)), parts: [floor, line] });
-    model.label(o.name, [min.x + w / 2, 0, max.z], { sub: "Outpost", color: on ? "#fa9549" : undefined });
+    model.label(o.name, [min.x + w / 2, 0, max.z], { sub: "Outpost", color: on ? "#fa9549" : `#${TONES[tone].toString(16)}` });
   }
   for (const p of placesIn(plan, open)) {
     const s = sourceOf(p),
@@ -1624,9 +1627,13 @@ function show() {
   $("way").hidden = !open && !inside;
   $("way").replaceChildren(
     ...[undefined, ...pathTo(plan, open)].map((o) =>
-      el("button", { type: "button", ariaCurrent: !inside && o?.id === open ? "true" : null, onclick: () => enter(o?.id) }, o?.name ?? "Factory"),
+      el(
+        "button",
+        { type: "button", ariaCurrent: !inside && o?.id === open ? "true" : null, className: o ? `tone-${toneOf(plan, o.id)}` : "", onclick: () => enter(o?.id) },
+        o?.name ?? "Factory",
+      ),
     ),
-    ...(inside ? [el("button", { type: "button", ariaCurrent: "true", onclick: () => enter(inside) }, sourceOf(byId(inside)).name)] : []),
+    ...(inside ? [el("button", { type: "button", ariaCurrent: "true", className: "blueprint", onclick: () => enter(inside) }, sourceOf(byId(inside)).name)] : []),
   );
   showUndo();
   $("redo").hidden = !next.length;
@@ -1829,6 +1836,7 @@ function showGraph() {
       return {
         ...at,
         kind: "outpost",
+        tone: toneOf(plan, c.id),
         title: c.name,
         h: rowsHeight(t.in.size, t.out.size),
         count: places.length ? countText(places) : "Empty",

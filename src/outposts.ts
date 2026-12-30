@@ -56,6 +56,14 @@ export function pathTo(plan: Plan, level: Level): Outpost[] {
   return o ? [...pathTo(plan, o.in), o] : [];
 }
 
+/**
+ * The colors of the outposts: one for each level, so that an outpost never has the color of the one around it. All are purple to pink, because
+ * blue means a blueprint, and orange, green, red and yellow have a meaning too. page.css has the same ones for the cards.
+ */
+export const TONES = [0xa67be8, 0xc673d6, 0xe58fc0];
+/** Which of the colors an outpost has. It is the same one in the graph, in the 3D view and in the way back, also if an outpost is open. */
+export const toneOf = (plan: Plan, id: string) => (pathTo(plan, id).length - 1) % TONES.length;
+
 /** The items that go in and out of an outpost, or of some blueprints by their ids, and how many in a minute. */
 export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Level | Set<string>) {
   const inside = some instanceof Set ? some : new Set(placesIn(plan, some).map((p) => p.id)),

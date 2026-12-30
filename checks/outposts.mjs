@@ -1,8 +1,9 @@
 // Reflow in an outpost: only what is in it moves, it does not stand in the way of the others, and each outpost has its own step of the slider.
+import fs from "node:fs";
 import { pieceOf } from "satisfactory-blueprint-viewer/plan";
 import { arrangeIn } from "../src/arrange.ts";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
-import { SPREAD, addOutpost, placesIn } from "../src/outposts.ts";
+import { SPREAD, TONES, addOutpost, placesIn, toneOf } from "../src/outposts.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { fill, giveWork, makersOf, work } from "../src/plan.ts";
 import { space } from "../src/stack.ts";
@@ -22,6 +23,10 @@ const r = work(plan, all),
   inner = addOutpost(plan, outer.id),
   other = addOutpost(plan, undefined);
 check([outer, inner, other].map((o) => o.spread).join() === "1,1,1", "a new outpost has the step of where it is");
+check(toneOf(plan, outer.id) === toneOf(plan, other.id) && toneOf(plan, inner.id) !== toneOf(plan, outer.id), "each level of outposts has its color");
+// The styles have the same colors as the 3D view.
+const css = fs.readFileSync(new URL("../src/page.css", import.meta.url), "utf8");
+TONES.forEach((c, i) => check(new RegExp(`\\.tone-${i} \\{\\s*--tone: #${c.toString(16)};`).test(css), `page.css has another color for outposts of level ${i + 1}`));
 for (const p of plan.places)
   if (makes(p, "Desc_Rotor")) p.in = outer.id;
   else if (makes(p, "Desc_IronIngot", "Desc_OreIron")) p.in = inner.id;
