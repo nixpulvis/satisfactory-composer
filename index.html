@@ -6,13 +6,13 @@
 <meta name="description" content="Plan a Satisfactory factory with your own blueprints. It works out the ratios and shows the factory in 3D. Your files stay on your computer.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <link rel="icon" href="./icon.svg">
-  <script type="module" crossorigin src="./assets/index-DVKXpIKt.js"></script>
+  <script type="module" crossorigin src="./assets/index-DIoyB-rV.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-BtWAYRI5.css">
 </head>
 <body>
 <main class="stage" id="stage">
 <nav class="plans" id="plans" aria-label="Plans"></nav>
-<section class="panes" aria-label="Factory">
+<section class="panes" aria-label="Plan">
 <div class="pane graph-pane"><div id="graph"></div>
 <p class="bare-outpost" id="bare-outpost" hidden></p>
 <div class="tools"><button id="tidy" title="Put all cards in order">Arrange</button><button id="fit">Show all</button></div></div>
@@ -20,12 +20,12 @@
 <div class="pane model-pane" id="model"><div id="view"></div>
 <div class="working" id="working" role="status" hidden><i></i>Arranging</div>
 <div class="tools" id="controls"><label id="spread-field" title="How close the blueprints stand: the least space, or each chain in a lane of its own">Compact<input type="range" id="spread" aria-label="Space between the blueprints, from compact to one lane for each chain">Chains</label><button id="arrange" title="Put all blueprints in order">Reflow</button><button data-a="top">Top</button><button data-a="reset">Reset view</button><button data-a="labels">Hide labels</button></div></div>
-<div class="empty" id="empty"><h1>Build a factory</h1>
+<div class="empty" id="empty"><h1>Start a plan</h1>
 <p>Add a blueprint or a machine, then drag from its inputs and outputs to add the next.</p>
 <div class="row"><button id="first" class="primary">Add</button><button id="example">Open the example</button></div>
 <p class="soft">You can also drop your own .sbp files here.</p></div>
 <div class="top" id="top"><nav class="way" id="way" aria-label="Open outpost" hidden></nav>
-<button class="summary" id="summary" title="The numbers of the factory"></button>
+<button class="summary" id="summary" title="The numbers of the plan"></button>
 <div class="hint" id="hint" role="status" hidden></div>
 <button class="hint error" id="error" role="alert" title="Close" hidden></button>
 </div>
