@@ -41,6 +41,8 @@ export interface Card {
   outputs: Side[];
   /** Its connections come from a file, thus a person can't change them. */
   fixed?: boolean;
+  /** The plan has only its name, thus there is nothing to open. */
+  missing?: boolean;
   /** A sink also takes items that it does not have yet. */
   accepts?(item: string): boolean;
 }
@@ -459,7 +461,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
                     ]
                   : []),
                 // A blueprint has Open in its details too, for when there is no space here.
-                ...(c.kind === "outpost" || (c.kind === "blueprint" && !c.built && typeof c.set?.speed !== "string")
+                ...(c.kind === "outpost" || (c.kind === "blueprint" && !c.missing && !c.built && typeof c.set?.speed !== "string")
                   ? [el("button", { type: "button", className: "open", ariaLabel: `Open ${c.title}`, onclick: () => act.open(c.id) }, "Open")]
                   : []),
               ),

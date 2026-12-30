@@ -10,7 +10,7 @@ const EXAMPLE = "Example: the blueprint guide",
   KINDS = {
     mine: { part: MACHINERY, title: "Mines and pumps" },
     machine: { part: MACHINERY, title: MACHINERY },
-    sink: { part: MACHINERY, title: "Sinks" },
+    sink: { part: MACHINERY, title: "Sinks and storage" },
     alternate: { part: ALTERNATES, title: ALTERNATES },
     own: { part: BLUEPRINTS, title: "Your blueprints" },
     example: { part: BLUEPRINTS, title: EXAMPLE },

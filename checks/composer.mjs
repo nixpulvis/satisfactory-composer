@@ -12,7 +12,7 @@ import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, rotate, useBeside, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
-import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
+import { SINK, STORAGE_NAME, sinkSource, sinkWithRoom, storageSource } from "../src/sinks.ts";
 import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
 import { check, finish, looks, near } from "./looks.mjs";
 
@@ -534,12 +534,26 @@ for (const item of RAW)
       check(first || lines.some(([from, to]) => from[0] === (back ? W : 0) && Math.abs(to[0] - joint.position[0]) < 2.1), `${name}: nothing comes from the node before it`);
     }
 
+// Two blueprints can share a foundation, but their buildings can't share a place.
+{
+  const id = "steel-ingot",
+    source = { key: id, name: "Foundry", blueprint: exampleBlueprint(id), piece: pieceOf(exampleBlueprint(id)) },
+    { tight, min, max } = source.piece,
+    deep = tight.max[2] - tight.min[2],
+    warns = (by) =>
+      work({ places: [0, by].map((z, i) => ({ id: "p" + i, source: id, x: 0, y: 0, z, turn: 0, limit: 1 })), links: [] }, new Map([[id, source]])).problems.some((q) =>
+        /same space/.test(q.text),
+      );
+  check(deep < max[2] - min[2] && !warns(deep) && warns(deep - 1), "two blueprints on one foundation");
+}
+
 // Chained power: no blueprint of the app keeps a pole, and nothing but the poles and the power lines changes.
 for (const [name, b] of [
   ...EXAMPLES.map((g) => [g.name, exampleBlueprint(g.id)]),
   ...MACHINES.map((m) => [m.name, machineSource(machineKey(m.recipes[0])).blueprint]),
   ...RAW.map((i) => [i, mineSource(mineKey(i)).blueprint]),
   [SINK, sinkSource().blueprint],
+  [STORAGE_NAME, storageSource().blueprint],
 ]) {
   const isPole = (q) => q.type.startsWith("PowerPole"),
     now = chainPower(b).buildings,

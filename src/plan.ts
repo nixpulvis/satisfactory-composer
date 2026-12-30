@@ -23,8 +23,8 @@ import {
 } from "satisfactory-blueprint-viewer/plan";
 import { recipeOf } from "./machines.ts";
 import { mineOf } from "./mines.ts";
-import { isSink, sinkWithRoom, sunkAt, whyNotSunk } from "./sinks.ts";
-import { sizeOf, space } from "./stack.ts";
+import { isSink, sinkWithRoom, sinksIt, sunkAt, whyNotSunk } from "./sinks.ts";
+import { filled, sizeOf, space } from "./stack.ts";
 import type { Vec3 } from "./router.ts";
 import { bundlesAt, outpostOf, shownAs, tradeOf, type Bundle, type Level } from "./outposts.ts";
 
@@ -36,6 +36,8 @@ export interface Source {
   piece: Piece;
   /** The mark of all belts and pipes in the file that a person builds it from, if the blueprint here has others. */
   built?: number;
+  /** The plan has only its name, until the person adds the file (missing.ts). */
+  missing?: true;
 }
 export interface Place {
   id: string;
@@ -111,6 +113,8 @@ export const GRID = 8,
   GAP = 8,
   /** The mines are far from the factory, one after the other. */
   AWAY = 120;
+/** The highest count that a person can set. The page draws each copy, and many more than this stop the browser. */
+export const MOST_COUNT = 1000;
 
 export const newId = (used: { id: string }[]) => {
   let n = used.length + 1;
@@ -176,6 +180,7 @@ export function work(plan: Plan, sources: Sources): Result {
     /** If the item of its goal goes to others. Then the goal is only a limit, and the ends after it say how much they need. */
     passes = (p: Place) => output(p) < Infinity && plan.links.some((l) => l.from === p.id && l.item === p.goal!.item && !toSink(plan, sources, l)),
     aims = (p: Place): Goal | undefined => {
+      if (of(p.id).missing) return;
       if (!p.goal || !passes(p)) return p.goal;
       if (places.some((q) => q.goal && !passes(q) && comesAfter(plan, p.id, q.id))) return;
       return { item: p.goal.item, rate: sources.get(p.source)!.piece.net[p.goal.item], most: true };
@@ -187,7 +192,7 @@ export function work(plan: Plan, sources: Sources): Result {
       // A clock speed that the person set is used, if nothing else says how large the factory is.
       full: p.clock === undefined ? undefined : clock(p),
       // Without a limit, it is one copy at its highest speed.
-      goal: p.goal?.most ? { ...p.goal, rate: p.goal.rate * clock(p) } : aims(p),
+      goal: p.goal?.most && !of(p.id).missing ? { ...p.goal, rate: p.goal.rate * clock(p) } : aims(p),
       // What comes back is not enough. If nothing else brings the item, the rest comes from outside the plan.
       open: plan.links.filter((l) => l.to === p.id && comesBack(plan, sources, l) && !fresh(l)).map((l) => l.item),
     })),
@@ -198,14 +203,14 @@ export function work(plan: Plan, sources: Sources): Result {
     s = solve(stops, links),
     // Where a set output also goes to a sink, it makes all of that output, after the ends of the plan have what they get without that.
     toSinks = places.filter((p) => passes(p) && plan.links.some((l) => l.from === p.id && l.item === p.goal!.item && toSink(plan, sources, l)));
-  /** Solve again with some goals that are as large as possible. All others stay as they are, and so do the runs in most. */
-  const again = (large: Map<string, string>, most = new Map<string, number>()) => {
+  /** Solve again with some goals that are as large as possible. All others stay as they are, also those in kept, and so do the runs in most. */
+  const again = (large: Map<string, string>, kept: Map<string, string>, most: Map<string, number>) => {
     const left = ({ id, piece }: (typeof stops)[number], item: string) =>
         piece.net[item] * s.runs[id] - plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item && !toSink(plan, sources, l) ? s.flows[l.id] : 0), 0),
       { runs, flows, needs, spare } = solve(
         stops.map((q) => {
           const own = large.get(q.id),
-            item = own ?? q.goal?.item,
+            item = own ?? q.goal?.item ?? kept.get(q.id),
             limit = most.has(q.id) ? { limit: most.get(q.id) } : {};
           return !item ? { ...q, ...limit } : { ...q, ...limit, goal: own ? { item, rate: q.piece.net[item], most: true } : { item, rate: left(q, item) } };
         }),
@@ -213,13 +218,21 @@ export function work(plan: Plan, sources: Sources): Result {
       );
     Object.assign(s, { runs, flows, needs, spare });
   };
+  /** The same from the ends of the plan back to its start. Thus what goes to a sink does not take the parts of a set output after it. */
+  const againInTurn = (items: Map<string, string>, most = new Map<string, number>()) => {
+    for (let rest = [...items]; rest.length;) {
+      const last = rest.filter(([a]) => !rest.some(([b]) => comesAfter(plan, a, b) && !comesAfter(plan, b, a)));
+      again(new Map(last), items, most);
+      rest = rest.filter((q) => !last.includes(q));
+    }
+  };
   const set = toSinks.map((p) => [p.id, p.goal!.item] as const);
-  if (set.length) again(new Map(set));
+  againInTurn(new Map(set));
   // What a machine makes too much of beside its other product stops it. If something that is made from that goes to a sink, more of it is made.
   const over = places.filter((p) => Object.keys(s.spare[p.id]).some((i) => usersOf(p, i).length)),
     users = places.filter((q) => over.some((p) => p !== q && Object.keys(s.spare[p.id]).some((i) => usersOf(p, i).some((u) => comesAfter(plan, u, q.id))))),
     sunk = new Map(users.flatMap((q) => plan.links.filter((l) => l.from === q.id && toSink(plan, sources, l)).map((l) => [q.id, l.item] as const)));
-  if (sunk.size) again(new Map([...sunk, ...set]), new Map(over.map((p) => [p.id, s.runs[p.id]])));
+  if (sunk.size) againInTurn(new Map([...sunk, ...set]), new Map(over.map((p) => [p.id, s.runs[p.id]])));
   // All nodes that the person has come first, and then the clock speed.
   const copies = Object.fromEntries(places.map((p) => [p.id, copiesOf(s.runs[p.id], { clock: clock(p), have: p.limit })])),
     short = shortfalls(stops, links, s).map(({ id, by }): Short => {
@@ -242,13 +255,14 @@ export function work(plan: Plan, sources: Sources): Result {
     problems: Result["problems"] = [];
   let power = 0,
     machines = 0;
+  for (const p of places) if (of(p.id).missing) problems.push({ place: p.id, text: `${of(p.id).name} needs its file. Add the .sbp file with this name.` });
   for (const p of places) {
     const { copies: n, speed } = copies[p.id],
       { piece, name } = of(p.id);
     load[p.id] = { power: n * piecePower(piece, speed), makes: n * speed * piece.makes, machines: n * piece.machines.reduce((a, g) => a + g.count, 0) };
     power += load[p.id].power;
     machines += load[p.id].machines;
-    if (p.goal && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
+    if (p.goal && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
       const by = short.find((q) => q.id === p.id)?.by ?? [],
         why = by.map((q) =>
           q.id === p.id
@@ -323,7 +337,9 @@ export function work(plan: Plan, sources: Sources): Result {
     }
   }
   for (const [a, b] of overlaps(boxesOf(plan, sources, copies)))
-    problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} stand in the same space. One of them must move.`, tight: true });
+    // The size of one without its file is only a guess.
+    if (!of(a.p.id).missing && !of(b.p.id).missing)
+      problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} stand in the same space. One of them must move.`, tight: true });
   return {
     ...s,
     copies,
@@ -385,7 +401,7 @@ export function mendLinks(plan: Plan, sources: Sources) {
   }
 }
 /** If something can come in: the blueprint needs it, or a sink takes it. */
-export const takes = (s: Source, item: string) => s.piece.net[item] < 0 || (isSink(s) && sinkPoints(item) > 0);
+export const takes = (s: Source, item: string) => s.piece.net[item] < 0 || sinksIt(s, item);
 /** The items that can go from one opening to the other. */
 export function common(a: Source, from: Port, b: Source, to: Port): string[] {
   return Object.keys(a.piece.net).filter((i) => a.piece.net[i] > 0 && takes(b, i) && canCarry(from, i) && canCarry(to, i));
@@ -420,7 +436,7 @@ export function connect(plan: Plan, sources: Sources, from: Place, to: Place, it
   const [a, b] = [from, to].map((p) => sources.get(p.source)!),
     out = ports.from ?? portFor(plan, from, a, item, true),
     into = ports.to ?? portFor(plan, to, b, item, false);
-  if (isSink(b) && !sinkPoints(item)) return whyNotSunk(item);
+  if (isSink(b) && !sinksIt(b, item)) return whyNotSunk(item, b);
   if (!out) return `${a.name} has no opening where ${itemName(item)} comes out.`;
   if (!into) return `${b.name} has no opening that takes ${itemName(item)}.`;
   plan.links = plan.links.filter((l) => !(l.from === from.id && l.to === to.id && l.item === item));
@@ -449,7 +465,8 @@ export function giveWork(plan: Plan, sources: Sources) {
     const s = sources.get(p.source),
       item = s && mainItem(s),
       feeds = feedsOthers(plan, sources, p.id);
-    if (p.goal && !p.goal.auto) continue;
+    // Without its file, nobody knows what it makes. The goal waits for that.
+    if (s?.missing || (p.goal && !p.goal.auto)) continue;
     delete p.goal;
     if (item && !feeds) p.goal = workOf(p, s, item);
   }
@@ -503,16 +520,21 @@ export function toFree(plan: Plan, sources: Sources, copies: Result["copies"], .
   }
 }
 
-interface Box {
-  min: Vec3;
-  max: Vec3;
+interface Box extends Space {
+  /** The space of the buildings alone. */
+  full: Space;
   p: Place;
 }
 const boxesOf = (plan: Plan, sources: Sources, copies: Result["copies"]): Box[] =>
-  plan.places.flatMap((p) => (sources.has(p.source) ? [{ p, ...space(p, sources.get(p.source)!, copies[p.id].copies) }] : []));
-/** The pairs that stand in each other. */
+  plan.places.flatMap((p) => {
+    const s = sources.get(p.source);
+    return s ? [{ p, ...space(p, s, copies[p.id].copies), full: filled(p, s, copies[p.id].copies) }] : [];
+  });
+/** The pairs whose buildings stand in each other. Two blueprints can share a foundation. */
 const overlaps = (boxes: Box[]) =>
-  boxes.flatMap((a, i) => boxes.slice(i + 1).flatMap((b) => ([0, 1, 2].every((k) => a.min[k] < b.max[k] - 0.1 && b.min[k] < a.max[k] - 0.1) ? [[a, b] as const] : [])));
+  boxes.flatMap((a, i) =>
+    boxes.slice(i + 1).flatMap((b) => ([0, 1, 2].every((k) => a.full.min[k] < b.full.max[k] - 0.1 && b.full.min[k] < a.full.max[k] - 0.1) ? [[a, b] as const] : [])),
+  );
 
 /**
  * Move blueprints away from the ones that they stand in. All that is behind a blueprint moves with it, so that the person's order stays, and
@@ -540,12 +562,14 @@ export function makeRoom(plan: Plan, sources: Sources, copies: Result["copies"],
     for (const b of boxes) {
       if (b === move.a || b.min[move.k] < move.from) continue;
       b.p[move.k ? "z" : "x"] += move.by;
-      b.min[move.k] += move.by;
-      b.max[move.k] += move.by;
+      for (const v of [b.min, b.max, b.full.min, b.full.max]) v[move.k] += move.by;
     }
   }
 }
-type Space = Pick<Box, "min" | "max">;
+interface Space {
+  min: Vec3;
+  max: Vec3;
+}
 type Spaces = Map<string, Space & { turn: number }>;
 const sizeIn = ({ min, max }: Space, k: number) => max[k] - min[k];
 /** The space of each place, for makeRoom. */
@@ -806,6 +830,8 @@ export function forward(plan: Plan, sources: Sources) {
 /** The size of a card in the graph. */
 export const CARD = { w: 280, head: 40, row: 42, foot: 48, gap: 110, above: 24, loop: 16 };
 export const rowsHeight = (ins: number, outs: number) => CARD.head + CARD.row * Math.max(1, ins, outs) + CARD.foot;
+/** The items of the openings that the connections of a blueprint without its file tell about. */
+export const knownItems = ({ ports }: Piece, out: boolean) => [...new Set(ports.filter((q) => q.out === out).flatMap((q) => q.items))];
 /** The height of the card of a place or an outpost. */
 export function cardHeight(plan: Plan, sources: Sources, result: Result, id: string) {
   const p = plan.places.find((q) => q.id === id);
@@ -814,7 +840,9 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
     return rowsHeight(t.in.size, t.out.size);
   }
   if (isSink(sources.get(p.source))) return rowsHeight(sunkAt(plan, id).length, 0);
-  const v = Object.values(sources.get(p.source)!.piece.net),
+  const { piece, missing } = sources.get(p.source)!;
+  if (missing) return rowsHeight(knownItems(piece, false).length, knownItems(piece, true).length);
+  const v = Object.values(piece.net),
     out = v.filter((n) => n > 0).length;
   return rowsHeight(v.length - out, out);
 }

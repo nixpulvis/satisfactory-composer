@@ -9,6 +9,21 @@ export type Level = string | undefined;
 export const outpostOf = (plan: Plan, id: Level): Outpost | undefined => plan.outposts?.find((o) => o.id === id);
 const holder = (plan: Plan, id: string): Level => (plan.places.find((p) => p.id === id) ?? outpostOf(plan, id))?.in;
 
+/** Take out what no plan of the page has, because the page follows the outposts up to the factory: one that is not there, or that is in itself. */
+export function mendOutposts(plan: Plan) {
+  const all = Array.isArray(plan.outposts) ? plan.outposts : [];
+  for (const q of [...plan.places, ...all]) if (q.in && !all.some((o) => o.id === q.in)) delete q.in;
+  for (const o of all) {
+    const seen = new Set([o.id]);
+    for (let at = o; at.in; at = all.find((q) => q.id === at.in)!) {
+      if (seen.has(at.in)) {
+        delete at.in;
+        break;
+      }
+      seen.add(at.in);
+    }
+  }
+}
 /** What stands for a blueprint or an outpost at a level: itself, the outpost that has it, or nothing if it is not in there. */
 export function shownAs(plan: Plan, id: string, level: Level): string | undefined {
   for (let at = id; ;) {
@@ -36,6 +51,12 @@ export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Leve
     // What comes to a sink from another part of the factory.
     if (isSink(sources.get(p.source)))
       for (const l of plan.links) if (l.to === p.id && !inside.has(l.from)) all.in.set(l.item, (all.in.get(l.item) ?? 0) + (result.flows[l.id] ?? 0));
+    // Nobody knows what a blueprint without its file makes, but its connections show.
+    if (sources.get(p.source)!.missing)
+      for (const l of plan.links) {
+        if (l.to === p.id && !inside.has(l.from)) all.in.set(l.item, all.in.get(l.item) ?? 0);
+        if (l.from === p.id && !inside.has(l.to)) all.out.set(l.item, all.out.get(l.item) ?? 0);
+      }
     for (const [item, v] of Object.entries(sources.get(p.source)!.piece.net)) {
       const out = v > 0,
         links = plan.links.filter((l) => l.item === item && (out ? l.from : l.to) === p.id),

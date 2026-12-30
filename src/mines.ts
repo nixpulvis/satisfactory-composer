@@ -83,6 +83,8 @@ export function mineSource(key: string): Source | undefined {
       ...piece,
       min: [0, 0, 0],
       max: [W, 20, L],
+      // The miner or the pump takes all of it.
+      tight: { min: [0, 0, 0], max: [W, 20, L] },
       // Only the end of the row is free. The belt gets the level that it needs.
       ports: piece.ports.filter((p) => p.out && p.at[0] > W / 2).map((p) => ({ ...p, id: "out", most: (pipe ? PIPES : BELTS).at(-1)! })),
     },
