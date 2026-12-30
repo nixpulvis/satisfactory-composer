@@ -843,6 +843,7 @@ await Promise.all([
       await half(page, "Build");
       const texts = (await page.locator("#changes li").allTextContents()).join(" / ");
       check(`ends: says which input comes in at the other end: ${texts}`, /Wire in[^/]*other end/.test(texts) && !/Steel Pipe in[^/]*other end/.test(texts));
+      if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
     },
   ),
   // A long row: the belts near its opening are faster than those of the file, and the details say which ones.
