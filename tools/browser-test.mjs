@@ -2730,14 +2730,14 @@ await Promise.all([
     await add("Iron Ore Mine");
     await card("Iron Ore Mine").locator(".end.out .dot").click();
     await choose(/^Smart Splitter/);
-    check("smart: three outputs without a rule", /Left output\s+Center output\s+Right output/.test(await smart.innerText()));
+    check("smart: three outputs for any item", /Any item\s+Left\s+Any item\s+Center\s+Any item\s+Right/.test(await smart.innerText()));
     // Something else comes on the same belt.
     await smart.locator(".end.in .dot").last().click();
     await choose(/^Copper Ore Mine/);
     await out(0).locator(".dot").click();
     check("smart: an output offers what comes in", /Iron Ore or Copper Ore/.test(await page.locator(".chooser").innerText()));
     await choose(/^Smelter: Iron Ingot/);
-    check("smart: a connection sets the item", (await state()).rules.left === "Desc_OreIron" && /^Iron Ore/.test((await out(0).innerText()).trim()));
+    check("smart: a connection sets the item", (await state()).rules.left === "Desc_OreIron" && /^Iron Ore\s+Left · /.test((await out(0).innerText()).trim()));
     await out(2).locator(".dot").click();
     await choose(/^AWESOME Sink/);
     // The rule in the details decides what goes there.
@@ -2807,6 +2807,10 @@ await Promise.all([
     await page.keyboard.press("Delete");
     await placed(page);
     check("empty: its line goes away with it", (await saved()).belts.length === 1);
+    check(
+      "empty: the output is for any item again",
+      /Any item\s+Right$/.test((await smart.innerText()).split("240/min")[0].trim()) && !(await saved()).places.find((p) => p.source === "smart splitter").rules.right,
+    );
     // A pull from one empty card to another one connects them, and a right click on the line takes that away.
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 4);

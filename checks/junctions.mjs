@@ -152,7 +152,7 @@ work(plan({ m: { of: MERGER }, n: { of: MERGER } }, ["m > n", "n > m"]), sources
       const p = plan({ ...places, ...more }, into),
         t = p.places.find((q) => q.id === "t");
       for (const line of lines) check(!join(p, line), `smart: ${line}`);
-      for (const [side, rule] of Object.entries(rules)) setRule(p, sources, t, side, rule);
+      for (const [side, rule] of Object.entries(rules)) setRule(p, sources, t, side, rule, true);
       giveWork(p, sources);
       return { p, t };
     },
@@ -164,9 +164,16 @@ work(plan({ m: { of: MERGER }, n: { of: MERGER } }, ["m > n", "n > m"]), sources
   lies("smart", p);
   check(!join(p, "t > c") && out(p) === `center y ${COPPER},left c ${ORE},left x ${ORE}`, `smart: two at one output: ${out(p)}`);
   check(
-    /no output of the Smart Splitter lets Iron Screw|No output/i.test((setRule(p, sources, t, "right", ORE), join(p, `t > c of ${SCREW}`))),
+    /no output of the Smart Splitter lets Iron Screw|No output/i.test((setRule(p, sources, t, "right", ORE, true), join(p, `t > c of ${SCREW}`))),
     "smart: all outputs are for other items",
   );
+  const again = made(["t > x"], { right: "overflow" });
+  disconnect(
+    again.p,
+    again.p.links.filter((l) => l.from === "t"),
+  );
+  setRule(again.p, sources, again.t, "center", "any", true);
+  check(JSON.stringify(again.t.rules) === JSON.stringify({ right: "overflow" }), `smart: for any item again: ${JSON.stringify(again.t.rules)}`);
   // The signs of the model.
   const [body] = withRules(junctionSource(SMART).blueprint, { left: ORE, right: "overflow" }).buildings;
   check(body.rules.map((r) => `${r.output} ${r.rule} ${r.item ?? ""}`.trim()).join() === `Output3 item ${ORE},Output1 none,Output2 overflow`, "smart: the signs");

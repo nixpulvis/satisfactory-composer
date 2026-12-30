@@ -8,7 +8,7 @@ import { unit } from "./power.ts";
 import { GENERAL, SMART, isGeneral, isJunction, isSink, sunkAt } from "./sinks.ts";
 
 export type Output = "left" | "center" | "right";
-/** For each output, the id of an item or one of GENERAL. An output without a rule lets nothing through, as None in the game. */
+/** For each output, the id of an item or one of GENERAL. An output without a rule is still for any item: what is connected to it decides. */
 export type Rules = Partial<Record<Output, string>>;
 export const ruleName = (rule: string) => GENERAL[rule] ?? itemName(rule);
 /** The outputs from left to right, as somebody sees them who looks along the belt, with their names in the blueprint. */
@@ -87,7 +87,11 @@ export function sendAll(plan: Plan, sources: Sources, from: Place, to: Place, po
   sortSmart(plan, sources);
 }
 /** Give an output a rule, or none. What it is connected to stays, if it takes the new item. */
-export function setRule(plan: Plan, sources: Sources, p: Place, side: Output, rule?: string) {
+export function setRule(plan: Plan, sources: Sources, p: Place, side: Output, rule?: string, chosen = false) {
+  const rest = (p.chosen ?? []).filter((q) => q !== side);
+  // Any item is what an output has anyway.
+  p.chosen = chosen && rule && rule !== "any" ? [...rest, side] : rest;
+  if (!p.chosen.length) delete p.chosen;
   const port = portOf(side),
     old = plan.links.filter((l) => l.from === p.id && l.fromPort === port),
     belts = (plan.belts ?? []).filter((l) => l.from === p.id && l.fromPort === port);
@@ -140,7 +144,14 @@ export function sortSmart(plan: Plan, sources: Sources) {
           own = () => plan.links.filter((l) => l.from === p.id && l.fromPort === port),
           items = new Set(own().map((l) => l.item)),
           all = belts.filter((l) => l.from === p.id && l.fromPort === port).map((l) => l.to);
-        if (!items.size && !all.length) continue;
+        if (!items.size && !all.length) {
+          // Without a connection, it is for any item again, unless the person chose what it lets through.
+          const rule = p.rules?.[side];
+          if (!rule || p.chosen?.includes(side) || p.sends?.[rule]) continue;
+          p.rules = { ...p.rules };
+          delete p.rules[side];
+          continue;
+        }
         // A plan from outside can have connections without a rule.
         if (!p.rules?.[side]) p.rules = { ...p.rules, [side]: items.size === 1 ? [...items][0] : "any" };
         if (isGeneral(p.rules![side]))

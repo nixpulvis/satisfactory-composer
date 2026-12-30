@@ -1020,8 +1020,10 @@ function joinOutput(end: End, other: string, at: [number, number], on?: string) 
     join = (items: string[], rule?: string) => {
       let bad: string | undefined;
       change(() => {
-        if (rule) setRule(plan, sources, p, side, rule);
-        for (const item of items) for (const q of meant({ id: other, item, out: false })) bad ??= connect(plan, sources, p, q, item, { from: portAt(end) });
+        // The first one is enough for a general rule, which then brings the others.
+        for (const item of rule ? [items.find((i) => !Object.values(p.rules ?? {}).includes(i)) ?? items[0]] : items)
+          for (const q of meant({ id: other, item, out: false })) bad ??= connect(plan, sources, p, q, item, { from: portAt(end) });
+        if (rule && !bad) setRule(plan, sources, p, side, rule);
       });
       fail(bad);
     };
@@ -2204,8 +2206,8 @@ function smartOutputs(p: Place): Side[] {
       own = bundles.filter((b) => b.from === p.id && b.port === port);
     return {
       item: rule && !isGeneral(rule) ? rule : "",
-      name: rule ? ruleName(rule) : `${name} output`,
-      rate: own.length ? `${number(own.reduce((sum, b) => sum + flowOf(b), 0))}/min` : "",
+      name: ruleName(rule ?? "any"),
+      rate: [name, ...(own.length ? [`${number(own.reduce((sum, b) => sum + flowOf(b), 0))}/min`] : [])].join(" · "),
       fluid: false,
       joined: own.length > 0 || !!plan.belts?.some((l) => l.from === p.id && l.fromPort === port),
       port,
@@ -3701,13 +3703,13 @@ function smartDetails(p: Place): Node[] {
         port = portOf(side),
         links = plan.links.filter((l) => l.from === p.id && l.fromPort === port),
         rateOfAll = (all: typeof links) => all.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0),
-        option = (value: string, text: string) => el("option", { value, selected: value === (rule ?? "") }, text),
+        option = (value: string, text: string) => el("option", { value, selected: value === (rule ?? "any") }, text),
         select = el(
           "select",
-          { id: `output-${side}`, onchange: () => change(() => setRule(plan, sources, p, side, select.value || undefined)) },
-          option("", "None"),
+          { id: `output-${side}`, onchange: () => change(() => setRule(plan, sources, p, side, select.value, true)) },
+          option("any", GENERAL.any),
           ...items.map((i) => option(i, itemName(i))),
-          ...Object.entries(GENERAL).map(([value, text]) => option(value, text)),
+          ...Object.entries(GENERAL).flatMap(([value, text]) => (value === "any" ? [] : [option(value, text)])),
         );
       return [
         field(`${name} output`, select, true),

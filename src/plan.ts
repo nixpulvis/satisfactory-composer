@@ -25,7 +25,7 @@ import { recipeOf } from "./machines.ts";
 import { pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
 import { asksOf, isJunction, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, takesParts, whyNotSunk, SMART } from "./sinks.ts";
-import { OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Rules } from "./smart.ts";
+import { OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
@@ -89,6 +89,8 @@ export interface Place {
   points?: number;
   /** Only for a Smart Splitter: what each output lets through. */
   rules?: Rules;
+  /** The outputs with a rule that the person chose in the details. The others follow from what is connected. */
+  chosen?: Output[];
 }
 export interface Outpost {
   id: string;

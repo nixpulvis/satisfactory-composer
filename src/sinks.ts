@@ -31,7 +31,7 @@ export const SPLITTER = "splitter";
 export const SMART = "smart splitter";
 export const isJunction = (key?: string) => key === MERGER || key === SPLITTER || key === SMART;
 /** The rules of its outputs that are for no item of their own, in the words of the game. */
-export const GENERAL: Record<string, string> = { any: "Any", undefined: "Any Undefined", overflow: "Overflow" };
+export const GENERAL: Record<string, string> = { any: "Any item", undefined: "Any Undefined", overflow: "Overflow" };
 export const isGeneral = (rule?: string) => !!rule && Object.hasOwn(GENERAL, rule);
 /** One where the page chooses the opening of each belt. At a Smart Splitter, the person does. */
 export const picksSides = (key?: string) => key === MERGER || key === SPLITTER;
