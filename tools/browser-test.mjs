@@ -2523,7 +2523,12 @@ await Promise.all([
     for (let i = 1; i <= 6; i++) await touch("touchMove", at(0, cx + 20 + 5 * i, cy + 40), at(1, x, y + 15 * i));
     await turn();
     await page.waitForTimeout(100);
-    const to = await place();
+    // On a slow computer, the last step of the finger comes later.
+    let to = await place();
+    for (let i = 0; i < 20 && Math.abs(to.x - from.x - 50) >= 3; i++) {
+      await page.waitForTimeout(100);
+      to = await place();
+    }
     check(`fingers: a second finger and the wheel do not move the graph while a card moves: ${await look()}`, (await look()).join() === still.join());
     check(`fingers: the card follows its finger: ${to.x - from.x}, ${to.y - from.y}`, Math.abs(to.x - from.x - 50) < 3 && Math.abs(to.y - from.y - 40) < 3);
     await touch("touchEnd");
