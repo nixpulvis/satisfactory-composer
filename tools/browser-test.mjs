@@ -136,7 +136,7 @@ const toolsOf = (page) => {
       await page.mouse.move(x, y, { steps: 5 });
       await page.mouse.up();
     },
-    sums = async () => (await total()).split(/^(?:Belts|Blueprints)$/m)[0].split(/^Makes$/m)[1],
+    sums = async () => (await total()).split(/^(?:Belts|Blueprints)$/m)[0].split(/^Outputs$/m)[1],
     drop = async (from, to) => {
       await drawn(page, 100);
       const q = await to.boundingBox();
@@ -485,7 +485,7 @@ await Promise.all([
     await page.click("#summary");
     check(
       "graph: the factory takes the place of a blueprint too",
-      (await page.locator("#details h2").allInnerTexts()).join() === "Factory" && !(await page.locator(".card.on").count()),
+      (await page.locator("#details h2").allInnerTexts()).join() === "Plan 1" && !(await page.locator(".card.on").count()),
     );
     // The keys still work after a press on a box.
     await half(page, "Build");
@@ -525,7 +525,7 @@ await Promise.all([
       await page.click(`#views [value="${v}"]`);
       ways.push((await way.isVisible()) && (await way.innerText()).replace(/\s+/g, " "));
     }
-    check(`outposts: each view has the way back: ${ways}`, ways.length === 3 && ways.every((w) => w === "Factory Steel works"));
+    check(`outposts: each view has the way back: ${ways}`, ways.length === 3 && ways.every((w) => w === "Plan 1 Steel works"));
     // The color of its level is the same in the graph and in the way back, and an outpost in it has another one.
     const tone = (e) => e.evaluate((n) => getComputedStyle(n).getPropertyValue("--tone")),
       outer = await tone(way.locator("button").last());
@@ -855,7 +855,7 @@ await Promise.all([
     const several = await page.locator("#chosen").innerText();
     check(
       `details: several blueprints: ${several.split("\n").slice(0, 3)}`,
-      /^3 chosen/.test(several) && /MW/.test(several) && /Makes\s+Stator/.test(several) && !/Steel Pipe\s/.test(several),
+      /^3 chosen/.test(several) && /MW/.test(several) && /Outputs\s+Stator/.test(several) && !/Steel Pipe\s/.test(several),
     );
     check("details: their clock speeds are different", (await page.getAttribute("#clock", "placeholder")) === "Different");
     await put("#clock", 200);
@@ -1229,7 +1229,7 @@ await Promise.all([
     const unused = () => page.locator("#unused").innerText();
     check(
       `impossible: says which clock speed sets the size: ${await unused()}`,
-      /^Only [\d.]+% is needed, because Stator Assembler x2 at 250% sets the size of the factory\. Use 200% here instead$/.test(await unused()) &&
+      /^Only [\d.]+% is needed, because Stator Assembler x2 at 250% sets the size of the plan\. Use 200% here instead$/.test(await unused()) &&
         /at [\d.]+% of 200%/.test(await chosen.innerText()),
     );
     await page.click("#size-by");
@@ -1466,6 +1466,10 @@ await Promise.all([
       await page.locator(".tab .plan-name", { hasText: "Plan 2" }).click();
       await page.keyboard.type("Motors");
       await page.keyboard.press("Enter");
+      check("tabs: Enter ends the rename", !(await page.locator(".tab input").count()));
+      await page.click("#summary");
+      check("tabs: the details have the name of the plan", (await page.locator("#details h2").allInnerTexts()).join() === "Motors");
+      await page.click("#close");
       await page.reload();
       await cards(11);
       check("tabs: a reload keeps the names and the open plan", (await names()) === "Plan 1,Motors" && (await page.locator(".tab [aria-current]").innerText()) === "Motors");
@@ -2176,7 +2180,7 @@ await Promise.all([
     }
     check(`inside: the edges of the cards are on full pixels at each zoom: ${between}`, between === 0);
     check("inside: joins them to what comes in and goes out", (await gates.count()) === 2 && (await page.locator(".wires .hit").count()) === 6);
-    check("inside: the way back has its name", (await page.locator("#way").innerText()).replace(/\s+/g, " ") === "Factory Motor Assembler x2");
+    check("inside: the way back has its name", (await page.locator("#way").innerText()).replace(/\s+/g, " ") === "Plan 1 Motor Assembler x2");
     const model = await picture();
     check("inside: the 3D view shows only this blueprint", model !== factory);
     await page.locator(".card.part .name").first().click();
@@ -2187,19 +2191,19 @@ await Promise.all([
     await page.locator(".wires .hit").first().dispatchEvent("contextmenu");
     check("inside: the numbers of the factory do not cover the way back", !(await page.locator("#summary").isVisible()));
     check("inside: nobody can add or remove something", (await page.locator("#add").isDisabled()) && JSON.stringify(await saved()) === plan);
-    await page.locator("#way button", { hasText: "Factory" }).click();
+    await page.locator("#way button", { hasText: "Plan 1" }).click();
     check("inside: goes back to the factory", (await page.locator(".card").count()) === 11 && !(await page.locator("#way").isVisible()));
     const { x, y } = await card("Rotor Assembler").locator(".name").boundingBox();
     await page.mouse.dblclick(x + 30, y + 10);
     check("inside: a double-click opens it too", /Rotor Assembler/.test(await page.locator("#way").innerText()));
     // Esc takes one step back: what is chosen, then the blueprint, then each outpost.
     const esc = () => page.keyboard.press("Escape"),
-      where = async () => ((await page.locator("#way").isVisible()) ? (await page.locator("#way").innerText()).replace(/\s+/g, " ") : "Factory");
+      where = async () => ((await page.locator("#way").isVisible()) ? (await page.locator("#way").innerText()).replace(/\s+/g, " ") : "Plan 1");
     await page.locator(".card.part .name").first().click();
     await esc();
     check("inside: Esc first lets go of the machine", !(await page.locator(".card.part.on").count()) && /Rotor Assembler/.test(await where()));
     await esc();
-    check(`inside: Esc goes back to the factory: ${await where()}`, (await where()) === "Factory" && (await page.locator(".card").count()) === 11);
+    check(`inside: Esc goes back to the factory: ${await where()}`, (await where()) === "Plan 1" && (await page.locator(".card").count()) === 11);
     for (const name of ["Outer", "Inner"]) {
       await card("Motor Assembler").locator(".name").click();
       await card("Rotor Assembler")
@@ -2216,12 +2220,12 @@ await Promise.all([
     await esc();
     check("inside: Esc closes only the menu", !(await page.locator("#menu").isVisible()) && (await where()) === steps[0]);
     for (let i = 0; i < 3; i++) steps.push((await esc(), await where()));
-    check(`inside: Esc goes up one level at a time: ${steps}`, steps.join() === "Factory Outer Inner Motor Assembler x2,Factory Outer Inner,Factory Outer,Factory");
+    check(`inside: Esc goes up one level at a time: ${steps}`, steps.join() === "Plan 1 Outer Inner Motor Assembler x2,Plan 1 Outer Inner,Plan 1 Outer,Plan 1");
     await page.locator(".card.outpost").getByRole("button", { name: "Open" }).click();
     await page.locator(".card.outpost .name").click();
     const details = await page.locator("#details").isVisible();
     await esc();
-    check("inside: Esc closes the details before the outpost", details && !(await page.locator("#details").isVisible()) && (await where()) === "Factory Outer");
+    check("inside: Esc closes the details before the outpost", details && !(await page.locator("#details").isVisible()) && (await where()) === "Plan 1 Outer");
   }),
   visit("machines", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
@@ -2255,7 +2259,7 @@ await Promise.all([
     const titles = await page.locator(".choices h3").allInnerTexts();
     check(
       `machines: stand below the name of their machine, and mines are at the top: ${titles}`,
-      titles[0] === "Mines and pumps" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Sinks and storage",
+      titles[0] === "Extractors" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Sinks and storage",
     );
     const top = await page
       .locator(".choices")
@@ -2345,7 +2349,7 @@ await Promise.all([
     // The purity of the node is in the details, thus the list has one mine.
     await card("Smelter: Iron Ingot").locator(".end.in .dot").click();
     const mine = await page.locator(".choices button, .choices h3").allInnerTexts();
-    check(`machines: a mine is first for its ore, and there is one: ${mine.slice(0, 2)}`, mine[0] === "Mines and pumps" && mine.filter((t) => / Mine\b/.test(t)).length === 1);
+    check(`machines: a mine is first for its ore, and there is one: ${mine.slice(0, 2)}`, mine[0] === "Extractors" && mine.filter((t) => / Mine\b/.test(t)).length === 1);
     await page.keyboard.press("Escape");
     // Another recipe keeps the connections for its items.
     await card("Constructor: Iron Plate").locator(".name").click();

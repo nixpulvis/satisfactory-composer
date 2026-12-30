@@ -8,7 +8,7 @@ export const MACHINERY = "Machines",
 const EXAMPLE = "Example: the blueprint guide",
   /** All lists have this order, and these headings. The part is the tab in Add. */
   KINDS = {
-    mine: { part: MACHINERY, title: "Mines and pumps" },
+    mine: { part: MACHINERY, title: "Extractors" },
     machine: { part: MACHINERY, title: MACHINERY },
     sink: { part: MACHINERY, title: "Sinks and storage" },
     alternate: { part: ALTERNATES, title: ALTERNATES },
