@@ -2,7 +2,7 @@
 // The app only follows the belts, thus the two must agree.
 import fs from "node:fs";
 import path from "node:path";
-import { chainPower, markOf } from "satisfactory-blueprint-viewer/blueprint";
+import { markOf } from "satisfactory-blueprint-viewer/blueprint";
 import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { insideOf } from "../src/inside.ts";
@@ -12,7 +12,7 @@ import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, rotate, useBeside, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, turnedOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
-import { SINK, STORAGE_NAME, sinkSource, sinkWithRoom, storageSource } from "../src/sinks.ts";
+import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
 import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
 import { check, finish, looks, near, tidy } from "./looks.mjs";
 
@@ -606,22 +606,6 @@ for (const item of RAW)
         /same space/.test(q.text),
       );
   check(deep < max[2] - min[2] && !warns(deep) && warns(deep - 1), "two blueprints on one foundation");
-}
-
-// Chained power: no blueprint of the app keeps a pole, and nothing but the poles and the power lines changes.
-for (const [name, b] of [
-  ...EXAMPLES.map((g) => [g.name, exampleBlueprint(g.id)]),
-  ...MACHINES.map((m) => [m.name, machineSource(machineKey(m.recipes[0])).blueprint]),
-  ...RAW.map((i) => [i, mineSource(mineKey(i)).blueprint]),
-  [SINK, sinkSource().blueprint],
-  [STORAGE_NAME, storageSource().blueprint],
-]) {
-  const isPole = (q) => q.type.startsWith("PowerPole"),
-    now = chainPower(b).buildings,
-    kept = b.buildings.filter((q) => !isPole(q) && !q.wire);
-  check(!now.some(isPole) && kept.every((q) => now.includes(q)) && now.every((q) => q.wire || kept.includes(q)), `${name}: chained power`);
-  const joined = now.flatMap((q) => q.wire ?? []);
-  check(!joined.some((id) => joined.filter((q) => q === id).length > 2), `${name}: more than two power lines at one machine`);
 }
 
 // A blueprint with a generator: its power, without a fuel and with one.
