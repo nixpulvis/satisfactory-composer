@@ -101,6 +101,15 @@ const closePlan = async (page, which = ".tab:has([aria-current]) .close") => {
   await page.click(".sure [value=close]");
   await page.waitForFunction((c) => !c.isConnected, cross);
 };
+/** The example without its outpost, for the visits that need each blueprint of it in the graph. */
+const flatExample = async (page) => {
+  await page.click("#example");
+  await placed(page);
+  await page.locator(".card.outpost .name").click();
+  await page.getByRole("button", { name: "Take apart" }).click();
+  for (const id of ["#tidy", "#arrange"]) await page.click(id);
+  await placed(page);
+};
 /** Remove all that is in the plan. The plan itself stays. */
 const removeCards = async (page) => {
   while (await page.evaluate(() => document.querySelector("#close").checkVisibility())) await page.click("#close");
@@ -173,8 +182,7 @@ await Promise.all([
     await page.click("#add");
     await page.waitForFunction(() => document.querySelectorAll(".choices button").length > 50);
     await page.keyboard.press("Escape");
-    await page.click("#example");
-    await placed(page);
+    await flatExample(page);
     await page.waitForTimeout(500);
     check("app: draws the example", await drawsModel(page));
     const plates = await page.locator("#view .lb").evaluateAll((l) => l.map((e) => e.firstChild.textContent));
@@ -472,10 +480,18 @@ await Promise.all([
     await page.click("#close");
   }),
   visit("outposts", "", {}, async (page) => {
-    const { more, saved, card, sums, drop } = toolsOf(page);
+    const { clear, more, saved, card, sums, drop } = toolsOf(page);
     // Outposts: group two blueprints, look inside, put one more in, and connect the outpost.
     await page.click("#example");
     await placed(page);
+    check("outposts: the example has one", /Iron Ore\s+90[^]*Steel Pipe\s+60/.test(await card("Steel Works").innerText()) && (await page.locator(".card").count()) === 9);
+    // The second press opens it, and then the empty graph is below the pointer.
+    await card("Steel Works").locator(".name").dblclick();
+    await page.waitForTimeout(300);
+    check("outposts: a double-click opens it, and adds nothing", (await page.locator(".card").count()) === 5 && !(await page.locator(".chooser").count()));
+    await page.keyboard.press("Escape");
+    await clear();
+    await flatExample(page);
     const numbers = await sums(),
       inside = async () => (await saved()).places.filter((q) => q.in === "o1").length;
     await card("Steel Ingot Foundry").locator(".name").click();
@@ -641,8 +657,7 @@ await Promise.all([
   visit("mines", "", {}, async (page) => {
     const { text, total, shut, add, clear, more, saved, card, sums } = toolsOf(page);
     // Mines and resource lines: the example has both. A mine changes with its node, and a connection can go on the ground.
-    await page.click("#example");
-    await placed(page);
+    await flatExample(page);
     const lines = async () => [...(await total()).matchAll(/ m, (\d+) lines?/g)].reduce((sum, m) => sum + +m[1], 0);
     check("mines: the example has three", (await page.locator(".name", { hasText: / Mine$/ }).count()) === 3 && !(await sums()).includes("Needs from outside"));
     check("resource lines: join the mines", (await lines()) === 4 && /Resource lines[^]*Coal Mine to Steel Ingot Foundry\s+\d+ m/.test(await total()));
@@ -859,8 +874,7 @@ await Promise.all([
         await page.click("#close");
         await page.click("#summary");
       };
-    await page.click("#example");
-    await placed(page);
+    await flatExample(page);
     await page.click("#summary");
     check("details: no constraints at first", !(await page.locator("#constraints").count()));
     await open("Stator Assembler");
@@ -1037,8 +1051,7 @@ await Promise.all([
         const now = await saved();
         return [...(spots(now, n) === spots(old, n) ? [] : ["3D view"]), ...(nodes(now, n) === nodes(old, n) ? [] : ["graph"])].join(" and ");
       };
-    await page.click("#example");
-    await placed(page);
+    await flatExample(page);
     const first = await saved();
     await open("Rotor Assembler");
     await put("#limit", 3);
@@ -1302,8 +1315,7 @@ await Promise.all([
       values = () => page.locator(".stack input").evaluateAll((l) => l.map((i) => i.value || i.placeholder)),
       chosen = () => page.locator(".stack input").evaluateAll((l) => l.some((i) => i.value));
     check("layout: no Reflow without a factory", !(await page.locator("#reflow").isVisible()));
-    await page.click("#example");
-    await placed(page);
+    await flatExample(page);
     await page.locator(".card .name", { hasText: "Rotor Assembler" }).click();
     check(`layout: Reflow puts nine copies in rows: ${await values()}`, (await values()).join() === "3,3,1");
     const needs = () => page.locator("#stack-needs").textContent(),
@@ -1477,10 +1489,7 @@ await Promise.all([
               document.querySelector("#arrange").click();
             }
           }, list);
-      await page.click("#example");
-      await placed(page);
-      await page.click("#arrange");
-      await placed(page);
+      await flatExample(page);
       const usual = await saved();
       await page.evaluate(() =>
         new MutationObserver((_, o) => {
@@ -1575,7 +1584,7 @@ await Promise.all([
       await page.waitForTimeout(500);
       check("tabs: a layout of another plan changes nothing here", (await stored()) === first);
       await tab("Plan 2");
-      await cards(11);
+      await cards(9);
       check("tabs: draws the other plan", await drawsModel(page));
 
       // Each plan has its own steps to undo, and its own view of the graph.
@@ -1588,7 +1597,7 @@ await Promise.all([
       await cards(1);
       check("tabs: undo is only for the plan that shows", !(await page.locator("#undo").isVisible()));
       await tab("Plan 2");
-      await cards(11);
+      await cards(9);
       check("tabs: the plan and its view are as before", (await second()) === before && (await view()) === at);
       await page.click("#undo");
       check("tabs: undo works after coming back", (await page.locator("#empty").isVisible()) && (await stored()) === first);
@@ -1602,7 +1611,7 @@ await Promise.all([
       check("tabs: the details have the name of the plan", (await page.locator("#details h2").allInnerTexts()).join() === "Motors");
       await page.click("#close");
       await page.reload();
-      await cards(11);
+      await cards(9);
       check("tabs: a reload keeps the names and the open plan", (await names()) === "Plan 1,Motors" && (await page.locator(".tab [aria-current]").innerText()) === "Motors");
 
       // Close it, and take that back.
@@ -1620,7 +1629,7 @@ await Promise.all([
       await page.keyboard.press("Enter");
       check(
         "tabs: Enter is Cancel, and no key goes to the plan behind the question",
-        (await gone()) && (await names()) === "Plan 1,Motors" && (await page.locator(".card").count()) === 11,
+        (await gone()) && (await names()) === "Plan 1,Motors" && (await page.locator(".card").count()) === 9,
       );
       await cross.click();
       await page.keyboard.press("Escape");
@@ -1634,11 +1643,11 @@ await Promise.all([
       await closePlan(page, "[aria-label='Close Motors']");
       check("tabs: closes a plan that does not show, and the open one stays", (await page.locator(".card").count()) === 1 && (await stored()) === first);
       await page.click("#undo");
-      await cards(11);
+      await cards(9);
       check("tabs: undo brings back that one too", (await names()) === "Plan 1,Motors" && spots(await second()) === spots(before));
       await page.click("#new-plan");
       await tab("Motors");
-      await cards(11);
+      await cards(9);
       await page.click("[aria-label='Close Plan 2']");
       check("tabs: an empty plan closes without a question", !(await page.locator(".sure").count()) && (await names()) === "Plan 1,Motors");
       await placed(page);
@@ -1646,7 +1655,7 @@ await Promise.all([
       await cards(1);
       check("tabs: closes a plan", (await names()) === "Plan 1" && !(await stored(" plan " + (await list()).tabs[1]?.id)));
       await page.click("#undo");
-      await cards(11);
+      await cards(9);
       check("tabs: undo brings back a closed plan", (await names()) === "Plan 1,Motors" && spots(await second()) === spots(before));
       check("tabs: undo is then for the plan again", !(await page.locator("#undo").isVisible()));
 
@@ -1654,7 +1663,7 @@ await Promise.all([
       const file = (name, text) => page.setInputFiles("#open", { name, mimeType: "application/json", buffer: Buffer.from(text) });
       await file("bad.json", "{}");
       await page.waitForSelector("#error:visible");
-      check("tabs: a bad file changes nothing", (await names()) === "Plan 1,Motors" && (await page.locator(".card").count()) === 11);
+      check("tabs: a bad file changes nothing", (await names()) === "Plan 1,Motors" && (await page.locator(".card").count()) === 9);
       await file("From a file.json", first);
       await cards(1);
       check("tabs: a file gets its own tab", (await names()) === "Plan 1,Motors,From a file");
@@ -1685,11 +1694,11 @@ await Promise.all([
 
       // The only plan makes place for a new one with the first name, and undo takes that back too.
       await page.click("#example");
-      await cards(11);
+      await cards(9);
       await closePlan(page);
       check("tabs: a new Plan 1 comes after the old one", (await names()) === "Plan 1" && (await page.locator("#empty").isVisible()));
       await page.keyboard.press("Control+z");
-      await cards(11);
+      await cards(9);
       check("tabs: undo brings back the only plan", (await names()) === "Plan 1" && (await list()).tabs.length === 1);
     },
   ),
@@ -1943,7 +1952,7 @@ await Promise.all([
     const views = await page.locator(".panes").boundingBox();
     check("phone: the details are below the views", Math.abs(views.y + views.height - d.y) < 2 && views.height > 300);
     await page.click("#close");
-    check("phone: shows the graph", (await page.locator(".card").count()) === 11 && (await page.locator("#graph").isVisible()));
+    check("phone: shows the graph", (await page.locator(".card").count()) === 9 && (await page.locator("#graph").isVisible()));
     // The list to add from fills the width, and has a button to close it.
     await page.click("#add");
     const size = page.viewportSize(),
@@ -1961,12 +1970,7 @@ await Promise.all([
     await page.locator(".chooser .shut").click();
     check("phone: closes the list", !(await page.locator(".chooser").count()));
     // The way back from an outpost and the numbers of the factory do not cover each other, nor the cards.
-    await page.locator(".card .name", { hasText: "Steel Ingot Foundry" }).click();
-    await page.locator(".card .name", { hasText: "Steel Pipe Constructor" }).click({ modifiers: ["Shift"] });
-    await page.keyboard.press("g");
-    await page.keyboard.type("Steel works");
-    await page.keyboard.press("Enter");
-    await page.locator(".card.outpost .name").dblclick();
+    await page.locator(".card.outpost").getByRole("button", { name: "Open" }).click();
     for (const v of ["model", "graph"]) {
       await page.click(`#views [value="${v}"]`);
       await drawn(page, 200);
@@ -2296,7 +2300,7 @@ await Promise.all([
       card = (name) => page.locator(".card", { hasText: name });
     await page.click("#example");
     await placed(page);
-    check("inside: only blueprints and outposts open", (await page.locator(".card .open").count()) === 8);
+    check("inside: only blueprints and outposts open", (await page.locator(".card .open").count()) === 7);
     const plan = JSON.stringify(await saved()),
       factory = await picture();
     await card("Motor Assembler").getByRole("button", { name: "Open" }).click();
@@ -2342,7 +2346,7 @@ await Promise.all([
     check("inside: the numbers of the factory do not cover the way back", !(await page.locator("#summary").isVisible()));
     check("inside: nobody can add or remove something", (await page.locator("#add").isDisabled()) && JSON.stringify(await saved()) === plan);
     await page.locator("#way button", { hasText: "Plan 1" }).click();
-    check("inside: goes back to the factory", (await page.locator(".card").count()) === 11 && !(await page.locator("#way").isVisible()));
+    check("inside: goes back to the factory", (await page.locator(".card").count()) === 9 && !(await page.locator("#way").isVisible()));
     const { x, y } = await card("Rotor Assembler").locator(".name").boundingBox();
     await page.mouse.dblclick(x + 30, y + 10);
     check("inside: a double-click opens it too", /Rotor Assembler/.test(await page.locator("#way").innerText()));
@@ -2353,7 +2357,7 @@ await Promise.all([
     await esc();
     check("inside: Esc first lets go of the machine", !(await page.locator(".card.part.on").count()) && /Rotor Assembler/.test(await where()));
     await esc();
-    check(`inside: Esc goes back to the factory: ${await where()}`, (await where()) === "Plan 1" && (await page.locator(".card").count()) === 11);
+    check(`inside: Esc goes back to the factory: ${await where()}`, (await where()) === "Plan 1" && (await page.locator(".card").count()) === 9);
     for (const name of ["Outer", "Inner"]) {
       await card("Motor Assembler").locator(".name").click();
       await card("Rotor Assembler")
@@ -2362,14 +2366,14 @@ await Promise.all([
       await page.keyboard.press("g");
       await page.keyboard.type(name);
       await page.keyboard.press("Enter");
-      await page.locator(".card.outpost .name").dblclick();
+      await card(name).locator(".name").dblclick();
     }
     await card("Motor Assembler").getByRole("button", { name: "Open" }).click();
     const steps = [await where()];
     for (let i = 0; i < 3; i++) steps.push((await esc(), await where()));
     check(`inside: Esc goes up one level at a time: ${steps}`, steps.join() === "Plan 1 Outer Inner Motor Assembler x2,Plan 1 Outer Inner,Plan 1 Outer,Plan 1");
-    await page.locator(".card.outpost").getByRole("button", { name: "Open" }).click();
-    await page.locator(".card.outpost .name").click();
+    await card("Outer").getByRole("button", { name: "Open" }).click();
+    await card("Inner").locator(".name").click();
     const details = await page.locator("#details").isVisible();
     await esc();
     check("inside: Esc closes the details before the outpost", details && !(await page.locator("#details").isVisible()) && (await where()) === "Plan 1 Outer");
