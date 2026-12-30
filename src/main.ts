@@ -848,6 +848,8 @@ function enter(id: string | undefined) {
   show();
   graph.fit();
 }
+/** Where the way back leads from the open blueprint or outpost. Nothing is the whole factory. */
+const levelAbove = () => (inside ? open : outpostOf(plan, open)?.in);
 function removeAll(ids: string[]) {
   change(() => {
     const outposts = ids.filter((id) => outpostOf(plan, id));
@@ -1632,9 +1634,12 @@ function show() {
   showGraph();
   $("empty").hidden = !isEmpty();
   $("way").hidden = !open && !inside;
+  const above = levelAbove();
   $("way").replaceChildren(
     ...[undefined, ...pathTo(plan, open)].map((o) => {
-      const b = el("button", { type: "button", ariaCurrent: !inside && o?.id === open ? "true" : null, onclick: () => enter(o?.id) }, o?.name ?? "Factory");
+      const here = !inside && o?.id === open,
+        title = !here && o?.id === above ? "Go back (Esc)" : "",
+        b = el("button", { type: "button", title, ariaCurrent: here ? "true" : null, onclick: () => enter(o?.id) }, o?.name ?? "Factory");
       if (o) {
         b.className = "outpost";
         b.style.setProperty("--tone", colorOf(plan, o.id));
@@ -3485,8 +3490,10 @@ addEventListener("keydown", (e) => {
   // A question has its own keys.
   if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") {
+    // One press takes one step back: first what is chosen, then the open blueprint or outpost.
     if (joining) stopJoining();
-    else pressOn([]);
+    else if (part || !$("details").hidden) pressOn([]);
+    else if ((inside || open) && !e.repeat && !document.querySelector(".chooser, :popover-open")) enter(levelAbove());
   }
   if ((e.target as Element).closest?.(FIELDS)) return;
   if ((e.key === "Delete" || e.key === "Backspace") && (chosen || many.length || wire)) {
