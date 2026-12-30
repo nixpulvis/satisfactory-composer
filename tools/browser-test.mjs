@@ -2884,6 +2884,20 @@ await Promise.all([
     await page.click("#undo");
     await drawn(page, 50);
     check("mixed: one step back brings all", (await saved()).links.length === 2);
+    // A step can take one end of the chosen belt away, before the new belts are there.
+    await page.click("#views [value=graph]");
+    await page.locator(".card", { hasText: "Dimensional Depot" }).last().locator(".name").click();
+    await page.keyboard.press("Delete");
+    await page.click("#undo");
+    await placed(page);
+    await page.click("#views [value=model]");
+    await drawn(page, 400);
+    const now = await ballOf(page, ORANGE);
+    await page.mouse.click(now.x, now.y, { button: "right" });
+    const both = await page.locator("#carries li").count();
+    await page.click("#redo");
+    await placed(page);
+    check("mixed: a chosen belt loses one of its ends", both === 2 && /^Iron Ingot\s/.test(await text()) && (await saved()).places.length === 2);
   }),
   visit("points", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card } = toolsOf(page),

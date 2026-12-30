@@ -275,7 +275,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       return !lead;
     }),
     /** Some connections have more than one belt. */
-    split = strands.length > plan.links.length,
+    split = whole.length > plan.links.length,
     early = new Set(strands.filter((l) => first.has(l.of)).map((l) => l.id)),
     /** The connection shares its opening with one that comes back, or it is that one. */
     special = (l: Strand) => {
@@ -619,14 +619,16 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
   /** The splitters and mergers of all ways. */
   function meetings(strands: Strand[]): Pick<Ways, "overflows" | "splits"> {
     // The belts of an opening part where its Smart Splitter is.
-    const overflows = strands.flatMap((l): Overflow[] => {
-      const own = ways.get(l.id)?.path,
-        others = strands.filter((o) => sameStart(l, o) && !sameEnd(l, o) && o.item === l.item && !toSink(plan, sources, o) && ways.has(o.id));
-      if (!own || !others.length || !toSink(plan, sources, l)) return [];
-      const far = (p: Vec3) => p.reduce((sum, v, k) => sum + Math.abs(v - own[0][k]), 0),
-        points = others.map((o) => parting(own, ways.get(o.id)!.path)).sort((a, b) => far(b) - far(a));
-      return [{ at: points[0], item: l.item, link: l.id }];
-    });
+    const rests = strands.flatMap((l): Overflow[] => {
+        const own = ways.get(l.id)?.path,
+          others = strands.filter((o) => sameStart(l, o) && !sameEnd(l, o) && o.item === l.item && !toSink(plan, sources, o) && ways.has(o.id));
+        if (!own || !others.length || !toSink(plan, sources, l)) return [];
+        const far = (p: Vec3) => p.reduce((sum, v, k) => sum + Math.abs(v - own[0][k]), 0),
+          points = others.map((o) => parting(own, ways.get(o.id)!.path)).sort((a, b) => far(b) - far(a));
+        return [{ at: points[0], item: l.item, link: l.id }];
+      }),
+      // Several items, or several sinks, can part from the others at the same point. That is one splitter.
+      overflows = rests.filter(({ at }, i) => rests.findIndex((o) => o.at.every((v, k) => Math.abs(v - at[k]) < 0.05)) === i);
     const splits: Split[] = [];
     for (const merges of [false, true])
       strands.forEach((l, i) => {

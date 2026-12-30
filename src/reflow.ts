@@ -1,7 +1,6 @@
 // All that takes long after a change: where the blueprints stand, and the way of each belt and pipe. It knows nothing about the page, because it runs
 // in a worker (background.ts).
 import { arrange, arrangeIn } from "./arrange.ts";
-
 import { isPlaced, someFixed, spreadOf, waitingIn } from "./outposts.ts";
 import type { Place, Plan, Result, Source, Sources } from "./plan.ts";
 import { asOne } from "./stacked.ts";

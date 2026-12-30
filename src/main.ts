@@ -426,7 +426,6 @@ let plan: Plan = { places: [], links: [] },
   inside: string | undefined,
   /** The machine in it that the person pressed. */
   part: string | undefined,
-  /** A connection that the person pressed in the graph. */
   /** The connections that the person chose: one in the graph, or all that a belt in the 3D view carries. */
   wires: string[] = [],
   /** The numbers of the whole factory show. */
@@ -1683,8 +1682,8 @@ function build(model: Model) {
 }
 const sameSpot = (a: Vec3, b: Vec3) => a.every((v, k) => Math.abs(v - b[k]) < 0.05),
   SORTER_TYPE = { "Smart Splitter": "ConveyorAttachmentSplitterSmart", "Programmable Splitter": "ConveyorAttachmentSplitterProgrammable" },
-  /** Where the belts of an output of a splitter go. */
-  endsOf = ({ links }: { links: string[] }) => [...new Set(strands.filter((l) => links.includes(l.id)).map((l) => sourceOf(byId(l.to)).name))].join(", ");
+  /** Where the belts of an output of a splitter go. While the page works out new belts, a place can be gone already. */
+  endsOf = ({ links }: { links: string[] }) => [...new Set(strands.filter((l) => links.includes(l.id) && byId(l.to)).map((l) => sourceOf(byId(l.to)).name))].join(", ");
 /** A belt with its lifts, or a pipe. */
 function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
   const mark = beltMark(rate, pipe);

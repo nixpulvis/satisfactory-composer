@@ -263,6 +263,49 @@ const COPPER = "Desc_CopperIngot",
     ].map((v) => v.split("; ").sort().join("; ")),
   );
 }
+// Many plans of containers, each with what a random choice gives: no container gives more than it gets, and each splitter lets each item go where it must.
+{
+  let seed = 7;
+  const random = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31,
+    more = "Desc_CopperSheet Desc_IronRod Desc_Cement".split(" ");
+  for (let n = 0; n < 250; n++) {
+    const count = [random(), random()],
+      places = Object.fromEntries([
+        ...[INGOT, COPPER, more[2]].slice(0, 1 + Math.floor(count[0] * 3)).map((of) => [of, { of, ...(random() < 0.5 && { goal: { item: of, rate: 120 } }) }]),
+        ...[PLATE, WIRE, more[0], more[1]].filter(() => random() < 0.6).map((of) => [of, { of, goal: { item: of, rate: 30 } }]),
+        ...["c", "e"].slice(0, 1 + Math.round(count[1])).map((id) => [id, { of: random() < 0.5 ? STORAGE : INDUSTRIAL }]),
+        ["d", { of: DEPOT }],
+        ["s", { of: SINK }],
+      ]),
+      ids = Object.keys(places),
+      stores = ids.filter((id) => id === "c" || id === "e"),
+      lines = [];
+    for (const item of [INGOT, COPPER, more[2]].filter((i) => places[i]))
+      for (const box of stores.filter(() => random() < 0.7)) {
+        lines.push(`${item} > ${box} of ${item}`);
+        for (const id of ids)
+          if (random() < 0.6 && (id === "d" || id === "s" || (![INGOT, COPPER, more[2]].includes(id) && sources.get(id)?.piece.net[item] < 0)))
+            lines.push(`${box} > ${id} of ${item}`);
+        if (box === "c" && places.e && random() < 0.3) lines.push(`c > e of ${item}`);
+      }
+    const p = plan(places, lines);
+    putOnTop(p);
+    const r = work(p, sources),
+      sum = (box, end, item) => p.links.reduce((all, l) => all + (l[end] === box && l.item === item ? r.flows[l.id] : 0), 0),
+      answer = reflow(askOf(p, sources, r, 0)),
+      sorters = sortersOf(answer, (l) => toSink(p, sources, l)),
+      itemOf = (id) => answer.strands.find((l) => l.id === id).item;
+    for (const box of stores) for (const item of new Set(p.links.map((l) => l.item))) check(sum(box, "from", item) < sum(box, "to", item) + 0.01, `random ${n}: ${box} gives more ${item} than it gets`); // prettier-ignore
+    check(new Set(sorters.map((s) => s.at.map(Math.round).join())).size === sorters.length, `random ${n}: two splitters at one point`);
+    for (const { branches } of sorters)
+      for (const b of branches)
+        for (const item of b.links.map(itemOf)) {
+          const others = branches.filter((o) => o !== b).flatMap((o) => o.rules),
+            passes = b.rules.some((q) => q.type === "any" || q.type === "overflow" || q.item === item || (q.type === "undefined" && !others.some((o) => o.item === item)));
+          check(passes, `random ${n}: ${item} can't pass a splitter`);
+        }
+  }
+}
 // Older plans have both as one place.
 {
   const old = { planner: 1, places: [{ id: "m", source: INGOT, x: 0, y: 0, z: 0, turn: 0 }, { id: "s", source: STACK, x: 0, y: 0, z: 40, turn: 0 }], links: [{ id: "a", from: "m", fromPort: "", to: "s", toPort: "", item: INGOT }] }, // prettier-ignore

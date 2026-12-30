@@ -18,6 +18,7 @@ export interface Sorter {
   branches: Branch[];
 }
 const near = (a: number, b: number) => Math.abs(a - b) < 0.05;
+const typeOf = (branches: Branch[]): Sorter["type"] => (branches.some((b) => b.rules.length > 1) ? "Programmable Splitter" : "Smart Splitter");
 /** Where a way goes on from a point that it passes, as the direction of its next metres. Nothing if it does not go on there. */
 function onward(path: Vec3[], at: Vec3): string | undefined {
   for (let i = 1; i < path.length; i++) {
@@ -32,7 +33,8 @@ export function sortersOf({ strands, ways, splits, overflows }: Pick<Ways, "stra
     nodes = [
       ...splits.filter((q) => !q.merges && !isFluid(q.item)).map(({ at, links }) => ({ at, first: byId.get(links[0])! })),
       ...overflows.map(({ at, link }) => ({ at, first: byId.get(link)! })),
-    ];
+      // Belts of several items can part at the same point.
+    ].filter(({ at }, i, all) => all.findIndex((o) => o.at.every((v, k) => near(v, at[k]))) === i);
   const sorters = nodes.flatMap(({ at, first }): Sorter[] => {
     const sides = new Map<string, Strand[]>();
     for (const l of strands) {
@@ -60,16 +62,23 @@ export function sortersOf({ strands, ways, splits, overflows }: Pick<Ways, "stra
       branches = all.map((s): Branch => ({ links: s.links, rules: rulesOf(s) }));
     // A splitter that sorts nothing does this too.
     if (branches.every(({ rules: [r] }) => r.type === "any")) return [];
-    return [{ at, type: branches.some((b) => b.rules.length > 1) ? "Programmable Splitter" : "Smart Splitter", branches }];
+    return [{ at, type: typeOf(branches), branches }];
   });
   // Overflow also lets other items through that can't go on. Behind it, the way to what takes the rest must take them too, or they block the belt.
   const size = (s: Sorter) => s.branches.reduce((sum, b) => sum + b.links.length, 0),
     open = (b: Branch) => b.rules.some((r) => r.type !== "item"),
     strays: string[][] = [];
   for (const s of sorters.sort((a, b) => size(b) - size(a))) {
-    const behind = strays.some((l) => s.branches.every((b) => b.links.every((id) => l.includes(id)))),
-      end = s.branches.find((b) => b.links.some((id) => isRest(byId.get(id)!)));
-    if (behind && end && !s.branches.some(open)) end.rules = end.rules.length > 1 ? [...end.rules, { type: "overflow" }] : [{ type: "undefined" }];
+    const behind = strays.some((l) => s.branches.every((b) => b.links.every((id) => l.includes(id))));
+    if (behind && !s.branches.some(open)) {
+      const itemsOf = (b: Branch) => b.links.map((id) => byId.get(id)!.item),
+        ends = s.branches.filter((b) => b.links.some((id) => isRest(byId.get(id)!))),
+        // It can take all that has no rule, if no other output takes its items too.
+        alone = ends.find((b) => s.branches.every((o) => o === b || !itemsOf(o).some((i) => itemsOf(b).includes(i))));
+      if (alone) alone.rules = [{ type: "undefined" }];
+      else ends[0]?.rules.push({ type: "overflow" });
+      s.type = typeOf(s.branches);
+    }
     for (const b of s.branches) if (b.rules.some((r) => r.type === "overflow") || (behind && open(b))) strays.push(b.links);
   }
   return sorters;
