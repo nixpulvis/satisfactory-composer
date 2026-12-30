@@ -2759,6 +2759,76 @@ await Promise.all([
     await page.getByRole("button", { name: "Take apart" }).click();
     check(`inside: without the open outpost, the one around it shows: ${await where()}`, (await where()) === "Plan 1 Outer" && (await card("Motor Assembler").count()) === 1);
   }),
+  visit("power", "", { width: 1600, height: 900 }, async (page) => {
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      card = (name) => page.locator(".card", { hasText: name }),
+      text = async (q) => (await q.innerText()).replace(/\s+/g, " "),
+      chosen = () => text(page.locator("#chosen")),
+      choice = (name) => page.locator(".choices button:visible", { hasText: name }).first(),
+      add = async (search, name) => {
+        await page.click("#add");
+        await page.fill(".chooser [type=search]", search);
+        const facts = await text(choice(name));
+        await choice(name).click();
+        return facts;
+      };
+    // A single generator, with all that it needs.
+    const facts = await add("coal generator", /^Coal\s*15/);
+    check(`power: the list says what a generator burns and makes: ${facts}`, facts === "Coal 15/min Coal + 45 m³/min Water → 75 MW");
+    check(`power: the card has the power: ${await text(card("Coal Generator: Coal"))}`, /Power 75 MW/.test(await text(card("Coal Generator: Coal"))));
+    check("power: nothing connects to it", (await card("Coal Generator: Coal").locator(".end.out .dot").count()) === 0);
+    await openDetails(page);
+    await page.fill("#goal", "1500");
+    await page.press("#goal", "Tab");
+    // The page changes the plan a moment after the field loses the focus.
+    await page.waitForFunction(() => document.getElementById("limit").placeholder !== "1");
+    check(`power: as many as the output needs: ${await sizeOf(page)}`, (await sizeOf(page)) === "20 at 100%" && /300\/min/.test(await chosen()));
+    check("power: the output is in MW", /MW/.test(await text(page.locator("label:has(#goal)"))));
+    await page.getByRole("button", { name: "Add all that it needs" }).click();
+    await placed(page);
+    check("power: brings the coal and the water", (await saved()).places.length === 3 && (await saved()).links.length === 2);
+    check(`power: the plan shows what it needs and makes: ${await text(page.locator("#way"))}`, /[\d.,]+ of 1,500 MW/.test(await text(page.locator("#way"))));
+    check("power: draws the generators", await drawsModel(page));
+    // The blueprints of the example. Their files do not say what they burn.
+    await page.click("#new-plan");
+    const own = await add("fuel generator", /^Fuel Generator/);
+    check(`power: a blueprint of generators has its usual fuel: ${own}`, /20 m³\/min Fuel → 250 MW/.test(own));
+    await openDetails(page);
+    await page.fill("#goal", "1000");
+    await page.press("#goal", "Tab");
+    await page.waitForFunction(() => document.getElementById("limit").placeholder !== "1");
+    await page.getByRole("button", { name: "Connect Fuel" }).click();
+    await choice(/^Refinery: Fuel/).click();
+    await card("Fuel Generator").first().locator(".name").click();
+    await page.selectOption("#fuel", { label: "Turbofuel" });
+    check(`power: another fuel: ${await text(card("Fuel Generator").first())}`, /Turbofuel 30 m³\/min .*Power 1,000 MW/.test(await text(card("Fuel Generator").first())));
+    check("power: the connection for the old fuel goes away", !(await page.locator(".wire").count()));
+    await page.reload();
+    await placed(page);
+    check("power: the fuel stays in the plan", /Turbofuel 30 m³/.test(await text(card("Fuel Generator").first())));
+    // The same with a file of the person. The plan keeps the file, also if only the blueprint with another fuel uses it.
+    await page.click("#new-plan");
+    await page.setInputFiles("#file", fixture("My Plant.sbp"));
+    await choice(/^My Plant/).click();
+    await openDetails(page);
+    await page.selectOption("#fuel", { label: "Rocket Fuel" });
+    const mine = () => page.evaluate(() => Object.entries(localStorage).find(([k, v]) => k.startsWith("satisfactory-composer") && v.includes("file:My Plant"))[1]);
+    check(
+      "power: an own file has a choice of fuel, and the plan has the file",
+      /Rocket Fuel 4.17 m³/.test(await text(card("My Plant"))) && JSON.parse(await mine()).files?.length === 1,
+    );
+    await page.reload();
+    await placed(page);
+    check("power: an own file keeps its fuel", /Rocket Fuel 4.17 m³/.test(await text(card("My Plant"))));
+    // A plan with only the name of the file, and the file after that.
+    const bare = JSON.stringify({ ...JSON.parse(await mine()), files: [] }).replaceAll("file:My Plant", "file:Other Plant");
+    await page.goto(await linkTo("http://site.test/", { name: "Bare", text: bare }));
+    await page.waitForSelector("text=Add 1 blueprint file");
+    check("power: asks for the file by its name, without the fuel", (await page.locator("#lacking").innerText()) === "Other Plant");
+    await page.setInputFiles("#file", { name: "Other Plant.sbp", mimeType: "application/octet-stream", buffer: fs.readFileSync(fixture("My Plant.sbp")) });
+    await page.waitForFunction(() => /Rocket Fuel/.test(document.querySelector(".card")?.innerText) && !/Needs its file/.test(document.querySelector(".card").innerText));
+    check("power: a file that comes later gets the fuel of the plan", /Power 250 MW/.test(await text(card("Other Plant"))));
+  }),
   visit("machines", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       card = (name) => page.locator(".card", { hasText: name }),

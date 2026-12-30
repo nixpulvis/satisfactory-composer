@@ -5,6 +5,8 @@ import path from "node:path";
 import { markOf } from "satisfactory-blueprint-viewer/blueprint";
 import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
+import { fuelKey, fuelled, fuelsOf } from "../src/fuels.ts";
+import { POWER } from "../src/power.ts";
 import { insideOf } from "../src/inside.ts";
 import { SPREAD } from "../src/outposts.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
@@ -20,7 +22,8 @@ const GUIDE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "guide.j
 check(GUIDE.blueprints.length === EXAMPLES.length, "guide.json and the example are not of the same time");
 for (const g of GUIDE.blueprints) {
   const { name } = EXAMPLES.find((e) => e.id === g.id),
-    p = pieceOf(exampleBlueprint(g.id));
+    // The files of the generators do not say what they burn.
+    p = pieceOf(fuelled(exampleBlueprint(g.id)));
   for (const way of ["in", "out"])
     for (const pipe of [false, true]) {
       const found = p.ports.filter((q) => q.out === (way === "out") && q.pipe === pipe),
@@ -35,10 +38,7 @@ for (const g of GUIDE.blueprints) {
     .map((v) => -v)
     .sort((x, y) => x - y);
   check(needs.length === g.needs.length && needs.every((v, k) => near(v, g.needs[k])), `${name}: needs ${needs}, and the guide says ${g.needs}`);
-  check(
-    Object.values(p.net).some((v) => near(v, g.makes)),
-    `${name}: does not make ${g.makes}`,
-  );
+  check(g.power ? near(p.makes, g.power) : Object.values(p.net).some((v) => near(v, g.makes)), `${name}: does not make ${g.power ? `${g.power} MW` : g.makes}`);
   // Each item has a port.
   for (const [q, v] of Object.entries(p.net))
     check(
@@ -54,7 +54,7 @@ for (const g of GUIDE.blueprints) {
 
 // Inside each blueprint, every machine gets all that it needs and has a place for all that it makes, and the openings carry what the plan counts.
 for (const g of EXAMPLES) {
-  const blueprint = exampleBlueprint(g.id),
+  const blueprint = fuelled(exampleBlueprint(g.id)),
     piece = pieceOf(blueprint),
     { plan, parts, sources } = insideOf({ key: g.id, name: g.name, blueprint, piece }),
     joined = (id, item, out) => plan.links.some((l) => l.item === item && l[out ? "from" : "to"] === id);
@@ -626,10 +626,77 @@ for (const item of RAW)
   check(near(r.needs.g1.Desc_Coal, 30), `two generators burn ${r.needs.g1.Desc_Coal} coal`);
 }
 
+// Power plants have a size of their own: from the power that the person asks for, or one copy.
+{
+  const all = new Map(),
+    get = (key) => {
+      const s = mineSource(key) ?? machineSource(key);
+      if (s) all.set(key, s);
+      return s;
+    },
+    plant = (recipe, more = {}) => {
+      const plan = { places: [{ id: "p1", source: get(machineKey(recipe)).key, x: 0, y: 0, z: 0, turn: 0, ...more }], links: [] };
+      fill(plan, all, plan.places[0], (i) => (RAW.includes(i) ? get(mineKey(i)) : usualRecipe(i) && get(machineKey(usualRecipe(i)))));
+      giveWork(plan, all);
+      return { plan, r: work(plan, all) };
+    },
+    coal = burning("GeneratorCoal", "Desc_Coal"),
+    of = ({ plan }, item) => plan.places.find((p) => mineOf(p.source)?.item === item).id;
+  const one = plant(coal);
+  check(one.plan.places[0].goal?.item === POWER && near(one.r.load.p1.makes, 75) && one.r.copies.p1.copies === 1, `one coal generator makes ${one.r.load.p1.makes} MW`);
+  const big = plant(coal, { goal: { item: POWER, rate: 1000 } });
+  check(near(big.r.load.p1.makes, 1000) && big.r.copies.p1.copies === 14, `${big.r.copies.p1.copies} coal generators make ${big.r.load.p1.makes} MW`);
+  check(near(big.r.runs[of(big, "Desc_Coal")] * 120, 200) && near(big.r.runs[of(big, "Desc_Water")] * 120, 600), "1,000 MW need 200 coal and 600 m³ of water");
+  check(!big.r.problems.some((q) => !q.tight), `1,000 MW: ${big.r.problems.map((q) => q.text)}`);
+  const fast = plant(coal, { goal: { item: POWER, rate: 1000 }, clock: 2.5 });
+  check(fast.r.copies.p1.copies === 6 && near(fast.r.load.p1.makes, 1000), `${fast.r.copies.p1.copies} fast coal generators make ${fast.r.load.p1.makes} MW`);
+  const few = plant(coal, { goal: { item: POWER, rate: 1000 }, limit: 4 });
+  check(near(few.r.load.p1.makes, 300) && few.r.problems.some((q) => /only 300 of 1,000 MW/.test(q.text)), `4 of 14 coal generators: ${few.r.problems.map((q) => q.text)}`);
+  // Oil, fuel, power.
+  const fuel = plant(burning("GeneratorFuel", "Desc_LiquidFuel"), { goal: { item: POWER, rate: 2500 } });
+  check(near(fuel.r.load.p1.makes, 2500) && fuel.plan.places.length > 2, `10 fuel generators make ${fuel.r.load.p1.makes} MW`);
+  // The waste goes on, and it does not say how large the plant is.
+  const uranium = plant(burning("GeneratorNuclear", "Desc_NuclearFuelRod"), { goal: { item: POWER, rate: 5000 } }),
+    s = get(machineKey("Recipe_NonFissileUranium"));
+  uranium.plan.places.push({ id: "waste", source: s.key, x: 0, y: 0, z: 400, turn: 0 });
+  check(!connect(uranium.plan, all, uranium.plan.places[0], uranium.plan.places.at(-1), "Desc_NuclearWaste"), "nuclear waste does not connect");
+  giveWork(uranium.plan, all);
+  const after = work(uranium.plan, all);
+  check(near(after.load.p1.makes, 5000), `2 nuclear power plants make ${after.load.p1.makes} MW`);
+  check(
+    near(after.flows[uranium.plan.links.at(-1).id], 20) && !after.problems.some((q) => !q.tight),
+    `nuclear waste: ${after.problems.filter((q) => !q.tight).map((q) => q.text)}`,
+  );
+
+  // Their belts and pipes find a way, with the copies in one row and in more of them.
+  for (const [name, { plan }] of [
+    ["coal power", big],
+    ["fuel power", fuel],
+  ])
+    for (const stack of [undefined, { rows: 2, floors: 1 }])
+      for (let spread = SPREAD.least; spread <= SPREAD.most; spread++) {
+        plan.places[0].stack = stack;
+        plan.spread = spread;
+        const r = work(plan, all),
+          where = `${name}${stack ? " in two rows" : ""}, step ${spread}`;
+        tidy(plan, all, r);
+        check(!work(plan, all).problems.length, `${where}: ${work(plan, all).problems.map((q) => q.text)}`);
+        looks(plan, all, r, where);
+      }
+
+  // The file of a generator does not say what it burns, and the person can choose it.
+  const file = exampleBlueprint("fuel-generator"),
+    fuels = fuelsOf(file),
+    turbo = pieceOf(fuelled(file, "Desc_LiquidTurboFuel"));
+  check(fuels[0] === "Desc_LiquidFuel" && fuels.length === 5, `fuels: ${fuels}`);
+  check(near(turbo.net.Desc_LiquidTurboFuel, -7.5) && near(turbo.makes, 250), "a fuel generator with turbofuel");
+  check(fuelKey("a", file, fuels[0]) === "a" && fuelKey("a", file, fuels[1]) !== "a" && !fuelsOf(exampleBlueprint("iron-ingot")).length, "the keys of the fuels");
+}
+
 // Single machines: each recipe has its own opening for each item, and nothing in a row of machines stands in something else.
 {
   const recipes = MACHINES.flatMap((m) => m.recipes),
-    wanted = Object.keys(RECIPES).filter((r) => !/^(Extract|Burn) /.test(r));
+    wanted = Object.keys(RECIPES).filter((r) => !r.startsWith("Extract "));
   check(recipes.length === wanted.length && MACHINES[0].name === "Smelter", `machines: ${recipes.length} of ${wanted.length} recipes`);
   for (const recipe of recipes) {
     const s = machineSource(machineKey(recipe)),
@@ -710,7 +777,7 @@ for (const item of RAW)
 
 // Stacks: each row and each floor gets its items, and the lines of a stack never meet each other or go through its blueprints.
 for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
-  const s = { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) };
+  const s = { key: g.id, name: g.name, piece: pieceOf(fuelled(exampleBlueprint(g.id))) };
   for (const [copies, rows, floors, columns] of [
     [9, 3, 1, 3],
     [9, 1, 3, 3],
@@ -738,7 +805,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
         // Only the end of a row that is not full goes along an empty place.
         const deep = pieces.filter((l) => l.every(inside)).length;
         check(!deep, `${name}: ${deep} lines in the blueprints`);
-        const ends = parts.filter(({ path }) => path.some((q) => [0, 2].some((k) => Math.abs(q[k] - box.min[k]) < 0.6 || Math.abs(q[k] - box.max[k]) < 0.6)) || path.some(inside));
+        const ends = parts.filter(({ path }) => path.some((q) => [0, 2].every((k) => q[k] > box.min[k] - 0.6 && q[k] < box.max[k] + 0.6)));
         check(Math.abs(ends.reduce((sum, e) => sum + e.share, 0) - 1) < 1e-6, `${name}: the rows get ${ends.reduce((sum, e) => sum + e.share, 0)} of the items`);
         return { port, pieces };
       });
