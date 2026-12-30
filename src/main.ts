@@ -44,6 +44,7 @@ import {
   rateText,
   ratesOf,
   sinkPoints,
+  sloopsOf,
   type Port,
 } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
@@ -1042,10 +1043,7 @@ const lineKey = (pipe: boolean, mark: number) => `${pipe ? "Pipe" : "Belt"} Mk.$
   addPart = (to: Parts, key: string, n: number) => to.set(key, (to.get(key) ?? 0) + n),
   layers = Object.keys(LAYERS),
   /** The place of each part in the lists: the machines first, and the floors and the walls last. */
-  ranks = new Map<string, number>([
-    ["Power Shard", 0.5],
-    ["Hypertube", 2.5],
-  ]),
+  ranks = new Map([["Hypertube", 2.5]]),
   rankOf = (key: string) => ranks.get(key) ?? (key.startsWith("Pipe Mk") ? 2 : 1),
   addBuilding = (to: Parts, type: string, n = 1) => {
     const { name, layer } = kindOf(type);
@@ -1134,13 +1132,12 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
     added: Parts = new Map(),
     split = (pipe: boolean, type: string, n = 1) => addBuilding(added, pipe ? "PipelineJunction_Cross" : type, n);
   for (const p of places) {
-    const { copies, speed } = result.copies[p.id];
+    const { copies } = result.copies[p.id];
     if (!copies) continue;
     const s = sourceOf(p),
       stack = stackOf(p, s, copies),
       shapeAt = shapesOf(p),
       rate = (port: Port) => rateAt(plan, p, s, port, result),
-      shards = pieceShards(s.piece, speed) * copies,
       { w, l } = sizeOf(s),
       tiles = (m: number) => Math.ceil(m / 8 - 1e-6);
     // A single machine is in no blueprint.
@@ -1151,7 +1148,6 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
       if (joints.length) split(port.pipe, port.out ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter", joints.length);
       if (holes.length) addBuilding(added, "FoundationPassthrough_Pipe", holes.length);
     }
-    if (shards) addPart(added, "Power Shard", shards);
     // The floor of a blueprint without one, and the part in front of its rows, where the lines between the rows are.
     const front = new Set(stack.feeds.filter((f) => f.line).map((f) => f.port.at[2] > (s.piece.min[2] + s.piece.max[2]) / 2)).size,
       floor = tiles(w * stack.columns) * (front + (s.piece.slab ? tiles(l * stack.rows) : 0)) * stack.floors;
@@ -2756,6 +2752,7 @@ function severalDetails(): Node[] {
 /** What to build for some places: the blueprints and the machines, all buildings, and what to change in the blueprints. */
 function buildFor(places: Place[]): Node[] {
   const has = new Set(places.map((p) => p.id)),
+    slotted = inMachines(places),
     changed = places.flatMap((p): [Child, string][] => {
       const { marks, list } = changesOf(p, sourceOf(p), result.copies[p.id].copies);
       const all = [...marks, ...(p.turned && list.length ? ["other end"] : [])];
@@ -2763,6 +2760,7 @@ function buildFor(places: Place[]): Node[] {
     });
   return [
     ...toBuild(places),
+    ...(slotted.length ? [el("h3", {}, "Boosters"), el("div", { id: "in-machines" }, ul(slotted))] : []),
     ...partLists(
       places,
       strands.filter((l) => has.has(l.from) && has.has(l.to)),
@@ -3042,6 +3040,18 @@ function builtFields(p: Place): { box: HTMLInputElement; count: Node[] } {
       : [],
   };
 }
+/** What a person puts in the machines of some places: the Power Shards for their clock speeds, and the Somersloops that their files have. */
+function inMachines(places: Place[]): [Child, string][] {
+  let shards = 0,
+    sloops = 0;
+  for (const p of places) {
+    const { copies, speed } = result.copies[p.id],
+      { piece, blueprint } = sourceOf(p);
+    shards += pieceShards(piece, speed) * copies;
+    sloops += blueprint.buildings.reduce((sum, b) => sum + sloopsOf(b), 0) * copies;
+  }
+  return [...(shards ? [["Power Shards", number(shards)] as [Child, string]] : []), ...(sloops ? [["Somersloops", number(sloops)] as [Child, string]] : [])];
+}
 /** What to place in the game, and the settings of its machines. */
 function toPlace(p: Place, s: Source): Node[] {
   const { copies, speed } = result.copies[p.id],
@@ -3056,7 +3066,6 @@ function toPlace(p: Place, s: Source): Node[] {
       ...(rows > 1 || floors > 1 ? [`${rows > 1 ? "of " : "rows of "}${columns}`] : []),
       ...(floors > 1 ? [`on ${floors} floors`] : []),
     ].join(" "),
-    shards = pieceShards(s.piece, speed) * copies,
     first = copyWord(p, 2),
     { box, count } = builtFields(p);
   return [
@@ -3071,7 +3080,7 @@ function toPlace(p: Place, s: Source): Node[] {
         ...(clocks.size > 1
           ? machines.map((g): [Child, string] => [`Clock of ${g.count} × ${RECIPES[g.recipe]?.name ?? "machine"}`, percent(g.clock * speed)])
           : [["Clock of each machine", percent((machines[0]?.clock ?? 1) * speed)] as [Child, string]]),
-        ...(shards ? ([["Power Shards", number(shards)]] as [Child, string][]) : []),
+        ...inMachines([p]),
       ]),
     ),
     el("div", { className: "pair built" }, el("label", { className: "todo" }, box, "Built"), ...count),
