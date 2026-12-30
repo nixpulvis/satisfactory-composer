@@ -368,7 +368,19 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     // A second finger belongs to the pinch, also on a card.
     if (down.size || e.button || (e.target as Element).closest("input, .dot, .open")) return;
     e.stopPropagation();
-    if (c.kind === "gate" || held) return;
+    if (held) return;
+    // It stays where it is, but a click on it opens its rates.
+    if (c.kind === "gate") {
+      if (!c.fixed)
+        follow(
+          e,
+          () => {},
+          (_, moved) => {
+            if (!moved) act.choose([c.id]);
+          },
+        );
+      return;
+    }
     held = true;
     pressed = { id: c.id, time: e.timeStamp, x: e.clientX, y: e.clientY };
     // All chosen cards move together.

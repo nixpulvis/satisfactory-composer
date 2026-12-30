@@ -81,6 +81,7 @@ import {
   type Bundle,
   type Clip,
 } from "./outposts";
+import { gatesIn, setRate } from "./gates";
 import { INSIDE, insideOf, type Inside } from "./inside";
 import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } from "./loaders";
 import { mendParts, readPlan } from "./mend";
@@ -824,11 +825,13 @@ function joinCards(end: End, other: string) {
 }
 /** Take a connection of the graph away. It can stand for more than one between two outposts. */
 function cut(id: string) {
-  const { links = [], sends = [], item = "" } = bundlesAt(plan, open).find((b) => b.id === id) ?? {};
+  const { links = [], sends = [], item = "", to = "" } = bundlesAt(plan, open).find((b) => b.id === id) ?? {};
   wire = undefined;
   change(() => {
     plan.links = plan.links.filter((l) => !links.includes(l));
     for (const p of sends) keepIn(plan, p, item, open!);
+    // Without a connection to the output, its rate has nothing to say.
+    if (to === GATE.out && !bundlesAt(plan, open).some((b) => b.to === to && b.item === item)) setRate(plan, open!, item, true);
   });
 }
 /** Choose blueprints and outposts. If the one does not show, this opens the outpost that has it. */
@@ -1767,7 +1770,8 @@ const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`
 const graph = createGraph($("graph"), {
   choose(ids) {
     if (inside) pressPart(ids[0]);
-    else pressOn(ids);
+    // The rates of the input and the output are those of the open outpost.
+    else pressOn(ids.map((id) => (id === GATE.in || id === GATE.out ? open! : id)));
   },
   chooseWire(id) {
     if (inside) return;
@@ -1892,6 +1896,16 @@ function showGraph() {
         joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
       }));
     },
+    /** The rows of an outpost, with the rates that the person set for them. */
+    withRates = (id: string, out: boolean, rows: Side[]) =>
+      rows.map((q): Side => {
+        const rate = outpostOf(plan, id)!.rates?.[out ? "out" : "in"]?.[q.item];
+        if (rate === undefined) return q;
+        const now = tradeOf(plan, sources, result, id)[out ? "out" : "in"].get(q.item) ?? 0,
+          full = now > rate * 0.9995,
+          low = result.tight.find((g) => g.outpost === id && g.item === q.item && g.out === out);
+        return { ...q, held: low && heldRate(low), set: full || rateText(q.item, rate), ...(!full && { rate: number(now) }) };
+      }),
     problems = (ids: string[]) =>
       result.problems
         .filter((q) => q.place && ids.includes(q.place))
@@ -1914,9 +1928,9 @@ function showGraph() {
         title: c.name,
         h: rowsHeight(t.in.size, t.out.size),
         count: places.length ? countText(places) : "Empty",
-        warn: problems(places.map((p) => p.id)),
-        inputs: side(c.id, false, t.in),
-        outputs: side(c.id, true, t.out),
+        warn: problems([c.id, ...outpostsIn(plan, c.id).map((o) => o.id), ...places.map((p) => p.id)]),
+        inputs: withRates(c.id, false, side(c.id, false, t.in)),
+        outputs: withRates(c.id, true, side(c.id, true, t.out)),
       };
     }
     const s = sourceOf(c),
@@ -1975,7 +1989,7 @@ function showGraph() {
   addGates((id, out) => {
     const rates = new Map<string, number>();
     for (const b of bundles) if ((out ? b.from : b.to) === id) rates.set(b.item, (rates.get(b.item) ?? 0) + flowOf(b));
-    return side(id, out, rates);
+    return open ? withRates(open, !out, side(id, out, rates)) : side(id, out, rates);
   });
   const around = goesAround(plan, sources);
   const wires = bundles.map((b): Wire => {
@@ -2598,39 +2612,53 @@ function free(p: Place) {
   delete p.clock;
   if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: sourceOf(p).piece.net[p.goal.item], auto: true, most: true };
 }
-/** The outputs, the counts and the clock speeds that the person set. */
-function constraints(places: Place[]): Node[] {
-  const some = places.flatMap((p) => {
+/** Why a rate of an outpost is too low. */
+const heldRate = ({ item, now, need }: Result["tight"][number]) => (need === undefined ? `Only ${rateText(item, now)} is possible.` : `${rateText(item, need)} is needed.`);
+/** The outputs, the counts and the clock speeds that the person set, and the rates of some outposts. */
+function constraints(places: Place[], outposts: Outpost[]): Node[] {
+  const { short, tight } = result,
+    ofGates = gatesIn(
+      plan,
+      outposts.map((o) => o.id),
+    ).map((g) => ({
+      name: `${outpostOf(plan, g.outpost)!.name} ${g.out ? "output" : "input"}`,
+      text: rateText(g.item, g.rate),
+      held: tight.some((q) => q.id === g.id),
+      go: () => goTo(g.outpost),
+      clear: () => setRate(plan, g.outpost, g.item, g.out),
+    }));
+  const ofPlaces = places.flatMap((p) => {
     const texts = [
       ...(p.goal && !p.goal.auto ? [rateText(p.goal.item, p.goal.rate)] : []),
       ...(p.limit !== undefined ? [`${number(p.limit)} ${copyWord(p, p.limit)}`] : []),
       ...(p.clock !== undefined ? [percent(p.clock)] : []),
     ];
-    return texts.length ? [{ p, text: texts.join(", ") }] : [];
+    if (!texts.length) return [];
+    const held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id));
+    return [{ name: sourceOf(p).name, text: texts.join(", "), held, go: () => goTo(p.id), clear: () => free(p) }];
   });
+  const some = [...ofGates, ...ofPlaces];
   if (!some.length) return [];
-  const { short } = result;
   return [
     el("h3", {}, "Constraints"),
     el(
       "ul",
       { id: "constraints" },
-      ...some.map(({ p, text }) => {
-        const { name } = sourceOf(p);
+      ...some.map(({ name, text, held, go, clear }) => {
         return el(
           "li",
           { className: "pair" },
-          button(name, () => goTo(p.id)),
+          button(name, go),
           el(
             "span",
-            { className: short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)) ? "held" : "set" },
+            { className: held ? "held" : "set" },
             text,
-            button("×", () => change(() => free(p)), { className: "off", ariaLabel: `Clear ${name}`, title: "Clear" }),
+            button("×", () => change(clear), { className: "off", ariaLabel: `Clear ${name}`, title: "Clear" }),
           ),
         );
       }),
     ),
-    ...(some.length > 1 ? [button("Clear all", () => change(() => some.forEach((q) => free(q.p))), { id: "clear-all", className: "quiet" })] : []),
+    ...(some.length > 1 ? [button("Clear all", () => change(() => some.forEach((q) => q.clear())), { id: "clear-all", className: "quiet" })] : []),
   ];
 }
 /** One clock speed for all that the person chose. */
@@ -2682,7 +2710,10 @@ function severalDetails(): Node[] {
       [
         ...sharedClock(places),
         ...tradeLists(tradeOf(plan, sources, result, new Set(places.map((p) => p.id))), "Needs"),
-        ...constraints(places),
+        ...constraints(
+          places,
+          many.flatMap((id) => (outpostOf(plan, id) ? [outpostOf(plan, id)!, ...outpostsIn(plan, id)] : [])),
+        ),
         el(
           "div",
           { className: "files" },
@@ -2723,6 +2754,39 @@ function buildFor(places: Place[]): Node[] {
       : []),
   ];
 }
+/** The rates of what goes out of an outpost, or into it. The person can set the most of each. */
+function rateFields(o: Outpost, out: boolean): Node[] {
+  const list = [...tradeOf(plan, sources, result, o.id)[out ? "out" : "in"]],
+    way = out ? "out" : "in";
+  if (!list.length) return [];
+  const fields = el("div", { className: "fields", id: `rates-${way}` });
+  for (const [item, now] of list) {
+    const set = o.rates?.[way]?.[item],
+      input = numberInput(
+        `rate-${way}-${item}`,
+        set,
+        (v) => {
+          if (out && v) for (const p of endsFor(plan, sources, result, o.id, item, true)) sendOut(plan, p, item, o.id);
+          setRate(plan, o.id, item, out, v);
+        },
+        {
+          check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
+          props: {
+            placeholder: number(now),
+            title: out
+              ? "The most that goes out. Leave it empty to send out what the others need, or what is left."
+              : "The most that comes in. Leave it empty to take what is needed.",
+          },
+        },
+      );
+    fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true));
+    if (set === undefined) continue;
+    const low = result.tight.find((g) => g.outpost === o.id && g.item === item && g.out === out);
+    if (low) showError(input, heldRate(low));
+    else if (now < set * 0.9995) input.closest("label")!.after(el("p", { className: "note all" }, `Only ${rateText(item, now)} is needed.`));
+  }
+  return [el("h3", {}, out ? "Outputs" : "Needs"), fields];
+}
 function outpostDetails(o: Outpost): Node[] {
   const name = el("input", {
     id: "outpost-name",
@@ -2741,8 +2805,10 @@ function outpostDetails(o: Outpost): Node[] {
     ...tabbed(
       [
         el("div", { className: "fields" }, field("Name", name, true)),
-        ...tradeLists(tradeOf(plan, sources, result, o.id), "Needs"),
-        ...constraints(places),
+        ...rateFields(o, true),
+        ...rateFields(o, false),
+        // Its own rates are above.
+        ...constraints(places, outpostsIn(plan, o.id)),
         el(
           "div",
           { className: "actions" },
@@ -3189,6 +3255,11 @@ function placeDetails(p: Place): Node[] {
     showError(
       goal.querySelector("input")!,
       `Only ${rateText(p.goal!.item, short.can)} is possible.`,
+      ...short.gates.flatMap((g) => [
+        " ",
+        button(outpostOf(plan, g.outpost)!.name, () => goTo(g.outpost)),
+        ` ${g.out ? "sends out" : "takes in"} only ${rateText(g.item, g.rate)} of ${itemName(g.item)}.`,
+      ]),
       ...others.flatMap(({ id, rate }) => [" ", button(sourceOf(byId(id)).name, () => goTo(id)), ` is limited to ${limitText(byId(id), rate !== undefined)}.`]),
     );
   }
@@ -3406,7 +3477,7 @@ function total(): Node[] {
         ...(n ? [fold(`${n} thing${n === 1 ? "" : "s"} to look at`, ...problems)] : []),
         ...tradeLists(tradeOf(plan, sources, result, undefined), "Needs from outside"),
         ...(missing().length ? [el("div", { className: "files" }, button("Add extractors for these", addMines, { id: "add-mines", className: "primary" }))] : []),
-        ...constraints(plan.places),
+        ...constraints(plan.places, plan.outposts ?? []),
         ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
         ...(stored.size ? [el("h3", {}, "To storage"), ul(rates(Object.fromEntries(stored)))] : []),
         ...(mined.size ? [el("h3", {}, "Resources"), ul(rates(Object.fromEntries(mined)))] : []),

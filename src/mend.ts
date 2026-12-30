@@ -39,7 +39,15 @@ function mendPlace(p: Record<string, unknown>) {
     turn,
   } as unknown as Place;
 }
-const mendOutpost = ({ node, in: up, drawn, id, name, spread, fixed, reflow, hue }: Record<string, unknown>) =>
+/** The rates that are more than nothing. */
+function mendRates(rates: unknown): Outpost["rates"] {
+  const sides = (["in", "out"] as const).flatMap((k) => {
+    const some = isRecord(rates) && isRecord(rates[k]) ? Object.entries(rates[k]).filter(([, v]) => isNumber(v) && v > 0) : [];
+    return some.length ? [[k, Object.fromEntries(some)]] : [];
+  });
+  return sides.length ? Object.fromEntries(sides) : undefined;
+}
+const mendOutpost = ({ node, in: up, drawn, id, name, spread, fixed, reflow, hue, rates }: Record<string, unknown>) =>
   ({
     id,
     name: typeof name === "string" ? name : "Outpost",
@@ -49,6 +57,7 @@ const mendOutpost = ({ node, in: up, drawn, id, name, spread, fixed, reflow, hue
     ...(isNumber(spread) && { spread }),
     ...(fixed === true && { fixed }),
     ...((reflow === "level" || reflow === "all") && { reflow }),
+    ...(mendRates(rates) && { rates: mendRates(rates) }),
     ...(HUES[hue as number] !== undefined && { hue }),
   }) as Outpost;
 

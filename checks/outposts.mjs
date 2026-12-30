@@ -26,6 +26,8 @@ import {
 } from "../src/outposts.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, makersOf, newId, work } from "../src/plan.ts";
+import { setRate } from "../src/gates.ts";
+import { SINK, sinkSource } from "../src/sinks.ts";
 import { space } from "../src/stack.ts";
 import { reflow } from "../src/reflow.ts";
 import { check, finish, looks } from "./looks.mjs";
@@ -266,5 +268,75 @@ for (const o of [inner, other, outer, inner])
   smelter.sends = { [INGOT]: "gone" };
   mendOutposts(p);
   check(smelter.sends === undefined, "a damaged plan keeps an output to nowhere");
+}
+// The rates of what goes in and out of an outpost.
+{
+  const p = { places: [], links: [] },
+    a = addOutpost(p, undefined),
+    b = addOutpost(p, a.id),
+    INGOT = "Desc_IronIngot",
+    ORE = "Desc_OreIron",
+    ROD = "Desc_IronRod",
+    add = (item, level) => {
+      const q = { id: "p" + (p.places.length + 1), source: makersOf(item, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, ...(level && { in: level }) };
+      p.places.push(q);
+      return q;
+    },
+    smelter = add(INGOT, b.id),
+    rods = add(ROD, b.id),
+    solved = () => (giveWork(p, all), work(p, all)),
+    trade = (o, r = solved()) => tradeOf(p, all, r, o.id),
+    near = (x, y) => Math.abs(x - y) < 0.01 * (1 + y);
+  connect(p, all, smelter, rods, INGOT);
+  const usual = trade(b).in.get(ORE);
+  // All that comes in is used, and no more.
+  for (const rate of [usual / 3, usual * 2.5]) {
+    setRate(p, b.id, ORE, false, rate);
+    check(near(trade(b).in.get(ORE), rate), `${trade(b).in.get(ORE)} of ${rate} ore come in`);
+  }
+  // Of two outposts, the smaller rate holds.
+  setRate(p, a.id, ORE, false, usual);
+  check(near(trade(b).in.get(ORE), usual), "an inner outpost takes more than the outer one permits");
+  setRate(p, a.id, ORE, false);
+  setRate(p, b.id, ORE, false);
+  check(!a.rates && !b.rates && near(trade(b).in.get(ORE), usual), "a rate that is gone still counts");
+  // An output gets its rate beside what the others need. Nothing else changes.
+  sendOut(p, smelter, INGOT, b.id);
+  setRate(p, b.id, INGOT, true, 45);
+  let r = solved();
+  check(near(trade(b, r).out.get(INGOT), 45) && near(r.flows[p.links[0].id], usual), `${trade(b, r).out.get(INGOT)} of 45 ingots go out`);
+  check(!r.tight.length && !r.problems.some((q) => !q.tight), `a rate is a problem: ${r.problems.map((q) => q.text)}`);
+  // Too little ore, thus the page says why.
+  setRate(p, a.id, ORE, false, 20);
+  r = solved();
+  check(near(trade(a, r).in.get(ORE), 20) && trade(b, r).out.get(INGOT) < 45, "it takes more ore than there is");
+  check(r.tight.length === 2 && r.problems.some((q) => q.place === b.id && /takes in only 20/.test(q.text)), `nothing says why: ${r.problems.map((q) => q.text)}`);
+  setRate(p, a.id, ORE, false);
+  // The end of a line.
+  setRate(p, b.id, ROD, true, 12);
+  r = solved();
+  check(near(trade(b, r).out.get(ROD), 12) && near(trade(b, r).out.get(INGOT), 45), `${trade(b, r).out.get(ROD)} of 12 rods go out`);
+  setRate(p, b.id, ROD, true);
+  // With something outside, it is the most that goes there, and that uses all of it.
+  const plates = add("Desc_IronPlate");
+  connect(p, all, smelter, plates, INGOT);
+  r = solved();
+  check(near(r.flows[p.links[1].id], 45), `${r.flows[p.links[1].id]} of 45 go to the plates`);
+  plates.goal = { item: "Desc_IronPlate", rate: 1000 };
+  r = solved();
+  check(near(r.flows[p.links[1].id], 45) && r.short[0]?.gates[0]?.outpost === b.id && r.tight[0]?.need > 45, "nothing says that the output is too low");
+  plates.goal = { item: "Desc_IronPlate", rate: 2 };
+  check(solved().flows[p.links[1].id] < 44, "it sends out more than what is needed");
+  // A sink outside gets all of it.
+  const sink = { id: "sink", source: SINK, x: 0, y: 0, z: 0, turn: 0 };
+  const more = new Map([...all, [SINK, sinkSource()]]);
+  p.places = [...p.places.filter((q) => q !== plates), sink];
+  p.links.pop();
+  connect(p, more, smelter, sink, INGOT);
+  giveWork(p, more);
+  r = work(p, more);
+  check(near(r.flows[p.links[1].id], 45) && near(tradeOf(p, more, r, b.id).out.get(INGOT), 45), `${r.flows[p.links[1].id]} of 45 go to the sink`);
+  const [twin] = paste(p, copyOf(p, [b.id]), undefined, newId);
+  check(twin.rates.out[INGOT] === 45, "a copy loses its rates");
 }
 finish("Outposts: Reflow in one moves nothing else.");

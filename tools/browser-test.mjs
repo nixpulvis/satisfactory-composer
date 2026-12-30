@@ -697,6 +697,23 @@ await Promise.all([
     await page.locator(".choices button").first().click();
     await placed(page);
     check("outputs: a new machine can make it too", (await sends()).length === 2);
+    // A click on the output opens the rates of the outpost. The most that goes in or out is set there.
+    for (let n = 0; n < 4; n++) await page.click("#undo");
+    await out.locator(".name").click();
+    await page.locator("#rate-out-Desc_SteelIngot").waitFor();
+    const set = async (id, v) => {
+      await page.fill(id, v);
+      await page.keyboard.press("Enter");
+      await placed(page);
+    };
+    await set("#rate-out-Desc_SteelIngot", "30");
+    check("outputs: a rate for what goes out", /Steel Ingot\s+30/.test(await out.innerText()) && (await out.locator(".set").count()) === 1);
+    await set("#rate-in-Desc_OreIron", "20");
+    const input = page.locator(".card.gate", { hasText: "Input" });
+    check("outputs: a rate for what comes in", /Iron Ore\s+20/.test(await input.innerText()), await input.innerText());
+    check("outputs: says what the rate holds back", /is needed/.test(await page.locator("#chosen").innerText()));
+    await set("#rate-in-Desc_OreIron", "");
+    check("outputs: and no more without it", !(await page.locator("#chosen .error").count()));
   }),
   visit("mines", "", {}, async (page) => {
     const { text, total, shut, add, clear, more, saved, card, sums } = toolsOf(page);

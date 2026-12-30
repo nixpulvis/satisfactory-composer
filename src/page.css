@@ -903,6 +903,10 @@ button.open {
   background: #1b1c20;
   cursor: default;
 }
+.card.gate:not(:has(.dot:disabled)),
+.card.gate:not(:has(.dot:disabled)) .name {
+  cursor: pointer;
+}
 .card.gate .name {
   height: 30px;
   background: none;

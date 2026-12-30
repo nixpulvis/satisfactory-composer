@@ -148,7 +148,12 @@ export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Leve
         cross = links.filter((l) => !inside.has(out ? l.to : l.from)),
         rest = result[out ? "spare" : "needs"][p.id]?.[item] ?? 0,
         side = out ? all.out : all.in;
-      if (!links.length || cross.length || rest > 0 || (out && typeof some === "string" && outOf(plan, p, item).some((o) => o.id === some)))
+      if (
+        !links.length ||
+        cross.length ||
+        rest > 0 ||
+        (out && typeof some === "string" && (outOf(plan, p, item).some((o) => o.id === some) || outpostOf(plan, some)?.rates?.out?.[item]))
+      )
         side.set(
           item,
           cross.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), rest + (side.get(item) ?? 0)),
