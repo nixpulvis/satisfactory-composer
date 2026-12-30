@@ -2,7 +2,7 @@
 // other outposts. The connections always join two blueprints, thus an outpost changes no number.
 import { SMART, isSink, takesParts } from "./sinks.ts";
 import { outputFor, portOf } from "./smart.ts";
-import type { Joint, Outpost, Place, Plan, Result, Sources } from "./plan";
+import type { Belt, Joint, Outpost, Place, Plan, Result, Sources } from "./plan";
 
 /** The outpost that is open. Without one, it is the whole factory. */
 export type Level = string | undefined;
@@ -278,6 +278,7 @@ export function dissolve(plan: Plan, id: string) {
 export interface Clip {
   places: Place[];
   links: Joint[];
+  belts?: Belt[];
   outposts: Outpost[];
 }
 /** Copy what the person chose. An outpost comes with all that is in it. */
@@ -297,12 +298,13 @@ export function copyOf(plan: Plan, ids: string[]): Clip {
       return c;
     }),
     links: plan.links.filter((l) => has.has(l.from) && has.has(l.to)),
+    ...(plan.belts && { belts: plan.belts.filter((l) => has.has(l.from) && has.has(l.to)) }),
     outposts: outposts.map(out),
   };
 }
 /** Put a copy in a plan, on a level of it. All in it gets new names. This gives what is new on that level. */
 export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: string }[]) => string): (Place | Outpost)[] {
-  const { places, links, outposts } = structuredClone(clip),
+  const { places, links, belts = [], outposts } = structuredClone(clip),
     names = new Map<string, string>(),
     taken = new Set((plan.outposts ?? []).map((o) => o.name)),
     top: (Place | Outpost)[] = [];
@@ -325,5 +327,6 @@ export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: 
     if (!p.in) top.push(c);
   }
   for (const l of links) if (names.has(l.from) && names.has(l.to)) plan.links.push({ ...l, id: newId(plan.links), from: names.get(l.from)!, to: names.get(l.to)! });
+  for (const l of belts) if (names.has(l.from) && names.has(l.to)) (plan.belts ??= []).push({ ...l, id: newId(plan.belts), from: names.get(l.from)!, to: names.get(l.to)! });
   return top;
 }

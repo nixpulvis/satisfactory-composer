@@ -2774,6 +2774,60 @@ await Promise.all([
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 5);
     check("smart: a reload keeps the rules", JSON.stringify((await state()).rules) === JSON.stringify(both.rules));
   }),
+  // The splitters and containers first, and what comes there later.
+  visit("empty", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card } = toolsOf(page),
+      smart = page.locator(".card", { hasText: "Smart Splitter" }),
+      merger = page.locator(".card", { hasText: "Conveyor Merger" }),
+      names = () => page.locator(".chooser .choices button").allInnerTexts(),
+      choose = async (name) => {
+        await page.locator(".choices button", { hasText: name }).first().click();
+        await placed(page);
+      };
+    await add("Smart Splitter");
+    await smart.locator(".end.in .dot").click();
+    const before = (await names()).join();
+    check("empty: a merger and a container can come before it", /Conveyor Merger/.test(before) && /Storage Container/.test(before) && !/AWESOME|Depot/.test(before));
+    await choose(/^Conveyor Merger/);
+    await smart.locator(".end.out .dot").last().click();
+    check("empty: a sink and a depot can come after it", /AWESOME Sink/.test((await names()).join()) && /Dimensional Depot/.test((await names()).join()));
+    await choose(/^Storage Container/);
+    const state = await saved();
+    check("empty: two lines that carry nothing yet", state.belts.length === 2 && !state.links.length && (await page.locator(".hit").count()) === 2);
+    check("empty: the output lets all through", state.places.find((p) => p.source === "smart splitter").rules.right === "any");
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 3 && document.querySelectorAll(".hit").length === 2);
+    for (const [i, name] of ["Iron Ore Mine", "Copper Ore Mine"].entries()) {
+      await merger.locator(".end.in .dot").last().click();
+      await choose(new RegExp("^" + name));
+      check(`empty: ${name} goes on to the end`, (await saved()).links.length === 3 * (i + 1));
+    }
+    check("empty: no line without an item any more", (await page.locator(".hit").count()) === 6);
+    await card("Storage Container").locator(".name").click();
+    await page.keyboard.press("Delete");
+    await placed(page);
+    check("empty: its line goes away with it", (await saved()).belts.length === 1);
+    // A pull from one empty card to another one connects them, and a right click on the line takes that away.
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 4);
+    await add("Conveyor Splitter");
+    await placed(page);
+    await page.keyboard.press("Escape");
+    const [from, to] = [
+      await page.locator(".card", { hasText: "Conveyor Splitter" }).locator(".end.out .dot").boundingBox(),
+      await merger.locator(".end.in .dot").last().boundingBox(),
+    ];
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await placed(page);
+    check("empty: a pull connects two of them", (await saved()).belts.length === 2);
+    await page.locator('.hit[data-wire^="all "]').dispatchEvent("pointerdown", { button: 0, isPrimary: true });
+    await page.keyboard.press("Delete");
+    await placed(page);
+    check("empty: Delete takes the line away", (await saved()).belts.length === 1);
+  }),
   visit("storage", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card, shut } = toolsOf(page);
     await add("Iron Ingot Smelter");
@@ -3059,7 +3113,7 @@ await Promise.all([
     await page.keyboard.press("Escape");
     const at = await any.boundingBox();
     await pull(any, [at.x - 120, at.y + 60]);
-    check("any item: a drag from an empty depot opens the list", /Iron Ore/.test((await titles()).join()) && !/AWESOME Sink|Storage Container/.test((await titles()).join()));
+    check("any item: a drag from an empty depot opens the list", /Iron Ore.*Storage Container/.test((await titles()).join()) && !/AWESOME Sink/.test((await titles()).join()));
     await page.keyboard.type("Iron Plate");
     await page
       .locator(".choices button", { hasText: /^Iron Plate/ })

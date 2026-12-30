@@ -336,7 +336,12 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     c.id !== end.id &&
     // What only comes in and goes out again has nothing to do in the outpost.
     !(c.kind === "gate" && card(end.id)?.kind === "gate") &&
-    ((end.out ? c.inputs : c.outputs).some((s) => fits(end, s)) || (!!end.item && !!(end.out ? c.accepts : c.gives)?.(end.item)));
+    ((end.out ? c.inputs : c.outputs).some((s) => fits(end, s)) || (!!end.item && !!(end.out ? c.accepts : c.gives)?.(end.item)) || any(end, c));
+  /** If both ends are for any item. */
+  const any = (end: End, c: Card) => {
+    const o = card(end.id);
+    return !end.item && c.kind === "sink" && o.kind === "sink" && !!(end.out ? o.gives && c.accepts : o.accepts && c.gives);
+  };
   /** If an input or an output is for the item of a connection. */
   const fits = (end: End, { item }: { item: string }) => !!item && (item === end.item || (!end.item && !!(end.out ? card(end.id).gives : card(end.id).accepts)?.(item)));
   function pull(e: PointerEvent, end: End) {
@@ -349,7 +354,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       under = (p: PointerEvent) => at(p, ".card")?.dataset.id,
       /** If the connection can go to this input or output of a card. */
       takesAt = (id: string, h: HTMLElement) =>
-        takes(end, card(id)) && (h.dataset.out === "1") !== end.out && (fits(end, { item: h.dataset.item! }) || (!!end.item && !h.dataset.item)),
+        takes(end, card(id)) && (h.dataset.out === "1") !== end.out && (fits(end, { item: h.dataset.item! }) || (!h.dataset.item && (!!end.item || any(end, card(id))))),
       /** What is connected to this sink or this container already. */
       has = (id: string, h: HTMLElement) => !end.item && links.some((l) => l[end.out ? "to" : "from"] === id && l[end.out ? "from" : "to"] === end.id && l.item === h.dataset.item),
       /** What the connection goes to if the person lets go here: one input or output, or else the whole card. */

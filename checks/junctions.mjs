@@ -6,7 +6,7 @@ import { connect, giveWork, makeRoom, work } from "../src/plan.ts";
 import { tradeOf } from "../src/outposts.ts";
 import { askOf, keyOf, reflow } from "../src/reflow.ts";
 import { sortersOf } from "../src/mixed.ts";
-import { portOf, setRule, withBelt, withRules } from "../src/smart.ts";
+import { disconnect, portOf, sendAll, setRule, withBelt, withRules } from "../src/smart.ts";
 import { DEPOT, MERGER, SINK, SMART, SPLITTER, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { putOnTop, stacked } from "../src/stacked.ts";
 import { turnOf } from "../src/plan.ts";
@@ -220,6 +220,23 @@ work(plan({ m: { of: MERGER }, n: { of: MERGER } }, ["m > n", "n > m"]), sources
     giveWork(p, sources);
     work(p, sources);
   }
+}
+// A belt between two that have nothing yet brings on all that comes later.
+{
+  const p = plan({ a: mine("normal", "MinerMk1", { limit: 1 }), b: mine("normal", "MinerMk1", { limit: 1 }, COPPER), m: { of: MERGER }, t: { of: SPLITTER }, u: { of: SMART }, c: { of: STORAGE }, d: { of: STORAGE }, e: { of: STORAGE } }, []),
+    at = (id) => p.places.find((q) => q.id === id),
+    lines = () => p.links.map((l) => `${l.from}${l.to}`).sort().join(); // prettier-ignore
+  for (const [from, to] of ["mt", "tu", "uc", "td", "te"]) check(!sendAll(p, sources, at(from), at(to)), `all from ${from} to ${to}`);
+  check(/three outputs/.test(sendAll(p, sources, at("t"), at("b"))) && p.belts.length === 5, "a fourth belt that carries nothing yet");
+  join(p, "a > m");
+  check(lines() === "am,mt,td,te,tu,uc", `all: one item: ${lines()}`);
+  join(p, `b > m of ${COPPER}`);
+  check(p.links.length === 12, `all: two items: ${lines()}`);
+  check(new Set(p.links.filter((l) => l.from === "t").map((l) => l.fromPort)).size === 3, "all: each belt has its opening");
+  lies("all", p);
+  disconnect(p, [p.links.find((l) => l.from === "t" && l.to === "d")]);
+  setRule(p, sources, at("u"), "left", ORE);
+  check(p.belts.length === 3 && p.links.filter((l) => l.to === "d").length === 1 && p.links.filter((l) => l.to === "c").length === 1, `all: ${lines()} after one goes away`);
 }
 // A sink at a splitter takes as much as each other output. That is only a problem if one of them needs more.
 for (const [need, bad] of [

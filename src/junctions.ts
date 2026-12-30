@@ -73,8 +73,12 @@ export function beltsAt(plan: Plan, { id, source }: Place): Joint[][] {
   return [...all.values()];
 }
 /** Why a merger or a splitter has no opening for one more belt. */
-export const whyFull = (plan: Plan, p: Place) =>
-  picksSides(p.source) && beltsAt(plan, p).length > MOST ? `A ${NAMES[p.source]} has only three ${p.source === MERGER ? "inputs" : "outputs"}. Add another one.` : undefined;
+export function whyFull(plan: Plan, p: Place) {
+  if (!picksSides(p.source)) return;
+  const merges = p.source === MERGER,
+    used = [...plan.links, ...(plan.belts ?? [])].filter((l) => (merges ? l.to : l.from) === p.id).map((l) => (merges ? `${l.from} ${l.fromPort}` : l.to));
+  return new Set(used).size > MOST ? `A ${NAMES[p.source]} has only three ${merges ? "inputs" : "outputs"}. Add another one.` : undefined;
+}
 /** Give each belt an opening of its own. One that has a good one keeps it. */
 export function setSides(plan: Plan) {
   for (const p of plan.places) {

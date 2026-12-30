@@ -2,7 +2,7 @@
 // connections there are, thus the numbers need nothing of their own for it.
 import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import { itemName, number } from "satisfactory-blueprint-viewer/plan";
-import { junctionSource } from "./junctions.ts";
+import { junctionSource, setSides, whyFull } from "./junctions.ts";
 import { newId, portFor, takes, toSink, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";
 import { GENERAL, SMART, isGeneral, isJunction, isSink, sunkAt } from "./sinks.ts";
@@ -60,40 +60,91 @@ export function withBelt(plan: Plan, links: Joint[]): Joint[] {
   }
   return [...all];
 }
+/** Take connections away. A belt for all that comes does not bring them back: what else it carries stays. */
+export function disconnect(plan: Plan, links: Joint[]) {
+  const gone = withBelt(plan, links);
+  plan.links = plan.links.filter((l) => !gone.includes(l));
+  if (plan.belts) plan.belts = plan.belts.filter((b) => !gone.some((l) => l.from === b.from && l.fromPort === b.fromPort && l.to === b.to));
+}
+/** Send all that comes to a place on to another one, also while nothing comes yet. This gives a reason if that can't be. */
+export function sendAll(plan: Plan, sources: Sources, from: Place, to: Place, port?: string): string | undefined {
+  const s = sources.get(from.source)!;
+  let out = port ?? s.piece.ports.find((q) => q.out && ![...plan.links, ...(plan.belts ?? [])].some((l) => l.from === from.id && l.fromPort === q.id))?.id ?? s.piece.ports.find((q) => q.out)!.id; // prettier-ignore
+  if (from.source === SMART) {
+    const rule = (side: Output) => from.rules?.[side],
+      side = port ? sideOf(port)! : (OUTPUTS.find((q) => !rule(q.side)) ?? OUTPUTS.find((q) => isGeneral(rule(q.side))))?.side;
+    if (!side || (rule(side) && !isGeneral(rule(side)))) return "All outputs of the Smart Splitter are for other items. Change one in its details.";
+    if (!rule(side)) from.rules = { ...from.rules, [side]: "any" };
+    out = portOf(side);
+  }
+  const old = plan.belts ?? [];
+  plan.belts = [...old.filter((l) => l.from !== from.id || l.to !== to.id), { id: newId(old), from: from.id, fromPort: out, to: to.id }];
+  const full = whyFull(plan, from) ?? whyFull(plan, to);
+  if (full) {
+    plan.belts = old;
+    return full;
+  }
+  sortSmart(plan, sources);
+}
 /** Give an output a rule, or none. What it is connected to stays, if it takes the new item. */
 export function setRule(plan: Plan, sources: Sources, p: Place, side: Output, rule?: string) {
   const port = portOf(side),
-    old = plan.links.filter((l) => l.from === p.id && l.fromPort === port);
+    old = plan.links.filter((l) => l.from === p.id && l.fromPort === port),
+    belts = (plan.belts ?? []).filter((l) => l.from === p.id && l.fromPort === port);
   p.rules = { ...p.rules, [side]: rule };
   if (!rule) delete p.rules[side];
   if (rule && isGeneral(rule)) return sortSmart(plan, sources);
   plan.links = plan.links.filter((l) => !old.includes(l));
+  if (belts.length) plan.belts = plan.belts!.filter((l) => !belts.includes(l));
   if (rule)
-    for (const to of new Set(old.map((l) => l.to))) {
+    for (const to of new Set([...old, ...belts].map((l) => l.to))) {
       const q = plan.places.find((o) => o.id === to)!,
         s = sources.get(q.source)!,
         into = takes(s, rule) && portFor(plan, q, s, rule, false);
-      if (into && !plan.links.some((l) => l.from === p.id && l.to === to && l.item === rule)) plan.links.push({ ...old.find((l) => l.to === to)!, item: rule, toPort: into.id });
+      if (into && !plan.links.some((l) => l.from === p.id && l.to === to && l.item === rule)) {
+        const way = old.find((l) => l.to === to)?.way;
+        plan.links.push({ id: newId(plan.links), from: p.id, fromPort: port, to, toPort: into.id, item: rule, ...(way && { way }) });
+      }
     }
   sortSmart(plan, sources);
 }
 /** Make the connections as the rules say: an output with a general rule brings each item that comes in to all that is connected to it and takes the item. */
 export function sortSmart(plan: Plan, sources: Sources) {
-  const all = plan.places.filter((p) => p.source === SMART);
+  const all = plan.places.filter((p) => p.source === SMART),
+    belts = plan.belts ?? [];
   // What changes at one can change what comes to the next.
-  for (let turn = 0, more = true; more && turn <= all.length; turn++) {
+  for (let turn = 0, more = true; more && turn <= all.length + belts.length; turn++) {
     more = false;
+    for (const belt of belts) {
+      const [p, q] = [belt.from, belt.to].map((id) => plan.places.find((o) => o.id === id));
+      if (!p || !q || p.source === SMART) continue;
+      const s = sources.get(q.source)!,
+        came = sunkAt(plan, p.id),
+        own = plan.links.filter((l) => l.from === p.id && l.to === q.id),
+        // What does not come any more goes away, unless something behind it is for that.
+        gone = own.filter((l) => !came.includes(l.item) && !plan.links.some((o) => o.from === q.id && o.item === l.item));
+      for (const item of came) {
+        const into = !own.some((l) => l.item === item) && takes(s, item) && portFor(plan, q, s, item, false);
+        if (!into) continue;
+        plan.links.push({ id: newId(plan.links), from: p.id, fromPort: belt.fromPort, to: q.id, toPort: into.id, item });
+        more = true;
+      }
+      if (!gone.length) continue;
+      plan.links = plan.links.filter((l) => !gone.includes(l));
+      more = true;
+    }
     for (const p of all) {
       const came = sunkAt(plan, p.id);
       for (const { side } of OUTPUTS) {
         const port = portOf(side),
           own = () => plan.links.filter((l) => l.from === p.id && l.fromPort === port),
-          items = new Set(own().map((l) => l.item));
-        if (!items.size) continue;
+          items = new Set(own().map((l) => l.item)),
+          all = belts.filter((l) => l.from === p.id && l.fromPort === port).map((l) => l.to);
+        if (!items.size && !all.length) continue;
         // A plan from outside can have connections without a rule.
         if (!p.rules?.[side]) p.rules = { ...p.rules, [side]: items.size === 1 ? [...items][0] : "any" };
         if (isGeneral(p.rules![side]))
-          for (const to of new Set(own().map((l) => l.to))) {
+          for (const to of new Set([...own().map((l) => l.to), ...all])) {
             const q = plan.places.find((o) => o.id === to),
               s = q && sources.get(q.source);
             if (!s) continue;
@@ -120,6 +171,7 @@ export function sortSmart(plan: Plan, sources: Sources) {
       }
     }
   }
+  setSides(plan);
 }
 /** The blueprint with the rules, which the model shows as signs at the outputs. */
 export const withRules = (blueprint: Blueprint, rules: Rules = {}): Blueprint => ({

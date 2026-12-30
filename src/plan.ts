@@ -120,9 +120,17 @@ export interface Joint {
   /** How it goes. Without this, the page takes a resource line for a mine or an outpost that is far away. */
   way?: "belt" | "resource";
 }
+/** A belt of the person from a container, a merger or a splitter that had nothing yet. All that comes there goes on, each item with a connection of its own. */
+export interface Belt {
+  id: string;
+  from: string;
+  fromPort: string;
+  to: string;
+}
 export interface Plan {
   places: Place[];
   links: Joint[];
+  belts?: Belt[];
   outposts?: Outpost[];
   /** The blueprints have their places, and stay there. Without this, the page puts all of them in order: at first, and when the person asks for it. */
   manual?: boolean;
@@ -745,6 +753,7 @@ export function onlyFor(plan: Plan, sources: Sources, id: string): Place[] {
 export function remove(plan: Plan, ids: string[]) {
   plan.places = plan.places.filter((p) => !ids.includes(p.id));
   plan.links = plan.links.filter((l) => !ids.includes(l.from) && !ids.includes(l.to));
+  if (plan.belts) plan.belts = plan.belts.filter((l) => !ids.includes(l.from) && !ids.includes(l.to));
 }
 
 /** Put a new place beside another one, where nothing else is. side is -1 for before it, and 1 for after it. A new mine is in front of the factory. */
@@ -1201,7 +1210,8 @@ export function layout(plan: Plan, sources: Sources, result: Result, level: Leve
       some = at.map((i) => cards[i]).sort((a, b) => rank(a.id) - rank(b.id));
     at.forEach((i, k) => (cards[i] = some[k]));
   }
-  const ahead = forward(plan, sources)(level),
+  const shown = (plan.belts ?? []).map((l) => ({ from: shownAs(plan, l.from, level), to: shownAs(plan, l.to, level) })),
+    ahead = [...forward(plan, sources)(level), ...shown.flatMap(({ from, to }) => (from && to && from !== to ? [{ from, to }] : []))],
     pairs = pairsOf(bundlesAt(plan, level)),
     goesOn = (id: string) => ahead.some((l) => l.from === id && l.to !== pairs.get(id)),
     // The one that brings something to the rest of the factory is above, and stands for both.
