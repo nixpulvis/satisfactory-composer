@@ -906,7 +906,10 @@ button.open {
   z-index: 2;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 24px;
+  /* The lines around the names take 8px of it. */
+  gap: 16px 24px;
+  /* Without the "/" before the first name of a row, which the edge of the screen would cut. */
+  clip-path: inset(-6px);
 }
 .way button {
   position: relative;

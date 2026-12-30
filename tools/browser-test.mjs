@@ -1956,6 +1956,16 @@ await Promise.all([
         tops.every((y) => y >= way.y + way.height),
       );
     }
+    // A long way back takes more than one row, with space between the lines around the names.
+    const rows = await page.evaluate(() => {
+      const way = document.querySelector("#way"),
+        more = [1, 2].map(() => way.lastChild.cloneNode(true));
+      way.append(...more);
+      const at = [...way.children].map((b) => b.getBoundingClientRect());
+      more.forEach((b) => b.remove());
+      return at.filter((b) => b.top > at[0].top).map((b) => b.top - at[0].bottom);
+    });
+    check(`phone: the rows of the way back do not touch ${rows}`, rows.length > 0 && rows.every((y) => y >= 16));
     // Also in a blueprint, where the numbers of the factory do not show.
     await page.locator(".card", { hasText: "Steel Ingot Foundry" }).getByRole("button", { name: "Open" }).click();
     for (const v of ["model", "graph"]) {
