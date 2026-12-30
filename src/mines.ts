@@ -11,8 +11,8 @@ export interface Mine {
   machine: string;
   purity: Purity;
 }
-const OIL = "Desc_LiquidOil";
-export const WATER = "Desc_Water";
+const OIL = "Desc_LiquidOil",
+  WATER = "Desc_Water";
 /** Everything that comes out of the ground. */
 export const RAW = [...ORES, OIL, WATER];
 export const MINERS = ["MinerMk1", "MinerMk2", "MinerMk3"];

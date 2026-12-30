@@ -93,11 +93,6 @@ export function stackFor(p: Place, s: Source, copies: number, spread: number): P
   if (p.stack && !p.stack.auto) return p.stack;
   const rule = STACKS[spread];
   if (!rule || copies < 2 || !canStack(s)) return;
-  // Where one pipe is not enough, there are as few rows as the pipes permit. Thus the page knows how many pumps each pipe needs.
-  if (s.piece.ports.some((o) => o.pipe && p.most?.[o.id])) {
-    const { rows } = stackOf({ ...p, stack: undefined }, s, copies);
-    return rows > 1 ? { rows, floors: 1, auto: true } : undefined;
-  }
   // A fluid needs a pump to reach a higher floor, thus it stays on the ground.
   const most = s.piece.ports.some((o) => o.pipe) ? 1 : rule.floors,
     known = new Set<string>();

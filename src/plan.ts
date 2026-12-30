@@ -23,7 +23,6 @@ import { mineOf } from "./mines.ts";
 import { isSink, sinkWithRoom, sinksIt, sunkAt, whyNotSunk } from "./sinks.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
-import { pumpRows } from "./strands.ts";
 import type { Vec3 } from "./router.ts";
 import { bundlesAt, outpostOf, pathTo, shownAs, tradeOf, type Bundle, type Level } from "./outposts.ts";
 
@@ -272,32 +271,6 @@ export function work(plan: Plan, sources: Sources): Result {
     }),
     load: Result["load"] = {},
     problems: Result["problems"] = [];
-  // All connections at one opening share its belt, and so do the copies. It gets the mark that it needs. If the fastest one is not enough, the
-  // copies stand in more rows, thus only what is too much for one copy is a problem.
-  const tooMuch: Result["problems"] = [];
-  for (const p of places) {
-    delete p.most;
-    for (const port of of(p.id).piece.ports) {
-      const rate = rateAt(plan, p, of(p.id), port, { copies, flows: s.flows });
-      if (markFor(rate, port.pipe)) continue;
-      const each = rate / copies[p.id].copies,
-        most = Math.floor((port.pipe ? PIPES : BELTS).at(-1)! / each + 1e-6);
-      p.most = { ...(p.most ?? {}), [port.id]: most };
-      if (most) continue;
-      const item = itemAt(plan, p, of(p.id), port)!;
-      tooMuch.push({
-        place: p.id,
-        text: `${number(each)}${unit(item)} of ${itemName(item)} go ${port.out ? "out of" : "into"} one ${of(p.id).name}. No ${port.pipe ? "pipe" : "belt"} is fast enough for that.`,
-      });
-    }
-  }
-  // Each pipe of a water pump gets pumps enough for the rows that it goes to.
-  for (const p of places) {
-    const rows = pumpRows(plan, sources, { copies, flows: s.flows }, p, true);
-    if (!rows) continue;
-    copies[p.id] = { copies: rows.copies, speed: rows.speed };
-    p.most = Object.fromEntries(Object.keys(p.most!).map((id) => [id, rows.most]));
-  }
   let power = 0,
     machines = 0;
   for (const p of places) if (of(p.id).missing) problems.push({ place: p.id, text: `${of(p.id).name} needs its file. Add the .sbp file with this name.` });
@@ -364,7 +337,24 @@ export function work(plan: Plan, sources: Sources): Result {
       });
     }
   }
-  problems.push(...tooMuch);
+  // All connections at one opening share its belt, and so do the copies. It gets the mark that it needs. If the fastest one is not enough, the
+  // copies stand in more rows, thus only what is too much for one copy is a problem.
+  for (const p of places) {
+    delete p.most;
+    for (const port of of(p.id).piece.ports) {
+      const rate = rateAt(plan, p, of(p.id), port, { copies, flows: s.flows });
+      if (markFor(rate, port.pipe)) continue;
+      const each = rate / copies[p.id].copies,
+        most = Math.floor((port.pipe ? PIPES : BELTS).at(-1)! / each + 1e-6);
+      p.most = { ...(p.most ?? {}), [port.id]: most };
+      if (most) continue;
+      const item = itemAt(plan, p, of(p.id), port)!;
+      problems.push({
+        place: p.id,
+        text: `${number(each)}${unit(item)} of ${itemName(item)} go ${port.out ? "out of" : "into"} one ${of(p.id).name}. No ${port.pipe ? "pipe" : "belt"} is fast enough for that.`,
+      });
+    }
+  }
   for (const [a, b] of overlaps(boxesOf(plan, sources, copies)))
     // The size of one without its file is only a guess.
     if (!of(a.p.id).missing && !of(b.p.id).missing)
