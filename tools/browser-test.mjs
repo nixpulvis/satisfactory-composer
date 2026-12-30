@@ -570,7 +570,7 @@ await Promise.all([
         return JSON.stringify(own.map(([x, z, turn]) => [x - own[0][0], z - own[0][1], turn]));
       };
     check("outposts: the slider of the factory keeps them as they are inside", shape(factory) === shape(before) && JSON.stringify(factory) !== JSON.stringify(before));
-    const parts = async () => (await page.locator("#reflow").innerText()).replace(/\s+/g, " ");
+    const parts = async () => (await page.locator("#reflow .split").innerText()).replace(/\s+/g, " ");
     check(`outposts: Reflow has two parts: ${await parts()}`, (await parts()) === "Reflow Here All");
     await page.click("#arrange");
     await placed(page);
@@ -1272,8 +1272,23 @@ await Promise.all([
     await page.evaluate(() => (document.querySelector("#reflow").hidden = false));
     // Beside the graph, the 3D view has no space between the layout on the left and the camera on the right.
     await page.click("#views [value=model]");
-    const [slider, reflow, top] = await Promise.all(["#spread-field", "#reflow", "[data-a=top]"].map((q) => page.locator(q).boundingBox()));
-    check("layout: Reflow is next to the slider", reflow.y === slider.y && reflow.x - slider.x - slider.width < 20 && top.x - reflow.x - reflow.width > 100);
+    const [slider, reflow, top] = await Promise.all(["#spread-field", "#arrange", "[data-a=top]"].map((q) => page.locator(q).boundingBox()));
+    check(
+      "layout: Reflow is next to the slider",
+      Math.abs(reflow.y + reflow.height / 2 - slider.y - slider.height / 2) < 1 && reflow.x - slider.x - slider.width < 20 && top.x - reflow.x - reflow.width > 100,
+    );
+    // The controls stay in one row, however narrow the view is.
+    await page.evaluate(() => document.querySelectorAll("#reflow button").forEach((b) => (b.hidden = false)));
+    for (const width of [1280, 700, 600, 390, 360, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.waitForTimeout(200);
+      const row = await page.evaluate(() => {
+        const all = [...document.querySelectorAll("#spread, #reflow button, #controls > button")].map((e) => e.getBoundingClientRect());
+        return { apart: all.every((b, i) => !i || b.left >= all[i - 1].right), left: Math.min(...all.map((b) => b.left)), right: Math.max(...all.map((b) => b.right)) };
+      });
+      check(`layout: the controls are one row at ${width} px: ${JSON.stringify(row)}`, row.apart && row.left >= 0 && (width < 360 || row.right <= width));
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
     check("layout: draws it", await drawsModel(page));
   }),
   ...[true, false].map((worker) =>

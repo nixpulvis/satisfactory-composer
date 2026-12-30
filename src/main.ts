@@ -1637,7 +1637,7 @@ function show() {
   );
   showUndo();
   $("redo").hidden = !next.length;
-  $("reflow").hidden = $("spread-field").hidden = !!inside || placesIn(plan, open).length < 2;
+  $("reflow").hidden = !!inside || placesIn(plan, open).length < 2;
   // Without outposts there is nothing to choose.
   const parted = withOutposts();
   for (const b of reflowButton.parts) b.hidden = !parted;
