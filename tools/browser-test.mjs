@@ -508,7 +508,17 @@ await Promise.all([
     check("outposts: change no number", (await sums()) === numbers);
     await works.locator(".name").dblclick();
     check("outposts: show what goes out", (await page.locator(".card").count()) === 4 && /Steel Pipe\s+60/.test(await page.locator(".card.gate").last().innerText()));
-    await page.locator("#way button").first().click();
+    // The way back shows once in each view.
+    const way = page.locator("#way"),
+      ways = [];
+    for (const v of ["both", "graph", "model"]) {
+      await page.click(`#views [value="${v}"]`);
+      ways.push((await way.isVisible()) && (await way.innerText()).replace(/\s+/g, " "));
+    }
+    check(`outposts: each view has the way back: ${ways}`, ways.length === 3 && ways.every((w) => w === "Factory Steel works"));
+    await way.locator("button").first().click();
+    check("outposts: the way back works in the 3D view", !(await way.isVisible()));
+    await page.click('#views [value="graph"]');
     await drop(card("Iron Ingot Smelter").locator(".name"), works);
     check("outposts: a drag puts a blueprint in", (await inside()) === 3 && (await sums()) === numbers);
     // The Iron Ingot connection of the outpost goes away, and comes back.
