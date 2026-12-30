@@ -6,6 +6,8 @@ import type { Joint, Outpost, Place, Plan, Result, Sources } from "./plan";
 /** The outpost that is open. Without one, it is the whole factory. */
 export type Level = string | undefined;
 
+/** From the blueprints of an outpost to its edge, in metres. */
+export const EDGE = 12;
 /** The steps from the least area to the most space. */
 export const SPREAD = { least: 0, usual: 2, most: 4 };
 

@@ -8,6 +8,8 @@ export interface Area {
   /** The heights at which it is in the way. Without them, it is at all heights. */
   low?: number;
   high?: number;
+  /** Other distances at which the way goes along it. */
+  beside?: number[];
 }
 /** A straight part of another belt, or a lift, which has the same point two times. */
 export interface Other {
@@ -144,7 +146,7 @@ function search(
   if (round) levels = levels.slice(0, -1);
   const [xs, zs] = [0, 1].map((k) => {
       const l = [from[k], to[k], (from[k] + to[k]) / 2];
-      for (const a of areas) for (const d of beside) l.push(grid(a.min[k] - d, -1), grid(a.max[k] + d, 1));
+      for (const a of areas) for (const d of a.beside ?? beside) l.push(grid(a.min[k] - d, -1), grid(a.max[k] + d, 1));
       for (const o of shared) l.push(o.from[2 * k], o.to[2 * k]);
       if (others.length) for (const v of [from[k], to[k]]) for (const d of beside) l.push(grid(v - d, -1), grid(v + d, 1));
       // Beside the lifts that stand near one of the two ends.
