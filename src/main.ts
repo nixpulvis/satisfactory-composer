@@ -43,6 +43,7 @@ import {
   powerOf,
   ratesOf,
   sinkPoints,
+  sloopsOf,
   type Port,
 } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
@@ -923,14 +924,6 @@ function moveTo(ids: string[], where: string, choose = true) {
     moveInto(plan, ids, to);
     if (where && choose) pick(to!);
   });
-  if (where === "new") nameOutpost();
-}
-/** The person gives a new outpost its name. The field for it is in Plan. */
-function nameOutpost() {
-  tab = "Plan";
-  detailed = true;
-  showDetails();
-  $("outpost-name").focus();
 }
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
@@ -1004,7 +997,6 @@ function askAny(at: [number, number], node?: [number, number]) {
                       pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
                       if (node) drawn();
                     });
-                    nameOutpost();
                   },
                 },
               ]
@@ -1085,10 +1077,7 @@ const lineKey = (pipe: boolean, mark: number) => `${pipe ? "Pipe" : "Belt"} Mk.$
   addPart = (to: Parts, key: string, n: number) => to.set(key, (to.get(key) ?? 0) + n),
   layers = Object.keys(LAYERS),
   /** The place of each part in the lists: the machines first, and the floors and the walls last. */
-  ranks = new Map<string, number>([
-    ["Power Shard", 0.5],
-    ["Hypertube", 2.5],
-  ]),
+  ranks = new Map([["Hypertube", 2.5]]),
   rankOf = (key: string) => ranks.get(key) ?? (key.startsWith("Pipe Mk") ? 2 : 1),
   addBuilding = (to: Parts, type: string, n = 1) => {
     const { name, layer } = kindOf(type);
@@ -1177,13 +1166,12 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
     added: Parts = new Map(),
     split = (pipe: boolean, type: string, n = 1) => addBuilding(added, pipe ? "PipelineJunction_Cross" : type, n);
   for (const p of places) {
-    const { copies, speed } = result.copies[p.id];
+    const { copies } = result.copies[p.id];
     if (!copies) continue;
     const s = sourceOf(p),
       stack = stackOf(p, s, copies),
       shapeAt = shapesOf(p),
       rate = (port: Port) => rateAt(plan, p, s, port, result),
-      shards = pieceShards(s.piece, speed) * copies,
       { w, l } = sizeOf(s),
       tiles = (m: number) => Math.ceil(m / 8 - 1e-6);
     // A single machine is in no blueprint.
@@ -1194,7 +1182,6 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
       if (joints.length) split(port.pipe, port.out ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter", joints.length);
       if (holes.length) addBuilding(added, "FoundationPassthrough_Pipe", holes.length);
     }
-    if (shards) addPart(added, "Power Shard", shards);
     // The floor of a blueprint without one, and the part in front of its rows, where the lines between the rows are.
     const front = new Set(stack.feeds.filter((f) => f.line).map((f) => f.port.at[2] > (s.piece.min[2] + s.piece.max[2]) / 2)).size,
       floor = tiles(w * stack.columns) * (front + (s.piece.slab ? tiles(l * stack.rows) : 0)) * stack.floors;
@@ -2512,7 +2499,7 @@ function wayDetails(): Node[] {
     linesUsed = [...new Set(all.flatMap((w) => w.resourceLine ?? []))],
     parts: Node[] = [
       el("h2", {}, itemName(b.item)),
-      el("p", { className: "big" }, rateText(b.item, flow)),
+      el("p", { className: "soft" }, rateText(b.item, flow)),
       el("p", { className: "soft" }, `${title(b.from)} to ${title(b.to)}`),
       el("div", { className: "fields" }, field("Goes on", select, true)),
       ...partLists([], own),
@@ -2823,6 +2810,7 @@ function severalDetails(): Node[] {
 /** What to build for some places: the blueprints and the machines, all buildings, and what to change in the blueprints. */
 function buildFor(places: Place[]): Node[] {
   const has = new Set(places.map((p) => p.id)),
+    slotted = inMachines(places),
     changed = places.flatMap((p): [Child, string][] => {
       const { marks, list } = changesOf(p, sourceOf(p), result.copies[p.id].copies);
       const all = [...marks, ...(p.turned && list.length ? ["other end"] : [])];
@@ -2830,6 +2818,7 @@ function buildFor(places: Place[]): Node[] {
     });
   return [
     ...toBuild(places),
+    ...(slotted.length ? [el("h3", {}, "Boosters"), el("div", { id: "in-machines" }, ul(slotted))] : []),
     ...partLists(
       places,
       strands.filter((l) => has.has(l.from) && has.has(l.to)),
@@ -2845,22 +2834,35 @@ function buildFor(places: Place[]): Node[] {
   ];
 }
 function outpostDetails(o: Outpost): Node[] {
+  // The title is the field for the name.
   const name = el("input", {
     id: "outpost-name",
+    className: "kind",
     value: o.name,
+    ariaLabel: "Name of the outpost",
+    title: "Rename",
     autocomplete: "off",
-    onchange: () => change(() => (o.name = name.value.trim() || o.name)),
+    onchange() {
+      const text = name.value.trim();
+      // As with the numbers, the next field gets the focus first.
+      if (text && text !== o.name) setTimeout(() => change(() => (o.name = text)));
+      else name.value = o.name;
+    },
     onkeydown(e: KeyboardEvent) {
-      if (e.key === "Enter") name.blur();
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      // Esc keeps the old name, as in the tabs, and the details stay open.
+      e.stopPropagation();
+      if (e.key === "Escape") name.value = o.name;
+      name.blur();
     },
   });
+  name.style.setProperty("--tone", colorOf(plan, o.id));
   const places = placesIn(plan, o.id);
   return [
-    el("h2", {}, o.name),
+    el("h2", {}, name),
     places.length ? sizeText(places) : el("p", { className: "soft" }, "It is empty. Drag cards onto it, or open it and add some."),
     ...tabbed(
       [
-        el("div", { className: "fields" }, field("Name", name, true)),
         ...tradeLists(tradeOf(plan, sources, result, o.id), "Needs"),
         ...constraints(places),
         el(
@@ -2952,8 +2954,13 @@ const heightField = (p: Place) =>
 const layoutPart = (p: Place, rows: Node[] = []) =>
   el("div", { id: "layout" }, el("h3", {}, "Layout"), ...rows, el("div", { className: "fields" }, heightField(p), whereSelect([p.id], p.in)));
 /** One that the plan has only by its name. */
+/** The title of a blueprint or a machine. As on the cards, a blueprint has a line around it. */
+const placeTitle = (p: Place) => {
+  const { name } = sourceOf(p);
+  return el("h2", {}, isSingle(p) ? name : el("span", { className: "kind" }, name));
+};
 const missingDetails = (p: Place): Node[] => [
-  el("h2", {}, sourceOf(p).name),
+  placeTitle(p),
   ...warnings(result.problems.filter((q) => q.place === p.id)),
   el("div", { className: "files" }, ...pickButtons()),
   layoutPart(p),
@@ -2967,7 +2974,7 @@ function sinkDetails(p: Place): Node[] {
     stores = p.source === STORAGE;
   return [
     el("h2", {}, s.name),
-    el("p", { className: "big" }, sinkText(p.id)),
+    el("p", { className: "soft" }, sinkText(p.id)),
     el(
       "p",
       { className: "soft" },
@@ -3091,6 +3098,18 @@ function builtFields(p: Place): { box: HTMLInputElement; count: Node[] } {
       : [],
   };
 }
+/** What a person puts in the machines of some places: the Power Shards for their clock speeds, and the Somersloops that their files have. */
+function inMachines(places: Place[]): [Child, string][] {
+  let shards = 0,
+    sloops = 0;
+  for (const p of places) {
+    const { copies, speed } = result.copies[p.id],
+      { piece, blueprint } = sourceOf(p);
+    shards += pieceShards(piece, speed) * copies;
+    sloops += blueprint.buildings.reduce((sum, b) => sum + sloopsOf(b), 0) * copies;
+  }
+  return [...(shards ? [["Power Shards", number(shards)] as [Child, string]] : []), ...(sloops ? [["Somersloops", number(sloops)] as [Child, string]] : [])];
+}
 /** What to place in the game, and the settings of its machines. */
 function toPlace(p: Place, s: Source): Node[] {
   const { copies, speed } = result.copies[p.id],
@@ -3105,7 +3124,6 @@ function toPlace(p: Place, s: Source): Node[] {
       ...(rows > 1 || floors > 1 ? [`${rows > 1 ? "of " : "rows of "}${columns}`] : []),
       ...(floors > 1 ? [`on ${floors} floors`] : []),
     ].join(" "),
-    shards = pieceShards(s.piece, speed) * copies,
     first = copyWord(p, 2),
     { box, count } = builtFields(p);
   return [
@@ -3120,7 +3138,7 @@ function toPlace(p: Place, s: Source): Node[] {
         ...(clocks.size > 1
           ? machines.map((g): [Child, string] => [`Clock of ${g.count} × ${RECIPES[g.recipe]?.name ?? "machine"}`, percent(g.clock * speed)])
           : [["Clock of each machine", percent((machines[0]?.clock ?? 1) * speed)] as [Child, string]]),
-        ...(shards ? ([["Power Shards", number(shards)]] as [Child, string][]) : []),
+        ...inMachines([p]),
       ]),
     ),
     el("div", { className: "pair built" }, el("label", { className: "todo" }, box, "Built"), ...count),
@@ -3184,10 +3202,10 @@ function placeDetails(p: Place): Node[] {
       ", ",
     ),
     head: Node[] = [
-      el("h2", {}, s.name),
+      placeTitle(p),
       el(
         "p",
-        { className: "big" },
+        { className: "soft" },
         // The count and the clock speed are in the fields.
         copies ? size : made.length ? "Not used" : "Makes nothing",
       ),
