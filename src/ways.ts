@@ -890,8 +890,8 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
             !nodes.some(({ at }) => Math.abs(at[1] - bottom) < 2 && Math.abs(at[0] - p[0]) < 4 && Math.abs(at[2] - p[1]) < 4)
           );
         };
-        // A little beyond the end comes first, because the belts of a lower deck are on the other side.
-        const all = [0, -3, -6, 3, 6, 9, 12, 15, 18, -9, -12, -15, 21, 24, 27, 30, 33, 36, 39, 42].filter(
+        // A little beyond the end comes first, because the belts of a lower deck are on the other side. The places between come last, for many pipes.
+        const all = [0, -3, -6, 3, 6, 9, 12, 15, 18, -9, -12, -15, 21, 24, 27, 30, 33, 36, 39, 42, 1.5, -1.5, 4.5, -4.5, 7.5, 10.5].filter(
           (by) => by < far([a, b]) / 2 && parts(by) && !near.some((o) => lifted(o, toward(a, b, by), bottom, top)),
         );
         // Not in a blueprint, and not between the lines in front of a stack.
