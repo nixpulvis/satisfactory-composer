@@ -2706,13 +2706,16 @@ await Promise.all([
         const [a, b] = await Promise.all(await places());
         return a.x === b.x && a.z === b.z && a.y === b.y;
       };
-    check("storage: a depot on its output", /180\/min/.test(await depot.innerText()) && (await page.locator(".card").count()) === 3);
+    check("storage: a depot on its output", (await page.locator(".card").count()) === 3);
     check("storage: the depot stands on the container", await together());
     await openDetails(page);
     check(
-      "storage: no checkbox, and the depot tells how much it uploads",
-      /15 to 240\/min/.test(await page.locator("#chosen").innerText()) && !(await page.locator("#depot").count()),
+      "storage: a depot uploads 15/min without research, and the rest stays in the container",
+      (await page.inputValue("#upload")) === "15" && /\s15\/min/.test(await depot.innerText()) && /180\/min[^]*\s15\/min/.test(await box.innerText()),
     );
+    await page.selectOption("#upload", "240");
+    await placed(page);
+    check("storage: with all research it is faster", /180\/min/.test(await depot.innerText()) && (await saved()).upload === 240);
     // An industrial container keeps its depot, beside a second connection.
     await page.keyboard.press("Escape");
     await box.locator(".name").click({ button: "right" });
@@ -2748,11 +2751,15 @@ await Promise.all([
     await page.fill("#goal", "80");
     await page.press("#goal", "Tab");
     await placed(page);
+    await page.keyboard.press("Escape");
+    await depot.locator(".name").click({ button: "right" });
+    await page.selectOption("#upload", "30");
+    await placed(page);
     check("storage: with less that goes on, it fills", /180\/min\s*20\/min fill/.test(await foot()));
     await page.keyboard.press("Escape");
     await large.locator(".name").click({ button: "right" });
     check("storage: then the field has no error", !(await page.locator("#asks .error").count()));
-    for (let i = 0; i < 2; i++) await page.click("#undo");
+    for (let i = 0; i < 3; i++) await page.click("#undo");
     check("storage: without the rate again", !(await saved()).places.some((p) => p.fills));
     await page.uncheck("#industrial");
     await placed(page);
@@ -2943,7 +2950,7 @@ await Promise.all([
     await page
       .locator("input[type=file]")
       .first()
-      .setInputFiles({ name: "full.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ composer: 1, manual: true, places, links })) });
+      .setInputFiles({ name: "full.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ composer: 1, manual: true, upload: 240, places, links })) });
     await page.locator(".card").nth(4).waitFor({ state: "attached" });
     await card("Storage Container").locator(".name").click({ button: "right" });
     const warning = page.locator("#chosen .warn");

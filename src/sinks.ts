@@ -14,6 +14,10 @@ export const INDUSTRIAL = "storage industrial";
 export const INDUSTRIAL_NAME = "Industrial Storage Container";
 export const DEPOT = "depot";
 export const DEPOT_NAME = "Dimensional Depot";
+/** How much a depot uploads in a minute, from the wiki: without research, and with each of the four upgrades. */
+export const UPLOADS = [15, 30, 60, 120, 240];
+/** The research counts for all depots of a game. Without a word of the person, it is that of a new game. */
+export const uploadOf = (plan: Pick<Plan, "upload">) => plan.upload ?? UPLOADS[0];
 /** Each container with a Dimensional Depot Uploader on top. No place in a plan has it, but the layout counts the two as one (stacked.ts). */
 export const STACK = "storage depot";
 export const INDUSTRIAL_STACK = "storage industrial depot";
@@ -157,7 +161,12 @@ export function storedAt(plan: Plan, { id, source, sends }: Place): string[] {
  * How much of each item a sink or a storage asks for in a minute: the rates that the person set. If the person set points, the items without a rate
  * bring the rest of them, all with the same rate.
  */
-export function asksOf(plan: Plan, { id, asks, points }: Place): Record<string, number> | undefined {
+export function asksOf(plan: Plan, { id, source, asks, points }: Place): Record<string, number> | undefined {
+  if (source === DEPOT && asks) {
+    // It can't ask for more than it uploads.
+    const part = uploadOf(plan) / Object.values(asks).reduce((a, b) => a + b, 0);
+    return part < 1 ? Object.fromEntries(Object.entries(asks).map(([i, rate]) => [i, rate * part])) : asks;
+  }
   if (!points) return asks;
   const free = sunkAt(plan, id).filter((i) => !asks?.[i] && sinkPoints(i) > 0),
     rest = points - Object.entries(asks ?? {}).reduce((sum, [i, rate]) => sum + rate * sinkPoints(i), 0),

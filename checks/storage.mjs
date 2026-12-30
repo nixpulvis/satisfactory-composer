@@ -17,7 +17,7 @@ const INGOT = "Desc_IronIngot",
   sources = new Map([...[STORAGE, INDUSTRIAL, DEPOT].map((k) => [k, storageSource(k)]), [SINK, sinkSource()]]);
 /** A plan of places by their names, each a key of a source or the item that it makes, and lines such as "ingot > box" of ingots. */
 function plan(places, lines, outposts) {
-  const p = { places: [], links: [], ...(outposts && { outposts }) };
+  const p = { places: [], links: [], upload: 240, ...(outposts && { outposts }) };
   let x = 0;
   for (const [id, { of, ...more }] of Object.entries(places)) {
     if (!sources.has(of)) {
@@ -75,7 +75,7 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
   check(!r.problems.some((q) => !q.tight) && Object.keys(r.flows).length === 2, `filling: ${r.problems.map((q) => q.text)}`);
   carries("filling, and more goes on", plan({ m: { of: INGOT }, c: box(), u: plates(80) }, lines), [135, 120]);
   carries("filling, and more is left over", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: box(), u: plates(40) }, lines), [90, 60]);
-  carries("filling beside a sink", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: box(), u: plates(40), s: { of: SINK } }, [...lines, "c > s"]), [90, 60, 15]);
+  carries("filling beside a sink", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: box(), u: plates(40), s: { of: SINK } }, [...lines, "c > s"]), [90, 60, 30]);
   carries("filling alone", plan({ m: { of: INGOT }, c: box() }, ["m > c"]), [15], { m: 0.5 });
   carries("filling the second of two", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: box(), u: plates(40) }, ["m > c", "c > d", "d > u"]), [75, 75, 60]);
   carries("filling, with a rate for all", plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 100 } }), u: plates(40) }, lines), [100, 60]);
@@ -94,6 +94,45 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
   );
   const p = readPlan(JSON.stringify({ composer: 1, ...plan({ m: { of: INGOT }, c: box(), u: plates(40) }, lines) }));
   check(p.places[1].fills[INGOT] === 15, "a saved plan keeps what fills a container");
+}
+// A depot takes no more than it uploads.
+{
+  const slow = (rate, ...rest) => Object.assign(plan(...rest), { upload: rate }),
+    d = { of: DEPOT },
+    box = { of: STORAGE },
+    m = { of: INGOT, goal: { item: INGOT, rate: 90 } };
+  carries("a slow depot", slow(15, { m: { of: INGOT }, d }, ["m > d"]), [15], { m: 0.5 });
+  carries("a depot faster than one machine", slow(60, { m: { of: INGOT }, d }, ["m > d"]), [30], { m: 1 });
+  carries("a slow depot after many machines", slow(60, { m: { of: INGOT, limit: 6 }, d }, ["m > d"]), [60], { m: 2 });
+  r = carries("a slow depot and a set output", slow(15, { m, d }, ["m > d"]), [15], { m: 3 });
+  check(
+    r.problems.map((q) => [q.text, q.sink].join()).join() === `Smelter: Iron Ingot has 75/min of Iron Ingot left over, because the Dimensional Depot uploads only 15/min.,${INGOT}`,
+    `a slow depot: ${r.problems.map((q) => q.text)}`,
+  );
+  carries("a slow depot and a sink", slow(15, { m, d, s: { of: SINK } }, ["m > d", "m > s"]), [15, 75]);
+  carries("a slow depot beside a container", slow(15, { m, d, c: box }, ["m > d", "m > c"]), [15, 75]);
+  carries("a slow depot on a container", slow(15, { m, c: box, d }, ["m > c", "c > d"]), [90, 15]);
+  carries("a slow depot and a sink on a container", slow(15, { m, c: box, d, s: { of: SINK } }, ["m > c", "c > d", "c > s"]), [90, 15, 75]);
+  carries("two slow depots", slow(30, { m, d, e: d, c: box }, ["m > d", "m > e", "m > c"]), [30, 30, 30]);
+  carries(
+    "a slow depot of two items",
+    slow(30, { m, n: { of: "Desc_CopperIngot", goal: { item: "Desc_CopperIngot", rate: 90 } }, d }, ["m > d", "n > d of Desc_CopperIngot"]),
+    [15, 15],
+  );
+  carries("a depot that asks for too much", slow(15, { m: { of: INGOT }, d: { ...d, asks: { [INGOT]: 45 } } }, ["m > d"]), [15]);
+  // The output of a container that fills takes all that it can first.
+  const fills = { ...box, fills: { [INGOT]: 20 } };
+  carries("filling, and a slow depot", slow(15, { m: { of: INGOT }, c: fills, d, u: plates(40) }, ["m > c", "c > d", "c > u"]), [95, 15, 60]);
+  carries("filling, and a slow depot before that", slow(15, { m: { of: INGOT, limit: 2.4 }, c: fills, d, u: plates(40) }, ["m > c", "c > d", "c > u"]), [72, 12, 60]);
+  r = carries("filling, and a depot that gets a part", slow(60, { m: { of: INGOT, limit: 3 }, c: fills, d, u: plates(40) }, ["m > c", "c > d", "c > u"]), [90, 30, 60]);
+  check(r.problems.filter((q) => !q.tight).length === 1 && r.problems.some((q) => q.place === "c"), `only the filling is a problem: ${r.problems.map((q) => q.text)}`);
+  r = work(slow(15, { m, n: { of: "Desc_CopperIngot" }, c: box, d, e: d }, ["m > c", "n > c of Desc_CopperIngot", "c > d", "c > e of Desc_CopperIngot"]), sources);
+  check(
+    r.problems.filter((q) => !q.tight).length === 2 && r.problems.filter((q) => !q.tight).every((q) => q.text.includes("can't go on")),
+    `each item has one warning: ${r.problems.map((q) => q.text)}`,
+  );
+  const p = readPlan(JSON.stringify({ composer: 1, ...slow(60, { m, d }, ["m > d"]) }));
+  check(p.upload === 60 && !readPlan(JSON.stringify({ composer: 1, ...p, upload: 17 })).upload, "a saved plan keeps the upload speed");
 }
 // Two machines fill it, and one of them also has a line of its own.
 {
@@ -369,11 +408,13 @@ const COPPER = "Desc_CopperIngot",
       v = { of: WIRE, goal: { item: WIRE, rate: 30 } },
       lines = ["c > u", `c > v of ${COPPER}`];
     say("a container that fills", { c, u, v }, lines, stops("Iron Ingot"), [INGOT]);
-    say("a container that fills, and a sink", { c, u, v, s: { of: SINK } }, [...lines, "c > s"], "");
+    say(
+      "a container that fills, and a sink",
+      { c, u, v, s: { of: SINK } },
+      [...lines, "c > s"],
+      "Storage Container can't fill with Iron Ingot, because all that is left goes on from it.",
+    );
     say("a container that fills after another one", { b: c, u, v }, ["c > b", "b > u", lines[1]], stops("Iron Ingot"), [INGOT]);
-    const p = plan({ m: { of: INGOT }, c, u, s: { of: SINK } }, ["m > c", "c > u", "c > s"]),
-      r = work(p, sources);
-    check(r.flows[p.links[2].id] === 0 && Math.abs(r.full[p.links[2].id] - 100) < 0.01, `the belt to the sink is fast enough for a full container: ${r.full[p.links[2].id]}`);
   }
   say("all in one container", {}, [], "");
   say("all in one more container", { b: { of: STORAGE } }, ["c > b", `c > b of ${COPPER}`], "");

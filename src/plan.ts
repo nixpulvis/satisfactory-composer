@@ -23,7 +23,8 @@ import { gatesIn, hasRate, solverGates, type Gate } from "./gates.ts";
 import { recipeOf } from "./machines.ts";
 import { pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
-import { asksOf, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, whyNotSunk } from "./sinks.ts";
+import { DEPOT_NAME, asksOf, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, uploadOf, whyNotSunk } from "./sinks.ts";
+import { limitDepots } from "./uploads.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
@@ -132,6 +133,8 @@ export interface Plan {
   drawn?: boolean;
   /** How far apart the page puts the blueprints: a step of SPREAD in outposts.ts. Without it, the middle one. */
   spread?: number;
+  /** How much each Dimensional Depot uploads in a minute: a step of UPLOADS in sinks.ts, by the research of the person. */
+  upload?: number;
 }
 export type Sources = Map<string, Source>;
 
@@ -212,13 +215,24 @@ const pieceIn = ({ piece }: Source): Piece => (piece.makes > 0 ? { ...piece, net
 export function work(real: Plan, sources: Sources): Result {
   const first = pastStorage(real, sources);
   // What a container asks for is all that comes to it. Thus the part that it keeps is known only after the others have theirs.
-  let r = solved(real, first, sources);
-  if (first.held.length) r = solved(real, pastStorage(real, sources, r.flows), sources);
+  const slow = new Map<string, Goal>(),
+    solveIt = () => {
+      const r = solved(real, first, sources, slow);
+      return first.held.length ? solved(real, pastStorage(real, sources, r.flows), sources, slow) : r;
+    };
+  let r = solveIt();
+  // A machine that only a depot takes from makes no more than that uploads, if the person set no output.
+  for (const { from, item, rate } of r.over) {
+    const p = real.places.find((q) => q.id === from)!,
+      made = rateOf(sources.get(p.source)!, item) * r.runs[from];
+    if (p.goal?.auto && p.goal.item === item && made - rate > 1e-6) slow.set(from, { item, rate: made - rate });
+  }
+  if (slow.size) r = solveIt();
   for (const id of first.fills) (delete r.flows[id], delete r.full[id]);
   return r;
 }
 /** Solve a plan where the containers are only at the ends, and put what goes through them back. */
-function solved(real: Plan, past: Past, sources: Sources): Result {
+function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal>): Result & { over: ReturnType<typeof limitDepots> } {
   let { plan } = past;
   const places = plan.places.filter((p) => sources.has(p.source)),
     gates = gatesIn(plan),
@@ -259,6 +273,7 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
     passes = (p: Place) => output(p) < Infinity && (isAsked(p, p.goal!.item) || plan.links.some((l) => l.from === p.id && l.item === p.goal!.item && !toSink(plan, sources, l))),
     aims = (p: Place): Goal | undefined => {
       if (of(p.id).missing || (p.goal && isAsked(p, p.goal.item))) return;
+      if (slow.has(p.id)) return slow.get(p.id);
       if (p.goal?.most) return { ...p.goal, rate: p.goal.rate * clock(p) };
       if (!p.goal || !passes(p)) return p.goal;
       if (places.some((q) => ((q.goal && !passes(q)) || q.asks || q.points) && comesAfter(plan, p.id, q.id))) return;
@@ -284,8 +299,10 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
       s.spare[p.id][item] > 0.01 && !leaves(p, item) ? plan.links.filter((l) => l.from === p.id && l.item === item && !toSink(plan, sources, l)).map((l) => l.to) : [],
     /** What fills a container. Nobody can stop its output, thus this comes after all others. */
     fillers = new Set(asks.filter((q) => past.fills.includes(q.place)).map((q) => q.id)),
+    /** The depots at the output of a container that fills. They come before that, and get only what is there, thus they are never a problem. */
+    depots = new Set(asks.filter((q) => past.before.has(`${q.place} ${q.item}`)).map((q) => q.id)),
     s = solve(
-      all.map((q) => (fillers.has(q.id) ? { ...q, goal: undefined } : q)),
+      all.map((q) => (fillers.has(q.id) || depots.has(q.id) ? { ...q, goal: undefined } : q)),
       links,
       caps,
     ),
@@ -321,10 +338,10 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
       rest = rest.filter((q) => !last.includes(q));
     }
   };
-  if (fillers.size) {
-    again(new Map([...fillers].map((id) => [id, id])), new Map(), new Map([...fillers].map((id) => [id, 1])));
-    for (const id of fillers) s.reached[id] = s.runs[id];
-  }
+  for (const some of [[...depots], [...fillers].filter((id) => !past.blocked.has(asks.find((q) => q.id === id)!.place))])
+    if (some.length) again(new Map(some.map((id) => [id, id])), new Map(), new Map(some.map((id) => [id, 1])));
+  for (const id of fillers) s.reached[id] = s.runs[id];
+  for (const id of depots) s.reached[id] = 1;
   const set = toSinks.map((p) => [p.id, p.goal!.item] as const);
   againInTurn(new Map(set));
   // What a machine makes too much of beside its other product stops it. If something that is made from that goes to a sink, more of it is made.
@@ -380,6 +397,7 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
   }
   for (const { id, place } of asks) if (s.runs[id] > 1e-6) s.runs[place] ||= 1;
   past.fill(s);
+  const unsent = limitDepots(real, sources, s);
   // All nodes that the person has come first, and then the clock speed.
   const copies = Object.fromEntries(places.map((p) => [p.id, copiesOf(s.runs[p.id], { clock: clock(p), have: p.limit })])),
     asked = new Map(all.map((q) => [q.id, q.goal?.rate ?? 0])),
@@ -455,6 +473,10 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
     const it = low.find((q) => q.id === id),
       why = it ? reasons(it) : [];
     const owner = past.ownerOf(place);
+    if (past.blocked.has(place)) {
+      problems.push({ place: owner, text: `${of(owner).name} can't fill with ${itemName(item)}, because all that is left goes on from it.` });
+      continue;
+    }
     problems.push({
       place: owner,
       text:
@@ -463,6 +485,13 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
       short: why.length > 0,
     });
   }
+  for (const { from, item, rate } of unsent)
+    if (!slow.has(from) && !real.places.find((p) => p.id === from)!.goal?.auto)
+      problems.push({
+        place: from,
+        text: `${of(from).name} has ${number(rate)}${unit(item)} of ${itemName(item)} left over, because the ${DEPOT_NAME} uploads only ${number(uploadOf(real))}/min.`,
+        ...(sinkPoints(item) && { sink: item }),
+      });
   for (const g of tight) {
     if (g.need !== undefined) continue;
     const it = low.find((q) => q.id === g.id),
@@ -513,6 +542,8 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
   }
   // From here on, the containers are where they are.
   plan = real;
+  /** What already stops its belt, as "place item". */
+  const stuck = new Set<string>();
   // Each output of a container gives all of its items. With several items on one belt, one that can't go on is in the way of the others.
   for (const p of plan.places.filter((p) => passesOn(p.source))) {
     const items = storedAt(plan, p),
@@ -522,14 +553,15 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
     for (const [i, out] of sent) {
       // What the person wants to keep has a warning of its own below.
       const stays = flow("to", i) - out - (p.fills?.[i] ?? 0);
-      if (stays > 0.01)
-        problems.push({
-          place: p.id,
-          text:
-            `${number(stays)}${unit(i)} of ${itemName(i)} can't go on from the ${of(p.id).name}. All its items leave on one belt, so this one stops the others.` +
-            (sinkPoints(i) ? "" : ` ${whyNotSunk(i)}`),
-          ...(sinkPoints(i) && { sink: i, rate: stays }),
-        });
+      if (!(stays > 0.01)) continue;
+      stuck.add(`${p.id} ${i}`);
+      problems.push({
+        place: p.id,
+        text:
+          `${number(stays)}${unit(i)} of ${itemName(i)} can't go on from the ${of(p.id).name}. All its items leave on one belt, so this one stops the others.` +
+          (sinkPoints(i) ? "" : ` ${whyNotSunk(i)}`),
+        ...(sinkPoints(i) && { sink: i, rate: stays }),
+      });
     }
   }
   // Storage takes an item only until it is full. Then that item stands on the belt, and what is behind it can't go on.
@@ -544,7 +576,7 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
     }
     const out = plan.links.filter((l) => l.from === p.id && carries(l)),
       stops = into.filter((i) => {
-        const ends = endsIn(plan, sources, p.id, i, carries);
+        const ends = stuck.has(`${p.id} ${i}`) ? undefined : endsIn(plan, sources, p.id, i, carries);
         // What goes to the same storage is not a reason: that is full too.
         return ends && out.some((l) => l.item !== i && !ends.has(l.to));
       }),
@@ -594,6 +626,7 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
       problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} stand in the same space. One of them must move.`, tight: true });
   return {
     ...s,
+    over: unsent,
     full: whenFull(plan, sources, s.flows),
     copies,
     power,
@@ -1026,13 +1059,6 @@ export const turnOf = (plan: Plan, sources: Sources, l: Joint) => (!toSink(plan,
 /** What the connections carry when the storage is full. */
 function whenFull(plan: Plan, sources: Sources, flows: Record<string, number>): Record<string, number> {
   const full = { ...flows };
-  // What filled a container then goes to the sinks at its output.
-  for (const p of plan.places)
-    for (const item of Object.keys(p.fills ?? {})) {
-      const sum = (end: "from" | "to") => plan.links.reduce((n, l) => n + (l[end] === p.id && l.item === item ? (flows[l.id] ?? 0) : 0), 0),
-        sinks = plan.links.filter((l) => l.from === p.id && l.item === item && toSink(plan, sources, l) && !toStorage(plan, l));
-      for (const l of sinks) full[l.id] = (full[l.id] ?? 0) + Math.min(p.fills![item], Math.max(0, sum("to") - sum("from"))) / sinks.length;
-    }
   for (const l of plan.links) {
     if (!isOverflow(plan, sources, l)) continue;
     const beside = plan.links.filter((q) => q.from === l.from && q.item === l.item),

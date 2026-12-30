@@ -4,7 +4,7 @@ import type { Cap, Solution } from "satisfactory-blueprint-viewer/plan";
 import { hasRate, type Gate } from "./gates.ts";
 import { isOpen, outOf, shownAs } from "./outposts.ts";
 import { isOverflow, storageFirst, toSink, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
-import { asksOf, isStorage, passesOn } from "./sinks.ts";
+import { asksOf, DEPOT, isStorage, passesOn, uploadOf } from "./sinks.ts";
 
 /** A connection past one container or more. */
 export interface Via extends Joint {
@@ -26,6 +26,10 @@ export interface Past {
   ownerOf(id: string): string;
   /** The ends that only the solver has, for what fills the containers, and their connections. */
   fills: string[];
+  /** Those of them that get nothing, because something at the output of the container takes all that is left. */
+  blocked: Set<string>;
+  /** The depots at the output of a container that fills, as "place item". They take all that they can upload, before the container fills. */
+  before: Set<string>;
   caps: Cap[];
   held: Held[];
   /** Send some of what a place makes out of the outpost of a rate, if a container does that. */
@@ -36,8 +40,11 @@ export interface Past {
 const sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
 
 /** What a container keeps to fill up is an end after it, which asks for that rate. The id of the end is also that of its connection. */
-function withFills(plan: Plan): { plan: Plan; owner: Map<string, string> } {
+function withFills(plan: Plan, sources: Sources): { plan: Plan; owner: Map<string, string>; blocked: Set<string>; before: Set<string> } {
   const owner = new Map<string, string>(),
+    blocked = new Set<string>(),
+    before = new Set<string>(),
+    uploads = new Map<string, Record<string, number>>(),
     links: Joint[] = [],
     ends: Place[] = [],
     places = plan.places.map((p) => {
@@ -45,24 +52,37 @@ function withFills(plan: Plan): { plan: Plan; owner: Map<string, string> } {
       const { fills, ...rest } = p,
         { asks: _, sends: __, ...bare } = rest;
       for (const [item, rate] of Object.entries(fills)) {
-        const id = `fill ${p.id} ${item}`;
+        const id = `fill ${p.id} ${item}`,
+          depots = plan.links.filter((l) => l.from === p.id && l.item === item && toSink(plan, sources, l)).map((l) => plan.places.find((q) => q.id === l.to)!);
+        if (depots.some((q) => q.source !== DEPOT) || (isOpen(plan, p, item) && !hasRate(plan, p, item))) blocked.add(id);
+        else
+          for (const q of depots) {
+            const asks = asksOf(plan, q) ?? {},
+              free = new Set(plan.links.filter((l) => l.to === q.id && !asks[l.item]).map((l) => l.item)),
+              room = (uploadOf(plan) - sum(Object.values(asks))) / free.size;
+            if (!(room > 1e-6)) continue;
+            before.add(`${q.id} ${item}`);
+            uploads.set(q.id, { ...uploads.get(q.id), [item]: room });
+          }
         owner.set(id, p.id);
         ends.push({ ...bare, id, asks: { [item]: rate } });
         links.push({ id, from: p.id, fromPort: "", to: id, toPort: "", item });
       }
       return rest;
     });
-  return { plan: owner.size ? { ...plan, places: [...places, ...ends], links: [...plan.links, ...links] } : plan, owner };
+  if (!owner.size) return { plan, owner, blocked, before };
+  const all = places.map((p) => (uploads.has(p.id) ? { ...p, asks: { ...asksOf(plan, p), ...uploads.get(p.id) } } : p));
+  return { plan: { ...plan, places: [...all, ...ends], links: [...plan.links, ...links] }, owner, blocked, before };
 }
 /** flows are those of the plan with the containers, from the solution before, if there is one. */
 export function pastStorage(real: Plan, sources: Sources, flows?: Record<string, number>): Past {
-  const { plan, owner } = withFills(real),
+  const { plan, owner, blocked, before } = withFills(real, sources),
     ownerOf = (id: string) => owner.get(id) ?? id,
     stores = plan.places.filter((p) => isStorage(p.source)),
     isStore = new Set(stores.map((p) => p.id)),
     outOfStore = plan.links.filter((l) => isStore.has(l.from)),
     sending = stores.filter((p) => p.sends);
-  if (!outOfStore.length && !sending.length) return { plan, ownerOf, fills: [], caps: [], held: [], sendOut: () => false, fill: () => {} };
+  if (!outOfStore.length && !sending.length) return { plan, ownerOf, fills: [], blocked, before, caps: [], held: [], sendOut: () => false, fill: () => {} };
   const rests = new Set(outOfStore.filter((l) => toSink(plan, sources, l)).map((l) => l.id)),
     into = (id: string, item: string) => plan.links.filter((l) => l.to === id && l.item === item),
     outFrom = (id: string, item: string) => plan.links.filter((l) => l.from === id && l.item === item),
@@ -141,6 +161,8 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
     plan: past,
     ownerOf,
     fills: [...owner.keys()],
+    blocked,
+    before,
     caps: held.map((h) => ({ id: h.id, rate: h.rate, links: vias.filter((v) => v.item === h.item && v.by.some((q) => q.from === h.place)).map((v) => v.id), rest: [] })),
     held,
     sendOut(_, from, gate, rate) {

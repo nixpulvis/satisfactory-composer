@@ -106,6 +106,7 @@ import {
   SINK_NAME,
   STORAGE,
   STORAGE_NAME,
+  UPLOADS,
   isSink,
   isStorage,
   passesOn,
@@ -116,6 +117,7 @@ import {
   storageSource,
   storedAt,
   sunkAt,
+  uploadOf,
 } from "./sinks";
 import { putOnTop, stacked } from "./stacked";
 import { rulesText, sortersOf, type Sorter } from "./mixed";
@@ -668,6 +670,7 @@ async function fromFile(text: string) {
       ...(data.reflow && { reflow: data.reflow }),
       ...(data.spread !== undefined && { spread: data.spread }),
       ...(data.fixed && { fixed: true }),
+      ...(data.upload && { upload: data.upload }),
       drawn: data.drawn || places.some((p) => p.node),
       outposts: data.outposts,
     };
@@ -3400,9 +3403,21 @@ const missingDetails = (p: Place): Node[] => [
   layoutPart(p),
   placeButtons(p),
 ];
-/** How fast a Dimensional Depot is. From the wiki: 15/min, and twice as much with each of four upgrades. */
-const depotSpeed = (items: string[]): Node =>
-  el("p", { className: "soft" }, `It uploads 15 to 240/min, by your research.${items.length > 1 ? " It has one input, so it works best with one item." : ""}`);
+/** How fast the Dimensional Depots are, by the research of the person. */
+const depotSpeed = (): Node =>
+  el(
+    "div",
+    { className: "fields" },
+    field(
+      "Upload speed of all depots",
+      el(
+        "select",
+        { id: "upload", title: "What you unlocked in the MAM", onchange: (e: Event) => change(() => (plan.upload = +(e.target as HTMLSelectElement).value)) },
+        ...UPLOADS.map((n, i) => el("option", { value: String(n), selected: n === uploadOf(plan) }, `${n}/min` + (i ? "" : " (no upgrade)"))),
+      ),
+      true,
+    ),
+  );
 /** Why a sink does not get the points that the person set. */
 function heldPoints(p: Place): string | undefined {
   const now = pointsAt(p.id),
@@ -3438,7 +3453,11 @@ function sinkInputs(p: Place, items: string[]): Node[] {
         return { show: linkJoint(l, false), rate: rateText(item, rate), points: isStorage(p.source) || !rate ? undefined : points(item, rate) };
       });
     fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true), endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)])));
-    if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is possible.`);
+    if (set !== undefined && now < set * 0.9995)
+      showError(
+        input,
+        p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${number(uploadOf(plan))}/min.` : `Only ${rateText(item, now)} is possible.`,
+      );
     // Where nothing goes on, all that comes in fills it.
     if (p.fills?.[item] || (passesOn(p.source) && sentFrom(p.id, item) > 0)) addFill(fields, p, item);
   }
@@ -3542,7 +3561,7 @@ function sinkDetails(p: Place): Node[] {
         ? `${stores ? counted(items.length, "item") : `${number(sunk(p.id))}/min, ${number(result.load[p.id].power)} MW`}`
         : `Drag an output here. It takes what the other connections leave over, or a rate that you set.`,
     ),
-    ...(p.source === DEPOT ? [depotSpeed(items)] : []),
+    ...(p.source === DEPOT ? [depotSpeed()] : []),
     ...(passesOn(p.source) ? [industrialBox(p)] : []),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(passesOn(p.source) && items.length
