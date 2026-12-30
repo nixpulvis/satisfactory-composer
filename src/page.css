@@ -486,6 +486,9 @@ button.icon {
   padding: 0;
   accent-color: var(--or);
 }
+#spread-field:has(:disabled) {
+  opacity: 0.45;
+}
 #fixed-field {
   min-height: 36px;
   font-size: 14px;

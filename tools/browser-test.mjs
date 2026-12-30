@@ -601,7 +601,10 @@ await Promise.all([
     };
     await works.locator(".name").dblclick();
     await off();
-    check("outposts: Here waits while Reflow is off", (await page.locator("#arrange").isDisabled()) && (await saved()).outposts[0].fixed === true);
+    check(
+      "outposts: Here and the slider wait while Reflow is off",
+      (await page.locator("#arrange").isDisabled()) && (await page.locator("#spread").isDisabled()) && (await saved()).outposts[0].fixed === true,
+    );
     await page.reload();
     await page.waitForSelector(".card");
     check("outposts: a reload keeps that it is off", (await saved()).outposts[0].fixed === true);
@@ -614,7 +617,7 @@ await Promise.all([
     check("outposts: All leaves what is in it", shape(await spots()) === own);
     await works.locator(".name").dblclick();
     await off();
-    check("outposts: and on again", !(await page.locator("#arrange").isDisabled()) && !(await saved()).outposts[0].fixed);
+    check("outposts: and on again", !(await page.locator("#arrange").isDisabled()) && !(await page.locator("#spread").isDisabled()) && !(await saved()).outposts[0].fixed);
     await way.locator("button").first().click();
     await page.click("#arrange-all");
     await placed(page);

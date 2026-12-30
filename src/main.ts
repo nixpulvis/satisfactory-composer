@@ -1694,7 +1694,7 @@ function show() {
   reflowButton.parts[1].title = `Put in order what is in the outposts${open ? " in this one" : ""} too, each with its own settings. Where Reflow is off, all stays`;
   $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
-  $<HTMLInputElement>("fixed").checked = reflowButton.parts[0].disabled = isFixed(plan, open);
+  $<HTMLInputElement>("fixed").checked = $<HTMLInputElement>("spread").disabled = reflowButton.parts[0].disabled = isFixed(plan, open);
   $("tidy").hidden = cards.length < 2;
   showDetails();
   graph.follow();
