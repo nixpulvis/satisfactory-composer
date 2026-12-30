@@ -2,12 +2,21 @@
 // on stays where it comes from. A merger has three inputs and one output, and a splitter has one input and three outputs.
 import type { Blueprint, Building } from "satisfactory-blueprint-viewer/blueprint";
 import { BELTS, itemName, number, pieceOf } from "satisfactory-blueprint-viewer/plan";
-import { toSink, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
+import { isOverflow, toSink, type Belt, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";
-import { MERGER, SMART, SPLITTER, isJunction, picksSides, storedAt } from "./sinks.ts";
+import { MERGER, PRIORITY, SMART, SPLITTER, isJunction, isMerger, picksSides, storedAt } from "./sinks.ts";
+import { LEVELS, levelAt } from "./priority.ts";
+import { settle } from "./settle.ts";
+import { sideOf } from "./smart.ts";
 import type { Via } from "./through.ts";
 
-const NAMES: Record<string, string> = { [MERGER]: "Conveyor Merger", [SPLITTER]: "Conveyor Splitter", [SMART]: "Smart Splitter" },
+const NAMES: Record<string, string> = { [MERGER]: "Conveyor Merger", [SPLITTER]: "Conveyor Splitter", [SMART]: "Smart Splitter", [PRIORITY]: "Priority Merger" },
+  TYPES: Record<string, string> = {
+    [MERGER]: "ConveyorAttachmentMerger",
+    [SPLITTER]: "ConveyorAttachmentSplitter",
+    [SMART]: "ConveyorAttachmentSplitterSmart",
+    [PRIORITY]: "ConveyorAttachmentMergerPriority",
+  },
   /** The most belts at the side that has more than one. */
   MOST = 3,
   /** The sides of the building, in the order in which they get their belts: the back or the front first. */
@@ -19,14 +28,14 @@ const NAMES: Record<string, string> = { [MERGER]: "Conveyor Merger", [SPLITTER]:
 
 /** The building in the middle of a foundation, with a belt from each opening to the edge. */
 export function junctionSource(key: string): Source {
-  const merges = key === MERGER,
+  const merges = isMerger(key),
     buildings: Building[] = [],
     add = (type: string, position: Building["position"], more: Partial<Building> = {}) => {
       const b: Building = { id: String(buildings.length), type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more };
       buildings.push(b);
       return b;
     },
-    body = add(merges ? "ConveyorAttachmentMerger" : key === SMART ? "ConveyorAttachmentSplitterSmart" : "ConveyorAttachmentSplitter", [4, 2, 4], { ends: [] }),
+    body = add(TYPES[key], [4, 2, 4], { ends: [] }),
     /** A belt between the edge and an opening. It begins where the items come from. */
     belt = (name: string, x: number, z: number, out: boolean) => {
       const near = [4 + x, 4 + z],
@@ -59,36 +68,44 @@ export function junctionSource(key: string): Source {
 /** The openings at the side with three of them, by the kind of the building. */
 const sides = new Map<string, string[]>();
 export function sidesOf(key: string): string[] {
-  if (!sides.has(key)) sides.set(key, junctionSource(key).piece.ports.flatMap((q) => (q.out === (key !== MERGER) ? [q.id] : []))); // prettier-ignore
+  if (!sides.has(key)) sides.set(key, junctionSource(key).piece.ports.flatMap((q) => (q.out === !isMerger(key) ? [q.id] : []))); // prettier-ignore
   return sides.get(key)!;
 }
-/** The connections that share an opening there: what comes from one output, or goes to one place, is on one belt. */
-export function beltsAt(plan: Plan, { id, source }: Place): Joint[][] {
-  const all = new Map<string, Joint[]>();
-  for (const l of plan.links) {
-    if ((source === MERGER ? l.to : l.from) !== id) continue;
-    const key = source === MERGER ? `${l.from} ${l.fromPort}` : l.to;
+/** The same for all connections that are on one belt at the side with three openings: what comes from one output, or goes to one place. */
+function beltOf(plan: Plan, { source }: Place, { from, fromPort, to }: Joint | Belt) {
+  if (!isMerger(source)) return to;
+  // The page can turn a splitter, so its output says nothing. It has only one belt to each place.
+  return picksSides(plan.places.find((q) => q.id === from)?.source) ? from : `${from} ${fromPort}`;
+}
+const group = <T extends Joint | Belt>(plan: Plan, p: Place, links: T[]): T[][] => {
+  const all = new Map<string, T[]>();
+  for (const l of links) {
+    if ((isMerger(p.source) ? l.to : l.from) !== p.id) continue;
+    const key = beltOf(plan, p, l);
     all.set(key, [...(all.get(key) ?? []), l]);
   }
   return [...all.values()];
-}
+};
+/** The connections that share an opening there. */
+export const beltsAt = (plan: Plan, p: Place) => group(plan, p, plan.links);
+/** The same with the belts that have nothing to carry yet. These come first, because they have only their opening to go by. */
+export const allBeltsAt = (plan: Plan, p: Place) => group<Joint | Belt>(plan, p, [...(plan.belts ?? []), ...plan.links]);
 /** Why a merger or a splitter has no opening for one more belt. */
 export function whyFull(plan: Plan, p: Place) {
-  if (!picksSides(p.source)) return;
-  const merges = p.source === MERGER,
-    used = [...plan.links, ...(plan.belts ?? [])].filter((l) => (merges ? l.to : l.from) === p.id).map((l) => (merges ? `${l.from} ${l.fromPort}` : l.to));
-  return new Set(used).size > MOST ? `A ${NAMES[p.source]} has only three ${merges ? "inputs" : "outputs"}. Add another one.` : undefined;
+  if (!isJunction(p.source) || p.source === SMART) return;
+  return allBeltsAt(plan, p).length > MOST ? `A ${NAMES[p.source]} has only three ${isMerger(p.source) ? "inputs" : "outputs"}. Add another one.` : undefined;
 }
 /** Give each belt an opening of its own. One that has a good one keeps it. */
 export function setSides(plan: Plan) {
   for (const p of plan.places) {
-    if (!picksSides(p.source)) continue;
-    const port = p.source === MERGER ? "toPort" : "fromPort",
+    if (!isJunction(p.source) || p.source === SMART) continue;
+    const port = isMerger(p.source) ? "toPort" : "fromPort",
       free = new Set(sidesOf(p.source)),
-      wait: Joint[][] = [];
-    for (const belt of beltsAt(plan, p)) {
+      wait: (Joint | Belt)[][] = [];
+    // At a Priority Merger, a belt that carries nothing yet has its input too.
+    for (const belt of p.source === PRIORITY ? allBeltsAt(plan, p) : beltsAt(plan, p)) {
       const now = belt[0][port];
-      if (!free.delete(now)) wait.push(belt);
+      if (!now || !free.delete(now)) wait.push(belt);
       else for (const l of belt) l[port] = now;
     }
     for (const belt of wait) {
@@ -115,14 +132,16 @@ export interface Flat {
   spread(flows: Record<string, number>): Record<string, number>;
   /** Put the flows back on the connections of the person. */
   fill(s: Pick<Result, "flows" | "runs">): void;
+  /** The mergers and splitters where something does not get its part, because a sink there takes too much. */
+  short: Set<string>;
 }
 /**
  * The same plan where the connections go past the mergers and splitters, from what makes an item to what takes it. Thus these change no number. One
  * from which an item goes nowhere yet, or out of an outpost, stays for that item, as a container.
  */
-export function pastJunctions(plan: Plan): Flat {
+export function pastJunctions(plan: Plan, sources: Sources): Flat {
   const joints = new Map(plan.places.filter((p) => isJunction(p.source)).map((p) => [p.id, p])),
-    flat: Flat = { plan, flows: {}, spread: (flows) => flows, fill: (s) => void (flat.flows = s.flows) };
+    flat: Flat = { plan, flows: {}, short: new Set(), spread: (flows) => flows, fill: (s) => void (flat.flows = s.flows) };
   if (!joints.size) return flat;
   const outs = (id: string, item: string) => plan.links.filter((l) => l.from === id && l.item === item),
     isOpen = (id: string, item: string) => !!joints.get(id)!.sends?.[item] || !outs(id, item).length,
@@ -140,10 +159,40 @@ export function pastJunctions(plan: Plan): Flat {
         const { to, toPort } = by.at(-1)!;
         return { ...by[0], id: ["past", ...by.map((q) => q.id)].join(" "), to, toPort, by };
       });
+  /** A sink where nothing goes on takes all that comes. */
+  const takesAll = (l: Joint) =>
+      toSink(plan, sources, l) && !isOverflow(plan, sources, l) && !plan.links.some((q) => q.from === l.to) && !(plan.outposts ?? []).some((o) => o.rates),
+    /** Overflow is only for what the other outputs do not take. */
+    gives = (l: Joint) => {
+      const p = joints.get(l.from)!,
+        side = p.source === SMART && sideOf(l.fromPort);
+      return +(!!side && p.rules?.[side] === "overflow");
+    },
+    /** A Priority Merger first takes from the input with the highest priority. */
+    takes = (l: Joint) => LEVELS.length - levelAt(joints.get(l.to)!, l.toPort),
+    settleItem = (item: string, all: Record<string, number>) => {
+      const own = plan.links.filter((l) => l.item === item),
+        on = (id: string) => passes(id, item),
+        nodes = [...joints.keys()].filter(on),
+        parts = {
+          starts: own.filter((l) => !on(l.from) && on(l.to)),
+          ends: own.filter((l) => on(l.from) && !on(l.to)),
+          inside: own.filter((l) => on(l.from) && on(l.to)),
+        },
+        free = parts.ends.filter(takesAll),
+        found = settle(nodes, parts, { ...all, ...Object.fromEntries(free.map((l) => [l.id, Infinity])) }, takes, gives);
+      if (found) return void Object.assign(all, Object.fromEntries([...parts.inside, ...parts.ends].map((l) => [l.id, found[l.id]])));
+      if (free.length) for (const n of nodes) flat.short.add(`${n} ${item}`);
+      const even = free.length && settle(nodes, parts, all, takes, gives);
+      if (even) Object.assign(all, Object.fromEntries(parts.inside.map((l) => [l.id, even[l.id]])));
+    };
   flat.plan = { ...plan, links };
   flat.spread = (flows) => {
     const all = Object.fromEntries(plan.links.map((l) => [l.id, 0]));
     for (const l of links) for (const q of "by" in l ? l.by : [l]) all[q.id] += flows[l.id] ?? 0;
+    flat.short.clear();
+    for (const item of new Set(plan.links.filter((l) => joints.has(l.from) && joints.has(l.to)).map((l) => l.item))) settleItem(item, all);
+    for (const item of new Set(plan.links.filter((l) => joints.has(l.from) && toSink(plan, sources, l)).map((l) => l.item))) settleItem(item, all);
     return all;
   };
   flat.fill = (s) => {
@@ -155,7 +204,13 @@ export function pastJunctions(plan: Plan): Flat {
 }
 
 /** What a splitter can't do, because it sends all its items to each output, and the same to each until one has enough. */
-export function splitterProblems(plan: Plan, sources: Sources, flows: Record<string, number>, nameOf: (id: string) => string): { place: string; text: string }[] {
+export function splitterProblems(
+  plan: Plan,
+  sources: Sources,
+  flows: Record<string, number>,
+  short: Flat["short"],
+  nameOf: (id: string) => string,
+): { place: string; text: string }[] {
   /** If a connection takes all that it can get, also behind other splitters and mergers. */
   const takesAll = (l: Joint, seen: string[] = []): boolean =>
       toSink(plan, sources, l) || (!seen.includes(l.to) && joinedAt(l.to) && plan.links.some((q) => q.from === l.to && q.item === l.item && takesAll(q, [...seen, l.to]))),
@@ -178,7 +233,7 @@ export function splitterProblems(plan: Plan, sources: Sources, flows: Record<str
       }
       const greedy = belts.filter((b) => b.links.some((l) => takesAll(l))).sort((a, b) => a.flow - b.flow)[0],
         most = [...belts].sort((a, b) => b.flow - a.flow)[0];
-      if (!greedy || most.flow <= greedy.flow + 0.01) return [];
+      if (!greedy || most.flow <= greedy.flow + 0.01 || !items.some((i) => short.has(`${p.id} ${i}`))) return [];
       const rate = (v: number) => `${number(v)}${unit(items[0])}`;
       return [
         {

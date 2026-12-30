@@ -18,7 +18,7 @@ export interface Side {
   joined: boolean;
   /** Nothing can connect here, such as at the power of a generator. */
   free?: boolean;
-  /** An output that can carry several items, or that two connections of the same item can start at. */
+  /** An input or an output that can carry several items, or that has the same item as another one. */
   port?: string;
   /** More about it than its name says. */
   hint?: string;
@@ -67,15 +67,16 @@ export interface Wire {
   /** What it carries. It shows only if the card does not say the same. */
   text: string;
   idle: boolean;
-  /** The output where it starts, if the card has them by their ports. */
+  /** The output where it starts, and the input where it ends, if the card has them by their ports. */
   port?: string;
+  toPort?: string;
 }
 export interface End {
   id: string;
   /** Without a text, it is the input of a sink for any item that it takes. */
   item: string;
   out: boolean;
-  /** The output, if the card has them by their ports. */
+  /** The input or the output, if the card has them by their ports. */
   port?: string;
 }
 export interface Spot {
@@ -298,9 +299,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     const runs = links.map((l) => ({
         id: l.id,
         out: l.from + " " + (l.port ?? l.item),
-        into: l.to + " " + l.item,
+        into: l.to + " " + (l.toPort ?? l.item),
         from: point({ id: l.from, item: l.item, out: true, port: l.port }),
-        to: point({ id: l.to, item: l.item, out: false }),
+        to: point({ id: l.to, item: l.item, out: false, port: l.toPort }),
         wide: l.text ? wideOf(l.text) : undefined,
         idle: l.idle,
       })),

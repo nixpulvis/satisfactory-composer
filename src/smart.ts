@@ -3,9 +3,10 @@
 import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import { itemName, number } from "satisfactory-blueprint-viewer/plan";
 import { junctionSource, setSides, whyFull } from "./junctions.ts";
-import { newId, portFor, takes, toSink, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
+import { inputPort, newId, takes, toSink, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";
-import { GENERAL, SMART, isGeneral, isJunction, isSink, sunkAt } from "./sinks.ts";
+import { inputFor } from "./priority.ts";
+import { GENERAL, PRIORITY, SMART, isGeneral, isJunction, isSink, picksSides, sunkAt } from "./sinks.ts";
 
 export type Output = "left" | "center" | "right";
 /** For each output, the id of an item or one of GENERAL. An output without a rule is still for any item: what is connected to it decides. */
@@ -64,10 +65,13 @@ export function withBelt(plan: Plan, links: Joint[]): Joint[] {
 export function disconnect(plan: Plan, links: Joint[]) {
   const gone = withBelt(plan, links);
   plan.links = plan.links.filter((l) => !gone.includes(l));
-  if (plan.belts) plan.belts = plan.belts.filter((b) => !gone.some((l) => l.from === b.from && l.fromPort === b.fromPort && l.to === b.to));
+  if (plan.belts)
+    plan.belts = plan.belts.filter(
+      (b) => !gone.some((l) => l.from === b.from && l.to === b.to && (l.fromPort === b.fromPort || picksSides(plan.places.find((p) => p.id === b.from)?.source))),
+    );
 }
 /** Send all that comes to a place on to another one, also while nothing comes yet. This gives a reason if that can't be. */
-export function sendAll(plan: Plan, sources: Sources, from: Place, to: Place, port?: string): string | undefined {
+export function sendAll(plan: Plan, sources: Sources, from: Place, to: Place, port?: string, into?: string): string | undefined {
   const s = sources.get(from.source)!;
   let out = port ?? s.piece.ports.find((q) => q.out && ![...plan.links, ...(plan.belts ?? [])].some((l) => l.from === from.id && l.fromPort === q.id))?.id ?? s.piece.ports.find((q) => q.out)!.id; // prettier-ignore
   if (from.source === SMART) {
@@ -77,8 +81,9 @@ export function sendAll(plan: Plan, sources: Sources, from: Place, to: Place, po
     if (!rule(side)) from.rules = { ...from.rules, [side]: "any" };
     out = portOf(side);
   }
-  const old = plan.belts ?? [];
-  plan.belts = [...old.filter((l) => l.from !== from.id || l.to !== to.id), { id: newId(old), from: from.id, fromPort: out, to: to.id }];
+  const old = plan.belts ?? [],
+    at = to.source === PRIORITY && inputFor(plan, to, { from: from.id, fromPort: out, to: to.id }, into);
+  plan.belts = [...old.filter((l) => l.from !== from.id || l.to !== to.id), { id: newId(old), from: from.id, fromPort: out, to: to.id, ...(at && { toPort: at }) }];
   const full = whyFull(plan, from) ?? whyFull(plan, to);
   if (full) {
     plan.belts = old;
@@ -104,7 +109,8 @@ export function setRule(plan: Plan, sources: Sources, p: Place, side: Output, ru
     for (const to of new Set([...old, ...belts].map((l) => l.to))) {
       const q = plan.places.find((o) => o.id === to)!,
         s = sources.get(q.source)!,
-        into = takes(s, rule) && portFor(plan, q, s, rule, false);
+        was = [...old, ...belts].find((l) => l.to === to),
+        into = takes(s, rule) && inputPort(plan, q, s, rule, { from: p.id, fromPort: port, to }, was?.toPort);
       if (into && !plan.links.some((l) => l.from === p.id && l.to === to && l.item === rule)) {
         const way = old.find((l) => l.to === to)?.way;
         plan.links.push({ id: newId(plan.links), from: p.id, fromPort: port, to, toPort: into.id, item: rule, ...(way && { way }) });
@@ -128,7 +134,7 @@ export function sortSmart(plan: Plan, sources: Sources) {
         // What does not come any more goes away, unless something behind it is for that.
         gone = own.filter((l) => !came.includes(l.item) && !plan.links.some((o) => o.from === q.id && o.item === l.item));
       for (const item of came) {
-        const into = !own.some((l) => l.item === item) && takes(s, item) && portFor(plan, q, s, item, false);
+        const into = !own.some((l) => l.item === item) && takes(s, item) && inputPort(plan, q, s, item, belt);
         if (!into) continue;
         plan.links.push({ id: newId(plan.links), from: p.id, fromPort: belt.fromPort, to: q.id, toPort: into.id, item });
         more = true;
@@ -161,7 +167,7 @@ export function sortSmart(plan: Plan, sources: Sources) {
             if (!s) continue;
             for (const item of came) {
               if (!lets(p, side, item) || !takes(s, item) || plan.links.some((l) => l.from === p.id && l.to === to && l.item === item)) continue;
-              const into = portFor(plan, q, s, item, false);
+              const into = inputPort(plan, q, s, item, { from: p.id, fromPort: port, to });
               if (!into) continue;
               plan.links.push({ id: newId(plan.links), from: p.id, fromPort: port, to, toPort: into.id, item });
               more = true;
@@ -201,7 +207,13 @@ export const withRules = (blueprint: Blueprint, rules: Rules = {}): Blueprint =>
 });
 
 /** What stops a Smart Splitter, or sends too much to one of its outputs. */
-export function smartProblems(plan: Plan, sources: Sources, flows: Record<string, number>, placeName: (id: string) => string): { place: string; text: string }[] {
+export function smartProblems(
+  plan: Plan,
+  sources: Sources,
+  flows: Record<string, number>,
+  short: Set<string>,
+  placeName: (id: string) => string,
+): { place: string; text: string }[] {
   const takesAll = (l: Joint, seen: string[] = []): boolean =>
     toSink(plan, sources, l) ||
     (!seen.includes(l.to) &&
@@ -229,7 +241,7 @@ export function smartProblems(plan: Plan, sources: Sources, flows: Record<string
         if (!open.some((side) => linksOf(side, item).length)) return say(`The ${nameOf(open[0])} lets ${name} through, but nothing is connected there${stops}.`);
         const flow = (side: Output) => linksOf(side, item).reduce((sum, l) => sum + (flows[l.id] ?? 0), 0),
           greedy = usual.filter((side) => linksOf(side, item).some((l) => takesAll(l))).sort((a, b) => flow(a) - flow(b))[0],
-          less = greedy && open.find((side) => side !== greedy && !linksOf(side, item).some((l) => takesAll(l)) && flow(side) > (usual.includes(side) ? flow(greedy) : 0) + 0.01); // prettier-ignore
+          less = greedy && short.has(`${p.id} ${item}`) && open.find((side) => side !== greedy && !linksOf(side, item).some((l) => takesAll(l)) && flow(side) > (usual.includes(side) ? flow(greedy) : 0) + 0.01); // prettier-ignore
         if (less)
           return say(
             `The ${nameOf(greedy)} takes all the ${name} that it gets, so the ${nameOf(less)} does not get its ${number(flow(less))}${unit(item)}. ` +

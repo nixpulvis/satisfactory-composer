@@ -30,6 +30,7 @@ function mendPlace(p: Record<string, unknown>) {
     asks: (v) => isRecord(v) && Object.values(v).every((n) => isNumber(n) && n > 0),
     rules: (v) => isRecord(v) && Object.entries(v).every(([k, r]) => ["left", "center", "right"].includes(k) && isId(r)),
     chosen: (v) => Array.isArray(v) && v.every((k) => ["left", "center", "right"].includes(k)),
+    priorities: (v) => isRecord(v) && Object.entries(v).every(([k, n]) => ["left", "center", "right"].includes(k) && (n === 1 || n === 2)),
     points: (v) => isNumber(v) && v > 0,
     sends: (v) => isRecord(v) && Object.values(v).every(isId),
   };
@@ -88,7 +89,7 @@ export function mendParts(data: Partial<Record<keyof Parts, unknown>>): Parts {
     ...(Array.isArray(data.belts) && {
       belts: listOf(data.belts)
         .filter((l) => [l.from, l.to].every(isId) && isNew(l, belts))
-        .map((l) => ({ id: l.id, from: l.from, fromPort: port(l.fromPort), to: l.to }) as Belt),
+        .map((l) => ({ id: l.id, from: l.from, fromPort: port(l.fromPort), to: l.to, ...(isId(l.toPort) && { toPort: l.toPort }) }) as Belt),
     }),
     outposts: listOf(data.outposts)
       .filter((o) => isNew(o))

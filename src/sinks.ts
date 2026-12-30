@@ -29,11 +29,14 @@ export const MERGER = "merger";
 export const SPLITTER = "splitter";
 /** A splitter whose outputs each have a rule of the person (smart.ts). */
 export const SMART = "smart splitter";
-export const isJunction = (key?: string) => key === MERGER || key === SPLITTER || key === SMART;
+/** A merger whose inputs each have a priority of the person (priority.ts). */
+export const PRIORITY = "priority merger";
+export const isMerger = (key?: string) => key === MERGER || key === PRIORITY;
+export const isJunction = (key?: string) => isMerger(key) || key === SPLITTER || key === SMART;
 /** The rules of its outputs that are for no item of their own, in the words of the game. */
 export const GENERAL: Record<string, string> = { any: "Any item", undefined: "Any Undefined", overflow: "Overflow" };
 export const isGeneral = (rule?: string) => !!rule && Object.hasOwn(GENERAL, rule);
-/** One where the page chooses the opening of each belt. At a Smart Splitter, the person does. */
+/** One where the page chooses the opening of each belt. At a Smart Splitter and a Priority Merger, the person does. */
 export const picksSides = (key?: string) => key === MERGER || key === SPLITTER;
 const STORAGES = [STORAGE, INDUSTRIAL, DEPOT, STACK, INDUSTRIAL_STACK, BELOW, INDUSTRIAL_BELOW, ONTOP];
 export const isStorage = (key?: string) => STORAGES.includes(key ?? "");

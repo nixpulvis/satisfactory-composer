@@ -1,6 +1,6 @@
 // Outposts: a part of the factory with a name, such as a mine or a steel works. An outpost is like a folder: it holds blueprints and
 // other outposts. The connections always join two blueprints, thus an outpost changes no number.
-import { SMART, isSink, takesParts } from "./sinks.ts";
+import { PRIORITY, SMART, isSink, takesParts } from "./sinks.ts";
 import { outputFor, portOf } from "./smart.ts";
 import type { Belt, Joint, Outpost, Place, Plan, Result, Sources } from "./plan";
 
@@ -201,20 +201,23 @@ export interface Bundle {
   sends: Place[];
   /** The output of a Smart Splitter where it starts. */
   port?: string;
+  /** The input of a Priority Merger where it ends. */
+  toPort?: string;
 }
 /** The connections between what shows at a level. Those with the same ends and the same item are one. */
 export function bundlesAt(plan: Plan, level: Level): Bundle[] {
   const all = new Map<string, Bundle>(),
-    smart = (id?: string) => plan.places.some((p) => p.id === id && p.source === SMART),
-    at = (from: string, to: string, item: string) => {
-      const id = [from, to, item].join(" ");
-      if (!all.has(id)) all.set(id, { id, from, to, item, links: [], sends: [] });
+    is = (source: string, id?: string) => plan.places.some((p) => p.id === id && p.source === source),
+    smart = (id?: string) => is(SMART, id),
+    at = (from: string, to: string, item: string, toPort?: string) => {
+      const id = [from, to, item, ...(toPort ? [toPort] : [])].join(" ");
+      if (!all.has(id)) all.set(id, { id, from, to, item, links: [], sends: [], ...(toPort && { toPort }) });
       return all.get(id)!;
     };
   for (const l of plan.links) {
     const [a, b] = [shownAs(plan, l.from, level), shownAs(plan, l.to, level)];
     if ((!a && !b) || a === b) continue;
-    const one = at(a ?? GATE.in, b ?? GATE.out, l.item);
+    const one = at(a ?? GATE.in, b ?? GATE.out, l.item, is(PRIORITY, b) ? l.toPort : undefined);
     one.links.push(l);
     if (smart(a)) one.port ??= l.fromPort;
   }
