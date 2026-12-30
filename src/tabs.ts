@@ -26,8 +26,8 @@ export interface TabActions<Visit> {
   undoes(): void;
 }
 
-/** key is the storage of this page. With from, the page starts with a copy of what another page has there. */
-export function createTabs<Visit>(box: HTMLElement, key: string, from: string, page: TabActions<Visit>) {
+/** key is the storage of this page. The first plan can still be under legacy, the name that it had before. */
+export function createTabs<Visit>(box: HTMLElement, key: string, legacy: string | undefined, page: TabActions<Visit>) {
   let tabs: Tab<Visit>[] = [],
     now: Tab<Visit> | undefined,
     /** The plan that the person closed, if they did nothing else after that. Undo brings it back. */
@@ -65,7 +65,7 @@ export function createTabs<Visit>(box: HTMLElement, key: string, from: string, p
         // Then there is nothing to remove.
       }
     },
-    textOf = (id: string) => get(nameOf(key, id)) ?? get(nameOf(from, id)) ?? (id ? null : get("satisfactory-planner")),
+    textOf = (id: string) => get(nameOf(key, id)) ?? (id || !legacy ? null : get(legacy)),
     readList = (text: string | null): { open?: string; tabs: Names } => {
       try {
         const { open, tabs } = JSON.parse(text ?? "{}");
@@ -261,8 +261,7 @@ export function createTabs<Visit>(box: HTMLElement, key: string, from: string, p
     };
   }
 
-  // A page that starts with a copy has no list of its own yet.
-  const list = readList(get(listOf(key)) ?? (get(key) === null ? get(listOf(from)) : null));
+  const list = readList(get(listOf(key)));
   tabs = list.tabs.length ? list.tabs : [{ id: "", name: "Plan 1" }];
   show();
 

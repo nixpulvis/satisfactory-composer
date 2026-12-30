@@ -1827,12 +1827,38 @@ await Promise.all([
   visit(
     "preview",
     "pr-preview/pr-7/",
-    { before: () => (localStorage["satisfactory-composer"] ??= JSON.stringify({ planner: 1, places: [], links: [], live: true })) },
+    {
+      before: () => {
+        // What the live app and another preview keep: two plans, and all settings.
+        const plan = JSON.stringify({ planner: 1, places: [{ id: "p1", source: "example:motor:2", x: 0, y: 0, z: 0, turn: 0 }], links: [] });
+        localStorage["satisfactory-planner"] = plan;
+        for (const key of ["satisfactory-composer", "satisfactory-composer/pr-preview/pr-8/"])
+          Object.assign(localStorage, {
+            [key]: plan,
+            [key + " plan b"]: plan,
+            [key + " plans"]: JSON.stringify({ open: "b", tabs: [{ id: "", name: "A" }, { id: "b", name: "B" }] }), // prettier-ignore
+            [key + " views"]: "graph",
+            [key + " both"]: "above",
+            [key + " share"]: "0.3",
+            [key + " add"]: "Blueprints",
+          });
+        window.others = () => JSON.stringify(Object.entries(localStorage).filter(([k]) => !k.includes("/pr-7/")).sort()); // prettier-ignore
+        window.first = window.others();
+      },
+    },
     async (page) => {
+      await page.waitForSelector("#empty:visible");
+      check(
+        "preview: starts without the plans and settings of the others",
+        (await page.locator(".tab").allInnerTexts()).join().trim() === "Plan 1" && (await page.locator("#views [value=both][aria-pressed=true]").count()) === 1,
+      );
       await page.click("#example");
-      await page.waitForTimeout(300);
-      const [live, own] = await page.evaluate(() => ["", "/pr-preview/pr-7/"].map((k) => JSON.parse(localStorage["satisfactory-composer" + k])));
-      check("preview: does not change the plan of the live app", live.live && !live.places.length && own.places.length === 11);
+      await page.waitForSelector(".card");
+      await page.click("#new-plan");
+      await page.click("#views [value=model]");
+      const { same, own } = await page.evaluate(() => ({ same: window.others() === window.first, own: Object.keys(localStorage).filter((k) => k.includes("/pr-7/")) }));
+      check("preview: does not change what the others have", same);
+      check("preview: keeps its own plans and settings", own.length === 4 && own.some((k) => k.endsWith(" views")));
     },
   ),
   visit(
@@ -1990,24 +2016,6 @@ await Promise.all([
       await page.keyboard.press("Control+z");
       await cards(9);
       check("tabs: undo brings back the only plan", (await names()) === "Plan 1" && (await list()).tabs.length === 1);
-    },
-  ),
-  visit(
-    "tabs preview",
-    "pr-preview/pr-8/",
-    {
-      before: () => {
-        const plan = JSON.stringify({ planner: 1, places: [{ id: "p1", source: "example:motor:2", x: 0, y: 0, z: 0, turn: 0 }], links: [] });
-        localStorage["satisfactory-composer"] ??= plan;
-        localStorage["satisfactory-composer plan b"] ??= plan;
-        localStorage["satisfactory-composer plans"] ??= JSON.stringify({ open: "b", tabs: [{ id: "", name: "A" }, { id: "b", name: "B" }] }); // prettier-ignore
-      },
-    },
-    async (page) => {
-      await page.waitForSelector(".card");
-      await removeCards(page);
-      const [live, own] = await page.evaluate(() => ["", "/pr-preview/pr-8/"].map((k) => JSON.parse(localStorage[`satisfactory-composer${k} plan b`]).places.length));
-      check("tabs preview: has a copy of all plans", live === 1 && own === 0 && (await page.locator(".tab").count()) === 2);
     },
   ),
   ...[390, 1400].map((width) =>
