@@ -26,7 +26,7 @@ import { mineOf } from "./mines.ts";
 import { isSink, sinkWithRoom, sinksIt, sunkAt, whyNotSunk } from "./sinks.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import type { Vec3 } from "./router.ts";
-import { bundlesAt, outpostOf, pathTo, shownAs, tradeOf, type Bundle, type Level } from "./outposts.ts";
+import { bundlesAt, isOpen, outpostOf, pathTo, shownAs, tradeOf, type Bundle, type Level } from "./outposts.ts";
 
 /** A blueprint that a person can use in a plan. */
 export interface Source {
@@ -77,6 +77,8 @@ export interface Place {
   node?: [x: number, y: number];
   /** The outpost that it is in. */
   in?: string;
+  /** The items that the person sent to the output of an outpost around it, each with the outermost outpost that it goes out of. */
+  sends?: Record<string, string>;
 }
 export interface Outpost {
   id: string;
@@ -215,10 +217,10 @@ export function work(plan: Plan, sources: Sources): Result {
     links = plan.links.map((l) => ({ ...l, first: early.has(l.id) })),
     /** Who gets an item that a place has left over. */
     usersOf = (p: Place, item: string) =>
-      s.spare[p.id][item] > 0.01 ? plan.links.filter((l) => l.from === p.id && l.item === item && !toSink(plan, sources, l)).map((l) => l.to) : [],
+      s.spare[p.id][item] > 0.01 && !isOpen(plan, p, item) ? plan.links.filter((l) => l.from === p.id && l.item === item && !toSink(plan, sources, l)).map((l) => l.to) : [],
     s = solve(stops, links),
-    // Where a set output also goes to a sink, it makes all of that output, after the ends of the plan have what they get without that.
-    toSinks = places.filter((p) => passes(p) && plan.links.some((l) => l.from === p.id && l.item === p.goal!.item && toSink(plan, sources, l)));
+    // Where a set output also goes to a sink, or out of an outpost, it makes all of that output, after the ends of the plan have what they get without that.
+    toSinks = places.filter((p) => passes(p) && (isOpen(plan, p, p.goal!.item) || plan.links.some((l) => l.from === p.id && l.item === p.goal!.item && toSink(plan, sources, l))));
   /** Solve again with some goals that are as large as possible. All others stay as they are, also those in kept, and so do the runs in most. */
   const again = (large: Map<string, string>, kept: Map<string, string>, most: Map<string, number>) => {
     const left = ({ id, piece }: (typeof stops)[number], item: string) =>
@@ -315,7 +317,7 @@ export function work(plan: Plan, sources: Sources): Result {
     }
     // A machine with two products stops when one of them has no place to go.
     for (const i of made) {
-      if (made.length < 2 || i === p.goal?.item || !(left[i] > 0.01) || !plan.links.some((l) => l.from === p.id && l.item === i)) continue;
+      if (made.length < 2 || i === p.goal?.item || !(left[i] > 0.01) || isOpen(plan, p, i) || !plan.links.some((l) => l.from === p.id && l.item === i)) continue;
       const other = made.find((q) => q !== i && !(left[q] > 0.01)),
         // A fluid can go to a sink as what is made from it.
         product = plan.links
@@ -493,14 +495,14 @@ export function giveWork(plan: Plan, sources: Sources) {
     if (item && !plan.places.some((q) => q.goal && comesAfter(plan, p.id, q.id))) p.goal = workOf(p, s, item);
   }
 }
-/** The places that only feed this one, directly or through others. */
+/** The places that only feed this one, directly or through others. One that also sends something out of its outpost is not one of them. */
 export function onlyFor(plan: Plan, sources: Sources, id: string): Place[] {
   const gone = new Set([id]);
   for (let more = true; more;) {
     more = false;
     for (const p of plan.places) {
       const to = plan.links.filter((l) => l.from === p.id && !comesBack(plan, sources, l) && !toSink(plan, sources, l));
-      if (gone.has(p.id) || !to.length || !to.every((l) => gone.has(l.to))) continue;
+      if (gone.has(p.id) || p.sends || !to.length || !to.every((l) => gone.has(l.to))) continue;
       gone.add(p.id);
       more = true;
     }
@@ -857,7 +859,7 @@ export function inOrder(
 /** The connections at a level without those that only bring something back. */
 export function forward(plan: Plan, sources: Sources) {
   const back = goesAround(plan, sources);
-  return (level: Level) => bundlesAt(plan, level).filter((b) => !b.links.every((l) => back.has(l.id)));
+  return (level: Level) => bundlesAt(plan, level).filter((b) => b.sends.length || !b.links.every((l) => back.has(l.id)));
 }
 /** The size of a card in the graph. */
 export const CARD = { w: 280, head: 40, row: 42, foot: 48, gap: 110, above: 24, loop: 16 };

@@ -654,6 +654,50 @@ await Promise.all([
     await page.locator("#chosen button", { hasText: "Take apart" }).click();
     check("outposts: take one apart", (await works.count()) === 0 && (await page.locator(".card").count()) === 11 && (await sums()) === numbers);
   }),
+  visit("outputs", "", { width: 1600, height: 900 }, async (page) => {
+    const { saved, card, drop, pull } = toolsOf(page);
+    await page.click("#example");
+    await placed(page);
+    const works = page.locator(".card.outpost"),
+      out = page.locator(".card.gate", { hasText: "Output" }),
+      ingots = card("Steel Ingot Foundry").locator(".end.out .dot"),
+      sends = async () => (await saved()).places.flatMap((p) => Object.keys(p.sends ?? {}));
+    await works.getByRole("button", { name: "Open" }).click();
+    await drop(ingots, out);
+    check("outputs: a drag to the output of an outpost sends an item there", (await sends()).join() === "Desc_SteelIngot" && /Steel Ingot\s+0/.test(await out.innerText()));
+    // A rate for the pipes, and one for the ingots that is more than the pipes need.
+    await card("Steel Pipe Constructor").locator(".name").click();
+    await page.fill("#goal", "60");
+    await page.keyboard.press("Enter");
+    await placed(page);
+    await card("Steel Ingot Foundry").locator(".name").click();
+    await page.fill("#goal", "150");
+    await page.keyboard.press("Enter");
+    await placed(page);
+    check("outputs: what is left goes out", /Steel Ingot\s+60/.test(await out.innerText()), await out.innerText());
+    check("outputs: the details say so", /Output of Steel Works/.test(await page.locator("#chosen").innerText()));
+    await page.click("#close");
+    await page.locator("#way button").first().click();
+    check("outputs: the outpost shows it", /Steel Ingot\s+60/.test(await works.innerText()));
+    // Something outside takes it, and then the way there is not open any more.
+    await works.locator('.dot[title*="Steel Ingot"]').click();
+    await page.keyboard.type("steel beam");
+    await page.locator(".choices button").first().click();
+    await placed(page);
+    const link = (await saved()).links.filter((l) => l.item === "Desc_SteelIngot");
+    check("outputs: a connection outside takes from the same machine", link.length === 2 && link[0].from === link[1].from);
+    await page.click("#undo");
+    await works.getByRole("button", { name: "Open" }).click();
+    // The other way: from the output to a machine that it comes from.
+    await drop(out.locator('.dot[title*="Steel Ingot"]'), card("Steel Ingot Foundry"));
+    check("outputs: a second pull takes it away", !(await sends()).length && !/Steel Ingot/.test(await out.innerText()));
+    await drop(ingots, out);
+    const b = await out.boundingBox();
+    await pull(out.locator('.dot[title*="Steel Ingot"]'), b.x + 20, b.y + b.height + 150);
+    await page.locator(".choices button").first().click();
+    await placed(page);
+    check("outputs: a new machine can make it too", (await sends()).length === 2);
+  }),
   visit("mines", "", {}, async (page) => {
     const { text, total, shut, add, clear, more, saved, card, sums } = toolsOf(page);
     // Mines and resource lines: the example has both. A mine changes with its node, and a connection can go on the ground.
@@ -799,7 +843,6 @@ await Promise.all([
       await half(page, "Build");
       const texts = (await page.locator("#changes li").allTextContents()).join(" / ");
       check(`ends: says which input comes in at the other end: ${texts}`, /Wire in[^/]*other end/.test(texts) && !/Steel Pipe in[^/]*other end/.test(texts));
-      if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
     },
   ),
   // A long row: the belts near its opening are faster than those of the file, and the details say which ones.

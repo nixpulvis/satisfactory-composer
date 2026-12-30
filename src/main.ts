@@ -62,7 +62,11 @@ import {
   giveHues,
   isPlaced,
   keepPlaces,
+  isOpen,
+  keepIn,
   mendOutposts,
+  outOf,
+  sendOut,
   moveInto,
   outpostOf,
   outpostsIn,
@@ -763,7 +767,9 @@ interface Drop {
   /** The opening in the 3D view where the connection started. */
   port?: Port;
 }
-/** The blueprints that an end in the graph means. */
+/** How much a connection of the graph carries: what is left of an item also goes to the output of the outpost that the person sent it to. */
+const flowOf = (b: Bundle) => b.links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0) + b.sends.reduce((sum, p) => sum + (result.spare[p.id]?.[b.item] ?? 0), 0);
+/** The blueprints that an end in the graph means. For the output of an outpost, it is what takes the item outside, and that can be nothing. */
 function meant({ id, item, out }: End): Place[] {
   if (id !== GATE.in && id !== GATE.out) return endsFor(plan, sources, result, id, item, out);
   const links = bundlesAt(plan, open)
@@ -773,15 +779,17 @@ function meant({ id, item, out }: End): Place[] {
 }
 /** Add a blueprint at the end of a connection that the person pulled. */
 function addAt(s: Source, end: End, drop: Drop) {
-  const { item, out } = end;
+  const { id, item, out } = end;
   let bad: string | undefined;
   change(() => {
     const old = idsNow(),
       ends = meant(end),
-      p = ends[0],
+      toOutput = id === GATE.out,
+      p = ends[0] ?? bundlesAt(plan, open).find((b) => b.to === id && b.item === item)!.sends[0],
       level = drop.port ? p.in : open,
       q: Place = { id: newId(plan.places), source: s.key, x: p.x, y: p.y, z: p.z, turn: 0, ...(level && { in: level }) };
     plan.places.push(q);
+    if (toOutput) sendOut(plan, q, item, open!);
     for (const e of ends) bad = out ? connect(plan, sources, e, q, item, { from: drop.port }) : connect(plan, sources, q, e, item, { to: drop.port });
     if (drop.node) {
       // The input or the output of the new card comes to the pointer.
@@ -809,15 +817,19 @@ function joinCards(end: End, other: string) {
   if (old) return cut(old.id);
   change(() => {
     const [a, b] = [meant({ id: from, item, out: true }), meant({ id: to, item, out: false })];
+    if (to === GATE.out) for (const p of a) sendOut(plan, p, item, open!);
     for (const p of a) for (const q of b) bad ??= connect(plan, sources, p, q, item);
   });
   fail(bad);
 }
 /** Take a connection of the graph away. It can stand for more than one between two outposts. */
 function cut(id: string) {
-  const links = bundlesAt(plan, open).find((b) => b.id === id)?.links ?? [];
+  const { links = [], sends = [], item = "" } = bundlesAt(plan, open).find((b) => b.id === id) ?? {};
   wire = undefined;
-  change(() => (plan.links = plan.links.filter((l) => !links.includes(l))));
+  change(() => {
+    plan.links = plan.links.filter((l) => !links.includes(l));
+    for (const p of sends) keepIn(plan, p, item, open!);
+  });
 }
 /** Choose blueprints and outposts. If the one does not show, this opens the outpost that has it. */
 function pick(...ids: string[]) {
@@ -913,7 +925,12 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         if (out && !isFluid(e.item)) add(storageOffer("Leftover parts"));
         const self = shownAs(plan, e.id, open) ?? e.id;
         for (const card of cards) {
-          if (card.id === self || !((out ? card.inputs : card.outputs).some((q) => q.item === e.item) || (out && card.accepts?.(e.item)))) continue;
+          if (
+            card.id === self ||
+            (card.kind === "gate" && (self === GATE.in || self === GATE.out)) ||
+            !((out ? card.inputs : card.outputs).some((q) => q.item === e.item) || (out && card.accepts?.(e.item)))
+          )
+            continue;
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
           if (card.title.toLowerCase().includes(text))
             here.push({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
@@ -1792,9 +1809,11 @@ function addGates(side: (id: string, out: boolean) => Side[], fixed?: boolean) {
     [GATE.out, "Output", false],
   ] as const) {
     const l = side(id, out);
-    if (!l.length) continue;
+    // An outpost always has an output, for what the person sends there.
+    const empty = !l.length && !out && !fixed && open && xs.length ? "Drag an output here" : undefined;
+    if (!l.length && !empty) continue;
     // As wide as its longest text.
-    const w = Math.min(CARD.w, Math.max(...l.flatMap((s) => [s.name, s.rate, title]).map((t) => 36 + 8 * t.length)));
+    const w = Math.min(CARD.w, Math.max(...[title, empty ?? "", ...l.flatMap((s) => [s.name, s.rate])].map((t) => 36 + 8 * t.length)));
     cards.push({
       id,
       kind: "gate",
@@ -1805,10 +1824,12 @@ function addGates(side: (id: string, out: boolean) => Side[], fixed?: boolean) {
       y: top + CARD.head - head,
       w,
       head,
-      h: head + CARD.row * l.length + 4,
+      h: head + CARD.row * Math.max(1, l.length) + 4,
       count: "",
       inputs: out ? [] : l,
       outputs: out ? l : [],
+      empty,
+      accepts: () => !out && !fixed,
     });
   }
 }
@@ -1880,8 +1901,7 @@ function showGraph() {
     heldText = (id: string, output: boolean) =>
       result.short
         .flatMap((q) => q.by.filter((b) => b.id === id && (b.rate !== undefined) === output).map((b) => `${sourceOf(byId(q.id)).name} needs ${number(b.rate ?? b.copies)}.`))
-        .join(" "),
-    flow = (b: Bundle) => b.links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0);
+        .join(" ");
   cards = cardsAt(plan, open).map((c): Card => {
     const at = { id: c.id, x: c.node![0], y: c.node![1] };
     if (!("source" in c)) {
@@ -1954,12 +1974,12 @@ function showGraph() {
   // Inside an outpost: what comes from the rest of the factory, and what goes there.
   addGates((id, out) => {
     const rates = new Map<string, number>();
-    for (const b of bundles) if ((out ? b.from : b.to) === id) rates.set(b.item, (rates.get(b.item) ?? 0) + flow(b));
+    for (const b of bundles) if ((out ? b.from : b.to) === id) rates.set(b.item, (rates.get(b.item) ?? 0) + flowOf(b));
     return side(id, out, rates);
   });
   const around = goesAround(plan, sources);
   const wires = bundles.map((b): Wire => {
-    const v = flow(b),
+    const v = flowOf(b),
       // The cards say the rate, unless more than one connection shares it.
       shared = bundles.some((q) => q !== b && q.item === b.item && (q.from === b.from || q.to === b.to));
     return { id: b.id, from: b.from, to: b.to, item: b.item, text: shared || b.links.some((l) => around.has(l.id)) ? number(v) : "", idle: v < 0.001 };
@@ -2368,9 +2388,8 @@ function whereSelect(ids: string[], now: string | undefined) {
 function wayDetails(): Node[] {
   const b = bundles.find((q) => q.id === wire);
   if (!b) return [];
-  const flow = b.links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0),
-    pipe = isFluid(b.item),
-    now = b.links[0].way ?? "",
+  const pipe = isFluid(b.item),
+    now = b.links[0]?.way ?? "",
     title = (id: string) => cards.find((c) => c.id === id)?.title ?? "",
     select = el(
       "select",
@@ -2392,9 +2411,10 @@ function wayDetails(): Node[] {
     linesUsed = [...new Set(all.flatMap((w) => w.resourceLine ?? []))],
     parts: Node[] = [
       el("h2", {}, itemName(b.item)),
-      el("p", { className: "big" }, rateText(b.item, flow)),
+      el("p", { className: "big" }, rateText(b.item, flowOf(b))),
       el("p", { className: "soft" }, `${title(b.from)} to ${title(b.to)}`),
-      el("div", { className: "fields" }, field("Goes on", select, true)),
+      // It has no belt before something outside takes it.
+      ...(b.links.length ? [el("div", { className: "fields" }, field("Goes on", select, true))] : []),
       ...partLists([], own),
     ];
   const meet = joins.find((j) => own.some((l) => j.first.includes(l.id) || j.rest.includes(l.id)));
@@ -2769,17 +2789,37 @@ function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string)
       { id: `connect-${i}`, ariaLabel: `Connect ${itemName(i)}`, className: "quiet" },
     ),
     // Something is left, and it is not what the blueprint is for.
+    // What goes to the output of an outpost where nothing is connected yet.
+    outer = out && isOpen(plan, p, i) ? outOf(plan, p, i)[0] : undefined,
+    ends = [
+      ...links.map((l) => ({ show: one(l), rate: result.flows[l.id] ?? 0 })),
+      ...(outer
+        ? [
+            {
+              show: el(
+                "span",
+                { className: "joint" },
+                el("span", { ariaHidden: "true" }, "→"),
+                button(`Output of ${outer.name}`, () => enter(outer.id)),
+                button("×", () => change(() => keepIn(plan, p, i, outer.id)), { ariaLabel: `Keep in ${outer.name}`, title: "Disconnect", className: "off" }),
+              ),
+              rate: result.spare[p.id]?.[i] ?? 0,
+            },
+          ]
+        : []),
+    ],
     left = out ? (result.spare[p.id]?.[i] ?? 0) || notMade(p, i) : 0,
     rest =
       left > 0.01 &&
+      !outer &&
       sinkPoints(i) &&
       (links.length || i !== mainItem(sourceOf(p))) &&
       button(`Sink the ${links.length ? `other ${number(left)}${unit(i)}` : "rest"}`, () => sinkRest(p, i, left), { className: "quiet" });
   return el(
     "li",
     {},
-    row([el("span", {}, itemName(i)), ...(links.length === 1 ? links.map(one) : links.length ? [] : [connect])], rateText(i, rate) + (more ? `, ${more}` : "")),
-    ...(links.length > 1 ? links.map((l) => row([one(l)], rateText(i, result.flows[l.id] ?? 0))) : []),
+    row([el("span", {}, itemName(i)), ...(ends.length === 1 ? [ends[0].show] : ends.length ? [] : [connect])], rateText(i, rate) + (more ? `, ${more}` : "")),
+    ...(ends.length > 1 ? ends.map((e) => row([e.show], rateText(i, e.rate))) : []),
     ...(rest ? [rest] : []),
   );
 }

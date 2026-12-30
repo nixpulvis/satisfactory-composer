@@ -46,7 +46,9 @@ export interface Card {
   fixed?: boolean;
   /** The plan has only its name, thus there is nothing to open. */
   missing?: boolean;
-  /** A sink also takes items that it does not have yet. */
+  /** What shows in place of the inputs and outputs while there are none. */
+  empty?: string;
+  /** A sink also takes items that it does not have yet, and so does the output of an outpost. */
   accepts?(item: string): boolean;
 }
 export interface Wire {
@@ -318,7 +320,11 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   }
 
   /** The cards that can take the other end of a connection. */
-  const takes = (end: End, c: Card) => c.id !== end.id && ((end.out ? c.inputs : c.outputs).some((s) => s.item === end.item) || (end.out && !!c.accepts?.(end.item)));
+  const takes = (end: End, c: Card) =>
+    c.id !== end.id &&
+    // What only comes in and goes out again has nothing to do in the outpost.
+    !(c.kind === "gate" && card(end.id)?.kind === "gate") &&
+    ((end.out ? c.inputs : c.outputs).some((s) => s.item === end.item) || (end.out && !!c.accepts?.(end.item)));
   function pull(e: PointerEvent, end: End) {
     if (e.button) return;
     e.stopPropagation();
@@ -481,6 +487,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : ""), title: c.warn ?? "" },
         edge(opens(c)),
         el("button", { type: "button", className: "name", title: c.title, onclick: (e: MouseEvent) => e.detail || pick(c.id, e) }, c.title),
+        ...(c.empty ? [el("p", { className: "soft" }, c.empty)] : []),
         el("div", { className: "ends" }, el("div", {}, ...c.inputs.map((s) => end(s, false))), el("div", {}, ...c.outputs.map((s) => end(s, true)))),
         ...(c.kind === "gate"
           ? []

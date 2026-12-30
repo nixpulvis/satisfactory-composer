@@ -2,9 +2,30 @@
 import { pieceOf } from "satisfactory-blueprint-viewer/plan";
 import { arrangeIn } from "../src/arrange.ts";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
-import { HUES, SPREAD, addOutpost, colorOf, copyOf, giveHues, moveInto, paste, pathTo, placesIn } from "../src/outposts.ts";
+import {
+  GATE,
+  HUES,
+  SPREAD,
+  addOutpost,
+  bundlesAt,
+  colorOf,
+  copyOf,
+  dissolve,
+  endsFor,
+  giveHues,
+  isOpen,
+  keepIn,
+  mendOutposts,
+  moveInto,
+  outOf,
+  paste,
+  pathTo,
+  placesIn,
+  sendOut,
+  tradeOf,
+} from "../src/outposts.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
-import { fill, giveWork, makersOf, work } from "../src/plan.ts";
+import { connect, fill, giveWork, makersOf, newId, work } from "../src/plan.ts";
 import { space } from "../src/stack.ts";
 import { reflow } from "../src/reflow.ts";
 import { check, finish, looks } from "./looks.mjs";
@@ -184,5 +205,66 @@ for (const o of [inner, other, outer, inner])
   delete plan.manual;
   run();
   check(shape(other) !== was, "Reflow all leaves what is in an outpost");
+}
+// An output that a person sends out of an outpost: some of it stays in there, and the rest goes out.
+{
+  const make = () => {
+      const p = { places: [], links: [] },
+        a = addOutpost(p, undefined),
+        b = addOutpost(p, a.id),
+        add = (item, level) => {
+          const q = { id: "p" + (p.places.length + 1), source: makersOf(item, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, ...(level && { in: level }) };
+          p.places.push(q);
+          return q;
+        };
+      return { p, a, b, add };
+    },
+    { p, a, b, add } = make(),
+    INGOT = "Desc_IronIngot",
+    smelter = add(INGOT, b.id),
+    rods = add("Desc_IronRod", b.id),
+    out = (o) => tradeOf(p, all, solved(), o.id).out.get(INGOT),
+    solved = () => (giveWork(p, all), work(p, all)),
+    near = (x, y) => Math.abs(x - y) < 0.01;
+  connect(p, all, smelter, rods, INGOT);
+  const inside = solved().flows[p.links[0].id];
+  check(out(b) === undefined, "an outpost shows an output that all stays in it");
+  sendOut(p, smelter, INGOT, b.id);
+  check(out(b) === 0 && out(a) === undefined, `an output that goes out shows ${out(b)}, and ${out(a)} one level up`);
+  check(bundlesAt(p, b.id).some((q) => q.to === GATE.out && q.sends[0] === smelter) && !bundlesAt(p, a.id).length, "the connection to the output is not at its level"); // prettier-ignore
+  // More than the others need goes out, and changes nothing for them.
+  rods.goal = { item: "Desc_IronRod", rate: solved().runs[rods.id] * all.get(rods.source).piece.net["Desc_IronRod"] };
+  smelter.goal = { item: INGOT, rate: inside + 50 };
+  let r = solved();
+  check(near(out(b), 50) && near(r.flows[p.links[0].id], inside), `${out(b)} of 50 go out, and ${r.flows[p.links[0].id]} of ${inside} stay`);
+  check(!r.problems.some((q) => /left over/.test(q.text)), "what goes out is a problem");
+  sendOut(p, smelter, INGOT, a.id);
+  check(near(out(a), 50) && near(out(b), 50), "it does not go out of both outposts");
+  // Outside, it is one machine of the outpost, also if all of it is in use.
+  delete smelter.goal;
+  check(endsFor(p, all, solved(), a.id, INGOT, true)[0] === smelter, "a connection does not start at what the person sent out");
+  const plates = add("Desc_IronPlate");
+  connect(p, all, smelter, plates, INGOT);
+  r = solved();
+  check(!isOpen(p, smelter, INGOT) && near(out(a), r.flows[p.links[1].id]) && out(a) > 1, `what is outside gets ${out(a)}`);
+  p.links.pop();
+  p.places.pop();
+  // Copies, moves, and outposts that go away.
+  const copy = make().p;
+  paste(copy, copyOf(p, [a.id]), undefined, newId);
+  const twin = copy.places[0];
+  check(outOf(copy, twin, INGOT).length === 2, "a copy of an outpost loses what goes out of it");
+  check(copyOf(p, [smelter.id]).places[0].sends === undefined, "a copy of a machine goes out of an outpost that it is not in");
+  check(copyOf(p, [b.id]).places[0].sends[INGOT] === b.id, "a copy of the inner outpost still goes out of the outer one");
+  keepIn(p, smelter, INGOT, a.id);
+  check(outOf(p, smelter, INGOT).map((o) => o.id).join() === b.id, "what stays in the outer outpost does not go out of the inner one"); // prettier-ignore
+  sendOut(p, smelter, INGOT, a.id);
+  moveInto(p, [b.id], undefined);
+  check(outOf(p, smelter, INGOT).map((o) => o.id).join() === b.id, "an outpost that moves loses its output"); // prettier-ignore
+  dissolve(p, b.id);
+  check(smelter.sends === undefined, "an output goes to an outpost that is gone");
+  smelter.sends = { [INGOT]: "gone" };
+  mendOutposts(p);
+  check(smelter.sends === undefined, "a damaged plan keeps an output to nowhere");
 }
 finish("Outposts: Reflow in one moves nothing else.");

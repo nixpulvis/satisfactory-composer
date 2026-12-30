@@ -43,6 +43,12 @@ export function mendOutposts(plan: Plan) {
       seen.add(at.in);
     }
   }
+  for (const p of plan.places)
+    if (p.sends)
+      setSends(
+        p,
+        outermost(levelsOf(plan, p), () => true),
+      );
 }
 /** What stands for a blueprint or an outpost at a level: itself, the outpost that has it, or nothing if it is not in there. */
 export function shownAs(plan: Plan, id: string, level: Level): string | undefined {
@@ -91,6 +97,36 @@ function fromOklch(light: number, chroma: number, hue: number) {
   return "#" + rgb.map((v) => Math.min(1, Math.max(0, v))).map((v) => Math.round(255 * (v > 0.0031308 ? 1.055 * v ** (1 / 2.4) - 0.055 : 12.92 * v)).toString(16).padStart(2, "0")).join(""); // prettier-ignore
 }
 
+/** The outposts that an item of a place goes out of, because the person sent it to their output. The outer one is the first. */
+export function outOf(plan: Plan, p: Place, item: string): Outpost[] {
+  const path = p.sends?.[item] ? pathTo(plan, p.in) : [],
+    first = path.findIndex((o) => o.id === p.sends![item]);
+  return first < 0 ? [] : path.slice(first);
+}
+/** If an item goes out of an outpost, and nothing is connected to it there. Then all that is left of it goes that way. */
+export function isOpen(plan: Plan, p: Place, item: string) {
+  const [outer] = outOf(plan, p, item);
+  return !!outer && !plan.links.some((l) => l.from === p.id && l.item === item && !shownAs(plan, l.to, outer.id));
+}
+/** Send an item to the output of an outpost. It goes out of all outposts between the two. */
+export function sendOut(plan: Plan, p: Place, item: string, level: string) {
+  if (!outOf(plan, p, item).some((o) => o.id === level)) p.sends = { ...p.sends, [item]: level };
+}
+/** The item stays in this outpost, but still goes out of those in it. */
+export function keepIn(plan: Plan, p: Place, item: string, level: string) {
+  const levels = outOf(plan, p, item),
+    at = levels.findIndex((o) => o.id === level);
+  if (at >= 0) setSends(p, { ...p.sends, [item]: levels[at + 1]?.id });
+}
+function setSends(p: Place, sends: Record<string, string | undefined>) {
+  const some = Object.entries(sends).filter(([, to]) => to);
+  if (some.length) p.sends = Object.fromEntries(some) as Record<string, string>;
+  else delete p.sends;
+}
+/** For each item that goes out of outposts, the outermost one of those that has says yes to. */
+const outermost = (levels: Record<string, string[]>, has: (id: string) => boolean) => Object.fromEntries(Object.entries(levels).map(([item, ids]) => [item, ids.find(has)]));
+const levelsOf = (plan: Plan, p: Place) => Object.fromEntries(Object.keys(p.sends ?? {}).map((item) => [item, outOf(plan, p, item).map((o) => o.id)]));
+
 /** The items that go in and out of an outpost, or of some blueprints by their ids, and how many in a minute. */
 export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Level | Set<string>) {
   const inside = some instanceof Set ? some : new Set(placesIn(plan, some).map((p) => p.id)),
@@ -112,7 +148,7 @@ export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Leve
         cross = links.filter((l) => !inside.has(out ? l.to : l.from)),
         rest = result[out ? "spare" : "needs"][p.id]?.[item] ?? 0,
         side = out ? all.out : all.in;
-      if (!links.length || cross.length || rest > 0)
+      if (!links.length || cross.length || rest > 0 || (out && typeof some === "string" && outOf(plan, p, item).some((o) => o.id === some)))
         side.set(
           item,
           cross.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), rest + (side.get(item) ?? 0)),
@@ -122,12 +158,12 @@ export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Leve
   return all;
 }
 
-/** The blueprints that an end of a connection means. An outpost can have more than one: those that wait for the item come first. */
+/** The blueprints that an end of a connection means. An outpost can have more than one: those that wait for the item, or that the person sent out, come first. */
 export function endsFor(plan: Plan, sources: Sources, result: Result, id: string, item: string, out: boolean): Place[] {
   const p = plan.places.find((q) => q.id === id);
   if (p) return [p];
   const all = placesIn(plan, id).filter((q) => (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0),
-    free = all.filter((q) => !plan.links.some((l) => l.item === item && (out ? l.from : l.to) === q.id)),
+    free = all.filter((q) => (out && outOf(plan, q, item).some((o) => o.id === id)) || !plan.links.some((l) => l.item === item && (out ? l.from : l.to) === q.id)),
     rest = all.filter((q) => (result[out ? "spare" : "needs"][q.id]?.[item] ?? 0) > 0);
   return free.length ? free : rest.length ? rest : all;
 }
@@ -140,20 +176,24 @@ export interface Bundle {
   to: string;
   item: string;
   links: Joint[];
+  /** The places that the person sent to the output here. They can have no connection outside yet. */
+  sends: Place[];
 }
 /** The connections between what shows at a level. Those with the same ends and the same item are one. */
 export function bundlesAt(plan: Plan, level: Level): Bundle[] {
-  const all = new Map<string, Bundle>();
+  const all = new Map<string, Bundle>(),
+    at = (from: string, to: string, item: string) => {
+      const id = [from, to, item].join(" ");
+      if (!all.has(id)) all.set(id, { id, from, to, item, links: [], sends: [] });
+      return all.get(id)!;
+    };
   for (const l of plan.links) {
     const [a, b] = [shownAs(plan, l.from, level), shownAs(plan, l.to, level)];
     if ((!a && !b) || a === b) continue;
-    const from = a ?? GATE.in,
-      to = b ?? GATE.out,
-      id = [from, to, l.item].join(" "),
-      old = all.get(id);
-    if (old) old.links.push(l);
-    else all.set(id, { id, from, to, item: l.item, links: [l] });
+    at(a ?? GATE.in, b ?? GATE.out, l.item).links.push(l);
   }
+  for (const p of plan.places)
+    for (const item of Object.keys(p.sends ?? {})) if (outOf(plan, p, item).some((o) => o.id === level)) at(shownAs(plan, p.id, level)!, GATE.out, item).sends.push(p);
   return [...all.values()];
 }
 
@@ -178,13 +218,22 @@ export function addOutpost(plan: Plan, level: Level, node?: [number, number]): O
 }
 /** Move blueprints and outposts to another level. An outpost can't go in itself. */
 export function moveInto(plan: Plan, ids: string[], level: Level) {
-  const inside = new Set(pathTo(plan, level).map((o) => o.id));
+  const inside = new Set(pathTo(plan, level).map((o) => o.id)),
+    sent = plan.places.filter((p) => p.sends).map((p) => ({ p, levels: levelsOf(plan, p) }));
   for (const id of ids) {
     const one = plan.places.find((p) => p.id === id) ?? outpostOf(plan, id);
     if (!one || inside.has(id) || one.in === level) continue;
     if (level) one.in = level;
     else delete one.in;
     delete one.node;
+  }
+  // What went to an output still goes out of the same outposts, if it is still in them.
+  for (const { p, levels } of sent) {
+    const path = pathTo(plan, p.in).map((o) => o.id);
+    setSends(
+      p,
+      outermost(levels, (id) => path.includes(id)),
+    );
   }
 }
 /** Take an outpost away, but keep what is in it. */
@@ -205,12 +254,18 @@ export function copyOf(plan: Plan, ids: string[]): Clip {
     places = plan.places.filter((p) => inside(p.id)),
     has = new Set(places.map((p) => p.id)),
     // What the person chose is in no outpost of the copy.
-    out = <T extends Place | Outpost>(q: T): T => (ids.includes(q.id) ? { ...q, in: undefined } : q);
+    out = <T extends Place | Outpost>(q: T): T => (ids.includes(q.id) ? { ...q, in: undefined } : q),
+    outposts = (plan.outposts ?? []).filter((o) => inside(o.id));
   return {
-    // Nobody built the copy yet.
-    places: places.map((p) => ({ ...out(p), built: undefined })),
+    places: places.map((p) => {
+      // Nobody built the copy yet.
+      const c: Place = { ...out(p), built: undefined };
+      // An output of an outpost that is not in the copy stays behind.
+      if (p.sends) setSends(c, ids.includes(p.id) ? {} : outermost(levelsOf(plan, p), (id) => outposts.some((o) => o.id === id)));
+      return c;
+    }),
     links: plan.links.filter((l) => has.has(l.from) && has.has(l.to)),
-    outposts: (plan.outposts ?? []).filter((o) => inside(o.id)).map(out),
+    outposts: outposts.map(out),
   };
 }
 /** Put a copy in a plan, on a level of it. All in it gets new names. This gives what is new on that level. */
@@ -232,6 +287,7 @@ export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: 
   }
   for (const p of places) {
     const c: Place = { ...p, id: newId(plan.places), in: where(p) };
+    if (p.sends) setSends(c, Object.fromEntries(Object.entries(p.sends).map(([item, to]) => [item, names.get(to)])));
     names.set(p.id, c.id);
     plan.places.push(c);
     if (!p.in) top.push(c);

@@ -916,6 +916,10 @@ button.open {
 .card.gate .ends {
   grid-template-columns: 1fr;
 }
+.card.gate > .soft {
+  margin: 8px 12px;
+  white-space: nowrap;
+}
 .card.gate .ends > :empty {
   display: none;
 }

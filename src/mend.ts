@@ -26,6 +26,7 @@ function mendPlace(p: Record<string, unknown>) {
     most: isRecord,
     node: isPoint,
     in: isId,
+    sends: (v) => isRecord(v) && Object.values(v).every(isId),
   };
   const kept = Object.entries(p).filter(([k, v]) => !(k in good) || good[k](v)),
     turn = isNumber(p.turn) && Number.isInteger(p.turn) ? ((p.turn % 4) + 4) % 4 : 0;
