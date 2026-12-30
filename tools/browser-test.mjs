@@ -1387,6 +1387,8 @@ await Promise.all([
     await page.focus("#reflow-name");
     await page.keyboard.press("Enter");
     check("reflow settings: the keyboard opens them", await shows());
+    await later();
+    check("reflow settings: the mouse that just left does not close them", await shows());
     await page.keyboard.press("Tab");
     check("reflow settings: the slider is next", (await page.evaluate(() => document.activeElement.id)) === "spread");
     await page.keyboard.press("ArrowLeft");
