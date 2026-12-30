@@ -145,7 +145,7 @@ const toolsOf = (page) => {
       await page.mouse.move(x, y, { steps: 5 });
       await page.mouse.up();
     },
-    sums = async () => (await total()).split(/^(?:Belts|Blueprints)$/m)[0].split(/^Makes$/m)[1],
+    sums = async () => (await total()).split(/^(?:Belts|Blueprints)$/m)[0].split(/^Outputs$/m)[1],
     drop = async (from, to) => {
       await drawn(page, 100);
       const q = await to.boundingBox();
@@ -493,7 +493,7 @@ await Promise.all([
     await page.click("#summary");
     check(
       "graph: the factory takes the place of a blueprint too",
-      (await page.locator("#details h2").allInnerTexts()).join() === "Factory" && !(await page.locator(".card.on").count()),
+      (await page.locator("#details h2").allInnerTexts()).join() === "Plan 1" && !(await page.locator(".card.on").count()),
     );
     // The keys still work after a press on a box.
     await half(page, "Build");
@@ -540,7 +540,7 @@ await Promise.all([
       await page.click(`#views [value="${v}"]`);
       ways.push((await way.isVisible()) && (await way.innerText()).replace(/\s+/g, " "));
     }
-    check(`outposts: each view has the way back: ${ways}`, ways.length === 3 && ways.every((w) => w === "Factory Steel works"));
+    check(`outposts: each view has the way back: ${ways}`, ways.length === 3 && ways.every((w) => w === "Plan 1 Steel works"));
     // The color of its level is the same in the graph and in the way back, and an outpost in it has another one.
     const tone = (e) => e.evaluate((n) => getComputedStyle(n).getPropertyValue("--tone")),
       outer = await tone(way.locator("button").last());
@@ -868,7 +868,7 @@ await Promise.all([
     const several = await page.locator("#chosen").innerText();
     check(
       `details: several blueprints: ${several.split("\n").slice(0, 3)}`,
-      /^3 chosen/.test(several) && /MW/.test(several) && /Makes\s+Stator/.test(several) && !/Steel Pipe\s/.test(several),
+      /^3 chosen/.test(several) && /MW/.test(several) && /Outputs\s+Stator/.test(several) && !/Steel Pipe\s/.test(several),
     );
     check("details: their clock speeds are different", (await page.getAttribute("#clock", "placeholder")) === "Different");
     await put("#clock", 200);
@@ -1241,7 +1241,7 @@ await Promise.all([
     const unused = () => page.locator("#unused").innerText();
     check(
       `impossible: says which clock speed sets the size: ${await unused()}`,
-      /^Only [\d.]+% is needed, because Stator Assembler x2 at 250% sets the size of the factory\. Use 200% here instead$/.test(await unused()) &&
+      /^Only [\d.]+% is needed, because Stator Assembler x2 at 250% sets the size of the plan\. Use 200% here instead$/.test(await unused()) &&
         /at [\d.]+% of 200%/.test(await chosen.innerText()),
     );
     await page.click("#size-by");
@@ -1477,6 +1477,10 @@ await Promise.all([
       await page.locator(".tab .plan-name", { hasText: "Plan 2" }).click();
       await page.keyboard.type("Motors");
       await page.keyboard.press("Enter");
+      check("tabs: Enter ends the rename", !(await page.locator(".tab input").count()));
+      await page.click("#summary");
+      check("tabs: the details have the name of the plan", (await page.locator("#details h2").allInnerTexts()).join() === "Motors");
+      await page.click("#close");
       await page.reload();
       await cards(9);
       check("tabs: a reload keeps the names and the open plan", (await names()) === "Plan 1,Motors" && (await page.locator(".tab [aria-current]").innerText()) === "Motors");
@@ -1848,16 +1852,13 @@ await Promise.all([
         return [b.x + b.width / 2, b.y + b.height / 2];
       },
       touch = (type, ...touchPoints) => finger.send("Input.dispatchTouchEvent", { type, touchPoints }),
-      // Two fingers move apart.
-      pinch = async ([x, y]) => {
-        const two = (d) => [
-          { x: x - d, y, id: 0 },
-          { x: x + d, y, id: 1 },
-        ];
-        await touch("touchStart", two(15)[0]);
-        await touch("touchStart", ...two(15));
-        for (let d = 20; d <= 80; d += 5) {
-          await touch("touchMove", ...two(d));
+      // Two fingers move apart, and their middle moves too.
+      pinch = async ([x, y], [right, below] = [0, 0], wider = 65) => {
+        const two = (part) => [-1, 1].map((side, id) => ({ x: x + right * part + side * (15 + wider * part), y: y + below * part, id }));
+        await touch("touchStart", two(0)[0]);
+        await touch("touchStart", ...two(0));
+        for (let i = 1; i <= 13; i++) {
+          await touch("touchMove", ...two(i / 13));
           await page.waitForTimeout(16);
         }
         await touch("touchEnd");
@@ -1886,6 +1887,66 @@ await Promise.all([
       });
     await pinch([x, y]);
     check(`fingers: a pinch still zooms the graph: ${before} to ${await wide()}`, (await wide()) > before * 1.1 && (await scale()) === 1);
+    // What was between the fingers at the start is between them at the end.
+    await page.tap("#fit");
+    await drawn(page, 200);
+    const look = () => page.locator("#graph").evaluate((g) => g.dataset.look.split(",").map(Number)),
+      frame = await page.locator("#graph").boundingBox(),
+      under = ([X, Y, K], [px, py]) => [(px - frame.x - X) / K, (py - frame.y - Y) / K];
+    for (const [what, wider] of [
+      ["zooms and moves", 40],
+      ["only moves", 0],
+    ]) {
+      const old = await look();
+      await pinch([x, y], [40, 70], wider);
+      const now = await look(),
+        [a, b] = [under(old, [x, y]), under(now, [x + 40, y + 70])],
+        off = Math.hypot(a[0] - b[0], a[1] - b[1]) * now[2];
+      check(
+        `fingers: a pinch ${what} the graph at once: ${off.toFixed(1)} px off, ${(now[2] / old[2]).toFixed(2)} times the size`,
+        off < 12 && (wider ? now[2] > 2 * old[2] : Math.abs(now[2] / old[2] - 1) < 0.1),
+      );
+    }
+    // While a card is held, the view stays still.
+    await page.tap("#fit");
+    await drawn(page, 200);
+    const still = await look(),
+      [cx, cy] = await middle(".card .name"),
+      place = () => page.locator(".card").first().boundingBox(),
+      from = await place(),
+      at = (id, x, y) => ({ id, x, y }),
+      turn = () => page.locator("#graph").evaluate((g) => g.dispatchEvent(new WheelEvent("wheel", { deltaY: -300, clientX: 200, clientY: 200, bubbles: true, cancelable: true })));
+    await touch("touchStart", at(0, cx, cy));
+    await touch("touchMove", at(0, cx + 20, cy + 40));
+    await touch("touchStart", at(0, cx + 20, cy + 40), at(1, x, y));
+    for (let i = 1; i <= 6; i++) await touch("touchMove", at(0, cx + 20 + 5 * i, cy + 40), at(1, x, y + 15 * i));
+    await turn();
+    await page.waitForTimeout(100);
+    const to = await place();
+    check(`fingers: a second finger and the wheel do not move the graph while a card moves: ${await look()}`, (await look()).join() === still.join());
+    check(`fingers: the card follows its finger: ${to.x - from.x}, ${to.y - from.y}`, Math.abs(to.x - from.x - 50) < 3 && Math.abs(to.y - from.y - 40) < 3);
+    await touch("touchEnd");
+    await turn();
+    await page.waitForTimeout(100);
+    check("fingers: after that, the graph zooms again", (await look())[2] > still[2]);
+    // The other way round, the finger on the card belongs to the pinch.
+    await page.tap("#fit");
+    await drawn(page, 200);
+    const [bx, by] = await middle(".card .name"),
+      cards = () => page.evaluate(() => [...document.querySelectorAll(".card")].map((c) => c.style.transform + c.style.left + c.style.top).join()),
+      [size, spots] = [(await look())[2], await cards()];
+    await touch("touchStart", at(0, x, y));
+    await touch("touchStart", at(0, x, y), at(1, bx, by));
+    for (let i = 1; i <= 6; i++) await touch("touchMove", at(0, x, y), at(1, bx + (bx - x) * 0.05 * i, by + (by - y) * 0.05 * i));
+    await touch("touchEnd");
+    await page.waitForTimeout(100);
+    check(
+      `fingers: a pinch that ends on a card zooms, and the card stays: ${size} to ${(await look())[2]}`,
+      (await look())[2] > size * 1.1 && !(await page.locator(".card.moves").count()),
+    );
+    await page.tap("#fit");
+    await drawn(page, 200);
+    check("fingers: no card has moved", (await cards()) === spots);
     await page.tap("#add");
     await page.waitForSelector(".chooser");
     await pinch(await middle(".chooser"));
@@ -2125,7 +2186,7 @@ await Promise.all([
     }
     check(`inside: the edges of the cards are on full pixels at each zoom: ${between}`, between === 0);
     check("inside: joins them to what comes in and goes out", (await gates.count()) === 2 && (await page.locator(".wires .hit").count()) === 6);
-    check("inside: the way back has its name", (await page.locator("#way").innerText()).replace(/\s+/g, " ") === "Factory Motor Assembler x2");
+    check("inside: the way back has its name", (await page.locator("#way").innerText()).replace(/\s+/g, " ") === "Plan 1 Motor Assembler x2");
     const model = await picture();
     check("inside: the 3D view shows only this blueprint", model !== factory);
     await page.locator(".card.part .name").first().click();
@@ -2136,19 +2197,19 @@ await Promise.all([
     await page.locator(".wires .hit").first().dispatchEvent("contextmenu");
     check("inside: the numbers of the factory do not cover the way back", !(await page.locator("#summary").isVisible()));
     check("inside: nobody can add or remove something", (await page.locator("#add").isDisabled()) && JSON.stringify(await saved()) === plan);
-    await page.locator("#way button", { hasText: "Factory" }).click();
+    await page.locator("#way button", { hasText: "Plan 1" }).click();
     check("inside: goes back to the factory", (await page.locator(".card").count()) === 9 && !(await page.locator("#way").isVisible()));
     const { x, y } = await card("Rotor Assembler").locator(".name").boundingBox();
     await page.mouse.dblclick(x + 30, y + 10);
     check("inside: a double-click opens it too", /Rotor Assembler/.test(await page.locator("#way").innerText()));
     // Esc takes one step back: what is chosen, then the blueprint, then each outpost.
     const esc = () => page.keyboard.press("Escape"),
-      where = async () => ((await page.locator("#way").isVisible()) ? (await page.locator("#way").innerText()).replace(/\s+/g, " ") : "Factory");
+      where = async () => ((await page.locator("#way").isVisible()) ? (await page.locator("#way").innerText()).replace(/\s+/g, " ") : "Plan 1");
     await page.locator(".card.part .name").first().click();
     await esc();
     check("inside: Esc first lets go of the machine", !(await page.locator(".card.part.on").count()) && /Rotor Assembler/.test(await where()));
     await esc();
-    check(`inside: Esc goes back to the factory: ${await where()}`, (await where()) === "Factory" && (await page.locator(".card").count()) === 9);
+    check(`inside: Esc goes back to the factory: ${await where()}`, (await where()) === "Plan 1" && (await page.locator(".card").count()) === 9);
     for (const name of ["Outer", "Inner"]) {
       await card("Motor Assembler").locator(".name").click();
       await card("Rotor Assembler")
@@ -2165,12 +2226,12 @@ await Promise.all([
     await esc();
     check("inside: Esc closes only the menu", !(await page.locator("#menu").isVisible()) && (await where()) === steps[0]);
     for (let i = 0; i < 3; i++) steps.push((await esc(), await where()));
-    check(`inside: Esc goes up one level at a time: ${steps}`, steps.join() === "Factory Outer Inner Motor Assembler x2,Factory Outer Inner,Factory Outer,Factory");
+    check(`inside: Esc goes up one level at a time: ${steps}`, steps.join() === "Plan 1 Outer Inner Motor Assembler x2,Plan 1 Outer Inner,Plan 1 Outer,Plan 1");
     await card("Outer").getByRole("button", { name: "Open" }).click();
     await card("Inner").locator(".name").click();
     const details = await page.locator("#details").isVisible();
     await esc();
-    check("inside: Esc closes the details before the outpost", details && !(await page.locator("#details").isVisible()) && (await where()) === "Factory Outer");
+    check("inside: Esc closes the details before the outpost", details && !(await page.locator("#details").isVisible()) && (await where()) === "Plan 1 Outer");
   }),
   visit("machines", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
@@ -2204,7 +2265,7 @@ await Promise.all([
     const titles = await page.locator(".choices h3").allInnerTexts();
     check(
       `machines: stand below the name of their machine, and mines are at the top: ${titles}`,
-      titles[0] === "Mines and pumps" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Sinks and storage",
+      titles[0] === "Extractors" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Sinks and storage",
     );
     const top = await page
       .locator(".choices")
@@ -2294,7 +2355,7 @@ await Promise.all([
     // The purity of the node is in the details, thus the list has one mine.
     await card("Smelter: Iron Ingot").locator(".end.in .dot").click();
     const mine = await page.locator(".choices button, .choices h3").allInnerTexts();
-    check(`machines: a mine is first for its ore, and there is one: ${mine.slice(0, 2)}`, mine[0] === "Mines and pumps" && mine.filter((t) => / Mine\b/.test(t)).length === 1);
+    check(`machines: a mine is first for its ore, and there is one: ${mine.slice(0, 2)}`, mine[0] === "Extractors" && mine.filter((t) => / Mine\b/.test(t)).length === 1);
     await page.keyboard.press("Escape");
     // Another recipe keeps the connections for its items.
     await card("Constructor: Iron Plate").locator(".name").click();

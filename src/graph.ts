@@ -359,9 +359,11 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   /** Choose one card, or with Shift or Ctrl one more or one less. */
   const pick = (id: string, e: MouseEvent) => act.choose(e.shiftKey || e.ctrlKey || e.metaKey ? (chosen.includes(id) ? chosen.filter((q) => q !== id) : [...chosen, id]) : [id]);
   function drag(e: PointerEvent, c: Card) {
-    if (e.button || (e.target as Element).closest("input, .dot, .open")) return;
+    // A second finger belongs to the pinch, also on a card.
+    if (down.size || e.button || (e.target as Element).closest("input, .dot, .open")) return;
     e.stopPropagation();
-    if (c.kind === "gate") return;
+    if (c.kind === "gate" || held) return;
+    held = true;
     pressed = { id: c.id, time: e.timeStamp, x: e.clientX, y: e.clientY };
     // All chosen cards move together.
     const all = (chosen.includes(c.id) ? cards.filter((q) => chosen.includes(q.id)) : [c]).map((q) => ({ q, x: q.x, y: q.y }));
@@ -383,6 +385,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         if (over) nodes.get(over)!.classList.add("over");
       },
       (p, moved) => {
+        held = false;
         const ids = all.map(({ q }) => q.id);
         if (!moved) pick(c.id, p);
         else if (over) act.into(ids, over);
@@ -510,6 +513,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     return n;
   }
 
+  /** The fingers on the background, and whether the person holds a card. */
+  const down = new Map<number, [number, number]>();
+  let held = false;
   // The first press of a double click opens the details, and the cards move. The second one still means the same card.
   let pressed: { id: string; time: number; x: number; y: number } | undefined,
     /** The last press opened something, thus the double click that it ends does not mean the background that shows now. */
@@ -520,6 +526,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       const p = pressed;
       pressed = undefined;
       opened = false;
+      // The first finger. A browser may not say that an earlier one went up.
+      if (e.isPrimary) held = false;
       if (!p || e.button || e.timeStamp - p.time > 400 || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8 || !opens(card(p.id))) return;
       e.stopPropagation();
       // The press must not reach what is there now.
@@ -530,10 +538,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     true,
   );
 
-  // The background: one pointer moves the view, two change its size.
-  const down = new Map<number, [number, number]>();
+  // The background: one pointer moves the view, two change its size. While a card is held, the view stays still.
   box.addEventListener("pointerdown", (e) => {
-    if (e.button === 1 || !(e.target === box || e.target === wires || e.target === layer)) return;
+    if (held || e.button === 1 || !(down.size || e.target === box || e.target === wires || e.target === layer)) return;
     (document.activeElement as HTMLElement | null)?.blur();
     if (e.button === 2 || e.shiftKey) return lasso(e);
     down.set(e.pointerId, [e.clientX, e.clientY]);
@@ -543,8 +550,11 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         const old = down.get(q.pointerId)!,
           other = [...down].find(([id]) => id !== q.pointerId)?.[1];
         if (other) {
+          // The view goes along with the middle of the two fingers, and changes its size around it.
           const far = (a: [number, number]) => Math.hypot(a[0] - other[0], a[1] - other[1]);
-          zoom(far([q.clientX, q.clientY]) / Math.max(1, far(old)), other[0], other[1]);
+          X += (q.clientX - old[0]) / 2;
+          Y += (q.clientY - old[1]) / 2;
+          zoom(far([q.clientX, q.clientY]) / Math.max(1, far(old)), (q.clientX + other[0]) / 2, (q.clientY + other[1]) / 2);
         } else {
           X += q.clientX - old[0];
           Y += q.clientY - old[1];
@@ -569,6 +579,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     "wheel",
     (e) => {
       e.preventDefault();
+      if (held) return;
       const steps = (e.deltaY * [1, 33, 400][e.deltaMode]) / 100;
       zoom(Math.exp(-Math.max(-1, Math.min(1, steps * (e.ctrlKey && Math.abs(steps) < 0.5 ? 1 : 0.16)))), e.clientX, e.clientY);
     },
