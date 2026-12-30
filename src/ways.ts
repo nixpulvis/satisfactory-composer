@@ -698,7 +698,12 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         deck = Math.floor(i / each),
         top = y + deck * DECK.up + 1,
         // What shares an opening with it is in the way of a lift too, because the lift can't stand on that belt.
-        near = [...others(l), ...trunk(l)],
+        near = [
+          ...others(l),
+          ...trunk(l),
+          // A pipe that comes in from above keeps the same distance from the one that goes first.
+          ...laid.filter(({ link: o }) => o !== l && sameEnd(l, o) && !joined(l, o)).map(({ from, to }) => ({ from, to, room: PART, over: 1.6 })),
+        ],
         toward = (a: Vec2, b: Vec2, by: number): Vec2 => [a[0] + Math.sign(b[0] - a[0]) * by, a[1] + Math.sign(b[1] - a[1]) * by];
       /** Where the lift stands at an end of the deck: as near to it as the decks and the lifts of the others permit. */
       const stand = (a: Vec2, b: Vec2, bottom: number, out?: Vec2) => {
