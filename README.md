@@ -11,9 +11,9 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Say how many nodes you have. If they are not enough, the miners get a higher clock speed, up to the one that you permit.
 - Add mines, pumps and outposts, and join them with belts, pipes and resource lines. Move or rotate an outpost, and all that is in it goes with it.
 - Stack the copies of a blueprint in rows, columns and floors. If one belt is not enough for a row, the copies stand in more rows, each with a belt of its own.
-- Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Press Reflow or Arrange to put all in order again.
+- Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Press Reflow or Arrange to put things in order again.
 - Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own.
-- Each outpost has its own step of the slider. While an outpost is open, the slider and Reflow change only what is in it, and the rest of the factory stays where it is. If the outpost then needs more space than there is, all of it goes to the nearest free place. Reflow in the factory puts all in order, each outpost with its own step.
+- Each outpost has its own step of the slider. While an outpost is open, the slider and Reflow change only what is in it, and the rest of the factory stays where it is. If the outpost then needs more space than there is, all of it goes to the nearest free place. Reflow in the factory moves each outpost as one piece, so an outpost that you arranged by hand stays as it is inside. Press Reflow all to put in order what is in the outposts too, each with its own step.
 - Press Add all that it needs, and the page brings the rest of the line. If a machine that is there already can make an item beside its product, and that needs fewer machines, it makes all of it, and a sink takes the product that is too much. Mines, pumps and sinks do not count as machines for this.
 - Send what is left over to an AWESOME Sink, if the game lets you sink it. A fluid that is left over becomes more of what is made from it, if that goes to a sink.
 - Or send it to a Storage Container, for parts that you build with.

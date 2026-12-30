@@ -563,9 +563,25 @@ await Promise.all([
       },
       only = (now, old, level) => now.every((q, i) => q.level === level || q.at === old[i].at) && now.some((q, i) => q.at !== old[i].at);
     await slide("1");
-    const factory = await spots();
+    const factory = await spots(),
+      // The places in the outpost, from the first one of them.
+      shape = (all) => {
+        const own = all.filter((q) => q.level === "o1").map((q) => q.at.split(",").map(Number));
+        return JSON.stringify(own.map(([x, z, turn]) => [x - own[0][0], z - own[0][1], turn]));
+      };
+    check("outposts: the slider of the factory keeps them as they are inside", shape(factory) === shape(before) && JSON.stringify(factory) !== JSON.stringify(before));
+    await page.click("#arrange");
+    await placed(page);
+    check("outposts: Reflow keeps them too", shape(await spots()) === shape(before));
+    await page.click("#arrange-all");
+    await placed(page);
+    check("outposts: Reflow all changes what is in them", shape(await spots()) !== shape(before));
+    await page.click("#undo");
+    await placed(page);
+    check("outposts: Undo of Reflow all", JSON.stringify(await spots()) === JSON.stringify(factory));
     await works.locator(".name").dblclick();
     check(`outposts: a new one starts with the step of the factory: ${await step()}`, (await step()) === "2");
+    check("outposts: Reflow all shows only with outposts", !(await page.locator("#arrange-all").isVisible()));
     await slide("4");
     const wide = await spots();
     check("outposts: the slider in one moves nothing else", only(wide, factory, "o1"));

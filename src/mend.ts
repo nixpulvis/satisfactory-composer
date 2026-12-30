@@ -46,7 +46,7 @@ const mendOutpost = ({ node, in: up, drawn, id, name, spread, reflow }: Record<s
     ...(isPoint(node) && { node }),
     ...(drawn === true && { drawn }),
     ...(isNumber(spread) && { spread }),
-    ...(reflow === true && { reflow }),
+    ...((reflow === "level" || reflow === "all") && { reflow }),
   }) as Outpost;
 
 type Parts = Pick<Plan, "places" | "links"> & { outposts: Outpost[]; files: OwnFile[] };
@@ -84,5 +84,5 @@ export function readPlan(text: string): Plan & Parts {
   if (data.places.length && !parts.places.length) throw new Error("not a plan");
   // Older plans have one step for all.
   for (const o of parts.outposts) o.spread ??= isNumber(data.spread) ? data.spread : SPREAD.usual;
-  return { ...parts, manual: !!data.manual, drawn: !!data.drawn, ...(isNumber(data.spread) && { spread: data.spread }) };
+  return { ...parts, manual: !!data.manual, ...(data.reflow === "level" && { reflow: data.reflow }), drawn: !!data.drawn, ...(isNumber(data.spread) && { spread: data.spread }) };
 }

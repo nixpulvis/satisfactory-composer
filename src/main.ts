@@ -135,6 +135,7 @@ import {
   type Outpost,
   type Place,
   type Plan,
+  type Reflow,
   type Result,
   type Source,
 } from "./plan";
@@ -540,6 +541,7 @@ async function fromFile(text: string) {
       places,
       links: data.links.filter((l) => has.has(l.from) && has.has(l.to)),
       manual: data.manual,
+      ...(data.reflow && { reflow: data.reflow }),
       ...(data.spread !== undefined && { spread: data.spread }),
       drawn: data.drawn || places.some((p) => p.node),
       outposts: data.outposts,
@@ -1636,7 +1638,12 @@ function show() {
   showUndo();
   $("redo").hidden = !next.length;
   $("arrange").hidden = $("spread-field").hidden = !!inside || placesIn(plan, open).length < 2;
-  $("arrange").title = open ? "Put the blueprints in this outpost in order. The rest of the factory stays where it is" : "Put all blueprints in order, also those in the outposts";
+  $("arrange-all").hidden = $("arrange").hidden || !withOutposts();
+  $("arrange").title =
+    `Put ${open ? "what is in this outpost" : "the factory"} in order.` +
+    (withOutposts() ? " Each outpost in it moves as one piece, and stays as it is inside." : "") +
+    (open ? " The rest of the factory stays where it is." : "");
+  $("arrange-all").title = `The same, but also put in order what is in the outposts${open ? " in this one" : ""}, each with its own step of the slider`;
   $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $("tidy").hidden = cards.length < 2;
@@ -3323,13 +3330,18 @@ $("redo").onclick = () => {
   past.push(JSON.stringify(plan));
   change(() => (plan = JSON.parse(last)), false);
 };
-/** Put what is in the open outpost in order, or the whole factory. */
-const inOrder = () => {
+/** If the open level has an outpost with something in it. */
+const withOutposts = () => placesIn(plan, open).some((p) => p.in !== open);
+/** Put what is in the open outpost in order, or the factory. */
+const inOrder = (what: Reflow) => {
   const o = outpostOf(plan, open);
-  if (o) o.reflow = true;
-  else delete plan.manual;
+  if (o) o.reflow = what;
+  // Without outposts, the old places do not matter. Thus the page can know the answer from before.
+  else if (what === "all" || !withOutposts()) delete plan.manual;
+  else plan.reflow = what;
 };
-$("arrange").onclick = () => change(inOrder);
+$("arrange").onclick = () => change(() => inOrder("level"));
+$("arrange-all").onclick = () => change(() => inOrder("all"));
 {
   const input = $<HTMLInputElement>("spread");
   Object.assign(input, { min: SPREAD.least, max: SPREAD.most, step: 1 });
@@ -3337,7 +3349,7 @@ $("arrange").onclick = () => change(inOrder);
   let going = false;
   input.oninput = () => {
     change(() => {
-      inOrder();
+      inOrder("level");
       (outpostOf(plan, open) ?? plan).spread = +input.value;
     }, !going);
     going = true;

@@ -21,13 +21,13 @@ export interface Answer extends Ways {
 
 /** The key of the answer for a plan. edition is another number after a blueprint got another content. */
 export function keyOf(plan: Plan, { copies, flows }: Result, edition: number): string {
-  const { places, links, outposts, manual } = plan;
+  const { places, links, outposts, manual, reflow } = plan;
   return JSON.stringify([
     // Where the page puts the plan in order, the old places do not count.
     places.map(({ id, source, most, in: level, x, y, z, turn, stack }) => [id, source, most, level, manual ? [x, y, z, turn, stack] : stack?.auto ? undefined : stack]),
     links,
     outposts?.map((o) => [o.id, o.in, spreadOf(plan, o.id), o.reflow]),
-    [manual, spreadOf(plan), edition],
+    [manual, reflow, spreadOf(plan), edition],
     [copies, flows],
   ]);
 }
@@ -48,7 +48,10 @@ export function reflow({ key, plan, sources: known, result: some }: Ask): Answer
   const sources = known as Sources,
     result = some as Result;
   if (!plan.manual) arrange(plan, sources, result);
-  else for (const o of waitingIn(plan)) arrangeIn(plan, sources, result, o.id);
+  else {
+    for (const o of waitingIn(plan)) arrangeIn(plan, sources, result, o.id, o.reflow!);
+    if (plan.reflow) arrange(plan, sources, result, undefined, plan.reflow);
+  }
   const ways = chooseEnds(plan, sources, result);
   return { key, spots: plan.places.map(({ id, x, y, z, turn, stack, back, front, turned }) => ({ id, x, y, z, turn, stack, back, front, turned })), ...ways };
 }
