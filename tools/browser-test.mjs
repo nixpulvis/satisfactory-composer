@@ -58,10 +58,38 @@ const visitNow = async (what, address, options, f) => {
     await f(s.page);
   } catch (e) {
     check(`${what}: ${String(e).split("\n")[0]}`, false);
+    // What Playwright waited for.
+    console.log(String(e));
   }
   check(`${what}: no errors ${s.errors.join(" ")}`, !s.errors.length);
   check(`${what}: asks no other site for anything ${s.blocked.join(" ")}`, !s.blocked.length);
   await s.close();
+};
+/** The colors of the balls in the 3D view: of the inputs, and of the outputs. */
+const BLUE = [111, 177, 255],
+  ORANGE = [250, 149, 73];
+/** Where a ball of this color is in the 3D view, once it stands still. On a slow computer, the layout and the camera can move it for some time. */
+const ballOf = async (page, rgb) => {
+  const now = () =>
+    page.evaluate(([r, g, b]) => {
+      const c = document.querySelector("#view canvas"),
+        { data, width, height } = c.getContext("2d").getImageData(0, 0, c.width, c.height),
+        q = c.getBoundingClientRect(),
+        l = [];
+      for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - r) + Math.abs(data[i + 1] - g) + Math.abs(data[i + 2] - b) < 30) l.push(i / 4);
+      const at = l[l.length >> 1];
+      return at && { x: q.left + ((at % width) / width) * q.width, y: q.top + (Math.floor(at / width) / height) * q.height };
+    }, rgb);
+  let last,
+    same = 0;
+  for (let i = 0; i < 100; i++) {
+    const at = await now();
+    same = at && last && at.x === last.x && at.y === last.y ? same + 1 : 0;
+    if (same === 5) return at;
+    last = at;
+    await drawn(page, 150);
+  }
+  throw new Error("The ball in the 3D view does not stand still, or there is none.");
 };
 /** Wait until the layout is there: the page works it out beside all else. */
 const placed = async (page) => {
@@ -339,7 +367,7 @@ await Promise.all([
     // Disconnect, and send an item to a new blueprint.
     await press("Motor Assembler");
     await page.locator("#chosen .off").first().click();
-    check("app: disconnects", /Rotor\s+20\/min/.test((await total()).split("Needs from outside")[1]));
+    check("app: disconnects", /Rotor\s+20\/min/.test((await total()).split(/^Inputs$/m)[1]));
     await page.click("#undo");
     await press("Motor Assembler");
     await page.locator("[id='connect-Desc_Motor']").click();
@@ -419,7 +447,7 @@ await Promise.all([
     await pull(page.locator(".card .end.in i"), graph.x + 60, graph.y + 60);
     check(
       "graph: offers only what fits",
-      (await page.locator(".choices button").allInnerTexts()).every((t) => /Ingot/i.test(t)),
+      (await page.locator(".choices button").allInnerTexts()).every((t) => /Ingot|^Storage Container/i.test(t)),
     );
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).click();
     let p = await saved();
@@ -693,12 +721,73 @@ await Promise.all([
     await page.locator("#chosen button", { hasText: "Take apart" }).click();
     check("outposts: take one apart", (await works.count()) === 0 && (await page.locator(".card").count()) === 11 && (await sums()) === numbers);
   }),
+  visit("outputs", "", { width: 1600, height: 900 }, async (page) => {
+    const { saved, card, drop, pull } = toolsOf(page);
+    await page.click("#example");
+    await placed(page);
+    const works = page.locator(".card.outpost"),
+      out = page.locator(".card.gate", { hasText: "Output" }),
+      ingots = card("Steel Ingot Foundry").locator(".end.out .dot"),
+      sends = async () => (await saved()).places.flatMap((p) => Object.keys(p.sends ?? {}));
+    await works.getByRole("button", { name: "Open" }).click();
+    await drop(ingots, out);
+    check("outputs: a drag to the output of an outpost sends an item there", (await sends()).join() === "Desc_SteelIngot" && /Steel Ingot\s+0/.test(await out.innerText()));
+    // A rate for the pipes, and one for the ingots that is more than the pipes need.
+    await card("Steel Pipe Constructor").locator(".name").click({ button: "right" });
+    await page.fill("#goal", "60");
+    await page.keyboard.press("Enter");
+    await placed(page);
+    await card("Steel Ingot Foundry").locator(".name").click({ button: "right" });
+    await page.fill("#goal", "150");
+    await page.keyboard.press("Enter");
+    await placed(page);
+    check("outputs: what is left goes out", /Steel Ingot\s+60/.test(await out.innerText()), await out.innerText());
+    check("outputs: the details say so", /Output of Steel Works/.test(await page.locator("#chosen").innerText()));
+    await page.click("#close");
+    await page.locator("#way button").first().click();
+    check("outputs: the outpost shows it", /Steel Ingot\s+60/.test(await works.innerText()));
+    // Something outside takes it, and then the way there is not open any more.
+    await works.locator('.dot[title*="Steel Ingot"]').click();
+    await page.keyboard.type("steel beam");
+    await page.locator(".choices button").first().click();
+    await placed(page);
+    const link = (await saved()).links.filter((l) => l.item === "Desc_SteelIngot");
+    check("outputs: a connection outside takes from the same machine", link.length === 2 && link[0].from === link[1].from);
+    await page.click("#undo");
+    await works.getByRole("button", { name: "Open" }).click();
+    // The other way: from the output to a machine that it comes from.
+    await drop(out.locator('.dot[title*="Steel Ingot"]'), card("Steel Ingot Foundry"));
+    check("outputs: a second pull takes it away", !(await sends()).length && !/Steel Ingot/.test(await out.innerText()));
+    await drop(ingots, out);
+    const b = await out.boundingBox();
+    await pull(out.locator('.dot[title*="Steel Ingot"]'), b.x + 20, b.y + b.height + 150);
+    await page.locator(".choices button").first().click();
+    await placed(page);
+    check("outputs: a new machine can make it too", (await sends()).length === 2);
+    // A click on the output opens the rates of the outpost. The most that goes in or out is set there.
+    for (let n = 0; n < 4; n++) await page.click("#undo");
+    await out.locator(".name").click({ button: "right" });
+    await page.locator("#rate-out-Desc_SteelIngot").waitFor();
+    const set = async (id, v) => {
+      await page.fill(id, v);
+      await page.keyboard.press("Enter");
+      await placed(page);
+    };
+    await set("#rate-out-Desc_SteelIngot", "30");
+    check("outputs: a rate for what goes out", /Steel Ingot\s+30/.test(await out.innerText()) && (await out.locator(".set").count()) === 1);
+    await set("#rate-in-Desc_OreIron", "20");
+    const input = page.locator(".card.gate", { hasText: "Input" });
+    check("outputs: a rate for what comes in", /Iron Ore\s+20/.test(await input.innerText()), await input.innerText());
+    check("outputs: says what the rate holds back", /is needed/.test(await page.locator("#chosen").innerText()));
+    await set("#rate-in-Desc_OreIron", "");
+    check("outputs: and no more without it", !(await page.locator("#chosen .error").count()));
+  }),
   visit("mines", "", {}, async (page) => {
     const { text, total, shut, add, clear, more, saved, card, sums } = toolsOf(page);
     // Mines and resource lines: the example has both. A mine changes with its node, and a connection can go on the ground.
     await flatExample(page);
     const lines = async () => [...(await total()).matchAll(/ m, (\d+) lines?/g)].reduce((sum, m) => sum + +m[1], 0);
-    check("mines: the example has three", (await page.locator(".name", { hasText: / Mine$/ }).count()) === 3 && !(await sums()).includes("Needs from outside"));
+    check("mines: the example has three", (await page.locator(".name", { hasText: / Mine$/ }).count()) === 3 && !(await sums()).match(/^Inputs$/m));
     check("resource lines: join the mines", (await lines()) === 4 && /Resource lines[^]*Coal Mine to Steel Ingot Foundry\s+\d+ m/.test(await total()));
     await card("Iron Ore Mine").locator(".name").click({ button: "right" });
     check("mines: count their nodes", (await sizeOf(page)) === "3 at 87.5%");
@@ -778,16 +867,7 @@ await Promise.all([
     await placed(page);
     await page.locator("[data-a=reset]").dispatchEvent("click");
     await page.waitForTimeout(400);
-    const found = await page.waitForFunction(() => {
-        const c = document.querySelector("#view canvas"),
-          { data, width, height } = c.getContext("2d").getImageData(0, 0, c.width, c.height),
-          q = c.getBoundingClientRect(),
-          l = [];
-        for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - 111) + Math.abs(data[i + 1] - 177) + Math.abs(data[i + 2] - 255) < 30) l.push(i / 4);
-        const at = l[l.length >> 1];
-        return at && { x: q.left + ((at % width) / width) * q.width, y: q.top + (Math.floor(at / width) / height) * q.height };
-      }),
-      ball = await found.jsonValue();
+    const ball = await ballOf(page, BLUE);
     await pull({ boundingBox: async () => ({ ...ball, width: 0, height: 0 }) }, graph.x + 30, graph.y + 400);
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).click();
     const p = await saved();
@@ -1119,8 +1199,12 @@ await Promise.all([
         }, button); // prettier-ignore
     await line(0);
     check(`choose: a connection: ${await text()}`, !(await shows()) && (await more.isVisible()));
+    await more.click();
+    check("choose: the button opens the details of a connection", await page.isVisible("#way-type"));
     await line(2);
-    check("choose: a right click on a connection opens its details, and cuts nothing", (await page.isVisible("#way-type")) && (await page.locator(".hit").count()) === lines);
+    check("choose: a right click on a connection takes it away", (await page.locator(".hit").count()) === lines - 1);
+    await page.click("#undo");
+    check("choose: and Undo brings it back", (await page.locator(".hit").count()) === lines);
     // The numbers of the plan are not something to choose.
     await page.click("#way [aria-current]");
     await page.click("#close");
@@ -2589,15 +2673,15 @@ await Promise.all([
     check("loop: the connections depend only on where the cards are", (await ways()) === end);
   }),
   visit("storage", "", { width: 1600, height: 900 }, async (page) => {
-    const { add, saved, card } = toolsOf(page);
+    const { add, saved, card, shut } = toolsOf(page);
     await add("Iron Ingot Smelter");
     await page.fill("#goal", "180");
     await page.press("#goal", "Tab");
     await placed(page);
     await card("Iron Ingot Smelter").locator(".end.out .dot").click();
-    await page.locator(".choices button", { hasText: "Storage Container" }).click();
+    await page.locator(".choices button", { hasText: /^Storage Container/ }).click();
     const box = page.locator(".card", { hasText: "Storage Container" });
-    check("storage: takes what is left over", /Iron Ingot\s+180\/min\s+180\/min/.test(await box.innerText()));
+    check("storage: takes what is left over", /Iron Ingot\s+180\/min\s+Any item\s+Iron Ingot\s+180\/min/.test(await box.innerText()));
     await box.locator(".name").click({ button: "right" });
     const text = await page.locator("#chosen").innerText();
     check("storage: has no points and no power", /1 item/.test(text) && !/points|MW/.test(text));
@@ -2605,6 +2689,386 @@ await Promise.all([
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
     check("storage: a reload keeps it", (await saved()).places.some((p) => p.source === "storage") && /180\/min/.test(await box.innerText()));
+    // Its output brings the same to a depot, which then stands on it.
+    await box.locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: /^Dimensional Depot/ }).click();
+    await placed(page);
+    const depot = page.locator(".card", { hasText: "Dimensional Depot" }),
+      places = async () => ["storage", "depot"].map(async (key) => (await saved()).places.find((p) => p.source === key)),
+      together = async () => {
+        const [a, b] = await Promise.all(await places());
+        return a.x === b.x && a.z === b.z && a.y === b.y;
+      };
+    check("storage: a depot on its output", /180\/min/.test(await depot.innerText()) && (await page.locator(".card").count()) === 3);
+    check("storage: the depot stands on the container", await together());
+    await openDetails(page);
+    check(
+      "storage: no checkbox, and the depot tells how much it uploads",
+      /15 to 240\/min/.test(await page.locator("#chosen").innerText()) && !(await page.locator("#depot").count()),
+    );
+    // An industrial container keeps its depot, beside a second connection.
+    await page.keyboard.press("Escape");
+    await box.locator(".name").click({ button: "right" });
+    await page.check("#industrial");
+    await placed(page);
+    const large = page.locator(".card", { hasText: "Industrial Storage Container" });
+    check("storage: a checkbox makes it industrial", (await large.count()) === 1 && (await saved()).places.some((p) => p.source === "storage industrial"));
+    await page.keyboard.press("Escape");
+    await large.locator(".end.out .dot").first().click();
+    await page.locator(".choices button", { hasText: "Iron Plate" }).first().click();
+    await placed(page);
+    const on = async () => {
+      const { places } = await saved(),
+        c = places.find((p) => p.source.startsWith("storage")),
+        d = places.find((p) => p.source === "depot");
+      return c.x === d.x && c.z === d.z;
+    };
+    check("storage: an industrial one has a depot on top and another connection", (await on()) && (await saved()).links.length === 3);
+    await page.keyboard.press("Escape");
+    await large.locator(".name").click({ button: "right" });
+    await page.uncheck("#industrial");
+    await placed(page);
+    check("storage: a usual one has only one output, thus the depot stands beside it", !(await on()));
+    for (let i = 0; i < 3; i++) await page.click("#undo");
+    await placed(page);
+    check("storage: three steps back", (await together()) && (await saved()).places.length === 3);
+    await page.keyboard.press("Escape");
+    await depot.locator(".name").click({ button: "right" });
+    const turn = (await saved()).places.map((p) => p.turn);
+    await page.locator("#chosen button", { hasText: "Rotate" }).click();
+    await placed(page);
+    check("storage: both turn together", (await together()) && (await saved()).places.filter((p, i) => p.turn !== turn[i]).length === 2);
+    await page.locator("#chosen button", { hasText: "Remove" }).first().click();
+    await placed(page);
+    check("storage: without the depot, all stays in the container", (await page.locator(".card").count()) === 2 && /180\/min/.test(await box.innerText()));
+    // An empty container has an output too.
+    await page.keyboard.press("Escape");
+    await add("Storage Container");
+    const empty = page.locator(".card", { hasText: "Nothing to store" });
+    check("storage: an empty container has an output", (await empty.locator(".end.out").count()) === 1);
+    await empty.locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: "Iron Plate" }).first().click();
+    await placed(page);
+    const link = (await saved()).links.at(-1);
+    check("storage: its output opens a list of what needs parts", link.item === "Desc_IronIngot" && (await saved()).places.at(-1).id === link.to);
+    for (let i = 0; i < 2; i++) await page.click("#undo");
+    await placed(page);
+    check("storage: two steps back", (await page.locator(".card").count()) === 2);
+    // A depot is also a card of its own. Without a rate, the two share what is left over.
+    await page.keyboard.press("Escape");
+    await card("Iron Ingot Smelter").locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: /^Dimensional Depot/ }).click();
+    check("storage: a depot needs no container", (await saved()).places.some((p) => p.source === "depot") && /90\/min/.test(await depot.innerText()) && !(await together()));
+    await openDetails(page);
+    // With a rate, it gets that, and the container gets the rest.
+    const ask = async (v) => {
+      await page.fill("#ask-Desc_IronIngot", v);
+      await page.press("#ask-Desc_IronIngot", "Tab");
+      await drawn(page, 50);
+    };
+    await ask("50");
+    check("storage: a rate goes to the depot", /50\/min/.test(await depot.innerText()) && /130\/min/.test(await box.innerText()));
+    await ask("200");
+    check(
+      "storage: a rate that is too high says so",
+      /Only 180\/min is possible/.test(await page.locator("#chosen").innerText()) && /180 of 200\/min/.test(await depot.innerText()),
+    );
+    await ask("50");
+    await shut();
+    await page.click("#way [aria-current]");
+    check(
+      "storage: the whole plan lists what is stored",
+      (await page.locator("#storage li").count()) === 2 && /Dimensional Depot\s+50\/min/.test(await page.locator("#storage").innerText()),
+    );
+    check("storage: its rate is a constraint", /Dimensional Depot\s+50\/min/.test(await page.locator("#constraints").innerText()));
+    await page.locator("#storage button", { hasText: "Dimensional Depot" }).click();
+    check("storage: its name in the list goes to it", (await page.inputValue("#ask-Desc_IronIngot")) === "50");
+    // The field has the rate already.
+    const asks = await page.locator("#asks .items").innerText();
+    check(`storage: a single connection does not say the rate again: ${asks}`, /Iron Ingot Smelter/.test(asks) && !/min/.test(asks));
+    // An outpost lists it below its outputs.
+    await page.locator("#chosen label", { hasText: "New outpost" }).locator("select").selectOption("new");
+    await page.keyboard.press("Escape");
+    await page.locator(".card.outpost .name").click({ button: "right" });
+    check("storage: so does an outpost", /Storage\s+Iron Ingot\s+Dimensional Depot\s+50\/min/i.test(await page.locator("#chosen").innerText()));
+  }),
+  visit("more", "", { width: 1600, height: 900 }, async (page) => {
+    const { saved, card, add, clear, shut, pull } = toolsOf(page),
+      from = async (item) => (await saved()).links.filter((l) => l.item === item),
+      choose = async (item, name) => {
+        await page.locator(`[id='connect-${item}']`).click();
+        await page.locator(".choices button", { hasText: name }).first().click();
+      };
+    await page.click("#example");
+    await placed(page);
+    // An output of an outpost, which is connected already.
+    const outpost = card("Steel Works").locator(".name");
+    await outpost.click({ button: "right" });
+    const [first] = await from("Desc_SteelPipe");
+    await choose("Desc_SteelPipe", /^Dimensional Depot/);
+    const two = await from("Desc_SteelPipe");
+    check("more: an outpost connects its output to another one", two.length === 2 && two[1].from === first.from && two[1].to !== first.to);
+    // The same from inside, and what the details list.
+    await outpost.click({ button: "right" });
+    const listed = await page.locator("#rates-out").innerText();
+    check("more: the details list both, each with its rate", /Stator Assembler x2[^]*\d\/min[^]*Dimensional Depot[^]*\d\/min[^]*Connect another/.test(listed));
+    await page.locator("#chosen button", { hasText: "Open" }).click();
+    await page.click("#way [aria-current]");
+    await choose("Desc_SteelPipe", /^Storage Container/);
+    check("more: an open outpost connects to what is outside", (await from("Desc_SteelPipe")).length === 3 && !(await saved()).places.at(-1).in);
+    await outpost.click({ button: "right" });
+    await page.locator("#rates-out").getByRole("button", { name: "Disconnect Dimensional Depot" }).click();
+    check("more: × takes only one away", (await from("Desc_SteelPipe")).length === 2);
+    // A blueprint.
+    await card("Rotor Assembler").first().locator(".name").click({ button: "right" });
+    await choose("Desc_Rotor", /^Storage Container/);
+    check("more: a blueprint connects its output to another one", (await from("Desc_Rotor")).length === 2);
+    // The graph.
+    await page.keyboard.press("Escape");
+    await card("Rotor Assembler").first().locator(".end.out .dot").click();
+    await page
+      .locator(".choices button", { hasText: /^Dimensional Depot/ })
+      .first()
+      .click();
+    check("more: so does its card", (await from("Desc_Rotor")).length === 3);
+    // The 3D view.
+    await clear();
+    await add("Rotor Assembler");
+    await shut();
+    await card("Rotor Assembler").first().locator(".end.out .dot").click();
+    await page
+      .locator(".choices button", { hasText: /^Storage Container/ })
+      .first()
+      .click();
+    await shut();
+    // What is chosen has an orange box in 3D, as orange as the ball.
+    await page.keyboard.press("Escape");
+    await page.click("#views [value=model]");
+    await placed(page);
+    await drawn(page, 400);
+    const ball = await ballOf(page, ORANGE),
+      view = await page.locator("#view").boundingBox();
+    await pull({ boundingBox: async () => ({ ...ball, width: 0, height: 0 }) }, view.x + 200, view.y + 200);
+    await page
+      .locator(".choices button", { hasText: /^Dimensional Depot/ })
+      .first()
+      .click();
+    check("more: so does its ball in the 3D view", (await from("Desc_Rotor")).length === 2);
+  }),
+  visit("mixed", "", { width: 1600, height: 900 }, async (page) => {
+    const { saved } = toolsOf(page),
+      place = (id, source, x, z) => ({ id, source, x, y: 0, z, turn: 0 }),
+      link = (id, to, item) => ({ id, from: "box", fromPort: "", to, toPort: "", item }),
+      places = [place("box", "storage", 0, 16), place("a", "depot", 40, 0), place("b", "depot", 40, 32)],
+      plan = { planner: 1, manual: true, places, links: [link("1", "a", "Desc_IronIngot"), link("2", "b", "Desc_CopperIngot")] };
+    await page
+      .locator("input[type=file]")
+      .first()
+      .setInputFiles({ name: "mixed.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(plan)) });
+    await page.locator(".card").nth(2).waitFor({ state: "attached" });
+    await page.click("#views [value=model]");
+    await placed(page);
+    await drawn(page, 400);
+    // The only output is where the shared belt starts. Its ball is on the belt, and a right click there means the belt.
+    const at = await ballOf(page, ORANGE),
+      text = () => page.locator("#chosen").innerText();
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    check("mixed: a belt chooses all that it carries", (await page.locator("#carries li").count()) === 2 && /^2 items/.test(await text()));
+    check("mixed: its details say how to sort", /Smart Splitter\s+Dimensional Depot\s+Iron Ingot\s+Dimensional Depot\s+Copper Ingot/i.test(await text()));
+    await page.locator("#carries button").first().click();
+    check("mixed: one of them alone", !(await page.locator("#carries").count()) && /^Iron Ingot\s/.test(await text()));
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    await page.keyboard.press("Delete");
+    await drawn(page, 50);
+    check("mixed: Delete takes all away", !(await saved()).links.length);
+    await page.click("#undo");
+    await drawn(page, 50);
+    check("mixed: one step back brings all", (await saved()).links.length === 2);
+    // A step can take one end of the chosen belt away, before the new belts are there.
+    await page.click("#views [value=graph]");
+    await page.locator(".card", { hasText: "Dimensional Depot" }).last().locator(".name").click();
+    await page.keyboard.press("Delete");
+    await page.click("#undo");
+    await placed(page);
+    await page.click("#views [value=model]");
+    await drawn(page, 400);
+    const now = await ballOf(page, ORANGE);
+    await page.mouse.click(now.x, now.y, { button: "right" });
+    const both = await page.locator("#carries li").count();
+    await page.click("#redo");
+    await placed(page);
+    check("mixed: a chosen belt loses one of its ends", both === 2 && /^Iron Ingot\s/.test(await text()) && (await saved()).places.length === 2);
+  }),
+  visit("points", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card } = toolsOf(page),
+      sink = card("AWESOME Sink"),
+      set = async (id, v) => {
+        await page.fill(id, v);
+        await page.press(id, "Tab");
+        await drawn(page, 50);
+      };
+    await add("Iron Plate Constructor x4");
+    await card("Iron Plate Constructor x4").locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: /^AWESOME Sink/ }).click();
+    await set("#points", "300");
+    check("points: the factory makes what the points need", /Iron Plate\s+50\/min[^]*300 points\/min/.test(await sink.innerText()));
+    await page.locator("#points").waitFor();
+    check(
+      "points: the plan keeps them",
+      (await saved()).places.some((p) => p.points === 300),
+    );
+    // One section has the rates and where the items come from, and all headings look the same.
+    const inputs = await page.locator("#asks").innerText();
+    check(
+      "points: Inputs has the rates and the connections",
+      /Iron Plate[^]*←/.test(inputs) &&
+        !(await page.locator("#chosen h3", { hasText: "Rates" }).count()) &&
+        (await page.locator("#chosen h3", { hasText: "Inputs" }).count()) === 1,
+    );
+    check(
+      "points: each heading has its line",
+      await page.evaluate(() => [...document.querySelectorAll("#chosen h3")].every((h) => getComputedStyle(h).borderBottomWidth === "1px")),
+    );
+    await set("#ask-Desc_IronPlate", "20");
+    check(
+      "points: a rate of the only item comes first",
+      /The rates that are set give 120 points\/min/.test(await page.locator("#chosen").innerText()) && /120 points\/min/.test(await sink.innerText()),
+    );
+    await set("#points", "");
+    check(
+      "points: a rate alone",
+      !(await saved()).places.some((p) => p.points) &&
+        /Iron Plate\s+20\/min/.test(await sink.innerText()) &&
+        !/The rates that are set/.test(await page.locator("#chosen").innerText()),
+    );
+  }),
+  visit("any item", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card, clear, shut } = toolsOf(page),
+      any = card("Dimensional Depot").locator(".end", { hasText: "Any item" }).locator(".dot"),
+      titles = () => page.locator(".choices button b").allInnerTexts(),
+      pull = async (from, [x, y]) => {
+        const a = await from.boundingBox();
+        await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x, y, { steps: 6 });
+        await page.mouse.up();
+      };
+    await add("Dimensional Depot");
+    await page.keyboard.press("Escape");
+    const at = await any.boundingBox();
+    await pull(any, [at.x - 120, at.y + 60]);
+    check("any item: a drag from an empty depot opens the list", /Iron Ore/.test((await titles()).join()) && !/AWESOME Sink|Storage Container/.test((await titles()).join()));
+    await page.keyboard.type("Iron Plate");
+    await page
+      .locator(".choices button", { hasText: /^Iron Plate/ })
+      .first()
+      .click();
+    let plan = await saved();
+    check(
+      "any item: what the person chooses feeds it",
+      plan.places.length === 2 && plan.links.length === 1 && plan.links[0].item === "Desc_IronPlate" && plan.links[0].to === plan.places[0].id,
+    );
+    // A card that is there already.
+    await page.keyboard.press("Escape");
+    await add("Iron Ingot Smelter");
+    await page.keyboard.press("Escape");
+    const smelter = await card("Iron Ingot Smelter").boundingBox();
+    await pull(any, [smelter.x + smelter.width / 2, smelter.y + 10]);
+    plan = await saved();
+    check("any item: it joins the card where the person lets go", plan.links.length === 2 && plan.links[1].item === "Desc_IronIngot");
+    await any.click();
+    check("any item: a press opens the list too", (await titles()).length > 10);
+    await page.keyboard.press("Escape");
+    // An outpost with two outputs: only a drop beside both asks which one.
+    await clear();
+    for (const name of ["Iron Ingot Smelter", "Copper Ingot Smelter"]) {
+      await add(name);
+      await shut();
+    }
+    await card("Iron Ingot Smelter").locator(".name").click();
+    await card("Copper Ingot Smelter")
+      .locator(".name")
+      .click({ modifiers: ["Shift"] });
+    await page.keyboard.press("g");
+    await page.keyboard.press("Enter");
+    await shut();
+    await add("Dimensional Depot");
+    await shut();
+    const outpost = page.locator(".card.outpost"),
+      copper = outpost.locator(".end.out", { hasText: "Copper Ingot" }).locator(".dot"),
+      middle = async (o) => {
+        const q = await o.boundingBox();
+        return [q.x + q.width / 2, q.y + q.height / 2];
+      },
+      links = async () => (await saved()).links.map((l) => l.item).join();
+    // What has the outline while the person drags to a place, and then lets go there. Only what the connection goes to has it.
+    let white;
+    const over = async (o) => {
+      const [from, to] = [await middle(any), await middle(o)];
+      await page.mouse.move(...from);
+      await page.mouse.down();
+      await page.mouse.move(...to, { steps: 6 });
+      // The squares that are white: only the one that the connection goes to.
+      white = await page.locator("#graph .end i").evaluateAll((l) =>
+        l
+          .filter((e) => getComputedStyle(e).borderTopColor === "rgb(255, 255, 255)")
+          .map((e) => e.closest(".end").dataset.item)
+          .join(),
+      );
+      const found = await page.locator("#graph .over").evaluateAll((l) => l.map((e) => (e.matches(".end") ? e.dataset.item : "card")).join());
+      await page.mouse.up();
+      return found;
+    };
+    check("any item: on the name of a card, the card has the outline", (await over(outpost.locator(".name"))) === "card" && white === "");
+    check("any item: a drop on the name of a card with two outputs asks", (await titles()).length === 2 && (await links()) === "");
+    await page.keyboard.press("Escape");
+    check("any item: on an output, only its square is white", (await over(copper)) === "Desc_CopperIngot" && white === "Desc_CopperIngot");
+    check("any item: a drop on an output connects it, and asks nothing", (await links()) === "Desc_CopperIngot" && !(await titles()).length);
+    check("any item: an output that goes there already is not white", (await over(copper)) === "" && white === "");
+    check("any item: a second drop there changes nothing", (await links()) === "Desc_CopperIngot" && !(await titles()).length);
+    check("any item: no outline stays", !(await page.locator("#graph .over").count()));
+    // The pointer on the connection that is there: it is white, but not while the person drags another one.
+    const spot = await page.evaluate(() => {
+        const hit = document.querySelector("#graph .hit"),
+          m = hit.getScreenCTM(),
+          long = hit.getTotalLength();
+        for (let i = 1; i < 40; i++) {
+          const { x, y } = hit.getPointAtLength((long * i) / 40).matrixTransform(m);
+          if (document.elementFromPoint(x, y) === hit) return [x, y];
+        }
+      }),
+      stroke = () => page.locator("#graph .wire").evaluate((w) => getComputedStyle(w).stroke);
+    await page.mouse.move(...spot);
+    const free = await stroke();
+    await page.mouse.move(...(await middle(any)));
+    await page.mouse.down();
+    await page.mouse.move(...spot, { steps: 6 });
+    const during = await stroke();
+    await page.mouse.move(...(await middle(copper)), { steps: 6 });
+    await page.mouse.up();
+    check(`any item: a drag past a connection does not mark it: ${free}, ${during}`, free === "rgb(255, 255, 255)" && during !== free);
+    // The same in 3D.
+    await page.click("#new-plan");
+    await add("Storage Container");
+    await page.click("#views [value=model]");
+    await placed(page);
+    await page.waitForTimeout(400);
+    const ball = await ballOf(page, BLUE),
+      view = await page.locator("#view").boundingBox();
+    await pull({ boundingBox: async () => ({ ...ball, width: 0, height: 0 }) }, [view.x + 60, view.y + 300]);
+    await page
+      .locator(".choices button", { hasText: /^Iron Ingot/ })
+      .first()
+      .click();
+    plan = await page.evaluate(
+      () =>
+        Object.keys(localStorage)
+          .filter((k) => /composer/.test(k))
+          .map((k) => localStorage[k])
+          .filter((v) => /"storage"/.test(v))
+          .map((v) => JSON.parse(v))[0],
+    );
+    check("any item: a pull in the 3D view opens the list too", plan.places.length === 2 && plan.links.length === 1 && plan.links[0].to === plan.places[0].id);
   }),
   visit("sinks", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
@@ -2637,7 +3101,7 @@ await Promise.all([
     await card("Iron Ingot Smelter").locator(".name").click({ button: "right" });
     await page.locator("#chosen button", { hasText: "Sink the other 60/min" }).click();
     const sink = page.locator(".card.sink");
-    check("sinks: a button sinks what is left over", /Iron Ingot\s+60\/min\s+120 points\/min/.test(await sink.innerText()));
+    check("sinks: a button sinks what is left over", /Iron Ingot\s+60\/min\s+Any item\s+120 points\/min/.test(await sink.innerText()));
     // The same sink takes more, with a pull to its card.
     const plates = await card("Iron Plate Constructor x4").locator(".end.out i").boundingBox(),
       to = await sink.locator(".name").boundingBox();
@@ -2647,7 +3111,7 @@ await Promise.all([
     await page.mouse.up();
     check("sinks: a pull to the card adds an item", (await saved()).links.length === 3 && /600 points\/min/.test(await sink.innerText()));
     await sink.locator(".name").click({ button: "right" });
-    check("sinks: tell their power and their points", /140\/min, 30 MW[^]*Iron Plate\s[^/]*\s80\/min, 480 points/.test(await page.locator("#chosen").innerText()));
+    check("sinks: tell their power and their points", /140\/min, 30 MW[^]*Iron Plate\s[^/]*\/min[^/]*480 points/.test(await page.locator("#chosen").innerText()));
     await page.keyboard.press("Delete");
     check("sinks: the Delete key removes one", (await saved()).places.length === 2 && (await saved()).links.length === 1);
     await page.reload();
@@ -2922,7 +3386,10 @@ await Promise.all([
     check("machines: as many as the rate needs", (await sizeOf(page)) === "5 at 90%" && /Iron Ingot\s[^/]*\s135\/min/.test(await chosen()));
     // The list of an input has the order of Add: machines, alternate recipes, blueprints.
     await card("Constructor: Iron Plate").locator(".end.in .dot").click();
-    const groups = await page.locator(".choices h3").allInnerTexts();
+    // A container can bring it too. In Add, a search for the ingot does not find that.
+    const all = await page.locator(".choices h3").allInnerTexts(),
+      groups = all.filter((t) => t !== "Sinks and storage");
+    check("machines: a container can bring what an input needs", all.length === groups.length + 1);
     // Both lists come from the same place in the code. This compares what they show.
     await page.keyboard.press("Escape");
     await page.click("#add");

@@ -1,0 +1,381 @@
+// What comes out of a container: it goes to what needs it, then to what takes the rest, and only then does it stay.
+import { sendOut, tradeOf } from "../src/outposts.ts";
+import { burning } from "satisfactory-blueprint-viewer/plan";
+import { mineKey, mineSource } from "../src/mines.ts";
+import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
+import { readPlan } from "../src/mend.ts";
+import { connect, fill, giveWork, makeRoom, toSink, work } from "../src/plan.ts";
+import { askOf, reflow } from "../src/reflow.ts";
+import { rulesText, sortersOf } from "../src/mixed.ts";
+import { BELOW, DEPOT, INDUSTRIAL, INDUSTRIAL_BELOW, ONTOP, ON_INDUSTRIAL, ON_TOP, SINK, STACK, STORAGE, sinkSource, sinksIt, stackPart, storageSource } from "../src/sinks.ts";
+import { asOne, putOnTop, stacked } from "../src/stacked.ts";
+import { POWER } from "../src/power.ts";
+import { check, finish, looks } from "./looks.mjs";
+
+const INGOT = "Desc_IronIngot",
+  PLATE = "Desc_IronPlate",
+  sources = new Map([...[STORAGE, INDUSTRIAL, DEPOT].map((k) => [k, storageSource(k)]), [SINK, sinkSource()]]);
+/** A plan of places by their names, each a key of a source or the item that it makes, and lines such as "ingot > box" of ingots. */
+function plan(places, lines, outposts) {
+  const p = { places: [], links: [], ...(outposts && { outposts }) };
+  let x = 0;
+  for (const [id, { of, ...more }] of Object.entries(places)) {
+    if (!sources.has(of)) {
+      const s = machineSource(machineKey(usualRecipe(of)));
+      sources.set(of, { ...s, key: of });
+    }
+    p.places.push({ id, source: of, x: (x += 100), y: 0, z: 0, turn: 0, ...more });
+  }
+  for (const line of lines) {
+    const [ends, item = INGOT] = line.split(" of "),
+      [a, b] = ends.split(" > ").map((id) => p.places.find((q) => q.id === id)),
+      wrong = connect(p, sources, a, b, item);
+    check(!wrong, `${line}: ${wrong}`);
+  }
+  giveWork(p, sources);
+  return p;
+}
+/** What each line carries, in the order of the lines. */
+function carries(name, p, want, more = {}) {
+  const r = work(p, sources),
+    have = p.links.map((l) => Math.round((r.flows[l.id] ?? 0) * 100) / 100);
+  check(JSON.stringify(have) === JSON.stringify(want), `${name}: ${have} and not ${want}`);
+  for (const [id, runs] of Object.entries(more)) check(Math.abs(r.runs[id] - runs) < 1e-3, `${name}: ${id} runs ${r.runs[id]} times and not ${runs}`);
+  check(Object.values(r.flows).length === p.links.length, `${name}: a line that nobody made`);
+  return r;
+}
+const plates = (rate) => ({ of: PLATE, goal: { item: PLATE, rate } });
+
+let r = carries("one user", plan({ m: { of: INGOT }, c: { of: STORAGE }, u: plates(40) }, ["m > c", "c > u"]), [60, 60], { m: 2, c: 1 });
+check(!r.problems.some((q) => !q.tight), `one user: ${r.problems.map((q) => q.text)}`);
+carries("the rest stays", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: { of: STORAGE }, u: plates(40) }, ["m > c", "c > u"]), [90, 60]);
+carries("two containers", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: STORAGE }, u: plates(20) }, ["m > c", "c > d", "d > u"]), [30, 30, 30]);
+carries(
+  "a depot takes the rest",
+  plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: { of: STORAGE }, d: { of: DEPOT }, u: plates(40) }, ["m > c", "c > d", "c > u"]),
+  [90, 30, 60],
+  { d: 1 },
+);
+carries("only a depot", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: DEPOT } }, ["m > c", "c > d"]), [30, 30]);
+carries("a depot with a rate", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: DEPOT, asks: { [INGOT]: 45 } } }, ["m > c", "c > d"]), [45, 45], { m: 1.5 });
+carries("a depot and a sink", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: DEPOT }, s: { of: SINK } }, ["m > c", "c > d", "c > s"]), [30, 15, 15]);
+// The rate of a container is all that comes in, also what goes on.
+carries("a container with a rate", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [INGOT]: 75 } }, u: plates(40) }, ["m > c", "c > u"]), [75, 60], { m: 2.5 });
+r = carries("a rate that is too low", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [INGOT]: 30 } }, u: plates(40) }, ["m > c", "c > u"]), [30, 30], { u: 1 });
+check(
+  r.problems.some((q) => q.place === "u" && q.text.includes("Storage Container takes in only 30/min")),
+  `why it is too little: ${r.problems.map((q) => q.text)}`,
+);
+carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [INGOT]: 60 } }, u: plates(40) }, ["m > c", "c > u"]), [60, 60]);
+// Two machines fill it, and one of them also has a line of its own.
+{
+  const p = plan({ a: { of: INGOT, limit: 1 }, b: { of: INGOT, limit: 1 }, c: { of: STORAGE }, u: plates(40) }, ["a > c", "b > c", "c > u"]);
+  carries("two that fill it", p, [30, 30, 60]);
+}
+carries("beside it", plan({ m: { of: INGOT }, c: { of: STORAGE }, u: plates(20), v: plates(20) }, ["m > c", "m > u", "c > v"]), [30, 30, 30], { m: 2 });
+// Without anything that fills it, what comes out is from outside the plan.
+r = carries("nothing fills it", plan({ c: { of: STORAGE }, u: plates(20) }, ["c > u"]), [0]);
+check(Math.abs(r.needs.u[INGOT] - 30) < 0.01, "what nothing brings comes from outside");
+// A loop of containers does not stop the page.
+carries("a loop", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: STORAGE }, u: plates(20) }, ["m > c", "c > d", "d > c", "d > u"]), [30, 30, 0, 30]);
+{
+  const p = plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: DEPOT } }, ["m > c", "c > d"]);
+  check(toSink(p, sources, p.links[0]), "a container before a depot takes what is left");
+  p.places[2].asks = { [INGOT]: 10 };
+  check(!toSink(p, sources, p.links[0]), "a container before a rate does not take what is left");
+}
+// Out of an outpost, from the container in it.
+{
+  const make = (rates) => {
+      const p = plan({ m: { of: INGOT, in: "o", goal: { item: INGOT, rate: 90 } }, c: { of: STORAGE, in: "o" } }, ["m > c"], [{ id: "o", name: "Site", ...(rates && { rates }) }]);
+      sendOut(p, p.places[1], INGOT, "o");
+      return p;
+    },
+    out = (p, r) => Math.round(tradeOf(p, sources, r, "o").out.get(INGOT) ?? 0);
+  let p = make();
+  check(out(p, carries("sent out", p, [90])) === 90, "all of it goes out");
+  p = make({ out: { [INGOT]: 50 } });
+  r = carries("sent out with a rate", p, [90]);
+  check(out(p, r) === 50, `a rate of an output: ${out(p, r)}`);
+  p.places.push({ id: "u", source: PLATE, x: 900, y: 0, z: 0, turn: 0, goal: { item: PLATE, rate: 20 } });
+  check(!connect(p, sources, p.places[1], p.places[2], INGOT), "a line out of the outpost");
+  r = carries("a line out of the outpost", p, [90, 30]);
+  check(out(p, r) === 30, `a line and a rate: ${out(p, r)}`);
+}
+// A depot that only a container fills, and that is all that the container fills, stands on it.
+{
+  const p = plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: DEPOT }, u: plates(20) }, ["m > c", "c > d"]),
+    [, c, d, u] = p.places,
+    space = () => makeRoom(p, sources, work(p, sources).copies),
+    has = () => [...stacked(p)].map((two) => two.map((q) => q.id).join(" on ")).join();
+  p.manual = true;
+  Object.assign(c, { x: 200, z: 12, turn: 1 });
+  putOnTop(p);
+  check(has() === "d on c" && d.x === 200 && d.z === 12 && d.turn === 1, "the depot stands on its container");
+  const one = asOne(p, sources);
+  check(one.plan.places.length === 3 && one.plan.links.length === 1 && one.plan.places[1].source === STACK, "the layout has them as one thing");
+  check(!work(p, sources).problems.some((q) => q.tight), "the two are not in each other's way");
+  Object.assign(u, { x: 200, z: 12, y: 6 });
+  check(
+    work(p, sources).problems.some((q) => q.tight),
+    "something else in the depot is a problem",
+  );
+  space();
+  check(!work(p, sources).problems.some((q) => q.tight) && d.x === c.x && d.z === c.z, "the depot moves with its container");
+  // Both are where they are together, and nothing stands in something else.
+  const all = storageSource(STACK).blueprint.buildings,
+    [below, above] = [stackPart(BELOW), stackPart(ONTOP)];
+  check(below.blueprint.buildings.length + above.blueprint.buildings.length === all.length, "the two parts are the whole");
+  const top = (b) => b.type === "CentralStorage";
+  check(
+    above.blueprint.buildings[0].position[1] + ON_TOP === all.find(top).position[1] && above.piece.max[1] + ON_TOP === storageSource(STACK).piece.max[1],
+    "the depot is on top",
+  );
+  // With another connection, both stand on the ground.
+  for (const [a, b, name] of [
+    [p.places[0], d, "another one fills the depot"],
+    [c, u, "the container fills another one"],
+  ]) {
+    connect(p, sources, a, b, INGOT);
+    check(!has(), name);
+    p.links.pop();
+  }
+  c.in = "o";
+  check(!has(), "they are in two outposts");
+  // The layout puts the two at one place, and what is beside them somewhere else.
+  delete c.in;
+  delete p.manual;
+  connect(p, sources, p.places[0], u, INGOT);
+  giveWork(p, sources);
+  const answer = reflow(askOf(p, sources, work(p, sources), 0));
+  check(answer.spots.length === 3 && !answer.strands.some((l) => l.to === "d"), "the layout has no belt to the depot");
+}
+// An industrial container has a second output, thus it can fill something else beside the depot on top.
+const COPPER = "Desc_CopperIngot",
+  WIRE = "Desc_Wire",
+  stackedIn = (p) => [...stacked(p)].map((two) => two.map((q) => q.id).join(" on ")).join();
+{
+  const lines = ["m > c", "c > d", "c > u"],
+    make = (of, more = []) => plan({ m: { of: INGOT }, c: { of }, d: { of: DEPOT }, u: plates(20), e: { of: DEPOT }, n: { of: COPPER } }, [...lines, ...more]);
+  check(!stackedIn(make(STORAGE)), "a container with two connections has no depot on top");
+  const p = make(INDUSTRIAL);
+  putOnTop(p);
+  check(stackedIn(p) === "d on c", "an industrial one has");
+  const [, up, down] = p.links.map((l) => +l.fromPort.split(" ").at(-2));
+  check(up === 6 && down === 2, `the upper output is for the depot: ${up}, ${down}`);
+  const one = asOne(p, sources);
+  check(one.plan.links.length === 2 && one.sources.get(one.plan.places[1].source).piece.ports.some((q) => q.id === p.links[2].fromPort), "the lower output is still there");
+  check(!stackedIn(make(INDUSTRIAL, ["c > e"])), "with two depots, none is on top");
+  const two = make(INDUSTRIAL, [`n > c of ${COPPER}`]);
+  putOnTop(two);
+  check(!stackedIn(two) && two.links.filter((l) => l.from === "c").every((l) => l.fromPort.includes(" 2 ")), "with two items, no depot is on top, and all go out of one output");
+  check(new Set(two.links.filter((l) => l.to === "c").map((l) => l.toPort)).size === 2, "two items have an input each");
+  const single = plan({ m: { of: INGOT }, n: { of: COPPER }, c: { of: STORAGE }, d: { of: DEPOT } }, ["m > c", `n > c of ${COPPER}`, "c > d"]);
+  check(!stackedIn(single), "a container with two items has no depot on top");
+  const top = (b) => b.type === "CentralStorage",
+    all = storageSource("storage industrial depot").blueprint.buildings;
+  check(
+    stackPart(INDUSTRIAL_BELOW).piece.max[1] === ON_INDUSTRIAL &&
+      all.find(top).position[1] === ON_INDUSTRIAL &&
+      stackPart(INDUSTRIAL_BELOW).blueprint.buildings.length === all.length - 1,
+    "the depot is on top of the industrial container",
+  );
+}
+// Where a belt with several items parts, a Smart Splitter sorts them. Nothing that the page draws stands in something else.
+{
+  const u = (rate) => ({ of: PLATE, goal: { item: PLATE, rate } }),
+    w = (rate) => ({ of: WIRE, goal: { item: WIRE, rate } }),
+    ingots = { m: { of: INGOT }, n: { of: COPPER } },
+    into = ["m > c", `n > c of ${COPPER}`],
+    /** What each splitter lets through, such as "item Iron Ingot > u". */
+    rules = (name, places, lines, want) => {
+      for (const kind of [STORAGE, INDUSTRIAL])
+        for (const turn of [0, 1, 2, 3]) {
+          const p = plan({ ...ingots, c: { of: kind }, ...places }, [...into, ...lines]);
+          Object.assign(p, { manual: turn > 0 });
+          putOnTop(p);
+          const first = reflow(askOf(p, sources, work(p, sources), 0));
+          let answer = first;
+          for (const { id, ...spot } of first.spots)
+            Object.assign(
+              p.places.find((q) => q.id === id),
+              structuredClone(spot),
+            );
+          if (turn) {
+            // The same places with the container turned.
+            p.places.find((q) => q.id === "c").turn = turn;
+            putOnTop(p);
+            makeRoom(p, sources, work(p, sources).copies);
+            answer = reflow(askOf(p, sources, work(p, sources), 0));
+          }
+          const what = `${name}, ${kind}, turn ${turn}`,
+            r = work(p, sources),
+            whole = asOne(p, sources);
+          looks(whole.plan, whole.sources, r, what, answer);
+          const have = sortersOf(answer, (l) => toSink(p, sources, l))
+            .map(({ type, branches }) => {
+              const ends = (b) => [...new Set(b.links.map((id) => answer.strands.find((l) => l.id === id).to))].sort().join("+");
+              return `${type.split(" ")[0]}: ${branches.map((b) => `${rulesText(b)} > ${ends(b)}`).sort().join(", ")}`; // prettier-ignore
+            })
+            .sort();
+          check(
+            want.some((v) => v === have.join("; ")),
+            `${what}: ${have.join("; ")}`,
+          );
+        }
+    };
+  // What has no place to go stops the others on the belt, and a sink helps.
+  for (const [lines, want] of [
+    [["c > u"], [[COPPER, 30]]],
+    [["c > u", `c > s of ${COPPER}`], []],
+  ]) {
+    const p = plan({ ...ingots, c: { of: STORAGE }, u: u(20), s: { of: SINK } }, [...into, ...lines]),
+      have = work(p, sources).problems.filter((q) => q.place === "c");
+    check(
+      have.length === want.length && have.every((q, i) => q.sink === want[i][0] && Math.abs(q.rate - want[i][1]) < 0.01),
+      `what stops a mixed belt: ${have.map((q) => q.text)}`,
+    );
+  }
+  rules("two items", { u: u(20), w: w(30) }, ["c > u", `c > w of ${COPPER}`], ["Smart: Copper Ingot > w, Iron Ingot > u"]);
+  rules("an item to a depot", { u: u(20), d: { of: DEPOT } }, ["c > u", `c > d of ${COPPER}`], ["Smart: Copper Ingot > d, Iron Ingot > u"]);
+  rules("both to one place", { d: { of: DEPOT } }, ["c > d", `c > d of ${COPPER}`], [""]);
+  rules("one item for one place", { d: { of: DEPOT }, u: u(20) }, ["c > d", `c > d of ${COPPER}`, "c > u"], ["Programmable: Copper Ingot, Overflow > d, Iron Ingot > u"]);
+  rules(
+    "three places",
+    { u: u(20), w: w(30), v: u(10) },
+    ["c > u", `c > w of ${COPPER}`, "c > v"],
+    [
+      "Smart: Any > u+w, Iron Ingot > v; Smart: Copper Ingot > w, Iron Ingot > u",
+      "Smart: Any > v+w, Iron Ingot > u; Smart: Copper Ingot > w, Iron Ingot > v",
+      "Smart: Copper Ingot > w, Iron Ingot > u+v",
+    ],
+  );
+  rules(
+    "four items",
+    {
+      a: u(20),
+      b: w(30),
+      e: { of: "Desc_Cement", goal: { item: "Desc_Cement", rate: 15 } },
+      f: { of: "Desc_CopperSheet", goal: { item: "Desc_CopperSheet", rate: 10 } },
+      q: { of: DEPOT },
+    },
+    ["c > a", `c > b of ${COPPER}`, "c > e of Desc_Stone", `c > f of ${COPPER}`, "c > q of Desc_Stone"],
+    [
+      "Programmable: Any > a+b+e, Copper Ingot, Overflow > f+q; Smart: Any Undefined > a+b, Limestone > e; Smart: Copper Ingot > b, Iron Ingot > a; Smart: Any Undefined > q, Copper Ingot > f",
+      "Programmable: Copper Ingot, Overflow > f+q, Limestone > e; Smart: Any > e+f+q, Copper Ingot > b; Smart: Any Undefined > b+e+f+q, Iron Ingot > a; Smart: Any Undefined > q, Copper Ingot > f",
+    ].map((v) => v.split("; ").sort().join("; ")),
+  );
+}
+// Many plans of containers, each with what a random choice gives: no container gives more than it gets, and each splitter lets each item go where it must.
+{
+  let seed = 7;
+  const random = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31,
+    more = "Desc_CopperSheet Desc_IronRod Desc_Cement".split(" ");
+  for (let n = 0; n < 250; n++) {
+    const count = [random(), random()],
+      places = Object.fromEntries([
+        ...[INGOT, COPPER, more[2]].slice(0, 1 + Math.floor(count[0] * 3)).map((of) => [of, { of, ...(random() < 0.5 && { goal: { item: of, rate: 120 } }) }]),
+        ...[PLATE, WIRE, more[0], more[1]].filter(() => random() < 0.6).map((of) => [of, { of, goal: { item: of, rate: 30 } }]),
+        ...["c", "e"].slice(0, 1 + Math.round(count[1])).map((id) => [id, { of: random() < 0.5 ? STORAGE : INDUSTRIAL }]),
+        ["d", { of: DEPOT }],
+        ["s", { of: SINK }],
+      ]),
+      ids = Object.keys(places),
+      stores = ids.filter((id) => id === "c" || id === "e"),
+      lines = [];
+    for (const item of [INGOT, COPPER, more[2]].filter((i) => places[i]))
+      for (const box of stores.filter(() => random() < 0.7)) {
+        lines.push(`${item} > ${box} of ${item}`);
+        for (const id of ids)
+          if (random() < 0.6 && (id === "d" || id === "s" || (![INGOT, COPPER, more[2]].includes(id) && sources.get(id)?.piece.net[item] < 0)))
+            lines.push(`${box} > ${id} of ${item}`);
+        if (box === "c" && places.e && random() < 0.3) lines.push(`c > e of ${item}`);
+      }
+    const p = plan(places, lines);
+    putOnTop(p);
+    const r = work(p, sources),
+      sum = (box, end, item) => p.links.reduce((all, l) => all + (l[end] === box && l.item === item ? r.flows[l.id] : 0), 0),
+      answer = reflow(askOf(p, sources, r, 0)),
+      sorters = sortersOf(answer, (l) => toSink(p, sources, l)),
+      itemOf = (id) => answer.strands.find((l) => l.id === id).item;
+    for (const box of stores) for (const item of new Set(p.links.map((l) => l.item))) check(sum(box, "from", item) < sum(box, "to", item) + 0.01, `random ${n}: ${box} gives more ${item} than it gets`); // prettier-ignore
+    check(new Set(sorters.map((s) => s.at.map(Math.round).join())).size === sorters.length, `random ${n}: two splitters at one point`);
+    for (const { branches } of sorters)
+      for (const b of branches)
+        for (const item of b.links.map(itemOf)) {
+          const others = branches.filter((o) => o !== b).flatMap((o) => o.rules),
+            passes = b.rules.some((q) => q.type === "any" || q.type === "overflow" || q.item === item || (q.type === "undefined" && !others.some((o) => o.item === item)));
+          check(passes, `random ${n}: ${item} can't pass a splitter`);
+        }
+  }
+}
+// Older plans have both as one place.
+{
+  const old = { planner: 1, places: [{ id: "m", source: INGOT, x: 0, y: 0, z: 0, turn: 0 }, { id: "s", source: STACK, x: 0, y: 0, z: 40, turn: 0 }], links: [{ id: "a", from: "m", fromPort: "", to: "s", toPort: "", item: INGOT }] }, // prettier-ignore
+    now = readPlan(JSON.stringify(old));
+  check(now.places.map((p) => p.source).join() === [INGOT, STORAGE, DEPOT].join() && now.links.length === 2 && stacked(now).size === 1, "an older plan gets a depot of its own");
+}
+// Containers between the places of a factory change nothing in it, if no machine has something left over that they can take.
+{
+  const all = new Map([[STORAGE, storageSource()]]);
+  for (const item of ["Desc_ModularFrame", "Desc_Motor", "Desc_Computer", "Desc_ModularFrameHeavy"]) {
+    const get = (key) => {
+        const s = machineSource(machineKey(key));
+        if (s) all.set(s.key, s);
+        return s;
+      },
+      end = get(usualRecipe(item)),
+      p = { places: [{ id: "p1", source: end.key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate: 7 } }], links: [] };
+    fill(p, all, p.places[0], (i) => (usualRecipe(i) ? get(usualRecipe(i)) : undefined));
+    giveWork(p, all);
+    const usual = work(p, all);
+    [...p.links]
+      .filter((l) => sinksIt(all.get(STORAGE), l.item))
+      .forEach((l, i) => {
+        const box = { id: "box" + i, source: STORAGE, x: 0, y: 0, z: 0, turn: 0 },
+          [a, b] = [l.from, l.to].map((id) => p.places.find((q) => q.id === id));
+        p.places.push(box);
+        p.links = p.links.filter((q) => q !== l);
+        connect(p, all, a, box, l.item);
+        connect(p, all, box, b, l.item);
+      });
+    giveWork(p, all);
+    const now = work(p, all);
+    for (const [id, runs] of Object.entries(usual.runs))
+      check(Math.abs(now.runs[id] - runs) < 1e-3 * (1 + runs), `${item} with containers: ${id} runs ${now.runs[id]} times and not ${runs}`);
+  }
+}
+// A power plant in an outpost: its coal comes through a container, and also by a rate of the outpost.
+{
+  const COAL = "Desc_Coal",
+    WATER = "Desc_Water",
+    make = (goal, { asks, rates } = {}) => {
+      const g = machineSource(machineKey(burning("GeneratorCoal", COAL)));
+      sources.set("generator", { ...g, key: "generator" });
+      for (const i of [COAL, WATER]) sources.set(i, { ...mineSource(mineKey(i)), key: i });
+      return plan(
+        {
+          m: { of: COAL },
+          w: { of: WATER },
+          c: { of: STORAGE, ...(asks && { asks: { [COAL]: asks } }) },
+          d: { of: DEPOT },
+          g: { of: "generator", in: "o", ...(goal && { goal: { item: POWER, rate: goal } }) },
+        },
+        [`m > c of ${COAL}`, `c > g of ${COAL}`, `c > d of ${COAL}`, `w > g of ${WATER}`],
+        [{ id: "o", name: "Power", ...(rates && { rates }) }],
+      );
+    };
+  const power = (name, p, mw, want) => {
+    const r = carries(name, p, want);
+    check(Math.abs(r.load.g.makes - mw) < 1e-3, `${name}: ${r.load.g.makes} MW and not ${mw}`);
+    return r;
+  };
+  power("a power plant with a container", make(300), 300, [60, 60, 0, 180]);
+  power("a power plant and a depot", make(300, { asks: 100 }), 300, [100, 60, 40, 180]);
+  const low = power("a power plant with too little coal", make(300, { rates: { in: { [COAL]: 30 } } }), 150, [30, 30, 0, 90]);
+  check(
+    low.problems.some((q) => /makes only 150 of 300 MW, because Power takes in only 30/.test(q.text)),
+    `a power plant with too little coal: ${low.problems.map((q) => q.text)}`,
+  );
+}
+finish("What comes out of a container is what goes in, and a depot stands on it");

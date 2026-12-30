@@ -66,7 +66,22 @@ function look({ blueprint }: Source): Inside {
       links: routesOf(blueprint, piece).map(({ from = FROM, to = TO, item }) => ({ id: [from, to, item].join(" "), from, fromPort: "", to, toPort: "", item })),
     },
     sources: Sources = new Map([...nets].map(([id, net]) => [id, { key: id, name: parts.get(id)?.name ?? "", blueprint, piece: { ...piece, net, ports: [] } }])),
-    result: Result = { runs: {}, flows: {}, needs: {}, spare: {}, reached: {}, copies: {}, power: 0, machines: 0, load: {}, problems: [], short: [], most: {}, grown: {} };
+    result: Result = {
+      runs: {},
+      flows: {},
+      needs: {},
+      spare: {},
+      reached: {},
+      copies: {},
+      power: 0,
+      machines: 0,
+      load: {},
+      problems: [],
+      short: [],
+      tight: [],
+      most: {},
+      grown: {},
+    };
   layout(plan, sources, result, INSIDE);
   return { plan, sources, result, parts };
 }

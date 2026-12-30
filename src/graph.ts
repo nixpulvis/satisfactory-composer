@@ -48,8 +48,12 @@ export interface Card {
   fixed?: boolean;
   /** The plan has only its name, thus there is nothing to open. */
   missing?: boolean;
-  /** A sink also takes items that it does not have yet. */
+  /** What shows in place of the inputs and outputs while there are none. */
+  empty?: string;
+  /** A sink also takes items that it does not have yet, and so does the output of an outpost. */
   accepts?(item: string): boolean;
+  /** A container also gives items that nothing brings to it yet. */
+  gives?(item: string): boolean;
 }
 export interface Wire {
   id: string;
@@ -62,6 +66,7 @@ export interface Wire {
 }
 export interface End {
   id: string;
+  /** Without a text, it is the input of a sink for any item that it takes. */
   item: string;
   out: boolean;
 }
@@ -74,14 +79,16 @@ export interface Spot {
 export interface GraphActions {
   choose(ids: string[]): void;
   chooseWire(id: string): void;
-  /** A right click on a card or a connection. */
-  details(id: string, wire?: boolean): void;
+  /** A right click on a card. */
+  details(id: string): void;
+  /** A right click on a connection. */
+  cut(id: string): void;
   move(cards: { id: string; x: number; y: number }[]): void;
   /** The person let go of cards on an outpost. */
   into(ids: string[], outpost: string): void;
   open(id: string): void;
-  /** The person let go of a connection on a card. */
-  join(end: End, id: string): void;
+  /** The person let go of a connection on a card, and maybe on the input or output of this item. */
+  join(end: End, id: string, at: [number, number], item?: string): void;
   /** The person let go of a connection where nothing is, or pressed an input or an output. */
   pull(end: End, spot: Spot): void;
   /** Add a blueprint here. */
@@ -273,7 +280,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       i = (out ? c.outputs : c.inputs).findIndex((s) => s.item === item);
     return [c.x + (out ? widthOf(c) : 0), c.y + inputY(Math.max(0, i), c.head)];
   }
-  let chosenWire: string | undefined;
+  let chosenWires: string[] = [];
   let paths = new Map<string, [number, number][]>(),
     /** What the paths are for. */
     drawn = "";
@@ -297,10 +304,10 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     const labels = labelsOf(paths, new Map(links.filter((l) => l.text).map((l) => [l.id, wideOf(l.text)])), boxes);
     for (const l of links) {
       const d = bent(paths.get(l.id)!),
-        on = l.id === chosenWire,
+        on = chosenWires.includes(l.id),
         hit = svg("path", { d, class: "hit" });
       hit.onpointerdown = (e) => {
-        if (isRight(e)) return details(e, l.id, true);
+        if (isRight(e)) return rightClick(e, () => act.cut(l.id));
         if (e.button) return;
         e.stopPropagation();
         act.chooseWire(l.id);
@@ -317,62 +324,97 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   }
 
   /** The cards that can take the other end of a connection. */
-  const takes = (end: End, c: Card) => c.id !== end.id && ((end.out ? c.inputs : c.outputs).some((s) => s.item === end.item) || (end.out && !!c.accepts?.(end.item)));
+  const takes = (end: End, c: Card) =>
+    c.id !== end.id &&
+    // What only comes in and goes out again has nothing to do in the outpost.
+    !(c.kind === "gate" && card(end.id)?.kind === "gate") &&
+    ((end.out ? c.inputs : c.outputs).some((s) => fits(end, s)) || (!!end.item && !!(end.out ? c.accepts : c.gives)?.(end.item)));
+  /** If an input or an output is for the item of a connection. */
+  const fits = (end: End, { item }: { item: string }) => !!item && (item === end.item || (!end.item && !!(end.out ? card(end.id).gives : card(end.id).accepts)?.(item)));
   function pull(e: PointerEvent, end: End) {
     if (e.button) return;
     e.stopPropagation();
     const q = box.getBoundingClientRect(),
       [x, y] = point(end);
-    let line: ReturnType<typeof pullLine> | undefined, over: string | undefined;
-    const under = (p: PointerEvent) => (document.elementFromPoint(p.clientX, p.clientY)?.closest(".card") as HTMLElement | null)?.dataset.id;
+    let line: ReturnType<typeof pullLine> | undefined, over: HTMLElement | undefined;
+    const at = (p: PointerEvent, what: string) => document.elementFromPoint(p.clientX, p.clientY)?.closest<HTMLElement>(what) ?? undefined,
+      under = (p: PointerEvent) => at(p, ".card")?.dataset.id,
+      /** If the connection can go to this input or output of a card. */
+      takesAt = (id: string, h: HTMLElement) =>
+        takes(end, card(id)) && (h.dataset.out === "1") !== end.out && (fits(end, { item: h.dataset.item! }) || (!!end.item && !h.dataset.item)),
+      /** What is connected to this sink or this container already. */
+      has = (id: string, h: HTMLElement) => !end.item && links.some((l) => l[end.out ? "to" : "from"] === id && l[end.out ? "from" : "to"] === end.id && l.item === h.dataset.item),
+      /** What the connection goes to if the person lets go here: one input or output, or else the whole card. */
+      target = (p: PointerEvent) => {
+        const id = under(p),
+          h = at(p, ".end");
+        if (!id || id === end.id || !takes(end, card(id))) return;
+        if (!h || !takesAt(id, h)) return at(p, ".card");
+        return has(id, h) ? undefined : h;
+      };
     follow(
       e,
       (p) => {
         if (!line) {
           line = pullLine(q.left + X + x * K, q.top + Y + y * K, end.out);
+          box.classList.add("pulls");
           for (const c of cards) {
             nodes.get(c.id)!.classList.toggle("no", c.id !== end.id && !takes(end, c));
-            for (const h of nodes.get(c.id)!.querySelectorAll<HTMLElement>(".end"))
-              h.classList.toggle("fits", takes(end, c) && h.dataset.item === end.item && (h.dataset.out === "1") !== end.out);
           }
         }
         line.to(p.clientX, p.clientY);
-        const id = under(p);
-        if (id === over) return;
-        if (over) nodes.get(over)?.classList.remove("over");
-        over = id && takes(end, card(id)) ? id : undefined;
-        if (over) nodes.get(over)!.classList.add("over");
+        const next = target(p);
+        if (next === over) return;
+        over?.classList.remove("over");
+        over = next;
+        over?.classList.add("over");
       },
       (p, moved, stopped) => {
         line?.end();
-        for (const n of nodes.values()) n.classList.remove("no", "over");
-        for (const h of box.querySelectorAll(".fits")) h.classList.remove("fits");
+        box.classList.remove("pulls");
+        over?.classList.remove("over");
+        for (const n of nodes.values()) n.classList.remove("no");
         if (!moved || stopped) return;
         const id = under(p),
           r = box.getBoundingClientRect();
-        if (id) return id !== end.id && takes(end, card(id)) ? act.join(end, id) : undefined;
+        if (id) {
+          const goal = target(p);
+          return goal && act.join(end, id, [p.clientX, p.clientY], goal.dataset.item || undefined);
+        }
         if (p.clientX > r.left && p.clientX < r.right && p.clientY > r.top && p.clientY < r.bottom) act.pull(end, spot(p.clientX, p.clientY));
       },
     );
   }
   /** Choose one card, or with Shift or Ctrl one more or one less. */
   const pick = (id: string, e: MouseEvent) => act.choose(e.shiftKey || e.ctrlKey || e.metaKey ? (chosen.includes(id) ? chosen.filter((q) => q !== id) : [...chosen, id]) : [id]);
-  /** A right click opens the details at once. */
-  function details(e: PointerEvent, id: string, wire?: boolean) {
+  /** A right click opens the details of a card at once, and takes a connection away. */
+  function rightClick(e: PointerEvent, run: () => void) {
     e.stopPropagation();
     noMenu();
     follow(
       e,
       () => {},
-      (_, moved, stopped) => moved || stopped || act.details(id, wire),
+      (_, moved, stopped) => moved || stopped || run(),
     );
   }
   function drag(e: PointerEvent, c: Card) {
-    if (isRight(e) && !down.size && !held && c.kind !== "gate" && c.kind !== "part") return details(e, c.id);
+    if (isRight(e) && !down.size && !held && !(c.kind === "gate" && c.fixed) && c.kind !== "part") return rightClick(e, () => act.details(c.id));
     // A second finger belongs to the pinch, also on a card.
     if (down.size || e.button || (e.target as Element).closest("input, .dot, .open")) return;
     e.stopPropagation();
-    if (c.kind === "gate" || held) return;
+    if (held) return;
+    // It stays where it is, but a click on it opens its rates.
+    if (c.kind === "gate") {
+      if (!c.fixed)
+        follow(
+          e,
+          () => {},
+          (_, moved) => {
+            if (!moved) act.choose([c.id]);
+          },
+        );
+      return;
+    }
     held = true;
     // The second press of a double click. It can also be a drag of what the first one chose, thus the card opens only when it ends.
     const p = pressed,
@@ -440,7 +482,13 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   function draw(c: Card, on: boolean) {
     const end = (s: Side, out: boolean) => {
         const e: End = { id: c.id, item: s.item, out },
-          title = c.fixed ? s.name : out ? `Drag to choose where the ${s.name} goes` : `Drag to choose where the ${s.name} comes from`,
+          title = c.fixed
+            ? s.name
+            : !s.item
+              ? `Drag to choose what ${out ? "goes out" : "comes in"}`
+              : out
+                ? `Drag to choose where the ${s.name} goes`
+                : `Drag to choose where the ${s.name} comes from`,
           // Only the square starts a connection. The rest moves the card.
           dot = el(
             "button",
@@ -481,6 +529,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : ""), title: c.warn ?? "" },
         edge(opens(c)),
         el("button", { type: "button", className: "name", title: c.title, onclick: (e: MouseEvent) => e.detail || pick(c.id, e) }, c.title),
+        ...(c.empty ? [el("p", { className: "soft" }, c.empty)] : []),
         el("div", { className: "ends" }, el("div", {}, ...c.inputs.map((s) => end(s, false))), el("div", {}, ...c.outputs.map((s) => end(s, true)))),
         ...(c.kind === "gate"
           ? []
@@ -578,10 +627,10 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   );
 
   return {
-    show(c: Card[], l: Wire[], on: string[], wire?: string) {
+    show(c: Card[], l: Wire[], on: string[], wiresOn: string[]) {
       const focus = box.contains(document.activeElement) ? document.activeElement!.id : "",
         more = c.some((q) => !cards.some((o) => o.id === q.id));
-      [cards, links, chosen, chosenWire] = [c, l, on, wire];
+      [cards, links, chosen, chosenWires] = [c, l, on, wiresOn];
       for (const n of nodes.values()) n.remove();
       nodes.clear();
       for (const q of cards) {
