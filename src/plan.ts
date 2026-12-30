@@ -347,6 +347,23 @@ export function snap(p: Place, s: Source) {
   p.z = to(p.z, b);
   return p;
 }
+/** Rotate places together by a quarter turn, so that they keep their places to each other. After four times, all are where they were. */
+export function rotate(places: Place[], sources: Sources, copies: Result["copies"]) {
+  const boxes = places.flatMap((p) => (sources.has(p.source) ? [space(p, sources.get(p.source)!, copies[p.id]?.copies ?? 1)] : []));
+  if (!boxes.length) return;
+  const [cx, cz] = [0, 2].map((k) => (Math.min(...boxes.map((b) => b.min[k])) + Math.max(...boxes.map((b) => b.max[k]))) / 2),
+    // Around a corner or the middle of a foundation, the lines of the foundations stay on each other. Around another point they do not.
+    half = GRID / 2,
+    near = (v: number) => [-1, 0, 1, 2].map((i) => (Math.floor(v / half) + i) * half),
+    // Of two that are as near, it is the one at a side that turns with the places. Thus the next turn is around the same point.
+    side = [...Array(((places[0].turn % 4) + 4) % 4)].reduce(([x, z]: number[]) => [z, -x], [2, 1]),
+    far = ([x, z]: number[]) => (x - cx) ** 2 + (z - cz) ** 2 - 0.01 * ((x - cx) * side[0] + (z - cz) * side[1]),
+    [x0, z0] = near(cx)
+      .flatMap((x) => near(cz).map((z) => [x, z]))
+      .filter(([x, z]) => (x - z) % GRID === 0)
+      .reduce((a, b) => (far(b) < far(a) ? b : a));
+  for (const p of places) Object.assign(p, { x: x0 + p.z - z0, z: z0 - p.x + x0, turn: (p.turn + 1) % 4 });
+}
 
 const canCarry = (port: Port, item: string) => port.pipe === isFluid(item) && (!port.items.length || port.items.includes(item));
 /** The opening for an item. An opening that has the same item comes first, then a free one, and best the one whose belts are made for it. */
