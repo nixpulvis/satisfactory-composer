@@ -58,6 +58,35 @@ export function pathTo(plan: Plan, level: Level): Outpost[] {
   return o ? [...pathTo(plan, o.in), o] : [];
 }
 
+/**
+ * The hues of the outposts in the factory: violet, green, pink and yellow. They leave out blue, which means a blueprint, and orange, which means
+ * what is chosen. After each hue there is room for the outposts in it.
+ */
+export const HUES = [298, 138, 355, 95];
+/** Each level turns the hue by one step more, and makes it clearly lighter. The steps go there and back, thus an outpost never has the color of the one around it. */
+const STEPS = [0, 1, 2, 1],
+  TURN = 14;
+/** Each outpost in the factory keeps its hue. A new one gets the hue that the fewest others have. */
+export function giveHues(plan: Plan) {
+  const top = (plan.outposts ?? []).filter((o) => !o.in),
+    used = (hue: number) => top.filter((o) => o.hue === hue).length;
+  for (const o of plan.outposts ?? []) if (o.in) delete o.hue;
+  for (const o of top) o.hue ??= HUES.map((_, i) => i).reduce((a, b) => (used(b) < used(a) ? b : a));
+}
+/** The color of an outpost, such as #a67be8. It is the same one in the graph, in the 3D view and in the way back. */
+export function colorOf(plan: Plan, id: string) {
+  const path = pathTo(plan, id),
+    step = STEPS[(path.length - 1) % STEPS.length];
+  return fromOklch(0.6 + 0.1 * step, 0.17, HUES[path[0].hue ?? 0] + TURN * step);
+}
+/** In OKLCH, colors with the same lightness look equally bright. The 3D view can't read that notation. */
+function fromOklch(light: number, chroma: number, hue: number) {
+  const [a, b] = [Math.cos, Math.sin].map((f) => chroma * f((hue * Math.PI) / 180)),
+    [l, m, s] = [0.3963377774 * a + 0.2158037573 * b, -0.1055613458 * a - 0.0638541728 * b, -0.0894841775 * a - 1.291485548 * b].map((v) => (light + v) ** 3),
+    rgb = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+  return "#" + rgb.map((v) => Math.min(1, Math.max(0, v))).map((v) => Math.round(255 * (v > 0.0031308 ? 1.055 * v ** (1 / 2.4) - 0.055 : 12.92 * v)).toString(16).padStart(2, "0")).join(""); // prettier-ignore
+}
+
 /** The items that go in and out of an outpost, or of some blueprints by their ids, and how many in a minute. */
 export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Level | Set<string>) {
   const inside = some instanceof Set ? some : new Set(placesIn(plan, some).map((p) => p.id)),
@@ -184,6 +213,8 @@ export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: 
   for (const o of outposts) {
     const c = outpostOf(plan, names.get(o.id))!;
     Object.assign(c, o, { id: c.id, in: where(o), name: !o.in && taken.has(o.name) ? `${o.name} copy` : o.name });
+    // A copy is another outpost, thus it gets a hue of its own.
+    delete c.hue;
     if (!o.in) top.push(c);
   }
   for (const p of places) {
