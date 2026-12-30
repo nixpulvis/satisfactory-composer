@@ -27,18 +27,21 @@ function onward(path: Vec3[], at: Vec3): string | undefined {
     return q.map((v, k) => (near(v, at[k]) ? 0 : Math.sign(v - at[k]))).join();
   }
 }
-/** The Smart Splitters: where belts with several items part, and in front of what only takes what is left over. isRest is if a connection does that. */
-export function sortersOf({ strands, ways, splits, overflows }: Pick<Ways, "strands" | "ways" | "splits" | "overflows">, isRest: (l: Strand) => boolean): Sorter[] {
+/** The Smart Splitters: where belts with several items part, and in front of what only takes what is left over. turnOf says who gets an item first: 0 is what needs it. */
+export function sortersOf({ strands, ways, splits, overflows }: Pick<Ways, "strands" | "ways" | "splits" | "overflows">, turnOf: (l: Strand) => number): Sorter[] {
   const byId = new Map(strands.map((l) => [l.id, l])),
+    isRest = (l: Strand) => turnOf(l) > 0,
+    /** Who comes first of some, for an item. */
+    first = (list: Strand[], item: string) => Math.min(...list.filter((l) => l.item === item).map(turnOf)),
     nodes = [
-      ...splits.filter((q) => !q.merges && !isFluid(q.item)).map(({ at, links }) => ({ at, first: byId.get(links[0])! })),
-      ...overflows.map(({ at, link }) => ({ at, first: byId.get(link)! })),
+      ...splits.filter((q) => !q.merges && !isFluid(q.item)).map(({ at, links }) => ({ at, start: byId.get(links[0])! })),
+      ...overflows.map(({ at, link }) => ({ at, start: byId.get(link)! })),
       // Belts of several items can part at the same point.
     ].filter(({ at }, i, all) => all.findIndex((o) => o.at.every((v, k) => near(v, at[k]))) === i);
-  const sorters = nodes.flatMap(({ at, first }): Sorter[] => {
+  const sorters = nodes.flatMap(({ at, start }): Sorter[] => {
     const sides = new Map<string, Strand[]>();
     for (const l of strands) {
-      const way = sameStart(first, l) && ways.get(l.id),
+      const way = sameStart(start, l) && ways.get(l.id),
         side = way && onward(way.path, at);
       if (side) sides.set(side, [...(sides.get(side) ?? []), l]);
     }
@@ -47,7 +50,7 @@ export function sortersOf({ strands, ways, splits, overflows }: Pick<Ways, "stra
       all = [...sides.values()].map((side) => {
         const others = [...sides.values()].filter((o) => o !== side).flat(),
           // Of these, it gets only what another side leaves over.
-          rests = itemsIn(side).filter((i) => side.every((l) => l.item !== i || isRest(l)) && others.some((l) => l.item === i && !isRest(l)));
+          rests = itemsIn(side).filter((i) => first(side, i) > first(others, i));
         return { links: side.map((l) => l.id), rests, items: itemsIn(side).filter((i) => !rests.includes(i)), others: itemsIn(others) };
       }),
       count = itemsIn([...sides.values()].flat()).length,

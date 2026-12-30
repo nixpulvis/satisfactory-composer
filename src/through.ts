@@ -3,7 +3,7 @@
 import type { Cap, Solution } from "satisfactory-blueprint-viewer/plan";
 import { hasRate, type Gate } from "./gates.ts";
 import { isOpen, outOf, shownAs } from "./outposts.ts";
-import { toSink, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
+import { isOverflow, storageFirst, toSink, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { asksOf, isStorage } from "./sinks.ts";
 
 /** A connection past one container or more. */
@@ -150,7 +150,8 @@ export function pastStorage(plan: Plan, sources: Sources, flows?: Record<string,
         for (let c; (c = stores.find(ready) ?? stores.find((p) => !done.has(p.id)));) {
           done.add(c.id);
           let have = left(c.id, item);
-          const to = outFrom(c.id, item).filter((l) => rests.has(l.id) && !done.has(l.to) && !limited(item, (o) => leavesFrom(l, o))),
+          const all = outFrom(c.id, item).filter((l) => rests.has(l.id) && !done.has(l.to) && !limited(item, (o) => leavesFrom(l, o))),
+            to = storageFirst(plan, all),
             goesOut = isOpen(plan, c, item) && !limited(item, (id) => outOf(plan, c, item).some((o) => o.id === id)),
             ends = to.length + +goesOut;
           to.forEach((l, i) => {
@@ -160,9 +161,20 @@ export function pastStorage(plan: Plan, sources: Sources, flows?: Record<string,
             have -= part;
           });
           if (goesOut) addSpare(s, c.id, item, have);
+          // A sink gets what the storage beside it does not take.
+          else
+            all
+              .filter((l) => !to.includes(l))
+              .forEach((l, i, sinks) => {
+                const part = Math.min(have / (sinks.length - i), room(s, l));
+                add(s, l.id, part);
+                have -= part;
+              });
         }
       }
       for (const l of plan.links) s.flows[l.id] ??= 0;
+      // A sink that gets nothing yet is there for when the storage is full.
+      for (const l of outOfStore) if (isOverflow(plan, sources, l)) s.runs[l.to] ||= 1;
       for (const l of plan.links) if ((isStore.has(l.from) || isStore.has(l.to)) && s.flows[l.id] > 1e-6) for (const id of [l.from, l.to]) s.runs[id] ||= 1;
     },
   };

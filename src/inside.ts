@@ -79,6 +79,7 @@ function look({ blueprint }: Source): Inside {
       problems: [],
       short: [],
       tight: [],
+      full: {},
       most: {},
       grown: {},
     };

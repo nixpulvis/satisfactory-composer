@@ -70,7 +70,9 @@ export function looks(plan, sources, r, name, found = waysOf(plan, sources, r)) 
     for (const b of strands) {
       if (a === b || !(sameStart(a, b) || sameEnd(a, b)) || (a.of === b.of && sameStart(a, b)) || !ways.get(a.id)?.resourceLine || !ways.has(b.id)) continue;
       const deck = Math.min(...ways.get(a.id).main.map((q) => q[1]));
-      for (const [p, q] of partsOf(a.id).filter((l) => l[0][1] !== l[1][1] && Math.max(l[0][1], l[1][1]) === deck))
+      // Where several come together in front of a deck, they are one belt with one lift.
+      const known = new Set(partsOf(b.id).map((l) => JSON.stringify(l)));
+      for (const [p, q] of partsOf(a.id).filter((l) => l[0][1] !== l[1][1] && Math.max(l[0][1], l[1][1]) === deck && !known.has(JSON.stringify(l))))
         for (const [s, t] of partsOf(b.id)) {
           // Two belts can lie side by side. Only near the opening that they share, below the deck, there must be room for a splitter.
           const shared = p[1] < q[1] ? sameStart(a, b) : sameEnd(a, b),

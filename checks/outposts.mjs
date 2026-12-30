@@ -367,7 +367,7 @@ for (const o of [inner, other, outer, inner])
   p.places.push(sink, { ...plates, goal: { item: "Desc_IronPlate", rate: 20 } });
   connect(p, more, goalOf(), sink, INGOT);
   connect(p, more, goalOf(), plates, INGOT);
-  look("a storage inside, a sink and a machine outside", 45, 45, 90);
+  look("a storage inside, a sink and a machine outside", 60, 30, 90);
   Object.assign(p, before);
   const [twin] = paste(p, copyOf(p, [b.id]), undefined, newId);
   check(twin.rates.out[INGOT] === 45, "a copy loses its rates");
