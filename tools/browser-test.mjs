@@ -2873,7 +2873,7 @@ await Promise.all([
     const at = await ballOf(page, ORANGE),
       text = () => page.locator("#chosen").innerText();
     await page.mouse.click(at.x, at.y, { button: "right" });
-    check("mixed: a belt chooses all that it carries", (await page.locator("#carries li").count()) === 2 && /^Iron Ingot, Copper Ingot/.test(await text()));
+    check("mixed: a belt chooses all that it carries", (await page.locator("#carries li").count()) === 2 && /^2 items/.test(await text()));
     check("mixed: its details say how to sort", /Smart Splitter\s+Dimensional Depot\s+Iron Ingot\s+Dimensional Depot\s+Copper Ingot/i.test(await text()));
     await page.locator("#carries button").first().click();
     check("mixed: one of them alone", !(await page.locator("#carries").count()) && /^Iron Ingot\s/.test(await text()));

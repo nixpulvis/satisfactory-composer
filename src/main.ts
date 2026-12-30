@@ -1649,7 +1649,7 @@ function build(model: Model) {
     if (!groups.has(to.to)) continue;
     if (j.pipe) pipelineJunction(model.root, { at: j.at });
     else drawSplitter(j.at, [...j.first, ...j.rest], (links) => ({ priority: links.some((id) => j.first.includes(id)) ? 2 : 0 }));
-    model.label(j.pipe ? "Priority junction" : "Priority Merger", [j.at[0], j.at[1] + 2, j.at[2]], { sub: `${itemName(to.item)} from ${sourceOf(byId(to.from)).name} goes first` });
+    model.label(j.pipe ? "Priority junction" : "Priority Merger", [j.at[0], j.at[1] + 2, j.at[2]]);
   }
   for (const { at, type, branches } of sorters) {
     const all = branches.flatMap((b) => b.links);
@@ -1659,9 +1659,8 @@ function build(model: Model) {
       // The belt that comes in has all of them.
       return own ? { rules: own.rules.map((r) => r.type) } : {};
     });
-    model.label(type, [at[0], at[1] + 2, at[2]], {
-      sub: branches.map((b) => `${rulesText(b)} to the ${endsOf(b)}`).join(" · "),
-    });
+    // The details of its belts have the settings.
+    model.label(type, [at[0], at[1] + 2, at[2]]);
   }
   const chosenLinks = new Set(
     bundlesAt(plan, open)
@@ -1923,7 +1922,7 @@ let about = "";
 /** What the person chose, in a few words. */
 function chosenText() {
   if (chosen) return outpostOf(plan, chosen)?.name ?? sourceOf(byId(chosen)).name;
-  if (wires.length) return itemsOn(chosenBundles()).map(itemName).join(", ");
+  if (wires.length) return itemsText(chosenBundles());
   return `${many.length} chosen`;
 }
 /**
@@ -2695,7 +2694,10 @@ function whereSelect(ids: string[], now: string | undefined) {
   return field("Outpost", select, true);
 }
 const chosenBundles = () => bundles.filter((b) => wires.includes(b.id)),
-  itemsOn = (list: Bundle[]) => [...new Set(list.map((b) => b.item))];
+  itemsText = (list: Bundle[]) => {
+    const items = new Set(list.map((b) => b.item));
+    return items.size > 1 ? counted(items.size, "item") : itemName(list[0].item);
+  };
 /** One connection, or all that share a belt: what it carries, how it goes, and what to build. */
 function wayDetails(): Node[] {
   const list = chosenBundles(),
@@ -2724,7 +2726,7 @@ function wayDetails(): Node[] {
     all = own.flatMap((l) => ways.get(l.id) ?? []),
     linesUsed = [...new Set(all.flatMap((w) => w.resourceLine ?? []))],
     parts: Node[] = [
-      el("h2", {}, itemsOn(list).map(itemName).join(", ")),
+      el("h2", {}, itemsText(list)),
       el(
         "p",
         { className: "soft" },
