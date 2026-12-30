@@ -157,6 +157,7 @@ import {
   copyWord,
   feedsOthers,
   onlyFor,
+  leaveIdle,
   topSpeed,
   putCard,
   rateAt,
@@ -4002,6 +4003,7 @@ function buildChain(p: Place) {
     fill(plan, sources, p, standardFor(p));
     useBeside(plan, sources, old, sink);
     giveWork(plan, sources);
+    leaveIdle(plan, sources, old);
     settle(old, p, -1);
   });
   whenPlaced(resetView);
@@ -4288,7 +4290,10 @@ $<HTMLInputElement>("open").onchange = async (e) => {
   input.value = "";
   if (!(await openShared(file.name.replace(/\.json$/i, ""), await file.text()))) fail(`${file.name} is not a plan of this page.`);
 };
+/** When the plan from the last visit is there. It would replace what a person adds before that. */
+let started: Promise<unknown>;
 $("example").onclick = async () => {
+  await started;
   await loadExample();
   const s = fromExample("motor:2")!;
   change(() => {
@@ -4363,7 +4368,7 @@ addEventListener("drop", async (e) => {
 });
 
 change(() => {}, false);
-loadExample().then(
+started = loadExample().then(
   () => tabs.start().then(openLink),
   () => fail("A part of the page did not load. Your plans are still in the browser. Load the page again."),
 );

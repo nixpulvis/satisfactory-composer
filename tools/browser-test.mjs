@@ -1285,6 +1285,13 @@ await Promise.all([
     await more.tap();
     check("choose on a phone: a tap on it opens the details", await showsDetails(page));
   }),
+  // A press before the page has loaded all of its parts still opens the example.
+  visit("a slow start", "", { width: 1400, height: 900, late: 1500 }, async (page) => {
+    await page.click("#example");
+    await page.locator(".card .name").first().waitFor({ timeout: 20000 });
+    await placed(page);
+    check("a slow start: the example stays", (await page.locator(".card .name").count()) > 1);
+  }),
   visit("typing", "", { width: 1400, height: 900 }, async (page) => {
     /** Start with the same numbers, go to the clock, and type a 7 there. */
     const typed = async (go) => {
