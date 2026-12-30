@@ -1272,7 +1272,7 @@ await Promise.all([
     await page.evaluate(() => (document.querySelector("#reflow").hidden = false));
     // Beside the graph, the 3D view has no space between the layout on the left and the camera on the right.
     await page.click("#views [value=model]");
-    const [slider, reflow, top] = await Promise.all(["#spread-field", "#arrange", "[data-a=top]"].map((q) => page.locator(q).boundingBox()));
+    const [slider, reflow, top] = await Promise.all(["#spread-field", "#reflow", "[data-a=top]"].map((q) => page.locator(q).boundingBox()));
     check("layout: Reflow is next to the slider", reflow.y === slider.y && reflow.x - slider.x - slider.width < 20 && top.x - reflow.x - reflow.width > 100);
     check("layout: draws it", await drawsModel(page));
   }),

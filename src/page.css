@@ -394,7 +394,7 @@ button.icon {
 [data-whole="true"] ~ .tools #fit {
   display: none;
 }
-.pane .tools button {
+.pane .tools > button {
   min-height: 36px;
   padding: 0 10px;
   font-size: 14px;
@@ -405,37 +405,30 @@ button.icon {
 #controls [data-a="top"] {
   margin-inline-start: auto;
 }
-/* One button in parts: its name, and what it puts in order. */
-#reflow {
-  display: flex;
-  align-items: center;
-  font-size: 14px;
-  font-weight: 600;
-  border-radius: 6px;
+#reflow .split {
+  min-height: 36px;
+  border: 1px solid #4d505c;
   background: #26272d;
   pointer-events: auto;
 }
-#reflow span {
-  display: none;
+#reflow .split button {
+  font-size: 14px;
 }
-#reflow.parted {
-  border: 1px solid #4d505c;
-}
-#reflow.parted span {
-  display: block;
-  /* On one line with the text of the buttons. */
-  padding: 2px 10px 0;
-}
-#reflow.parted button {
+#reflow .split button:first-child {
   min-height: 34px;
-  border-width: 0 0 0 1px;
-  border-radius: 0;
 }
-#reflow.parted button:last-child {
-  border-radius: 0 5px 5px 0;
+#reflow .split button:hover {
+  border-color: var(--or);
 }
-#reflow[hidden] {
-  display: none;
+#reflow .split button + button {
+  min-height: 30px;
+  color: inherit;
+  background: #43454f;
+}
+/* Nothing stays chosen, thus the color shows only during a press. */
+#reflow .split button + button:active {
+  color: var(--dk);
+  background: var(--or);
 }
 #spread-field {
   display: flex;
@@ -1043,7 +1036,7 @@ button.open {
 .halves > .open {
   background: #43454f;
 }
-/* A tab with a switch in it: what it has, and which part of that shows */
+/* A button with smaller ones in it: a tab with a switch for what shows, or the ways to do something */
 .split {
   flex: 2.4;
   display: flex;
@@ -1054,7 +1047,9 @@ button.open {
 }
 .split button {
   flex: 1 1 auto;
+  justify-content: center;
   padding: 0 8px;
+  border-color: transparent;
 }
 .split button + button {
   min-height: 30px;
@@ -1063,6 +1058,9 @@ button.open {
   color: var(--soft);
   background: #0003;
   border-radius: 0 5px 5px 0;
+}
+.split:not(:has(button + button:not([hidden]))) {
+  padding-inline-end: 0;
 }
 .split button:nth-child(2) {
   border-radius: 5px 0 0 5px;

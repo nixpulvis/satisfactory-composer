@@ -7,6 +7,13 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<
   e.append(...children);
   return e;
 }
+/** A button with smaller ones in it, for the ways to do the same thing. A press on its own name does the usual one. */
+export function splitButton(title: string, usual: () => void, parts: { name: string; label?: string; run(): void }[]) {
+  const button = (name: string, onclick: () => void, ariaLabel?: string) => el("button", { type: "button", onclick, ...(ariaLabel && { ariaLabel }) }, name),
+    main = button(title, usual),
+    all = parts.map((p) => button(p.name, p.run, p.label));
+  return { whole: el("div", { className: "split", role: "group", ariaLabel: title }, main, ...all), main, parts: all };
+}
 /** A question over the page. A press beside it, or Esc, closes it without an answer. Its buttons that have a value close it with that. */
 export function openDialog(title: string, ...parts: Child[]): HTMLDialogElement {
   const head = el("h2", { id: "dialog-title" }, title),

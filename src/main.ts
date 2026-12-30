@@ -48,7 +48,7 @@ import {
 } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
 import { openChooser, type Choice, type Facts } from "./chooser";
-import { $, el, follow, openDialog, pullLine, type Child } from "./dom";
+import { $, el, follow, openDialog, pullLine, splitButton, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
   GATE,
@@ -1638,17 +1638,14 @@ function show() {
   showUndo();
   $("redo").hidden = !next.length;
   $("reflow").hidden = $("spread-field").hidden = !!inside || placesIn(plan, open).length < 2;
-  // Without outposts there is nothing to choose, and it is one plain button.
+  // Without outposts there is nothing to choose.
   const parted = withOutposts();
-  $("reflow").classList.toggle("parted", parted);
-  $("arrange").textContent = parted ? "Here" : "Reflow";
-  $("arrange").ariaLabel = parted ? "Reflow here" : null;
-  $("arrange-all").hidden = !parted;
-  $("arrange").title =
+  for (const b of reflowButton.parts) b.hidden = !parted;
+  reflowButton.main.title = reflowButton.parts[0].title =
     `Put ${open ? "what is in this outpost" : "the factory"} in order.` +
     (parted ? " Each outpost in it moves as one piece, and stays as it is inside." : "") +
     (open ? " The rest of the factory stays where it is." : "");
-  $("arrange-all").title = `The same, but also put in order what is in the outposts${open ? " in this one" : ""}, each with its own step of the slider`;
+  reflowButton.parts[1].title = `The same, but also put in order what is in the outposts${open ? " in this one" : ""}, each with its own step of the slider`;
   $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $("tidy").hidden = cards.length < 2;
@@ -3345,8 +3342,14 @@ const inOrder = (what: Reflow) => {
   else if (what === "all" || !withOutposts()) delete plan.manual;
   else plan.reflow = what;
 };
-$("arrange").onclick = () => change(() => inOrder("level"));
-$("arrange-all").onclick = () => change(() => inOrder("all"));
+const reflowHere = () => change(() => inOrder("level")),
+  reflowButton = splitButton("Reflow", reflowHere, [
+    { name: "Here", label: "Reflow here", run: reflowHere },
+    { name: "All", label: "Reflow all", run: () => change(() => inOrder("all")) },
+  ]);
+reflowButton.main.id = "arrange";
+reflowButton.parts[1].id = "arrange-all";
+$("reflow").append(reflowButton.whole);
 {
   const input = $<HTMLInputElement>("spread");
   Object.assign(input, { min: SPREAD.least, max: SPREAD.most, step: 1 });
