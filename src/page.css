@@ -162,6 +162,7 @@ select {
   outline-offset: -3px;
 }
 .panes {
+  container: panes / inline-size;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -198,7 +199,7 @@ select {
   border-color: var(--or);
   color: var(--dk);
 }
-/* The way back is always first. The numbers of the factory go below it if one line has no room for both. */
+/* The way back is always first. The numbers of the plan are beside it, or below it if one line has no room for both. */
 .top {
   position: absolute;
   inset: 10px 10px auto;
@@ -342,6 +343,42 @@ button.icon {
   border-radius: 11px;
   background: var(--or);
   color: var(--dk);
+}
+/* In narrow views, the power goes below the output, thus the numbers fit beside the way back. A long name is cut first, then a long way back wraps. */
+@container panes (max-width: 560px) {
+  .top {
+    flex-wrap: nowrap;
+  }
+  .summary {
+    display: grid;
+    grid: auto auto / minmax(0, auto) auto;
+    flex: 0 1000 auto;
+    justify-content: end;
+    gap: 0;
+    min-width: 90px;
+    padding: 0 8px;
+    font-size: 13px;
+    line-height: 16px;
+    white-space: nowrap;
+    text-align: end;
+  }
+  .summary:has(i) {
+    min-width: 118px;
+  }
+  #summary[hidden] {
+    display: grid !important;
+  }
+  .summary b {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .summary span {
+    grid-area: 2 / 1;
+  }
+  .summary i {
+    grid-area: 1 / 2 / 3;
+    margin-inline-start: 8px;
+  }
 }
 .details {
   width: 344px;

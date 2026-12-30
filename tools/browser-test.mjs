@@ -1946,7 +1946,8 @@ await Promise.all([
       await page.click(`#views [value="${v}"]`);
       await drawn(page, 200);
       const [way, sum] = [await page.locator("#way").boundingBox(), await page.locator("#summary").boundingBox()];
-      check(`phone: the numbers do not cover the way back: ${v}`, sum.y >= way.y + way.height);
+      check(`phone: the numbers do not cover the way back: ${v}`, sum.x >= way.x + way.width);
+      check(`phone: the numbers are on the line of the way back: ${v}`, sum.y === way.y && sum.height === 36 && way.height === 36);
       const views = await page.locator(".panes").boundingBox();
       check(`phone: the way back is at the top: ${v}`, Math.abs(way.y - views.y - 10) < 2);
       const tops = await page.locator(".card:visible").evaluateAll((l) => l.map((c) => c.getBoundingClientRect().top));
