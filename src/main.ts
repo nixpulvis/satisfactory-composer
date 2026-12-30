@@ -32,7 +32,7 @@ import {
   SINK_POWER,
   hasPlan,
   isFluid,
-  itemName,
+  isGenerator,
   linkTo,
   perMinute,
   pieceOf,
@@ -41,7 +41,6 @@ import {
   planIn,
   powerAt,
   powerOf,
-  rateText,
   ratesOf,
   sinkPoints,
   type Port,
@@ -82,7 +81,9 @@ import { INSIDE, insideOf, type Inside } from "./inside";
 import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } from "./loaders";
 import { mendParts, readPlan } from "./mend";
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
+import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
+import { POWER, itemName, madeBy, purposeOf, rateText, tradeIn, unit } from "./power";
 import { ALTERNATES, BLUEPRINTS, MACHINERY, groupsOf, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import { SINK, SINK_NAME, STORAGE, STORAGE_NAME, isSink, sinkSource, sinkWithRoom, sinksIt, storageSource, sunkAt } from "./sinks";
@@ -107,6 +108,7 @@ import {
   comesAfter,
   limitText,
   outputRun,
+  rateOf,
   connect,
   fill,
   giveWork,
@@ -135,7 +137,6 @@ import {
   toFree,
   toSink,
   useBeside,
-  unit,
   work,
   type Outpost,
   type Place,
@@ -159,7 +160,33 @@ const sources = new Map<string, Source>(),
   files = new Map<string, OwnFile>();
 /** Another file with the same name came in. What the page knows about the old one does not count for it. */
 let edition = 0;
-const addSource = (key: string, name: string, blueprint: Blueprint, built?: number) => putSource({ key, name, blueprint, piece: pieceOf(blueprint), built });
+const addSource = (key: string, name: string, file: Blueprint, built?: number) => {
+  const blueprint = fuelled(file);
+  putSource({ key, name, blueprint, piece: pieceOf(blueprint), built });
+  raw.set(key, file);
+  // It is new, thus the ones with another fuel are new too.
+  for (const k of [...sources.keys()]) if (k !== key && baseOf(k) === key) burningSource(k);
+};
+/** Each blueprint as it is in its file, which does not say what its generators burn. */
+const raw = new Map<string, Blueprint>();
+/** A blueprint whose generators burn another fuel than the usual one. */
+function burningSource(key: string) {
+  const s = sources.get(baseOf(key)),
+    fuel = fuelIn(key),
+    file = raw.get(baseOf(key));
+  if (!s || s.missing || !file || !fuel || !fuelsOf(file).includes(fuel)) return;
+  const blueprint = fuelled(file, fuel);
+  putSource({ ...s, key, blueprint, piece: pieceOf(blueprint) });
+  return sources.get(key);
+}
+/** The same blueprint for a fuel that its generators can burn. */
+function withFuel({ key }: Source, fuel: string): Source | undefined {
+  const base = baseOf(key),
+    file = raw.get(base);
+  if (!file || !fuelsOf(file).includes(fuel)) return;
+  const k = fuelKey(base, file, fuel);
+  return sources.get(k) ?? burningSource(k);
+}
 function putSource(s: Source) {
   if (sources.has(s.key)) edition++;
   sources.set(s.key, s);
@@ -172,7 +199,7 @@ async function bring(loader: BlueprintLoader, keysFor: (name: string) => string[
   for (const { file, blueprint } of blueprints)
     for (const key of keysFor(file.name)) {
       const name = key.slice(5);
-      if (sources.get(key)?.missing && plan.places.some((p) => p.source === key)) found++;
+      if (sources.get(key)?.missing && plan.places.some((p) => baseOf(p.source) === key)) found++;
       addSource(key, name, blueprint);
       files.set(key, { ...file, name });
     }
@@ -196,7 +223,7 @@ async function bringFrom(list: OwnFile[]) {
 /** The files that a person picked. One goes to each blueprint of the plan that waits for this name, whatever its capitals. */
 const bringPicked = (added: Added[]) =>
   bring(new PickedFiles(added), (name) => {
-    const waiting = [...new Set(plan.places.map((p) => p.source))].filter((k) => sources.get(k)?.missing && sameName(k.slice(5), name)),
+    const waiting = [...new Set(plan.places.map((p) => baseOf(p.source)))].filter((k) => sources.get(k)?.missing && sameName(k.slice(5), name)),
       own = fileKey(name);
     return !waiting.length || files.has(own) ? [...new Set([...waiting, own])] : waiting;
   });
@@ -206,12 +233,14 @@ const parsed = (...steps: string[][]) => steps.flat().map((t): Plan => JSON.pars
 function putMissing(now: Pick<Plan, "places" | "links">, ...others: Pick<Plan, "places" | "links">[]) {
   for (const key of new Set(now.places.map((p) => p.source))) {
     if (!key.startsWith("file:")) continue;
-    const s = sources.get(key);
-    if (!s || s.missing) putSource(missingSource(key, key.slice(5), [now, ...others]));
+    const base = baseOf(key),
+      s = sources.get(base);
+    if (!s || s.missing) for (const k of new Set([base, key])) putSource(missingSource(k, base.slice(5), [now, ...others]));
+    else if (base !== key) burningSource(key);
   }
 }
 /** The blueprints of the person that are there, and not only their names. */
-const ownSources = () => [...sources.values()].filter((s) => s.key.startsWith("file:") && !s.missing);
+const ownSources = () => [...sources.values()].filter((s) => s.key.startsWith("file:") && baseOf(s.key) === s.key && !s.missing);
 
 // The page gets the example only when it needs it.
 let example: typeof import("./example") | undefined;
@@ -277,13 +306,13 @@ function fail(message = "") {
 
 const points = (item: string, n = 1) => `${number(sinkPoints(item) * n)} points`;
 const makes = (s: Source) =>
-  Object.entries(s.piece.net)
+  Object.entries(tradeIn(s.piece))
     .filter(([, v]) => v > 0)
     .map(([i, v]) => `${number(v)} ${itemName(i)}${unit(i)}`)
     .join(", ");
 /** What a row says about something that makes items: what goes in and what comes out, each with its rate, and its main product first. */
 function factsOf(net: Record<string, number>, main: string | undefined, power: number): Facts {
-  const text = (items: string[]) => items.map((i) => `${rateText(i, Math.abs(net[i]))} ${itemName(i)}`).join(" + "),
+  const text = (items: string[]) => items.map((i) => rateText(i, Math.abs(net[i])) + (i === POWER ? "" : ` ${itemName(i)}`)).join(" + "),
     items = Object.keys(net);
   return {
     needs: text(items.filter((i) => net[i] < 0)),
@@ -293,9 +322,8 @@ function factsOf(net: Record<string, number>, main: string | undefined, power: n
 }
 const sourceFacts = (s: Source): Facts => {
     const m = mineOf(s.key),
-      { net, makes: watts, notes } = s.piece,
-      facts = factsOf(net, mainItem(s), piecePower(s.piece));
-    if (watts) facts.makes = [`${number(watts)} MW`, facts.makes].filter(Boolean).join(" + ");
+      { notes } = s.piece,
+      facts = factsOf(tradeIn(s.piece), mainItem(s), piecePower(s.piece));
     // Without a recipe on its machines, a blueprint has no items. The notes say so.
     if (!facts.needs && !facts.makes) facts.needs = notes.join(" ") || "Makes nothing";
     if (m) return { ...facts, needs: kindOf(m.machine).name + (m.item === "Desc_Water" ? "" : `, ${m.purity} node`) };
@@ -303,7 +331,7 @@ const sourceFacts = (s: Source): Facts => {
   },
   recipeFacts = (recipe: string): Facts => {
     const { in: needs, out } = ratesOf(RECIPES[recipe]);
-    return factsOf(Object.fromEntries([...needs.map(([i, v]) => [i, -v]), ...out]), out[0][0], powerOf(RECIPES[recipe]));
+    return factsOf(tradeIn({ net: Object.fromEntries([...needs.map(([i, v]) => [i, -v]), ...out]), makes: madeBy(RECIPES[recipe]) }), purposeOf(recipe), powerOf(RECIPES[recipe]));
   },
   sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${SINK_POWER} MW` });
 // What the lists offer. Each kind of thing has one function for its row, and groupsOf has the order for all lists.
@@ -315,7 +343,7 @@ const mineOffer = (item: string): Offer => {
   recipeOffer = (recipe: string, machineName: string): Offer => ({
     kind: isAlternate(recipe) ? "alternate" : "machine",
     name: shortName(recipe),
-    words: [machineName, RECIPES[recipe].name, ...RECIPES[recipe].out.map(([i]) => itemName(i))].join("\n"),
+    words: [machineName, RECIPES[recipe].name, itemName(purposeOf(recipe)), ...RECIPES[recipe].out.map(([i]) => itemName(i))].join("\n"),
     facts: () => recipeFacts(recipe),
     source: () => machine(machineKey(recipe))!,
   }),
@@ -526,7 +554,7 @@ function newCard(c: Place | Outpost) {
 const drawn = () => ((outpostOf(plan, open) ?? plan).drawn = true);
 /** The files of the person that some places need. */
 const filesFor = (places: Place[]) => {
-  const used = new Set(places.map((p) => p.source));
+  const used = new Set(places.map((p) => baseOf(p.source)));
   return [...files].filter(([k]) => used.has(k)).map(([, f]) => f);
 };
 /** The plan as text. Without the files, it has the blueprints of the person only by their names. */
@@ -537,8 +565,10 @@ async function withSources({ places, links, files: own = [] }: Pick<Plan, "place
   fail((await bringFrom(own)).join(" "));
   putMissing({ places, links }, ...old);
   for (const p of places)
-    if (p.source.startsWith("example:")) fromExample(p.source.slice(8));
-    else if (p.source === SINK) sink();
+    if (p.source.startsWith("example:")) {
+      fromExample(baseOf(p.source).slice(8));
+      if (!sources.has(p.source)) burningSource(p.source);
+    } else if (p.source === SINK) sink();
     else if (p.source === STORAGE) storage();
     else mine(p.source) ?? machine(p.source);
   return places.filter((p) => sources.has(p.source));
@@ -602,7 +632,7 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
       const all = [JSON.stringify(plan), ...past, ...next];
       return {
         plan,
-        files: [...files].filter(([k]) => all.some((t) => t.includes(JSON.stringify(k)))),
+        files: [...files].filter(([k]) => all.some((t) => [k, k + "|"].some((q, i) => t.includes(i ? JSON.stringify(q).slice(0, -1) : JSON.stringify(q))))),
         past: past.splice(0),
         next: next.splice(0),
         open,
@@ -1029,7 +1059,11 @@ function candidates(item: string): Source[] {
 }
 /** The blueprints that need an item: those of the person, and then the example. */
 function users(item: string, alternates = false) {
-  const needs = (l: Source[]) => l.filter((s) => s.piece.net[item] < 0).sort((a, b) => a.name.localeCompare(b.name));
+  const needs = (l: Source[]) =>
+    l
+      .map((s) => withFuel(s, item) ?? s)
+      .filter((s) => s.piece.net[item] < 0)
+      .sort((a, b) => a.name.localeCompare(b.name));
   return [...needs(ownSources()), ...needs((example?.EXAMPLES ?? []).filter((g) => g.full && (alternates || !g.alt)).map((g) => fromExample(g.id)!))];
 }
 /** The best one that is not an alternate, because a person has to find those first. */
@@ -1694,7 +1728,7 @@ function showWay() {
             onclick: () => (left ? enter(id) : showNumbers()),
           },
           el("b", {}, name),
-          el("span", {}, `${number(powerIn(places))} MW`),
+          el("span", { title: madeIn(places) ? "The power that it needs, of the power that its generators make" : "" }, powerText(places)),
           ...(n && !i ? [el("i", { title: `${n} thing${n === 1 ? "" : "s"} to look at` }, String(n))] : []),
         );
       if (className === "outpost") b.style.setProperty("--tone", colorOf(plan, id!));
@@ -1794,7 +1828,10 @@ function countText(places: Place[]) {
     [blueprints, machines] = [sum(false), sum(true)];
   return [...(blueprints || !machines ? [counted(blueprints, "blueprint")] : []), ...(machines ? [counted(machines, "machine")] : [])].join(", ");
 }
-const powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].power, 0),
+const madeIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].makes, 0),
+  /** The power that some places need, and how much their generators make. */
+  powerText = (places: Place[]) => number(powerIn(places)) + (madeIn(places) ? ` of ${number(madeIn(places))}` : "") + " MW",
+  powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].power, 0),
   counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
   /** One that is not in a blueprint: a machine, a miner, a pump or a sink. */
   isSingle = (p: Place) => !!recipeOf(p.source) || !!mineOf(p.source) || p.source === SINK || p.source === STORAGE;
@@ -1926,6 +1963,7 @@ function showGraph() {
         name: itemName(item),
         rate: rateText(item, rates.get(item)!),
         fluid: isFluid(item),
+        free: item === POWER,
         joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
       }));
     },
@@ -1965,7 +2003,7 @@ function showGraph() {
           out,
           s.missing
             ? knownItems(s.piece, out).map((item) => [item, 0])
-            : Object.entries(s.piece.net)
+            : Object.entries(tradeIn(s.piece))
                 .filter(([, v]) => v > 0 === out)
                 .map(([item, v]) => [item, Math.abs(v) * (result.runs[c.id] ?? 0)]),
         ).map((q) => (s.missing ? { ...q, rate: "" } : q));
@@ -2005,7 +2043,7 @@ function showGraph() {
         // The output is the most that it makes, thus the card shows both numbers if it makes less.
         const run = result.runs[c.id] ?? 0,
           full = run > all * 0.9995;
-        return { ...o, held: heldText(c.id, true), set: full || rateText(o.item, c.goal!.rate), ...(!full && { rate: number(run * s.piece.net[o.item]) }) };
+        return { ...o, held: heldText(c.id, true), set: full || rateText(o.item, c.goal!.rate), ...(!full && { rate: number(run * rateOf(s, o.item)) }) };
       }),
     };
   });
@@ -2619,12 +2657,32 @@ function recipeField(p: Place, recipe: string) {
               has = (id: string) => s.piece.ports.some((q) => q.id === id);
             p.source = s.key;
             plan.links = plan.links.filter((l) => (l.from !== p.id || has(l.fromPort)) && (l.to !== p.id || has(l.toPort)));
-            if (p.goal && !(s.piece.net[p.goal.item] > 0)) delete p.goal;
+            if (p.goal && !(rateOf(s, p.goal.item) > 0)) delete p.goal;
           }),
       },
       ...recipes.map((r) => el("option", { value: r, selected: r === recipe }, RECIPES[r].name)),
     );
-  return field("Recipe", select, true);
+  return field(isGenerator(RECIPES[recipe].machine) ? "Fuel" : "Recipe", select, true);
+}
+/** What the generators of a blueprint burn. The game does not save it in the file. The connections stay for the items that the new fuel needs too. */
+function fuelField(p: Place, fuels: string[]) {
+  const s = sourceOf(p),
+    select = el(
+      "select",
+      {
+        id: "fuel",
+        onchange: () =>
+          change(() => {
+            const to = withFuel(s, select.value);
+            if (!to) return;
+            p.source = to.key;
+            plan.links = plan.links.filter((l) => (l.from !== p.id || to.piece.net[l.item] > 0) && (l.to !== p.id || to.piece.net[l.item] < 0));
+            if (p.goal && !(rateOf(to, p.goal.item) > 0)) delete p.goal;
+          }),
+      },
+      ...fuels.map((i) => el("option", { value: i, selected: i === (fuelIn(p.source) ?? fuels[0]) }, itemName(i))),
+    );
+  return field("Fuel", select, true);
 }
 /** If a place makes all of the output that the person set. */
 const makesAll = (p: Place) => (result.runs[p.id] ?? 0) > (outputRun(p, sourceOf(p)) ?? Infinity) * 0.9995;
@@ -2634,7 +2692,7 @@ function notMade(p: Place, item: string): number {
     { speed } = result.copies[p.id];
   if (p.goal?.item !== item || !outputRun(p, sourceOf(p)) || makesAll(p) || (p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995)) return 0;
   // What comes before it can hold it back too.
-  return why && comesAfter(plan, why.id, p.id) ? 0 : p.goal.rate - sourceOf(p).piece.net[item] * (result.runs[p.id] ?? 0);
+  return why && comesAfter(plan, why.id, p.id) ? 0 : p.goal.rate - rateOf(sourceOf(p), item) * (result.runs[p.id] ?? 0);
 }
 /** The other place that says how large the factory after this one is: with its output or its count, or without them with its clock speed. */
 function sizedBy(p: Place): Place | undefined {
@@ -2657,7 +2715,7 @@ const button = (text: string, onclick: () => void, props: Record<string, unknown
 function free(p: Place) {
   delete p.limit;
   delete p.clock;
-  if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: sourceOf(p).piece.net[p.goal.item], auto: true, most: true };
+  if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: rateOf(sourceOf(p), p.goal.item), auto: true, most: true };
 }
 /** The outputs, the counts and the clock speeds that the person set. */
 function constraints(places: Place[]): Node[] {
@@ -2696,7 +2754,7 @@ function constraints(places: Place[]): Node[] {
 }
 /** One clock speed for all that the person chose. */
 function sharedClock(places: Place[]): Node[] {
-  const some = places.filter((p) => Object.values(sourceOf(p).piece.net).some((v) => v > 0));
+  const some = places.filter((p) => Object.values(tradeIn(sourceOf(p).piece)).some((v) => v > 0));
   if (!some.length) return [];
   const top = Math.min(...some.map((p) => topSpeed(sourceOf(p)))),
     same = <T>(f: (p: Place) => T) => (some.every((p) => f(p) === f(some[0])) ? f(some[0]) : undefined),
@@ -2859,7 +2917,7 @@ function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string)
   return el(
     "li",
     {},
-    row([el("span", {}, itemName(i)), ...(links.length === 1 ? links.map(one) : links.length ? [] : [connect])], rateText(i, rate) + (more ? `, ${more}` : "")),
+    row([el("span", {}, itemName(i)), ...(links.length === 1 ? links.map(one) : links.length || i === POWER ? [] : [connect])], rateText(i, rate) + (more ? `, ${more}` : "")),
     ...(links.length > 1 ? links.map((l) => row([one(l)], rateText(i, result.flows[l.id] ?? 0))) : []),
     ...(rest ? [rest] : []),
   );
@@ -3117,7 +3175,8 @@ function placeDetails(p: Place): Node[] {
     recipe = recipeOf(p.source),
     { copies, speed } = result.copies[p.id],
     feeders = onlyFor(plan, sources, p.id).length,
-    made = Object.keys(s.piece.net).filter((i) => s.piece.net[i] > 0),
+    made = Object.keys(tradeIn(s.piece)).filter((i) => rateOf(s, i) > 0),
+    fuels = raw.has(baseOf(p.source)) ? fuelsOf(raw.get(baseOf(p.source))!) : [],
     needed = Object.keys(s.piece.net).filter((i) => s.piece.net[i] < 0),
     { machines, power, makes } = result.load[p.id],
     size = [...(m || recipe || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${number(power)} MW`] : []), ...(makes ? [`makes ${number(makes)} MW`] : [])].join(
@@ -3138,19 +3197,19 @@ function placeDetails(p: Place): Node[] {
 
   // What it must make, and how many there can be.
   const item = p.goal?.item ?? made[0],
-    fields = el("div", { className: "fields" }, ...(recipe ? [recipeField(p, recipe)] : []));
+    fields = el("div", { className: "fields" }, ...(recipe ? [recipeField(p, recipe)] : []), ...(fuels.length > 1 ? [fuelField(p, fuels)] : []));
   let which: HTMLSelectElement | undefined;
   if (made.length > 1) {
     which = el(
       "select",
-      { id: "goal-item", onchange: () => p.goal && change(() => Object.assign(p.goal!, { item: which!.value, ...(p.goal!.auto && { rate: s.piece.net[which!.value] }) })) },
+      { id: "goal-item", onchange: () => p.goal && change(() => Object.assign(p.goal!, { item: which!.value, ...(p.goal!.auto && { rate: rateOf(s, which!.value) }) })) },
       ...made.map((i) => el("option", { value: i, selected: i === item }, itemName(i))),
     );
     fields.append(field("Item", which, true));
   }
   // Without a number of the person, the field shows what it makes for the others.
   const feeds = feedsOthers(plan, sources, p.id),
-    amount = s.piece.net[item] * (result.runs[p.id] ?? 0),
+    amount = rateOf(s, item) * (result.runs[p.id] ?? 0),
     leave = `Leave it empty to make as much as ${feeds ? "the others need" : "possible"}`,
     // What an empty field means.
     // If a clock speed sets the size, the green numbers in the graph say enough.
@@ -3172,7 +3231,7 @@ function placeDetails(p: Place): Node[] {
             (v) => {
               const i = which?.value ?? item;
               // At the end of a line, no other blueprint says how much is needed (giveWork takes this away in the middle of one).
-              p.goal = v ? { item: i, rate: v } : { item: i, rate: s.piece.net[i], auto: true, most: true };
+              p.goal = v ? { item: i, rate: v } : { item: i, rate: rateOf(s, i), auto: true, most: true };
             },
             {
               check: (v) => (v > 0 || Number.isNaN(v) ? undefined : `This must be more than 0. ${leave}.`),
@@ -3292,7 +3351,7 @@ function placeDetails(p: Place): Node[] {
   if (speed > 1.00001) settings.push(el("p", { className: "soft", id: "shards" }, counted(pieceShards(s.piece, speed) * copies, "Power Shard")));
   if (m) settings.push(el("div", { className: "fields" }, ...mineFields(p, m)));
 
-  const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)),
+  const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(rateOf(s, i)) * (result.runs[p.id] ?? 0)),
     rows = (title: string, l: string[], out: boolean) => (l.length ? [el("h3", {}, title), el("ul", { className: "items" }, ...l.map((i) => row(i, out)))] : []);
   const parts: Node[] = [...settings, ...rows("Outputs", made, true), ...rows("Needs", needed, false)];
   if (needed.some((i) => !plan.links.some((l) => l.to === p.id && l.item === i) && standardFor(p)(i)))
@@ -3371,7 +3430,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(stores ? [counted(stores, STORAGE_NAME)] : []),
         counted(machines, "machine"),
         `${number(powerIn(places))} MW`,
-        ...(sum((p) => result.load[p.id].makes) ? [`makes ${number(sum((p) => result.load[p.id].makes))} MW`] : []),
+        ...(madeIn(places) ? [`makes ${number(madeIn(places))} MW`] : []),
       ].join(", "),
     );
   };

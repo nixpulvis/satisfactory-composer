@@ -4,10 +4,8 @@ import {
   BELTS,
   MOST_CLOCK,
   PIPES,
-  RECIPES,
   copiesOf,
   isFluid,
-  itemName,
   markFor,
   mostSpeed,
   number,
@@ -15,7 +13,6 @@ import {
   shortfalls,
   sinkPoints,
   solve,
-  unit,
   type Goal,
   type Piece,
   type Port,
@@ -24,6 +21,7 @@ import {
 import { recipeOf } from "./machines.ts";
 import { mineOf } from "./mines.ts";
 import { isSink, sinkWithRoom, sinksIt, sunkAt, whyNotSunk } from "./sinks.ts";
+import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import type { Vec3 } from "./router.ts";
 import { bundlesAt, outpostOf, pathTo, shownAs, tradeOf, type Bundle, type Level } from "./outposts.ts";
@@ -182,8 +180,12 @@ export const limitText = (p: Place, output = false) =>
     ? `${number(p.goal!.rate)}${unit(p.goal!.item)} of ${itemName(p.goal!.item)}`
     : `${number(p.limit!)} ${copyWord(p, p.limit!)}` + (p.clock === undefined ? "" : ` at ${number(p.clock * 100)}%`);
 /** How much of a place makes the output that the person set. */
-export const outputRun = ({ goal }: Place, { piece: { net } }: Source) => (goal && !goal.most && net[goal.item] > 0 ? goal.rate / net[goal.item] : undefined);
+export const outputRun = ({ goal }: Place, s: Source) => (goal && !goal.most && rateOf(s, goal.item) > 0 ? goal.rate / rateOf(s, goal.item) : undefined);
+/** What one copy makes of an item in a minute, or its power in MW. Below 0 is what it needs. */
+export const rateOf = ({ piece }: Source, item: string): number => tradeIn(piece)[item] ?? 0;
 
+/** For the solver, power is an item as each other. */
+const pieceIn = ({ piece }: Source): Piece => (piece.makes > 0 ? { ...piece, net: tradeIn(piece) } : piece);
 export function work(plan: Plan, sources: Sources): Result {
   const places = plan.places.filter((p) => sources.has(p.source)),
     of = (id: string) => sources.get(plan.places.find((p) => p.id === id)!.source)!,
@@ -199,11 +201,11 @@ export function work(plan: Plan, sources: Sources): Result {
       if (of(p.id).missing) return;
       if (!p.goal || !passes(p)) return p.goal;
       if (places.some((q) => q.goal && !passes(q) && comesAfter(plan, p.id, q.id))) return;
-      return { item: p.goal.item, rate: sources.get(p.source)!.piece.net[p.goal.item], most: true };
+      return { item: p.goal.item, rate: rateOf(sources.get(p.source)!, p.goal.item), most: true };
     },
     stops = places.map((p) => ({
       id: p.id,
-      piece: sources.get(p.source)!.piece,
+      piece: pieceIn(sources.get(p.source)!),
       limit: Math.min(count(p), output(p)) < Infinity ? Math.min(count(p), output(p)) : undefined,
       // A clock speed that the person set is used, if nothing else says how large the factory is.
       full: p.clock === undefined ? undefined : clock(p),
@@ -262,7 +264,7 @@ export function work(plan: Plan, sources: Sources): Result {
             id: q.id,
             copies: copiesOf(q.run, { clock: clock(p) }).copies,
             speed: p.limit ? q.run / p.limit : Infinity,
-            ...(output(p) < count(p) && { rate: q.run * sources.get(p.source)!.piece.net[p.goal!.item] }),
+            ...(output(p) < count(p) && { rate: q.run * rateOf(sources.get(p.source)!, p.goal!.item) }),
           };
         }),
       };
@@ -291,7 +293,7 @@ export function work(plan: Plan, sources: Sources): Result {
       problems.push({
         place: p.id,
         text:
-          `${name} makes only ${number(s.reached[p.id] * p.goal.rate)} of ${number(p.goal.rate)} ${itemName(p.goal.item)}/min` +
+          `${name} makes only ${number(s.reached[p.id] * p.goal.rate)} of ${p.goal.item === POWER ? `${number(p.goal.rate)} MW` : `${number(p.goal.rate)} ${itemName(p.goal.item)}/min`}` +
           (why.length ? `, because ${why.join(" and ")}.` : "."),
         short: by.length > 0,
       });
@@ -300,7 +302,8 @@ export function work(plan: Plan, sources: Sources): Result {
   for (const p of places) {
     const { piece, name } = of(p.id),
       left = s.spare[p.id],
-      made = Object.keys(piece.net).filter((i) => piece.net[i] > 0),
+      net = tradeIn(piece),
+      made = Object.keys(net).filter((i) => net[i] > 0),
       inLoop = plan.links.some((l) => l.to === p.id && comesAfter(plan, p.id, l.from));
     if (p.goal?.auto && inLoop && s.runs[p.id] < 0.001 && !places.some((q) => q.limit === 0))
       problems.push({ place: p.id, text: `${name} is in a loop that uses more than it makes, so it can't run. Connect another source for one of its inputs.` });
@@ -316,7 +319,7 @@ export function work(plan: Plan, sources: Sources): Result {
     // A machine with two products stops when one of them has no place to go.
     for (const i of made) {
       if (made.length < 2 || i === p.goal?.item || !(left[i] > 0.01) || !plan.links.some((l) => l.from === p.id && l.item === i)) continue;
-      const other = made.find((q) => q !== i && !(left[q] > 0.01)),
+      const other = made.find((q) => q !== i && q !== POWER && !(left[q] > 0.01)),
         // A fluid can go to a sink as what is made from it.
         product = plan.links
           .filter((l) => !sinkPoints(i) && l.from === p.id && l.item === i && sources.has(plan.places.find((q) => q.id === l.to)!.source))
@@ -459,22 +462,28 @@ export function connect(plan: Plan, sources: Sources, from: Place, to: Place, it
   plan.links.push({ id: newId(plan.links), from: from.id, fromPort: out.id, to: to.id, toPort: into.id, item });
 }
 
-/** What a blueprint is for: the first product of one of its machines that it does not use itself. */
-export function mainItem({ piece: { machines, net } }: Source): string | undefined {
-  return machines.map((g) => RECIPES[g.recipe].out[0][0]).find((i) => net[i] > 0) ?? Object.keys(net).find((i) => net[i] > 0);
+/** What a blueprint is for: the first product of one of its machines that it does not use itself. If there is none, it is the power. */
+export function mainItem({ piece: { machines, net, makes } }: Source): string | undefined {
+  return machines.map((g) => purposeOf(g.recipe)).find((i) => net[i] > 0) ?? (makes > 0 ? POWER : Object.keys(net).find((i) => net[i] > 0));
 }
-/** If a place makes something for others. What only comes back, such as water, is not what the blueprint is for. A sink takes only what is left, thus it gives no work. */
-export const feedsOthers = (plan: Plan, sources: Sources, id: string) => plan.links.some((l) => l.from === id && !comesBack(plan, sources, l) && !toSink(plan, sources, l));
+/**
+ * If a place makes something for others. What only comes back, such as water, is not what the blueprint is for. A sink takes only what is left, thus it
+ * gives no work. A power plant is always the end of a line: nobody makes it larger for its waste.
+ */
+export const feedsOthers = (plan: Plan, sources: Sources, id: string) => {
+  const s = sources.get(plan.places.find((p) => p.id === id)!.source);
+  return !(s && mainItem(s) === POWER) && plan.links.some((l) => l.from === id && !comesBack(plan, sources, l) && !toSink(plan, sources, l));
+};
 /** Each blueprint that feeds nothing has work of its own: as much as the limits permit, until the person says how much it should make. */
 export function giveWork(plan: Plan, sources: Sources) {
   const old = new Map(plan.places.map((p) => [p.id, p.goal])),
     /** The page keeps the item, if the blueprint still makes it. A number in a plan from before stays only where the factory would change without it. */
     workOf = (p: Place, s: Source, item: string): Place["goal"] => {
       const was = old.get(p.id);
-      if (was?.auto && s.piece.net[was.item] > 0) item = was.item;
-      const rate = s.piece.net[item],
+      if (was?.auto && rateOf(s, was.item) > 0) item = was.item;
+      const rate = rateOf(s, item),
         held = p.clock !== undefined || plan.places.some((q) => q.limit !== undefined && comesAfter(plan, q.id, p.id));
-      if (was?.auto && !was.most && s.piece.net[was.item] > 0 && (held || Math.abs(was.rate - rate) > 1e-3)) return was;
+      if (was?.auto && !was.most && rateOf(s, was.item) > 0 && (held || Math.abs(was.rate - rate) > 1e-3)) return was;
       return { item, rate, auto: true, most: true };
     };
   for (const p of plan.places) {
@@ -719,7 +728,7 @@ export const toSink = (plan: Plan, sources: Sources, l: Joint) => isSink(sources
 function comesBack(plan: Plan, sources: Sources, l: Joint) {
   const { machines } = sources.get(plan.places.find((p) => p.id === l.from)!.source)!.piece,
     // The first product of a recipe is what it is for.
-    main = machines.some((g) => RECIPES[g.recipe].out[0][0] === l.item);
+    main = machines.some((g) => purposeOf(g.recipe) === l.item);
   return !main && comesAfter(plan, l.to, l.from);
 }
 /** The connections that go in before others with the same item: what comes back, and what a machine only has left beside its product. */
@@ -874,7 +883,7 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
   if (isSink(sources.get(p.source))) return rowsHeight(sunkAt(plan, id).length, 0);
   const { piece, missing } = sources.get(p.source)!;
   if (missing) return rowsHeight(knownItems(piece, false).length, knownItems(piece, true).length);
-  const v = Object.values(piece.net),
+  const v = Object.values(tradeIn(piece)),
     out = v.filter((n) => n > 0).length;
   return rowsHeight(v.length - out, out);
 }
