@@ -52,7 +52,7 @@ export function createTabs<Visit>(box: HTMLElement, key: string, from: string, p
       } catch (e) {
         // Where the storage is not permitted, the person chose that. But they don't know that it is full.
         if (!told && e instanceof DOMException && e.name === "QuotaExceededError")
-          page.fail("The browser has no space left for your plans. Save this one as a file, from the menu.");
+          page.fail("The browser has no space left for your plans. Save this one as a file, with the button at the top left.");
         told = true;
       }
     },

@@ -76,14 +76,36 @@ select {
   background: var(--deep);
   color: #fff;
 }
-/* One tab for each plan. */
-.plans {
+/* What a person does with the plan, and then one tab for each plan. */
+.head {
   grid-column: 1 / -1;
+  display: flex;
+  border-bottom: 1px solid #34363f;
+}
+.files-of-plan {
+  flex: none;
+  display: flex;
+  border-inline-end: 1px solid #34363f;
+}
+.files-of-plan .icon {
+  justify-content: center;
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-color: transparent;
+  border-radius: 0;
+}
+.files-of-plan :focus-visible,
+.files-of-plan input:focus-visible + span {
+  outline-offset: -3px;
+}
+.plans {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: stretch;
   overflow-x: auto;
   scrollbar-width: none;
-  border-bottom: 1px solid #34363f;
 }
 .plans button {
   flex: none;
@@ -367,7 +389,7 @@ button.icon {
 #menu:popover-open {
   display: grid;
 }
-#menu :is(button, span) {
+#menu button {
   width: 100%;
   border-color: transparent;
 }
@@ -376,8 +398,6 @@ button.icon {
   gap: 2px;
   max-width: 230px;
   padding-block: 8px;
-  border-top-color: #4d505c;
-  border-radius: 0;
   text-align: start;
 }
 #chained b {

@@ -27,6 +27,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Copy and paste with the usual keys, also from one plan to another. A copy keeps the connections between the blueprints that you chose together.
 - Open a blueprint, as you open an outpost, to see its machines, what each one needs and makes, and one copy of it in 3D.
 - Keep several plans in tabs. Click the name of the open tab to rename it. Composer asks before a plan closes, unless it is empty, and Undo brings back one that you just closed.
+- Open, save and share a plan with the buttons at the top left. A saved plan is a file on your computer.
 - Share a plan with a link that has the whole plan in it. No server keeps it. Your own blueprint files can go along, or only their names. Then the link is short, and the other person adds the files. Each file goes to the blueprint with its name.
 - Turn on Chained power in the menu to have the machines pass power on, without poles. It needs the research Upgraded Power Connectors. Your own blueprints stay as they are.
 

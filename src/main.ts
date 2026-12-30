@@ -3425,7 +3425,6 @@ $("chained").onclick = () => {
   shapes.clear();
   show();
 };
-$("clear").onclick = () => change(() => (plan = { places: [], links: [] }));
 function savePlan(withFiles = true) {
   const a = el("a", { href: URL.createObjectURL(new Blob([toFile(withFiles)], { type: "application/json" })), download: `${tabs.name()}.json` });
   a.click();

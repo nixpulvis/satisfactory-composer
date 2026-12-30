@@ -94,6 +94,15 @@ const closePlan = async (page, which = ".tab:has([aria-current]) .close") => {
   await page.click(".sure [value=close]");
   await page.waitForFunction((c) => !c.isConnected, cross);
 };
+/** Remove all that is in the plan. The plan itself stays. */
+const removeCards = async (page) => {
+  while (await page.evaluate(() => document.querySelector("#close").checkVisibility())) await page.click("#close");
+  for (let n = await page.locator(".card").count(); n; n--) {
+    await page.locator(".card .name").first().click();
+    await page.keyboard.press("Delete");
+    await page.waitForFunction((n) => document.querySelectorAll(".card").length < n, n);
+  }
+};
 /** What several visits do with the page of the app. */
 const toolsOf = (page) => {
   const text = (id) => page.locator(id).innerText(),
@@ -119,10 +128,7 @@ const toolsOf = (page) => {
       await page.keyboard.type(name);
       await page.locator(".choices b", { hasText: new RegExp(`^${name}$`) }).click();
     },
-    clear = async () => {
-      await page.click("#menu-button");
-      await page.click("#clear");
-    },
+    clear = () => removeCards(page),
     press = (name) => page.locator(".card .name", { hasText: name }).click(),
     more = () => page.evaluate(() => document.querySelectorAll("#chosen details").forEach((d) => (d.open = true))),
     saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
@@ -1068,10 +1074,10 @@ await Promise.all([
     check(`stays: another mine moves nothing: ${await moved(order, n)}`, mines === 2 && !(await moved(order, n)));
     // A file has the whole layout: it comes back in an empty plan.
     const text = JSON.stringify({ planner: 1, ...(await saved()) });
-    const [download] = await Promise.all([page.waitForEvent("download"), page.evaluate(() => document.querySelector("#save").click())]),
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click("#save")]),
       file = await download.path(),
       kept = await saved();
-    await page.evaluate(() => document.querySelector("#clear").click());
+    await removeCards(page);
     await page.setInputFiles("#open", file);
     await page.waitForSelector(".card");
     await placed(page);
@@ -1571,11 +1577,30 @@ await Promise.all([
     },
     async (page) => {
       await page.waitForSelector(".card");
-      await page.click("#menu-button");
-      await page.click("#clear");
+      await removeCards(page);
       const [live, own] = await page.evaluate(() => ["", "/pr-preview/pr-8/"].map((k) => JSON.parse(localStorage[`satisfactory-composer${k} plan b`]).places.length));
       check("tabs preview: has a copy of all plans", live === 1 && own === 0 && (await page.locator(".tab").count()) === 2);
     },
+  ),
+  ...[390, 1400].map((width) =>
+    visit(`top bar ${width}`, "", { width, height: 800 }, async (page) => {
+      const at = await page.evaluate(() =>
+        [document.querySelector("#open + span"), ...["#save", "#share", ".tab", "#new-plan"].map((q) => document.querySelector(q))].map((e) => {
+          const { left, right, top, height } = e.getBoundingClientRect();
+          return { left, right, middle: top + height / 2 };
+        }),
+      );
+      check(
+        `top bar ${width}: Open, Save and Share are in one line before the tabs: ${at.map((q) => Math.round(q.left))}`,
+        at.every((q, i) => !i || (q.left >= at[i - 1].right - 0.5 && Math.abs(q.middle - at[0].middle) < 1)) && at.at(-1).right <= width,
+      );
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("#open + span")]);
+      check(`top bar ${width}: Open asks for a file`, !chooser.isMultiple());
+      const [download] = await Promise.all([page.waitForEvent("download"), page.click("#save")]);
+      check(`top bar ${width}: Save gives a file with the name of the plan`, download.suggestedFilename() === "Plan 1.json");
+      await page.click("#share");
+      check(`top bar ${width}: Share opens the link`, await page.locator("#share-link").isVisible());
+    }),
   ),
   visit("both views", "", { width: 1400, height: 900 }, async (page) => {
     await page.click("#example");
@@ -2345,7 +2370,6 @@ await Promise.all([
       /** What must be the same for the other person. */
       core = ({ places, links }) => JSON.stringify([places.map(({ id, source, x, y, z, turn, node, goal, limit }) => [id, source, x, y, z, turn, node, goal, limit]), links]),
       share = async (withFiles) => {
-        await page.click("#menu-button");
         await page.click("#share");
         if (withFiles !== undefined) await page.setChecked("#share-files", withFiles);
         await page.waitForSelector("#copy-link:enabled");
