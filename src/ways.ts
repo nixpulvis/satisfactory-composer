@@ -482,7 +482,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       return [0, 2].map((k) => [Math.min(...b.map((q) => q.min[k])), Math.max(...b.map((q) => q.max[k]))]);
     },
     // The deck starts in front of the side where the first belt comes out. It is on the grid.
-    gate = (id: string, { at, out: [dx, dz] }: End, more = 0): Vec2 => {
+    gate = (id: string, { at, out: [dx, dz] }: End, more: number): Vec2 => {
       const [x, z] = area(id),
         // More of it where belts part.
         room = (split ? ROOM + SPLIT : ROOM) + more,
@@ -509,7 +509,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     // The belts of a line part in front of its end, to all rows. The next line to the same side ends behind them.
     const side = (l: Strand) => ends(l)!.to.out.join(),
       before = asks.slice(0, i).filter((o) => o.to === to && side(o.links[0]) === side(links[0]) && o.links.length > 1);
-    return gatesOf(from, to, links[0], before.length * BEHIND);
+    return gatesOf(from, to, links, before.length * BEHIND);
   });
   asks.forEach(({ from, to, links }, i) => {
     const near = gates.filter((_, k) => k !== i).flat();
@@ -637,9 +637,20 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
   }
 
   /** The two ends of the deck. A step that is smaller than the deck is not a corner. */
-  function gatesOf(from: string, to: string, first: Strand, more: number): [Vec2, Vec2] {
-    const e = ends(first)!,
-      [p, q] = [gate(from, e.from), gate(to, e.to, more)];
+  /**
+   * Where a resource line starts and ends. At an outpost, it can go on over what is there, up to the blueprint that it is for, or stay at the edge.
+   * The belts and the pipes on it are then as short as possible, from opening to opening.
+   */
+  function gatesOf(from: string, to: string, links: Strand[], more: number): [Vec2, Vec2] {
+    const all = links.map((l) => ({ l, e: ends(l)! })),
+      [first] = all,
+      starts = [...(place.has(from) ? [] : all.map(({ l, e }) => gate(l.from, e.from, 0))), gate(from, first.e.from, 0)],
+      stops = [...(place.has(to) ? [] : all.map(({ l, e }) => gate(l.to, e.to, more))), gate(to, first.e.to, more)],
+      length = (p: Vec2, q: Vec2) => all.reduce((sum, { l, e }) => sum + far([front(l.from, e.from), p]) + far([p, q]) + far([q, front(l.to, e.to)]), 0);
+    const [p, q] = starts
+      .flatMap((p) => stops.map((q): [Vec2, Vec2] => [p, [...q]]))
+      .map((g) => ({ g, v: length(...g) }))
+      .reduce((a, b) => (b.v < a.v - 0.1 ? b : a)).g;
     for (const k of [0, 1] as const) if (Math.abs(p[k] - q[k]) <= DECK.wide) q[k] = p[k];
     return [p, q];
   }
