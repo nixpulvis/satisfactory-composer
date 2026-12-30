@@ -144,6 +144,14 @@ const toolsOf = (page) => {
     };
   return { text, total, shut, add, clear, press, more, saved, card, pull, sums, drop };
 };
+/** Copy and paste what is chosen, without the clipboard. All pages share that one, thus only the visit "app" uses it. */
+const copyHere = (page) =>
+  page.evaluate(() => {
+    const clipboardData = new DataTransfer(),
+      fire = (type) => document.body.dispatchEvent(new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true }));
+    fire("copy");
+    fire("paste");
+  });
 const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
 await Promise.all([
@@ -571,8 +579,7 @@ await Promise.all([
     check(`outposts: the factory keeps its step: ${await step()}`, (await step()) === "1" && steps.spread === 1 && steps.outposts[0].spread === 4);
     await page.click('#views [value="graph"]');
     await works.locator(".name").click();
-    await page.click("#copy");
-    await page.keyboard.press("Control+v");
+    await copyHere(page);
     await page.waitForFunction(() => document.querySelectorAll(".card.outpost").length === 2);
     check("outposts: copy", (await works.count()) === 2 && (await saved()).places.length === 14);
     await page.keyboard.press("Delete");
@@ -947,13 +954,7 @@ await Promise.all([
     await page.locator(".choices button", { hasText: /^Computer/ }).first().click(); // prettier-ignore
     await placed(page);
     check(`stays: a new blueprint moves nothing: ${await moved(first)}`, (await saved()).places.length === 12 && !(await moved(first)));
-    // Without the clipboard, because another test uses that at the same time.
-    await page.evaluate(() => {
-      const clipboardData = new DataTransfer(),
-        fire = (type) => document.body.dispatchEvent(new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true }));
-      fire("copy");
-      fire("paste");
-    });
+    await copyHere(page);
     await page.waitForFunction(() => JSON.parse(localStorage["satisfactory-composer"]).places.length === 13);
     await placed(page);
     check("stays: a copy stands in nothing else", (await saved()).places.length === 13 && !(await page.locator(".card.warned").count()) && !(await moved(first)));
