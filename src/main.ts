@@ -3400,10 +3400,14 @@ const inOrder = (what: Reflow) => {
   else if (what === "all" || !withOutposts()) delete plan.manual;
   else plan.reflow = what;
 };
+const reflowNow = (what: Reflow) => {
+  change(() => inOrder(what));
+  whenPlaced(resetView);
+};
 // Its name opens the settings, and the parts do it.
 const reflowButton = splitButton("Reflow", undefined, [
-  { name: "Here", label: "Reflow here", run: () => change(() => inOrder("level")) },
-  { name: "All", label: "Reflow all", run: () => change(() => inOrder("all")) },
+  { name: "Here", label: "Reflow here", run: () => reflowNow("level") },
+  { name: "All", label: "Reflow all", run: () => reflowNow("all") },
 ]);
 reflowButton.main.id = "reflow-name";
 reflowButton.main.ariaLabel = "Reflow settings";
@@ -3414,19 +3418,13 @@ $("reflow").append(reflowButton.whole);
 {
   const input = $<HTMLInputElement>("spread");
   Object.assign(input, { min: SPREAD.least, max: SPREAD.most, step: 1 });
-  // One drag over some steps is one change to undo.
+  // A setting moves nothing. Here and All use it. One drag over some steps is one change to undo.
   let going = false;
   input.oninput = () => {
-    change(() => {
-      inOrder("level");
-      (outpostOf(plan, open) ?? plan).spread = +input.value;
-    }, !going);
+    change(() => ((outpostOf(plan, open) ?? plan).spread = +input.value), !going);
     going = true;
   };
-  input.onchange = () => {
-    going = false;
-    whenPlaced(resetView);
-  };
+  input.onchange = () => (going = false);
 }
 $("chained").ariaPressed = String(chained);
 $("chained").onclick = () => {

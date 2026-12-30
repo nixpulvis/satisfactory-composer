@@ -64,11 +64,12 @@ const visitNow = async (what, address, options, f) => {
 };
 /** Wait until the layout is there: the page works it out beside all else. */
 const placed = (page) => page.waitForSelector("#model:not([aria-busy=true])", { state: "attached", timeout: 60000 });
-/** Set the slider in the settings of Reflow, and close them. */
+/** Set the slider in the settings of Reflow, close them, and press Here. */
 const setSpread = async (page, v) => {
   await page.click("#reflow-name");
   await page.locator("#spread").fill(v);
   await page.keyboard.press("Escape");
+  await page.click("#arrange");
 };
 /** While window.held is a list, the answers of the worker wait in it. Thus a test can look at the busy page, however fast the computer is. */
 const holdWorker = () => {
@@ -616,7 +617,10 @@ await Promise.all([
     check("outposts: also to less space", only(await spots(), factory, "o1"));
     await page.click("#undo");
     await placed(page);
-    check("outposts: Undo takes one step of it back", JSON.stringify(await spots()) === JSON.stringify(wide) && (await step()) === "4");
+    check("outposts: Undo of Here keeps the setting", JSON.stringify(await spots()) === JSON.stringify(wide) && (await step()) === "0");
+    await page.click("#undo");
+    await placed(page);
+    check("outposts: the next Undo is for the setting", JSON.stringify(await spots()) === JSON.stringify(wide) && (await step()) === "4");
     await way.locator("button").first().click();
     const steps = await saved();
     check(`outposts: the factory keeps its step: ${await step()}`, (await step()) === "1" && steps.spread === 1 && steps.outposts[0].spread === 4);
@@ -1012,7 +1016,7 @@ await Promise.all([
     await placed(page);
     check("room: one press moves them apart", !(await warned()));
   }),
-  // Only Reflow, the slider and Arrange put things in order. Nobody moved anything here, and still all of it stays.
+  // Only Reflow and Arrange put things in order. Nobody moved anything here, and still all of it stays.
   visit("stays", "", {}, async (page) => {
     const saved = () =>
         page.evaluate(() => {
@@ -1404,6 +1408,15 @@ await Promise.all([
     await page.keyboard.press("Escape");
     check("reflow settings: Esc closes them", !(await shows()));
     check("reflow settings: to open them moves nothing", (await places()) === still);
+    // Only Here and All put things in order.
+    await page.click("#reflow-name");
+    await page.locator("#spread").fill("0");
+    check("reflow settings: a change waits for no layout", (await page.locator("#model").getAttribute("aria-busy")) === "false");
+    await page.keyboard.press("Escape");
+    check("reflow settings: a change moves nothing", (await saved()).spread === 0 && (await places()) === still);
+    await page.click("#arrange");
+    await placed(page);
+    check("reflow settings: Here uses them", (await places()) !== still);
     // The controls stay in one row, however narrow the view is.
     await page.evaluate(() => document.querySelectorAll("#reflow button").forEach((b) => (b.hidden = false)));
     for (const width of [1280, 700, 600, 390, 360, 320]) {
@@ -1437,6 +1450,7 @@ await Promise.all([
             for (const v of list) {
               input.value = v;
               input.dispatchEvent(new Event("input"));
+              document.querySelector("#arrange").click();
             }
           }, list);
       await page.click("#example");

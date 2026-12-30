@@ -1,7 +1,7 @@
 // All that takes long after a change: where the blueprints stand, and the way of each belt and pipe. It knows nothing about the page, because it runs
 // in a worker (background.ts).
 import { arrange, arrangeIn } from "./arrange.ts";
-import { spreadOf, waitingIn } from "./outposts.ts";
+import { isPlaced, spreadOf, waitingIn } from "./outposts.ts";
 import type { Place, Plan, Result, Source, Sources } from "./plan.ts";
 import { chooseEnds, type Ways } from "./ways.ts";
 
@@ -21,13 +21,15 @@ export interface Answer extends Ways {
 
 /** The key of the answer for a plan. edition is another number after a blueprint got another content. */
 export function keyOf(plan: Plan, { copies, flows }: Result, edition: number): string {
-  const { places, links, outposts, manual, reflow } = plan;
+  const { places, links, outposts, manual, reflow } = plan,
+    // The steps of the slider only matter for a new order.
+    step = (level?: string) => (isPlaced(plan) ? undefined : spreadOf(plan, level));
   return JSON.stringify([
     // Where the page puts the plan in order, the old places do not count.
     places.map(({ id, source, most, in: level, x, y, z, turn, stack }) => [id, source, most, level, manual ? [x, y, z, turn, stack] : stack?.auto ? undefined : stack]),
     links,
-    outposts?.map((o) => [o.id, o.in, spreadOf(plan, o.id), o.reflow]),
-    [manual, reflow, spreadOf(plan), edition],
+    outposts?.map((o) => [o.id, o.in, step(o.id), o.reflow]),
+    [manual, reflow, step(), edition],
     [copies, flows],
   ]);
 }

@@ -22,6 +22,15 @@ const r = work(plan, all),
   inner = addOutpost(plan, outer.id),
   other = addOutpost(plan, undefined);
 check([outer, inner, other].map((o) => o.spread).join() === "1,1,1", "a new outpost has the step of where it is");
+{
+  // A copy: a later change of the one around it does not change it.
+  const p = { places: [], links: [], spread: 3 },
+    a = addOutpost(p, undefined);
+  a.spread = 0;
+  const b = addOutpost(p, a.id);
+  a.spread = 4;
+  check([p, a, b].map((o) => o.spread).join() === "3,4,0", `a new outpost has not the step of the outpost around it, but ${b.spread}`);
+}
 // Colors: each outpost in the factory has a hue of its own, keeps it, and gives it to those in it, a little turned. None of them is blue.
 const small = { places: [], links: [] },
   top = HUES.map(() => addOutpost(small, undefined)),
