@@ -21,6 +21,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - A belt goes in at the other end of a row if that is shorter. The details then say which splitters to turn around in the blueprint.
 - Press a blueprint to see its details. Plan has the rates and the settings, and Build says what to make in the game: what to place and at which clock speed, all buildings, with those in the blueprints apart from the others, and the belts to change in the blueprints. Mark there what is built. Press the name of the factory at the top right for the same two parts of all of it. Its Plan lists the numbers that you set. Choose several blueprints to give them one clock speed.
 - Use the keys that the buttons of the details show, such as R to rotate, Del to remove, and P and B for the two parts. Esc closes the details, and then goes back from an open blueprint or outpost, one level at a time.
+- When the details open or close, the views keep their place and their zoom. The details only cut off a part. Press Show all or Reset view to see all of it in the space that is left.
 - Copy and paste with the usual keys, also from one plan to another. A copy keeps the connections between the blueprints that you chose together.
 - Open a blueprint, as you open an outpost, to see its machines, what each one needs and makes, and one copy of it in 3D.
 - Keep several plans in tabs. Click the name of the open tab to rename it. Composer asks before a plan closes, unless it is empty, and Undo brings back one that you just closed.

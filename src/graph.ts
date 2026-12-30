@@ -82,6 +82,8 @@ export interface GraphActions {
   add(spot: Spot): void;
   /** The room that the buttons above the cards need. */
   above(): number;
+  /** What gives the views their size, without the details. While it is the same, the graph keeps its place and its zoom. */
+  frame(): string;
 }
 
 /** Blueprints and outposts have something inside to open. Thus they have a second line around them, each kind in its color. */
@@ -108,6 +110,10 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     K = 1,
     /** The person has not moved the view, thus it shows all cards. */
     whole = true,
+    /** What the view that shows all cards was made for: the size of the graph, the frame, and the space that the cards take. */
+    fitted = { size: "", frame: "", cards: "" },
+    /** The last cards have a new one. */
+    added = false,
     chosen: string[] = [];
   const nodes = new Map<string, HTMLElement>(),
     card = (id: string) => cards.find((c) => c.id === id)!;
@@ -118,6 +124,15 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       onPixel = (v: number, from: number) => Math.round((v + from) * devicePixelRatio) / devicePixelRatio - from;
     return [onPixel(X, left), onPixel(Y, top)];
   };
+  const size = () => `${box.clientWidth} ${box.clientHeight}`,
+    /** The space that the cards take. */
+    space = () => [
+      Math.min(...cards.map((c) => c.x)),
+      Math.min(...cards.map((c) => c.y)),
+      Math.max(...cards.map((c) => c.x + widthOf(c))),
+      Math.max(...cards.map((c) => c.y + c.h)),
+    ],
+    ends = () => space().join();
   /** The zoom that the cards have now. */
   let settled = "";
   /**
@@ -181,7 +196,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         for (const c of cards) if (nodes.has(c.id)) settle(c);
       }
       drawDots();
-      box.dataset.whole = String(whole);
+      box.dataset.whole = String(whole && fitted.size === size());
       box.dataset.look = [X, Y, K].map((v) => v.toFixed(3)).join();
     },
     spot = (x: number, y: number): Spot => {
@@ -199,32 +214,25 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     },
     fit = () => {
       whole = true;
+      // A graph that is not on the page does this when it comes back.
+      fitted.frame = "";
       if (!cards.length || !box.clientWidth) return;
-      const x0 = Math.min(...cards.map((c) => c.x)),
-        y0 = Math.min(...cards.map((c) => c.y)),
-        w = Math.max(...cards.map((c) => c.x + widthOf(c))) - x0,
-        h = Math.max(...cards.map((c) => c.y + c.h)) - y0,
+      const [x0, y0, x1, y1] = space(),
+        [w, h] = [x1 - x0, y1 - y0],
         // Room for the buttons above and below the cards.
         top = act.above(),
         [W, H] = [box.clientWidth, box.clientHeight - top - 52];
       K = Math.max(0.15, Math.min(1, (W - 48) / w, H / h));
       X = (W - w * K) / 2 - x0 * K;
       Y = top + (H - h * K) / 2 - y0 * K;
+      fitted = { size: size(), frame: act.frame(), cards: ends() };
       look();
     };
-  /** Move the view if the chosen card is not in sight, because the details take a part of the page. */
-  const reveal = () => {
-    const c = chosen.length === 1 && cards.find((q) => q.id === chosen[0]);
-    if (!c || !box.clientWidth) return;
-    const into = (at: number, size: number, from: number, to: number) => Math.max(from - at, Math.min(0, to - at - size));
-    X += into(X + c.x * K, widthOf(c) * K, 16, box.clientWidth - 16);
-    Y += into(Y + c.y * K, c.h * K, act.above(), box.clientHeight - 52);
-    look();
-  };
+  // When the details open or close, the graph shows less or more, but it does not move.
   new ResizeObserver(() => {
-    drawDots();
-    if (whole) fit();
-    else reveal();
+    if (!box.clientWidth) return;
+    if (whole && fitted.frame !== act.frame()) fit();
+    else look();
   }).observe(box);
 
   /** The point of an input or an output on the graph. */
@@ -548,12 +556,20 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       }
       drawWires();
       if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
-      if (whole && box.clientWidth) fit();
-      else if (more && box.clientWidth) {
+      added ||= more;
+    },
+    /** Look at the cards again if they changed. Call this when the details are there too, because they take a part of the page. */
+    follow() {
+      const c = added && cards.findLast((q) => q.kind !== "gate"),
+        seen = box.clientWidth;
+      added = false;
+      if (whole) {
+        // While the details cut off a part of the graph, only a new card moves it.
+        if (c || (fitted.cards !== ends() && (fitted.size === size() || !seen))) fit();
+      } else if (c && seen) {
         // A new card must be in sight.
-        const c = cards.findLast((q) => q.kind !== "gate")!,
-          [x, y] = [X + c.x * K, Y + c.y * K];
-        if (x < 0 || y < 0 || x + CARD.w * K > box.clientWidth || y + c.h * K > box.clientHeight) fit();
+        const [x, y] = [X + c.x * K, Y + c.y * K];
+        if (x < 0 || y < 0 || x + CARD.w * K > seen || y + c.h * K > box.clientHeight) fit();
       }
     },
     fit,

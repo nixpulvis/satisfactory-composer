@@ -1573,7 +1573,12 @@ function tubeAlong(path: Vec2[], y: number): THREE.CurvePath<THREE.Vector3> {
 }
 const percent = (v: number) => (Math.abs(v - 1) < 5e-4 ? "100%" : `${+(v * 100).toFixed(1)}%`);
 
-const viewer = createViewer($("view"), { controls: $("controls"), onPress: press, wheel: "always" });
+/** What gives the views their size, without the details. While it is the same, they keep their place and their zoom. */
+function viewFrame() {
+  const { views, side } = $("stage").dataset;
+  return [innerWidth, innerHeight, views, side, $("divide").parentElement!.style.getPropertyValue("--share")].join();
+}
+const viewer = createViewer($("view"), { controls: $("controls"), onPress: press, wheel: "always", frame: viewFrame });
 // The graph beside the model has the names. In a small view, they would cover the model.
 $("view").classList.add("bare");
 $("controls").querySelector("[data-a=labels]")!.textContent = "Show labels";
@@ -1643,6 +1648,7 @@ function show() {
   $("hint").hidden = !joining && !told;
   if (joining) $("hint").textContent = `A white opening connects to ${sourceOf(byId(joining.place)).name}. Drag to an empty place to add something there.`;
   showDetails();
+  graph.follow();
 }
 /** The details of what the person chose, or the numbers of the factory if they opened those. Without both, nothing covers the views. */
 function showDetails() {
@@ -1722,6 +1728,7 @@ const graph = createGraph($("graph"), {
   pull: (end, { at, to }) => inside || askFor([end], at, { node: to }),
   add: ({ at, to }) => inside || askAny(at, to),
   above: () => Math.max(52, $("way").offsetTop + $("way").offsetHeight + 6),
+  frame: viewFrame,
 });
 /** What the graph shows now. */
 let cards: Card[] = [],

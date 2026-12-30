@@ -215,7 +215,7 @@ await Promise.all([
     await page.click("[data-a=reset]");
     check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /Motor 10\/min\s+401\.7 MW/.test(await text("#summary")));
     const sum = await total();
-    // The details take a part of the page, and all cards are still in sight.
+    // The details take a part of the page, and the views get the rest.
     await press("Motor Assembler");
     // The views get their new size a moment after the details open, and on a busy computer later.
     const free = await page
@@ -223,7 +223,7 @@ await Promise.all([
         () => {
           const box = (q) => document.querySelector(q).getBoundingClientRect(),
             side = box("#details").left;
-          return box(".card.on").right <= side && box(".panes").width <= side + 1;
+          return box(".panes").width <= side + 1;
         },
         undefined,
         { timeout: 5000 },
@@ -1574,6 +1574,84 @@ await Promise.all([
       top = (await page.locator(".panes").boundingBox()).y;
     check(`both views: the line moves up and down too: ${high}`, Math.abs(high + top - 300) < 3);
   }),
+  // The details take a part of the page, but what the views still show does not move, and has the same zoom.
+  ...[
+    ["on a computer", { width: 1400, height: 900 }, ["graph", "both", "model"]],
+    ["on a phone", { width: 390, height: 844 }, ["graph", "model"]],
+  ].map(([where, size, all]) =>
+    visit(`still ${where}`, "", size, async (page) => {
+      await page.click("#example");
+      check(`still ${where}: draws the model`, (await page.click("#views [value=model]"), await drawsModel(page)));
+      /** Keep what the views show now. */
+      const keep = async () => {
+          await drawn(page, 300);
+          await page.evaluate(() => {
+            const c = document.querySelector("#view canvas");
+            window.kept = { look: document.querySelector("#graph").dataset.look, w: c.width, h: c.height, data: c.getContext("2d").getImageData(0, 0, c.width, c.height).data };
+          });
+        },
+        /** If the graph is where it was, and how much of the picture that shows then and now is different. */
+        moved = async () => {
+          await drawn(page, 300);
+          return page.evaluate(() => {
+            const c = document.querySelector("#view canvas"),
+              { look, w, h, data } = window.kept,
+              now = c.getContext("2d").getImageData(0, 0, c.width, c.height).data,
+              [W, H] = [Math.min(w, c.width), Math.min(h, c.height)];
+            let n = 0;
+            for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ([0, 1, 2].some((k) => Math.abs(now[(y * c.width + x) * 4 + k] - data[(y * w + x) * 4 + k]) > 24)) n++;
+            return { graph: document.querySelector("#graph").dataset.look !== look, model: n / (W * H), size: w !== c.width || h !== c.height };
+          });
+        },
+        stays = (m, most) => !m.graph && m.model < most;
+      for (const view of all) {
+        await page.click(`#views [value=${view}]`);
+        for (const zoomed of [false, true]) {
+          if (zoomed)
+            for (const q of ["#graph", "#view canvas"])
+              if (await page.locator(q).isVisible()) {
+                await page.locator(q).hover();
+                await page.mouse.wheel(0, -200);
+              }
+          const what = `still ${where}: ${view}${zoomed ? ", zoomed in" : ""}`;
+          await keep();
+          await page.click("#summary");
+          const opened = await moved();
+          check(`${what}: opening the details moves nothing ${JSON.stringify(opened)}`, stays(opened, 0.001) && (view === "graph" || opened.size));
+          await half(page, "Build");
+          const other = await moved();
+          check(`${what}: nor does their other half ${JSON.stringify(other)}`, stays(other, 0.001));
+          await page.click("#close");
+          const closed = await moved();
+          check(`${what}: nor closing them ${JSON.stringify(closed)}`, stays(closed, 0.001) && !closed.size);
+        }
+        // What is chosen looks different, but all else stays.
+        if (view === "model") continue;
+        await page.locator(".card .name", { hasText: "Stator" }).click();
+        const chosen = await moved();
+        check(`still ${where}: ${view}: choosing a card moves nothing ${JSON.stringify(chosen)}`, stays(chosen, 0.1));
+        // The buttons still use the space that is there now.
+        await page.click("#fit");
+        const [g, cards] = [await page.locator("#graph").boundingBox(), await Promise.all((await page.locator(".card").all()).map((c) => c.boundingBox()))];
+        check(
+          `still ${where}: ${view}: Show all fits beside the details`,
+          cards.every((c) => c.x >= g.x && c.x + c.width <= g.x + g.width && c.y >= g.y && c.y + c.height <= g.y + g.height),
+        );
+        await page.click("#close");
+        await page.click("#fit");
+      }
+      // A click in the 3D view, and Reset view beside the details.
+      await page.click("[data-a=reset]");
+      await keep();
+      const { x, y, width, height } = await page.locator("#view canvas").boundingBox();
+      for (let i = 0.3; i < 0.7 && !(await page.locator("#details").isVisible()); i += 0.05) await page.mouse.click(x + width * 0.5, y + height * i);
+      const pressed = await moved();
+      check(`still ${where}: a click in the 3D view moves nothing ${JSON.stringify(pressed)}`, pressed.size && stays(pressed, 0.2));
+      await page.click("[data-a=reset]");
+      const reset = await moved();
+      check(`still ${where}: Reset view uses the space beside the details ${JSON.stringify(reset)}`, reset.model > pressed.model);
+    }),
+  ),
   visit("phone", "", { width: 390, height: 844 }, async (page) => {
     await page.click("#example");
     await page.waitForTimeout(400);
@@ -1583,10 +1661,8 @@ await Promise.all([
     await page.waitForSelector(".card");
     check("phone: fits", await fits(page));
     await page.locator(".card .name", { hasText: "Stator" }).click();
-    // The graph moves the card when its own size changes.
     await drawn(page, 200);
-    const [d, c] = [await page.locator("#details").boundingBox(), await page.locator(".card.on").boundingBox()];
-    check("phone: the details do not cover the blueprint", c.y > 0 && c.y + c.height <= d.y);
+    const d = await page.locator("#details").boundingBox();
     const views = await page.locator(".panes").boundingBox();
     check("phone: the details are below the views", Math.abs(views.y + views.height - d.y) < 2 && views.height > 300);
     await page.click("#close");
