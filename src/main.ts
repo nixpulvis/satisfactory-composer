@@ -580,6 +580,10 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
       }
     },
     fail: (message) => fail(message),
+    named() {
+      showWay();
+      showDetails();
+    },
     undoes: () => showUndo(),
     leave() {
       const all = [JSON.stringify(plan), ...past, ...next];
@@ -928,7 +932,7 @@ function askAny(at: [number, number], node?: [number, number]) {
   // Nobody can add something to a blueprint.
   if (inside) enter(open);
   openChooser(
-    "Add to the factory",
+    "Add to the plan",
     ...at,
     (text) => {
       const corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)];
@@ -944,7 +948,7 @@ function askAny(at: [number, number], node?: [number, number]) {
             ? [
                 {
                   name: "New outpost",
-                  facts: () => ({ needs: "A group with a name, for a part of the factory" }),
+                  facts: () => ({ needs: "A group with a name, for a part of the plan" }),
                   run() {
                     change(() => {
                       pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
@@ -1628,7 +1632,7 @@ function showModel() {
   shownTab = tabs.id();
   viewer.show({
     key: `plan ${tabs.id()} ${open ?? ""} ${inside ?? ""}`,
-    label: inside ? `3D model of ${sourceOf(byId(inside)).name}` : `3D model of ${outpostOf(plan, open)?.name ?? "the factory"}, ${countText(placesIn(plan, open))}`,
+    label: inside ? `3D model of ${sourceOf(byId(inside)).name}` : `3D model of ${outpostOf(plan, open)?.name ?? tabs.name()}, ${countText(placesIn(plan, open))}`,
     build,
     camera() {
       const piece = inside && sourceOf(byId(inside)).piece,
@@ -1648,17 +1652,15 @@ function chosenBox() {
     .reduce((b, q) => b.union(q.box), new THREE.Box3());
 }
 const showUndo = () => ($("undo").hidden = !past.length && !tabs.canUnclose());
-function show() {
-  showModel();
-  showGraph();
-  $("empty").hidden = !isEmpty();
+/** The way back. It starts with the name of the plan. */
+function showWay() {
   $("way").hidden = !open && !inside;
   const above = levelAbove();
   $("way").replaceChildren(
     ...[undefined, ...pathTo(plan, open)].map((o) => {
       const here = !inside && o?.id === open,
         title = !here && o?.id === above ? "Go back (Esc)" : "",
-        b = el("button", { type: "button", title, ariaCurrent: here ? "true" : null, onclick: () => enter(o?.id) }, o?.name ?? "Factory");
+        b = el("button", { type: "button", title, ariaCurrent: here ? "true" : null, onclick: () => enter(o?.id) }, o?.name ?? tabs.name());
       if (o) {
         b.className = "outpost";
         b.style.setProperty("--tone", colorOf(plan, o.id));
@@ -1667,6 +1669,12 @@ function show() {
     }),
     ...(inside ? [el("button", { type: "button", ariaCurrent: "true", className: "blueprint", onclick: () => enter(inside) }, sourceOf(byId(inside)).name)] : []),
   );
+}
+function show() {
+  showModel();
+  showGraph();
+  $("empty").hidden = !isEmpty();
+  showWay();
   showUndo();
   $("redo").hidden = !next.length;
   $("arrange").hidden = $("spread-field").hidden = !!inside || placesIn(plan, open).length < 2;
@@ -3088,7 +3096,7 @@ function placeDetails(p: Place): Node[] {
       withUnit(
         numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), {
           max: MOST_COUNT,
-          props: { placeholder: number(copies), title: "Leave it empty to take as many as needed. The whole factory keeps to what you set." },
+          props: { placeholder: number(copies), title: "Leave it empty to take as many as needed. The whole plan keeps to what you set." },
         }),
         copyWord(p, 2),
       ),
@@ -3152,7 +3160,7 @@ function placeDetails(p: Place): Node[] {
           makesAll(why)
             ? ` has an output of ${rateText(why.goal!.item, why.goal!.rate)}.`
             : byClock
-              ? ` at ${percent(why.clock!)} sets the size of the factory. `
+              ? ` at ${percent(why.clock!)} sets the size of the plan. `
               : ` has a count of ${number(why.limit!)}.`,
         ]
       : ["."],
@@ -3191,7 +3199,7 @@ function placeDetails(p: Place): Node[] {
 
   const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(s.piece.net[i]) * (result.runs[p.id] ?? 0)),
     rows = (title: string, l: string[], out: boolean) => (l.length ? [el("h3", {}, title), el("ul", { className: "items" }, ...l.map((i) => row(i, out)))] : []);
-  const parts: Node[] = [...settings, ...rows("Makes", made, true), ...rows("Needs", needed, false)];
+  const parts: Node[] = [...settings, ...rows("Outputs", made, true), ...rows("Needs", needed, false)];
   if (needed.some((i) => !plan.links.some((l) => l.to === p.id && l.item === i) && standardFor(p)(i)))
     parts.push(
       el(
@@ -3263,7 +3271,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
       { className: "soft" },
       [
         ...(copies || !places.some(isSingle) ? [counted(copies, "blueprint")] : []),
-        ...(nodes ? [counted(nodes, "miner or pump").replace("miner or pumps", "miners and pumps")] : []),
+        ...(nodes ? [counted(nodes, "extractor")] : []),
         ...(sinks ? [counted(sinks, SINK_NAME)] : []),
         ...(stores ? [counted(stores, STORAGE_NAME)] : []),
         counted(machines, "machine"),
@@ -3277,7 +3285,7 @@ function tradeLists(t: ReturnType<typeof tradeOf>, needs: string): Node[] {
     const some = [...m].filter(([, v]) => v > 1e-6);
     return some.length ? [el("h3", {}, title), ul(rates(Object.fromEntries(some)))] : [];
   };
-  return [...list("Makes", t.out), ...list(needs, t.in)];
+  return [...list("Outputs", t.out), ...list(needs, t.in)];
 }
 /** The numbers of the factory in a few words: what it makes, its power, and how many things need a look. */
 function summaryText(): Node[] {
@@ -3285,7 +3293,7 @@ function summaryText(): Node[] {
     [first] = made,
     n = result.problems.length;
   return [
-    el("b", {}, first ? `${itemName(first[0])} ${number(first[1])}${unit(first[0])}` + (made.length > 1 ? ` +${made.length - 1}` : "") : "Factory"),
+    el("b", {}, first ? `${itemName(first[0])} ${number(first[1])}${unit(first[0])}` + (made.length > 1 ? ` +${made.length - 1}` : "") : tabs.name()),
     el("span", {}, `${number(plan.places.reduce((a, p) => a + result.load[p.id].power, 0))} MW`),
     ...(n ? [el("i", { title: `${n} thing${n === 1 ? "" : "s"} to look at` }, String(n))] : []),
   ];
@@ -3337,17 +3345,17 @@ function total(): Node[] {
     return w;
   });
   return [
-    el("h2", {}, "Factory"),
+    el("h2", {}, tabs.name()),
     sizeText(plan.places),
     ...tabbed(
       [
         ...(n ? [fold(`${n} thing${n === 1 ? "" : "s"} to look at`, ...problems)] : []),
         ...tradeLists(tradeOf(plan, sources, result, undefined), "Needs from outside"),
-        ...(missing().length ? [el("div", { className: "files" }, button("Add mines for these", addMines, { id: "add-mines", className: "primary" }))] : []),
+        ...(missing().length ? [el("div", { className: "files" }, button("Add extractors for these", addMines, { id: "add-mines", className: "primary" }))] : []),
         ...constraints(plan.places),
         ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
         ...(stored.size ? [el("h3", {}, "To storage"), ul(rates(Object.fromEntries(stored)))] : []),
-        ...(mined.size ? [el("h3", {}, "From the ground"), ul(rates(Object.fromEntries(mined)))] : []),
+        ...(mined.size ? [el("h3", {}, "Resources"), ul(rates(Object.fromEntries(mined)))] : []),
       ],
       [
         ...buildFor(plan.places),

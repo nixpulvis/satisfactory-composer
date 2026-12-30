@@ -20,6 +20,8 @@ export interface TabActions<Visit> {
   /** If a plan that does not show has nothing in it. */
   emptyText(text: string): boolean;
   fail(message: string): void;
+  /** The plan that shows has another name now. */
+  named(): void;
   /** Undo can take back a close now, or not any more. */
   undoes(): void;
 }
@@ -90,6 +92,7 @@ export function createTabs<Visit>(box: HTMLElement, key: string, from: string, p
       // The plan that shows here stays, also if the other window closed it.
       if (!tabs.includes(now)) tabs.push(now);
       show();
+      page.named();
     }
     for (const t of tabs) if (t !== now && e.key === nameOf(key, t.id)) delete t.visit;
   });
@@ -242,6 +245,7 @@ export function createTabs<Visit>(box: HTMLElement, key: string, from: string, p
         if (ok && input.value.trim()) t.name = input.value.trim();
         input.replaceWith(name);
         saveList();
+        if (t === now) page.named();
         if (focus) name.focus();
       };
     renaming = true;
@@ -250,7 +254,10 @@ export function createTabs<Visit>(box: HTMLElement, key: string, from: string, p
     input.onblur = () => done(true, false);
     input.onkeydown = (e) => {
       e.stopPropagation();
-      if (e.key === "Enter" || e.key === "Escape") done(e.key === "Enter", true);
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      // Without this, the same Enter also presses the name, which then opens again.
+      e.preventDefault();
+      done(e.key === "Enter", true);
     };
   }
 
