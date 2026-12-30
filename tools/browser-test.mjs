@@ -518,6 +518,23 @@ await Promise.all([
     await drop(works.locator(".end.out", { hasText: "Iron Ingot" }).locator("i"), card("Rotor Assembler"));
     check("outposts: a pull connects", (await saved()).links.length === 11 && (await sums()) === numbers);
     await works.locator(".name").click();
+    // R rotates all that is in it, and nothing else. Four times is all the way round.
+    const spots = async () => (await saved()).places.map(({ id, in: level, x, z, turn }) => ({ id, level, at: [x, z, turn].join() })),
+      before = await spots();
+    await page.keyboard.press("r");
+    await placed(page);
+    const after = await spots();
+    check(
+      "outposts: R rotates all in it, and only that",
+      after.every((q, i) => (q.at !== before[i].at) === (q.level === "o1")),
+    );
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press("r");
+      await placed(page);
+    }
+    check("outposts: four times R changes nothing", JSON.stringify(await spots()) === JSON.stringify(before));
+    check("outposts: rotating changes no number", (await sums()) === numbers);
+    await works.locator(".name").click();
     await page.click("#copy");
     await page.keyboard.press("Control+v");
     await page.waitForFunction(() => document.querySelectorAll(".card.outpost").length === 2);

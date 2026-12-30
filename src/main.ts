@@ -122,6 +122,7 @@ import {
   remove,
   rowsHeight,
   rowsOf,
+  rotate,
   snap,
   takes,
   putCards,
@@ -2593,6 +2594,7 @@ function outpostDetails(o: Outpost): Node[] {
           "div",
           { className: "actions" },
           ...(o.id === open ? [] : [keyed("Open", "O", () => enter(o.id), { className: "primary" })]),
+          ...(places.length ? [keyed("Rotate", "R", () => rotateOutpost(o.id))] : []),
           copyButton(),
           keyed("Remove", "Del", () => removeAll([o.id]), { title: "This removes the blueprints in it too." }),
         ),
@@ -2651,6 +2653,10 @@ function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string)
 const byHand = (p: Place, f: (p: Place) => void) =>
   whenPlaced(() => {
     if (byId(p.id)) change(() => f(byId(p.id)));
+  });
+const rotateOutpost = (id: string) =>
+  whenPlaced(() => {
+    if (outpostOf(plan, id)) change(() => rotate(placesIn(plan, id), sources, result.copies));
   });
 const placeButtons = (p: Place) =>
   el(

@@ -9,7 +9,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - A number that is not possible stays in its field, in red, and the field says why. If a count holds something back, the page names it.
 - Give a blueprint or a machine a higher clock speed, and it needs fewer copies. The page counts the Power Shards.
 - Say how many nodes you have. If they are not enough, the miners get a higher clock speed, up to the one that you permit.
-- Add mines, pumps and outposts, and join them with belts, pipes and resource lines.
+- Add mines, pumps and outposts, and join them with belts, pipes and resource lines. Move or rotate an outpost, and all that is in it goes with it.
 - Stack the copies of a blueprint in rows, columns and floors. If one belt is not enough for a row, the copies stand in more rows, each with a belt of its own.
 - Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Press Reflow or Arrange to put all in order again.
 - Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own.
