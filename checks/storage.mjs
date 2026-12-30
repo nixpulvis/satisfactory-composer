@@ -67,6 +67,27 @@ check(
   `why it is too little: ${r.problems.map((q) => q.text)}`,
 );
 carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [INGOT]: 60 } }, u: plates(40) }, ["m > c", "c > u"]), [60, 60]);
+// What fills it comes on top of what goes on, also if more goes on.
+{
+  const box = (more) => ({ of: STORAGE, fills: { [INGOT]: 15 }, ...more }),
+    lines = ["m > c", "c > u"];
+  r = carries("filling", plan({ m: { of: INGOT }, c: box(), u: plates(40) }, lines), [75, 60], { m: 2.5 });
+  check(!r.problems.some((q) => !q.tight) && Object.keys(r.flows).length === 2, `filling: ${r.problems.map((q) => q.text)}`);
+  carries("filling, and more goes on", plan({ m: { of: INGOT }, c: box(), u: plates(80) }, lines), [135, 120]);
+  carries("filling, and more is left over", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: box(), u: plates(40) }, lines), [90, 60]);
+  carries("filling beside a sink", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: box(), u: plates(40), s: { of: SINK } }, [...lines, "c > s"]), [90, 60, 15]);
+  carries("filling alone", plan({ m: { of: INGOT }, c: box() }, ["m > c"]), [15], { m: 0.5 });
+  carries("filling the second of two", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: box(), u: plates(40) }, ["m > c", "c > d", "d > u"]), [75, 75, 60]);
+  carries("filling, with a rate for all", plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 100 } }), u: plates(40) }, lines), [100, 60]);
+  r = carries("filling, with a rate that is too low", plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 60 } }), u: plates(40) }, lines), [60, 45]);
+  r = work(plan({ m: { of: INGOT, limit: 1 }, c: box(), u: plates(40) }, lines), sources);
+  check(
+    r.short.every((q) => ["c", "u"].includes(q.id)) && r.problems.some((q) => q.place === "c" && q.text.includes("fills with only")),
+    `filling, with too few machines: ${JSON.stringify(r.short)} ${r.problems.map((q) => q.text)}`,
+  );
+  const p = readPlan(JSON.stringify({ composer: 1, ...plan({ m: { of: INGOT }, c: box(), u: plates(40) }, lines) }));
+  check(p.places[1].fills[INGOT] === 15, "a saved plan keeps what fills a container");
+}
 // Two machines fill it, and one of them also has a line of its own.
 {
   const p = plan({ a: { of: INGOT, limit: 1 }, b: { of: INGOT, limit: 1 }, c: { of: STORAGE }, u: plates(40) }, ["a > c", "b > c", "c > u"]);

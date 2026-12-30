@@ -2996,7 +2996,7 @@ function sizedBy(p: Place): Place | undefined {
     return q !== p && (makesAll(q) || (q.limit && at?.speed > (q.clock ?? 1) * 0.9995)) && ends.some((e) => e.id in result.most && comesAfter(plan, q.id, e.id));
   });
   // If no end is open, an output at the end of the line decides, or a sink or a storage that asks for a rate.
-  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || q.asks || q.points) && comesAfter(plan, p.id, q.id));
+  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || q.asks || q.fills || q.points) && comesAfter(plan, p.id, q.id));
 }
 /** Change what a mine is. All of them have the same opening, thus the connections stay. */
 function remake(p: Place, key: string) {
@@ -3008,6 +3008,7 @@ function free(p: Place) {
   delete p.limit;
   delete p.clock;
   delete p.asks;
+  delete p.fills;
   delete p.points;
   if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: rateOf(sourceOf(p), p.goal.item), auto: true, most: true };
 }
@@ -3032,6 +3033,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       ...(p.limit !== undefined ? [`${number(p.limit)} ${copyWord(p, p.limit)}`] : []),
       ...(p.clock !== undefined ? [percent(p.clock)] : []),
       ...Object.entries(p.asks ?? {}).map(([item, rate]) => rateText(item, rate)),
+      ...Object.entries(p.fills ?? {}).map(([item, rate]) => `${rateText(item, rate)} to fill`),
       ...(p.points ? [`${number(p.points)} points/min`] : []),
     ];
     if (!texts.length) return [];
@@ -3415,7 +3417,8 @@ function sinkInputs(p: Place, items: string[]): Node[] {
           p.asks = v ? { ...rest, [item]: v } : rest;
         },
         {
-          check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
+          check: (v) =>
+            !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v < (p.fills?.[item] ?? 0) ? `${rateText(item, p.fills![item])} of it is to fill.` : undefined,
           props: { placeholder: number(now), title: "How much it asks for. Leave it empty to take only what the others leave over." },
         },
       );
@@ -3427,8 +3430,30 @@ function sinkInputs(p: Place, items: string[]): Node[] {
       });
     fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true), endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)])));
     if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is possible.`);
+    // Where nothing goes on, all that comes in fills it.
+    if (p.fills?.[item] || (passesOn(p.source) && sentFrom(p.id, item) > 0)) addFill(fields, p, item);
   }
   return [el("h3", {}, "Inputs"), fields];
+}
+/** How much of an item a container keeps to fill up, on top of what goes on. */
+function addFill(fields: Element, p: Place, item: string) {
+  const now = Math.max(0, sunk(p.id, item) - sentFrom(p.id, item)),
+    set = p.fills?.[item],
+    input = numberInput(
+      `fill-${item}`,
+      set,
+      (v) => {
+        const { [item]: _, ...rest } = p.fills ?? {};
+        p.fills = v ? { ...rest, [item]: v } : rest;
+      },
+      {
+        check: (v) =>
+          !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v > (p.asks?.[item] ?? Infinity) ? `Only ${rateText(item, p.asks![item])} comes in.` : undefined,
+        props: { placeholder: number(now), title: "How much stays here to fill it, on top of what goes on. Leave it empty to keep only what is left over." },
+      },
+    );
+  fields.append(field("Fill", withUnit(input, unit(item).trim()), true));
+  if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is possible.`);
 }
 /** How many points a sink asks for, from all its items. */
 function pointsField(p: Place): Node {
@@ -3856,7 +3881,7 @@ function placeDetails(p: Place): Node[] {
   }
   const why = sizedBy(p),
     // An output and a count decide before all clock speeds.
-    byClock = why && why.limit === undefined && !why.asks && !why.points && !makesAll(why),
+    byClock = why && why.limit === undefined && !why.asks && !why.fills && !why.points && !makesAll(why),
     because = why
       ? [
           ", because ",
@@ -3871,7 +3896,11 @@ function placeDetails(p: Place): Node[] {
                   ? ` asks for ${Object.entries(why.asks)
                       .map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`)
                       .join(" and ")}.`
-                  : ` has a count of ${number(why.limit!)}.`,
+                  : why.fills
+                    ? ` fills with ${Object.entries(why.fills)
+                        .map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`)
+                        .join(" and ")}.`
+                    : ` has a count of ${number(why.limit!)}.`,
         ]
       : ["."],
     slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,

@@ -83,6 +83,8 @@ export interface Place {
   sends?: Record<string, string>;
   /** Only for a sink or a storage: how much of an item it asks for in a minute. Of the others, it takes what is left over. */
   asks?: Record<string, number>;
+  /** Only for a container: how much of an item it keeps in a minute to fill up, on top of what goes on. */
+  fills?: Record<string, number>;
   /** Only for a sink: how many points it asks for in a minute (asksOf in sinks.ts). */
   points?: number;
 }
@@ -392,7 +394,7 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
       };
     }),
     short = low.flatMap((q) => {
-      const id = asks.find((a) => a.id === q.id)?.place ?? q.id;
+      const id = past.ownerOf(asks.find((a) => a.id === q.id)?.place ?? q.id);
       return places.some((p) => p.id === id) ? [{ ...q, id }] : [];
     }),
     outpostName = (g: Gate) => outpostOf(plan, g.outpost)!.name,
@@ -441,10 +443,12 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
     if (s.reached[id] > 0.999) continue;
     const it = low.find((q) => q.id === id),
       why = it ? reasons(it) : [];
+    const owner = past.ownerOf(place);
     problems.push({
-      place,
+      place: owner,
       text:
-        `${of(place).name} gets only ${number(s.reached[id] * rate)} of ${number(rate)}${unit(item)} of ${itemName(item)}` + (why.length ? `, because ${why.join(" and ")}.` : "."),
+        `${of(owner).name} ${owner === place ? "gets" : "fills with"} only ${number(s.reached[id] * rate)} of ${number(rate)}${unit(item)} of ${itemName(item)}` +
+        (why.length ? `, because ${why.join(" and ")}.` : "."),
       short: why.length > 0,
     });
   }
@@ -674,10 +678,11 @@ export function giveWork(plan: Plan, sources: Sources) {
   // A sink or a storage asks only for what is connected to it.
   for (const p of plan.places) {
     if (p.points && !plan.links.some((l) => l.to === p.id)) delete p.points;
-    if (!p.asks) continue;
-    const some = Object.entries(p.asks).filter(([i]) => plan.links.some((l) => l.to === p.id && l.item === i));
-    if (some.length) p.asks = Object.fromEntries(some);
-    else delete p.asks;
+    for (const key of ["asks", "fills"] as const) {
+      const some = Object.entries(p[key] ?? {}).filter(([i]) => plan.links.some((l) => l.to === p.id && l.item === i));
+      if (some.length) p[key] = Object.fromEntries(some);
+      else delete p[key];
+    }
   }
   const old = new Map(plan.places.map((p) => [p.id, p.goal])),
     /** The page keeps the item, if the blueprint still makes it. A number in a plan from before stays only where the factory would change without it. */
@@ -702,7 +707,7 @@ export function giveWork(plan: Plan, sources: Sources) {
   for (const p of plan.places) {
     const s = sources.get(p.source),
       item = s && mainItem(s);
-    if (item && !plan.places.some((q) => (q.goal || q.asks || q.points) && comesAfter(plan, p.id, q.id))) p.goal = workOf(p, s, item);
+    if (item && !plan.places.some((q) => (q.goal || q.asks || q.fills || q.points) && comesAfter(plan, p.id, q.id))) p.goal = workOf(p, s, item);
   }
 }
 /** The places that only feed this one, directly or through others. One that also sends something out of its outpost is not one of them. */
@@ -930,7 +935,7 @@ export function useBeside(plan: Plan, sources: Sources, old: Set<string>, sink: 
 /** A connection that takes what is left over. One to a container does not, if something after the container needs the item. */
 export const toSink = (plan: Plan, sources: Sources, l: Pick<Joint, "to" | "item">, seen: string[] = []): boolean => {
   const to = plan.places.find((p) => p.id === l.to);
-  if (!to || !isSink(sources.get(to.source)) || asksOf(plan, to)?.[l.item]) return false;
+  if (!to || !isSink(sources.get(to.source)) || asksOf(plan, to)?.[l.item] || to.fills?.[l.item]) return false;
   return !isStorage(to.source) || !plan.links.some((q) => q.from === to.id && q.item === l.item && !seen.includes(q.to) && !toSink(plan, sources, q, [...seen, to.id]));
 };
 const toStorage = (plan: Plan, l: Pick<Joint, "to">) => isStorage(plan.places.find((p) => p.id === l.to)?.source);

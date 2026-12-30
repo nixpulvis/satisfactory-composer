@@ -2733,6 +2733,19 @@ await Promise.all([
     check("storage: an industrial one has a depot on top and another connection", (await on()) && (await saved()).links.length === 3);
     await page.keyboard.press("Escape");
     await large.locator(".name").click({ button: "right" });
+    // What fills it comes on top of what goes on, up to what the smelter can make.
+    const fill = async (v) => {
+      await page.fill("#fill-Desc_IronIngot", v);
+      await page.press("#fill-Desc_IronIngot", "Tab");
+      await drawn(page, 50);
+    };
+    await fill("20");
+    check("storage: a rate to fill it", (await saved()).places.some((p) => p.fills?.Desc_IronIngot === 20) && !(await page.locator("#asks .error").count()));
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    await fill("500");
+    check("storage: a rate to fill it that is too high says so", /Only \d+\/min is possible/.test(await page.locator("#asks").innerText()));
+    for (let i = 0; i < 2; i++) await page.click("#undo");
+    check("storage: without the rate again", !(await saved()).places.some((p) => p.fills));
     await page.uncheck("#industrial");
     await placed(page);
     check("storage: a usual one has only one output, thus the depot stands beside it", !(await on()));
