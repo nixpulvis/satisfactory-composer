@@ -646,10 +646,7 @@ function say(text: string) {
   $("hint").textContent = text;
   $("hint").hidden = false;
   clearTimeout(told);
-  told = window.setTimeout(() => {
-    told = 0;
-    $("hint").hidden = !joining;
-  }, 4000);
+  told = window.setTimeout(() => ($("hint").hidden = true), 4000);
 }
 /** node is the middle of the new cards, if the person chose a place for them. */
 async function pasteText(text: string, node?: [number, number]) {
@@ -1663,8 +1660,6 @@ function show() {
   $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $("tidy").hidden = cards.length < 2;
-  $("hint").hidden = !joining && !told;
-  if (joining) $("hint").textContent = `A white opening connects to ${sourceOf(byId(joining.place)).name}. Drag to an empty place to add something there.`;
   showDetails();
 }
 /** The details of what the person chose, or the numbers of the factory if they opened those. Without both, nothing covers the views. */
