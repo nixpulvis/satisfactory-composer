@@ -2858,6 +2858,26 @@ await Promise.all([
     check("any item: an output that goes there already is not white", (await over(copper)) === "" && white === "");
     check("any item: a second drop there changes nothing", (await links()) === "Desc_CopperIngot" && !(await titles()).length);
     check("any item: no outline stays", !(await page.locator("#graph .over").count()));
+    // The pointer on the connection that is there: it is white, but not while the person drags another one.
+    const spot = await page.evaluate(() => {
+        const hit = document.querySelector("#graph .hit"),
+          m = hit.getScreenCTM(),
+          long = hit.getTotalLength();
+        for (let i = 1; i < 40; i++) {
+          const { x, y } = hit.getPointAtLength((long * i) / 40).matrixTransform(m);
+          if (document.elementFromPoint(x, y) === hit) return [x, y];
+        }
+      }),
+      stroke = () => page.locator("#graph .wire").evaluate((w) => getComputedStyle(w).stroke);
+    await page.mouse.move(...spot);
+    const free = await stroke();
+    await page.mouse.move(...(await middle(any)));
+    await page.mouse.down();
+    await page.mouse.move(...spot, { steps: 6 });
+    const during = await stroke();
+    await page.mouse.move(...(await middle(copper)), { steps: 6 });
+    await page.mouse.up();
+    check(`any item: a drag past a connection does not mark it: ${free}, ${during}`, free === "rgb(255, 255, 255)" && during !== free);
     // The same in 3D.
     await page.click("#new-plan");
     await add("Storage Container");

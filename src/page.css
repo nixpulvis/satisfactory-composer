@@ -615,7 +615,8 @@ button.icon {
 .wires .idle {
   stroke-dasharray: 5 6;
 }
-.wires .wire:has(+ .hit:hover) {
+/* A drag goes past the other connections, and not to them. */
+#graph:not(.pulls) .wires .wire:has(+ .hit:hover) {
   stroke: #fff;
 }
 .wires .on,
