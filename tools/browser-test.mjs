@@ -1842,16 +1842,13 @@ await Promise.all([
         return [b.x + b.width / 2, b.y + b.height / 2];
       },
       touch = (type, ...touchPoints) => finger.send("Input.dispatchTouchEvent", { type, touchPoints }),
-      // Two fingers move apart.
-      pinch = async ([x, y]) => {
-        const two = (d) => [
-          { x: x - d, y, id: 0 },
-          { x: x + d, y, id: 1 },
-        ];
-        await touch("touchStart", two(15)[0]);
-        await touch("touchStart", ...two(15));
-        for (let d = 20; d <= 80; d += 5) {
-          await touch("touchMove", ...two(d));
+      // Two fingers move apart, and their middle moves too.
+      pinch = async ([x, y], [right, below] = [0, 0], wider = 65) => {
+        const two = (part) => [-1, 1].map((side, id) => ({ x: x + right * part + side * (15 + wider * part), y: y + below * part, id }));
+        await touch("touchStart", two(0)[0]);
+        await touch("touchStart", ...two(0));
+        for (let i = 1; i <= 13; i++) {
+          await touch("touchMove", ...two(i / 13));
           await page.waitForTimeout(16);
         }
         await touch("touchEnd");
@@ -1880,6 +1877,66 @@ await Promise.all([
       });
     await pinch([x, y]);
     check(`fingers: a pinch still zooms the graph: ${before} to ${await wide()}`, (await wide()) > before * 1.1 && (await scale()) === 1);
+    // What was between the fingers at the start is between them at the end.
+    await page.tap("#fit");
+    await drawn(page, 200);
+    const look = () => page.locator("#graph").evaluate((g) => g.dataset.look.split(",").map(Number)),
+      frame = await page.locator("#graph").boundingBox(),
+      under = ([X, Y, K], [px, py]) => [(px - frame.x - X) / K, (py - frame.y - Y) / K];
+    for (const [what, wider] of [
+      ["zooms and moves", 40],
+      ["only moves", 0],
+    ]) {
+      const old = await look();
+      await pinch([x, y], [40, 70], wider);
+      const now = await look(),
+        [a, b] = [under(old, [x, y]), under(now, [x + 40, y + 70])],
+        off = Math.hypot(a[0] - b[0], a[1] - b[1]) * now[2];
+      check(
+        `fingers: a pinch ${what} the graph at once: ${off.toFixed(1)} px off, ${(now[2] / old[2]).toFixed(2)} times the size`,
+        off < 12 && (wider ? now[2] > 2 * old[2] : Math.abs(now[2] / old[2] - 1) < 0.1),
+      );
+    }
+    // While a card is held, the view stays still.
+    await page.tap("#fit");
+    await drawn(page, 200);
+    const still = await look(),
+      [cx, cy] = await middle(".card .name"),
+      place = () => page.locator(".card").first().boundingBox(),
+      from = await place(),
+      at = (id, x, y) => ({ id, x, y }),
+      turn = () => page.locator("#graph").evaluate((g) => g.dispatchEvent(new WheelEvent("wheel", { deltaY: -300, clientX: 200, clientY: 200, bubbles: true, cancelable: true })));
+    await touch("touchStart", at(0, cx, cy));
+    await touch("touchMove", at(0, cx + 20, cy + 40));
+    await touch("touchStart", at(0, cx + 20, cy + 40), at(1, x, y));
+    for (let i = 1; i <= 6; i++) await touch("touchMove", at(0, cx + 20 + 5 * i, cy + 40), at(1, x, y + 15 * i));
+    await turn();
+    await page.waitForTimeout(100);
+    const to = await place();
+    check(`fingers: a second finger and the wheel do not move the graph while a card moves: ${await look()}`, (await look()).join() === still.join());
+    check(`fingers: the card follows its finger: ${to.x - from.x}, ${to.y - from.y}`, Math.abs(to.x - from.x - 50) < 3 && Math.abs(to.y - from.y - 40) < 3);
+    await touch("touchEnd");
+    await turn();
+    await page.waitForTimeout(100);
+    check("fingers: after that, the graph zooms again", (await look())[2] > still[2]);
+    // The other way round, the finger on the card belongs to the pinch.
+    await page.tap("#fit");
+    await drawn(page, 200);
+    const [bx, by] = await middle(".card .name"),
+      cards = () => page.evaluate(() => [...document.querySelectorAll(".card")].map((c) => c.style.transform + c.style.left + c.style.top).join()),
+      [size, spots] = [(await look())[2], await cards()];
+    await touch("touchStart", at(0, x, y));
+    await touch("touchStart", at(0, x, y), at(1, bx, by));
+    for (let i = 1; i <= 6; i++) await touch("touchMove", at(0, x, y), at(1, bx + (bx - x) * 0.05 * i, by + (by - y) * 0.05 * i));
+    await touch("touchEnd");
+    await page.waitForTimeout(100);
+    check(
+      `fingers: a pinch that ends on a card zooms, and the card stays: ${size} to ${(await look())[2]}`,
+      (await look())[2] > size * 1.1 && !(await page.locator(".card.moves").count()),
+    );
+    await page.tap("#fit");
+    await drawn(page, 200);
+    check("fingers: no card has moved", (await cards()) === spots);
     await page.tap("#add");
     await page.waitForSelector(".chooser");
     await pinch(await middle(".chooser"));
