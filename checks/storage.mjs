@@ -4,7 +4,7 @@ import { burning } from "satisfactory-blueprint-viewer/plan";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";
-import { connect, fill, giveWork, makeRoom, toSink, work } from "../src/plan.ts";
+import { connect, fill, giveWork, makeRoom, turnOf, toSink, work } from "../src/plan.ts";
 import { askOf, reflow } from "../src/reflow.ts";
 import { rulesText, sortersOf } from "../src/mixed.ts";
 import { BELOW, DEPOT, INDUSTRIAL, INDUSTRIAL_BELOW, ONTOP, ON_INDUSTRIAL, ON_TOP, SINK, STACK, STORAGE, sinkSource, sinksIt, stackPart, storageSource } from "../src/sinks.ts";
@@ -58,7 +58,7 @@ carries(
 );
 carries("only a depot", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: DEPOT } }, ["m > c", "c > d"]), [30, 30]);
 carries("a depot with a rate", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: DEPOT, asks: { [INGOT]: 45 } } }, ["m > c", "c > d"]), [45, 45], { m: 1.5 });
-carries("a depot and a sink", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: DEPOT }, s: { of: SINK } }, ["m > c", "c > d", "c > s"]), [30, 15, 15]);
+carries("a depot and a sink", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: DEPOT }, s: { of: SINK } }, ["m > c", "c > d", "c > s"]), [30, 30, 0], { s: 1 });
 // The rate of a container is all that comes in, also what goes on.
 carries("a container with a rate", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [INGOT]: 75 } }, u: plates(40) }, ["m > c", "c > u"]), [75, 60], { m: 2.5 });
 r = carries("a rate that is too low", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [INGOT]: 30 } }, u: plates(40) }, ["m > c", "c > u"]), [30, 30], { u: 1 });
@@ -212,7 +212,7 @@ const COPPER = "Desc_CopperIngot",
             r = work(p, sources),
             whole = asOne(p, sources);
           looks(whole.plan, whole.sources, r, what, answer);
-          const have = sortersOf(answer, (l) => toSink(p, sources, l))
+          const have = sortersOf(answer, (l) => turnOf(p, sources, l))
             .map(({ type, branches }) => {
               const ends = (b) => [...new Set(b.links.map((id) => answer.strands.find((l) => l.id === id).to))].sort().join("+");
               return `${type.split(" ")[0]}: ${branches.map((b) => `${rulesText(b)} > ${ends(b)}`).sort().join(", ")}`; // prettier-ignore
@@ -266,9 +266,59 @@ const COPPER = "Desc_CopperIngot",
     ].map((v) => v.split("; ").sort().join("; ")),
   );
 }
+// A sink beside a depot gets only the overflow. Its belt is fast enough for when the depot is full.
+{
+  const all = ["m > c", "c > d", "c > s"],
+    p = plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: { of: STORAGE }, d: { of: DEPOT }, s: { of: SINK }, u: plates(20) }, [...all, "c > u"]),
+    r = carries("the depot first", p, [90, 60, 0, 30], { s: 1 });
+  check(p.links.map((l) => r.full[l.id]).join() === "90,0,60,30", `when the depot is full: ${p.links.map((l) => r.full[l.id])}`);
+  carries("the depot first, without a container", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, d: { of: DEPOT }, s: { of: SINK } }, ["m > d", "m > s"]), [90, 0], {
+    s: 1,
+  });
+  carries("a sink after a depot with a rate", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: { of: STORAGE }, d: { of: DEPOT, asks: { [INGOT]: 20 } }, s: { of: SINK } }, all), [90, 20, 70]); // prettier-ignore
+  const texts = (kind, lines) =>
+    work(plan({ m: { of: INGOT, goal: { item: INGOT, rate: 700 } }, n: { of: COPPER, goal: { item: COPPER, rate: 700 } }, c: { of: kind } }, lines), sources).problems.map(
+      (q) => q.text,
+    );
+  check(
+    texts(STORAGE, ["m > c", `n > c of ${COPPER}`]).some((t) => t.startsWith("1,400/min of Iron Ingot and Copper Ingot go into one Storage Container.")),
+    `too much for one belt: ${texts(STORAGE, ["m > c", `n > c of ${COPPER}`])}`,
+  );
+}
+// What goes to one container or sink is on one belt as early as it can, also on a resource line.
+{
+  let seed = 1;
+  const random = (n) => Math.floor(((seed = (seed * 16807) % 2147483647) / 2147483647) * n),
+    items = [PLATE, WIRE, ..."Desc_IronRod Desc_Cable Desc_Cement Desc_IronScrew Desc_CopperSheet".split(" ")];
+  for (let n = 0; n < 60; n++) {
+    const own = items.slice(0, 2 + random(6)),
+      far = n % 2 > 0,
+      p = plan(
+        {
+          ...Object.fromEntries(own.map((of) => [of, { of, goal: { item: of, rate: 20 }, ...(far && { in: "o" }) }])),
+          c: { of: random(2) ? STORAGE : SINK, ...(far && { in: "h" }) },
+        },
+        own.map((of) => `${of} > c of ${of}`),
+        [
+          { id: "o", name: "Site" },
+          { id: "h", name: "Hub" },
+        ],
+      );
+    p.manual = true;
+    p.places.forEach((q, i) => Object.assign(q, { x: random(7) * 8, z: i * 24 + 8 * random(3), turn: random(4) }));
+    Object.assign(p.places.at(-1), { x: far ? 320 : 104, z: random(12) * 8 });
+    makeRoom(p, sources, work(p, sources).copies);
+    const r = work(p, sources),
+      answer = reflow(askOf(p, sources, r, 0));
+    looks(p, sources, r, `${own.length} to one ${far ? "far " : ""}place, ${n}`, answer);
+    if (far) check(answer.resourceLines.map((l) => l.lines).join() === "1", `${own.length} to one far place, ${n}: ${answer.resourceLines.map((l) => l.lines)} belts`);
+  }
+}
 // Many plans of containers, each with what a random choice gives: no container gives more than it gets, and each splitter lets each item go where it must.
 {
-  let seed = 7;
+  let seed = 7,
+    shared = 0,
+    sorted = 0;
   const random = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31,
     more = "Desc_CopperSheet Desc_IronRod Desc_Cement".split(" ");
   for (let n = 0; n < 250; n++) {
@@ -296,10 +346,30 @@ const COPPER = "Desc_CopperIngot",
     const r = work(p, sources),
       sum = (box, end, item) => p.links.reduce((all, l) => all + (l[end] === box && l.item === item ? r.flows[l.id] : 0), 0),
       answer = reflow(askOf(p, sources, r, 0)),
-      sorters = sortersOf(answer, (l) => toSink(p, sources, l)),
+      sorters = sortersOf(answer, (l) => turnOf(p, sources, l)),
       itemOf = (id) => answer.strands.find((l) => l.id === id).item;
     for (const box of stores) for (const item of new Set(p.links.map((l) => l.item))) check(sum(box, "from", item) < sum(box, "to", item) + 0.01, `random ${n}: ${box} gives more ${item} than it gets`); // prettier-ignore
     check(new Set(sorters.map((s) => s.at.map(Math.round).join())).size === sorters.length, `random ${n}: two splitters at one point`);
+    // The storage gets an item before the sink does. Each splitter parts the sink from the storage, or from the storage and what needs the item.
+    for (const { branches } of sorters)
+      for (const item of new Set(branches.flatMap((b) => b.links.map(itemOf)))) {
+        const turns = branches
+          .map((b) =>
+            b.links
+              .filter((id) => itemOf(id) === item)
+              .map((id) =>
+                turnOf(
+                  p,
+                  sources,
+                  answer.strands.find((l) => l.id === id),
+                ),
+              ),
+          )
+          .filter((l) => l.length);
+        if (new Set(turns.flat()).size < 3) continue;
+        sorted++;
+        if (new Set(turns.map((l) => Math.min(...l))).size > 2 || turns.some((l) => l.includes(0) && l.includes(2) && !l.includes(1))) shared++;
+      }
     for (const { branches } of sorters)
       for (const b of branches)
         for (const item of b.links.map(itemOf)) {
@@ -308,6 +378,8 @@ const COPPER = "Desc_CopperIngot",
           check(passes, `random ${n}: ${item} can't pass a splitter`);
         }
   }
+  // In a plan with very many crossing lines, there can be no room for that.
+  check(sorted > 50 && shared <= sorted / 50, `${shared} of ${sorted} splitters do not say that the storage comes before the sink`);
 }
 // Older plans have both as one place.
 {

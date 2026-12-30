@@ -168,6 +168,7 @@ import {
   takes,
   putCards,
   toFree,
+  turnOf,
   toSink,
   useBeside,
   work,
@@ -563,7 +564,7 @@ function use(answer: Answer) {
   for (const { id, ...spot } of answer.spots) Object.assign(byId(id), structuredClone(spot));
   putOnTop(plan);
   ({ strands, ways, resourceLines, joins, overflows, splits } = answer);
-  sorters = sortersOf(answer, (l) => toSink(plan, sources, l));
+  sorters = sortersOf(answer, (l) => turnOf(plan, sources, l));
   result = work(plan, sources);
   if (isPlaced(plan)) return;
   // From now on, all stay where they are, and the belts for that are known.
@@ -591,6 +592,7 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
   sinkText = (id: string) => {
     const stores = isStorage(byId(id).source);
+    if (!stores && sunk(id) <= 0.001 && plan.links.some((l) => l.to === id && result.full[l.id] > 0.001)) return "Only overflow";
     return sunk(id) > 0.001 ? (stores ? `${number(sunk(id))}/min` : `${number(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
   };
 /** Send what is left of an item to a sink near its blueprint: one that has room, or a new one. */
@@ -1326,7 +1328,8 @@ function shapesOf(p: Place, s: Source) {
     return () => shape;
   }
   if (s.key === SINK || isStorage(s.key)) {
-    const mark = beltMark((sunk(p.id) / n) * stack.columns, false),
+    const most = Math.max(...[result.flows, result.full].map((flows) => plan.links.reduce((sum, l) => sum + (l.to === p.id ? (flows[l.id] ?? 0) : 0), 0))),
+      mark = beltMark((most / n) * stack.columns, false),
       shape = shapeOf(p, s, new Map(s.blueprint.buildings.flatMap((b) => (b.path || b.top ? [[b.id, mark]] : []))));
     return () => shape;
   }
@@ -1395,9 +1398,12 @@ interface Stretch {
   /** The strands that use it. */
   links: string[];
   pipe: boolean;
-  /** What all of them carry together. */
+  /** What all of them carry together, and the most that they carry, now or when the storage is full. */
+  now: number;
   rate: number;
 }
+/** What a strand carries, if its connection carries this. */
+const partOf = (l: Strand, flows: Record<string, number>) => (result.flows[l.of] > 0 ? (l.flow / result.flows[l.of]) * (flows[l.of] ?? 0) : l.id === l.of ? (flows[l.of] ?? 0) : 0);
 let stretched: { ways: typeof ways; list: Stretch[] } | undefined;
 /** The parts that some strands use, with what the others carry on them too: the model and the lists need the belt that carries it all. */
 function linesBetween(own: Iterable<Strand>): Stretch[] {
@@ -1412,7 +1418,9 @@ function linesBetween(own: Iterable<Strand>): Stretch[] {
         path,
         links,
         pipe: isFluid(known.get(links[0])!.item),
-        rate: links.reduce((sum, id) => sum + known.get(id)!.flow, 0),
+        now: links.reduce((sum, id) => sum + known.get(id)!.flow, 0),
+        // It must also carry what comes when the storage is full.
+        rate: Math.max(...[result.flows, result.full].map((flows) => links.reduce((sum, id) => sum + partOf(known.get(id)!, flows), 0))),
       })),
     };
   }
@@ -1665,7 +1673,7 @@ function build(model: Model) {
   // one for each input and output would cover the model. The graph has their items and rates, and the details have the rest.
   const shown = new Map(strands.flatMap((l) => (groups.has(l.from) && groups.has(l.to) && ways.has(l.id) ? [[l.id, l] as const] : []))),
     between = linesBetween(shown.values());
-  for (const { path, pipe, rate } of between) drawLine(model, path, pipe, rate);
+  for (const { path, pipe, rate, now } of between) drawLine(model, path, pipe, rate, now);
   /** A splitter or a merger where belts meet. set gives the setting for the belt that has these connections. */
   const drawSplitter = (at: Vec3, links: string[], set?: (links: string[]) => Pick<PortLine, "rules" | "priority">) => {
     const lines = between.filter((l) => !l.pipe && l.links.some((id) => links.includes(id)));
@@ -1718,10 +1726,10 @@ const sameSpot = (a: Vec3, b: Vec3) => a.every((v, k) => Math.abs(v - b[k]) < 0.
   /** Where the belts of an output of a splitter go. While the page works out new belts, a place can be gone already. */
   endsOf = ({ links }: { links: string[] }) => [...new Set(strands.filter((l) => links.includes(l.id) && byId(l.to)).map((l) => sourceOf(byId(l.to)).name))].join(", ");
 /** A belt with its lifts, or a pipe. */
-function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
+function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number, now = rate) {
   const mark = beltMark(rate, pipe);
   if (pipe) model.pipe(model.root, path, { mark });
-  else beltLine(model, model.root, path, { mark, moving: rate > 0.001 });
+  else beltLine(model, model.root, path, { mark, moving: now > 0.001 });
 }
 /** The resource lines of the last model. Most changes leave them as they are. */
 let drawnLines = new Map<string, THREE.Object3D>();

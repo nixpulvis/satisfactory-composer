@@ -23,6 +23,8 @@ export interface Other {
 export interface Shared extends Other {
   /** They have the same beginning. The way can leave the belt then, but not come back to it. With the same end, it is the other way round. */
   begins: boolean;
+  /** The two are one belt from where they come together, thus a metre on it costs almost nothing. */
+  free?: boolean;
 }
 /** A splitter, or a merger. */
 export interface Node {
@@ -59,6 +61,8 @@ export interface Ask {
 /** The price of a metre in the space of another belt, or of one that the way can share, of a lift, and of a metre for each metre above the lowest height. */
 const MEETS = 12,
   PARTS = 4,
+  /** The price of a metre on a belt that is there already. */
+  SHARES = 0.1,
   LIFT = 6,
   /** From the middle of a lift to the middle of a splitter that touches it. */
   BESIDE = 3,
@@ -170,6 +174,9 @@ function search(
     /** Those that come too near to a belt at each of the heights. */
     nearAt = levels.map((y) => near2.map((o) => nears(y, y, o))),
     sharedAt = levels.map((y) => shared2.filter((o) => nears(y, y, o))),
+    free = new Set(shared2.filter((_, i) => shared[i].free)),
+    /** The least price of a metre, for what is left to the goal. */
+    least = free.size ? SHARES : 1,
     risersAt = levels.map((y) => risers.filter((o) => nears(y, y, { ...o, over: 0.5 }))),
     // What is near to each line of the grid. A part of a way then looks only at that.
     lines: Near[][] = [[], []],
@@ -201,15 +208,17 @@ function search(
         v += apart * span(x0, z0, x1, z1, o.x0, o.z0, o.x1, o.z1, o.room - 0.01);
       }
       // The part where it leaves them is short.
-      let most = 0;
+      let most = 0,
+        is = false;
       for (const o of sharedAt[h]) {
         if (isOn(o, x0, z0, y) && isOn(o, x1, z1, y)) {
-          most = 0;
+          is = true;
+          if (free.has(o)) v -= (1 - SHARES) * (x1 - x0 + (z1 - z0)) * (1 + HIGH * (y - lowest));
           break;
         }
         most = Math.max(most, span(x0, z0, x1, z1, o.x0, o.z0, o.x1, o.z1, 2 - 0.01));
       }
-      v += PARTS * most;
+      if (!is) v += PARTS * most;
       prices[key] = v;
       return v;
     },
@@ -308,7 +317,7 @@ function search(
     },
     begin = start * L * 5 + (first < 0 ? 4 : first);
   best[begin] = Number.MIN_VALUE;
-  push(leftX[start % W] + leftZ[Math.floor(start / W)], begin);
+  push((leftX[start % W] + leftZ[Math.floor(start / W)]) * least, begin);
   while (costs.length) {
     const s = pop();
     if (done[s]) continue;
@@ -323,7 +332,7 @@ function search(
         if (best[t] && v >= best[t]) return;
         best[t] = v;
         came[t] = s;
-        push(v + (leftX[x] + leftZ[z]), t);
+        push(v + (leftX[x] + leftZ[z]) * least, t);
       };
     if (n === goal && h === end) {
       const way: Vec3[] = [];

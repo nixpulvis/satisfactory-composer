@@ -159,6 +159,8 @@ export interface Result extends Solution {
   problems: { place?: string; text: string; sink?: string; rate?: number; tight?: boolean; short?: boolean }[];
   /** The goals that limits hold back: what is possible in a minute, and the places whose limits are too low, with the copies that they need and the speed that would do with the copies that they have. */
   short: Short[];
+  /** What each connection carries when the storage is full: what a container or a depot no longer takes goes to the sink beside it. */
+  full: Record<string, number>;
   /** The rates of the outposts that hold something back, with what goes through and what is needed, and the outputs that are too low. */
   tight: (Gate & { now: number; need?: number })[];
 }
@@ -322,6 +324,13 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
       return cap ? Math.min(cap.rate, throughCap(cap, s)) : (s.reached[id] ?? 0) * gates.find((g) => g.id === id)!.rate;
     },
     now = new Map(gates.map((g) => [g.id, through(g.id)]));
+  // The solver gives all that take the rest the same. A sink gets only what the storage beside it does not take.
+  for (const l of plan.links) {
+    if (!isOverflow(plan, sources, l) || !(s.flows[l.id] > 0)) continue;
+    const stores = restsBeside(plan, sources, l).filter((q) => toStorage(plan, q));
+    for (const q of stores) s.flows[q.id] = (s.flows[q.id] ?? 0) + s.flows[l.id] / stores.length;
+    s.flows[l.id] = 0;
+  }
   // What goes out of an outpost is left over in the plan, or goes to a sink there.
   for (const l of extra.links) {
     const out = s.flows[l.id] ?? 0,
@@ -329,7 +338,10 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
     delete s.flows[l.id];
     // A container that sends the item out of this outpost does that for the machines that fill it.
     if (past.sendOut(s, l.from, gate, out)) continue;
-    const sinks = plan.links.filter((q) => q.from === l.from && toSink(plan, sources, q) && leavesFrom(gate, q));
+    const sinks = storageFirst(
+      plan,
+      plan.links.filter((q) => q.from === l.from && toSink(plan, sources, q) && leavesFrom(gate, q)),
+    );
     for (const q of sinks) s.flows[q.id] = (s.flows[q.id] ?? 0) + out / sinks.length;
     if (!sinks.length && out > 1e-6) s.spare[l.from][l.item] = (s.spare[l.from][l.item] ?? 0) + out;
     for (const q of sinks) if (out > 1e-6) s.runs[q.to] ||= 1;
@@ -343,7 +355,10 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
       over = all - Math.max(0, g.rate - (total(crossing) - all));
     if (!(over > 1e-6)) continue;
     for (const l of sinks) {
-      const own = plan.links.filter((q) => q.from === l.from && q.item === l.item && toSink(plan, sources, q) && !leavesFrom(g, q)),
+      const own = storageFirst(
+          plan,
+          restsBeside(plan, sources, l).filter((q) => !leavesFrom(g, q)),
+        ),
         part = (s.flows[l.id] * over) / all;
       if (!own.length) continue;
       s.flows[l.id] -= part;
@@ -512,10 +527,13 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
         most = Math.floor((port.pipe ? PIPES : BELTS).at(-1)! / each + 1e-6);
       p.most = { ...(p.most ?? {}), [port.id]: most };
       if (most) continue;
-      const item = itemAt(plan, p, of(p.id), port)!;
+      // Several items can share the belt.
+      const used = linksAt(plan, p, port).filter((l) => s.flows[l.id] > 0.01),
+        items = used.length ? [...new Set(used.map((l) => l.item))] : [itemAt(plan, p, of(p.id), port)!],
+        names = items.map(itemName);
       problems.push({
         place: p.id,
-        text: `${number(each)}${unit(item)} of ${itemName(item)} go ${port.out ? "out of" : "into"} one ${of(p.id).name}. No ${port.pipe ? "pipe" : "belt"} is fast enough for that.`,
+        text: `${number(each)}${unit(items[0])} of ${[names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ")} go ${port.out ? "out of" : "into"} one ${of(p.id).name}. No ${port.pipe ? "pipe" : "belt"} is fast enough for that.`,
       });
     }
   }
@@ -525,6 +543,7 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
       problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} stand in the same space. One of them must move.`, tight: true });
   return {
     ...s,
+    full: whenFull(plan, sources, s.flows),
     copies,
     power,
     machines,
@@ -914,6 +933,32 @@ export const toSink = (plan: Plan, sources: Sources, l: Pick<Joint, "to" | "item
   if (!to || !isSink(sources.get(to.source)) || asksOf(plan, to)?.[l.item]) return false;
   return !isStorage(to.source) || !plan.links.some((q) => q.from === to.id && q.item === l.item && !seen.includes(q.to) && !toSink(plan, sources, q, [...seen, to.id]));
 };
+const toStorage = (plan: Plan, l: Pick<Joint, "to">) => isStorage(plan.places.find((p) => p.id === l.to)?.source);
+/** All connections that take what is left over of the same item at the same place, with this one. */
+const restsBeside = (plan: Plan, sources: Sources, l: Joint) => plan.links.filter((q) => q.from === l.from && q.item === l.item && toSink(plan, sources, q));
+/** Of those that take what is left over, the storage, or all if there is none. */
+export const storageFirst = (plan: Plan, links: Joint[]) => (links.some((l) => toStorage(plan, l)) ? links.filter((l) => toStorage(plan, l)) : links);
+/** A connection to a sink that has a storage beside it, thus it gets only what that does not take. */
+export const isOverflow = (plan: Plan, sources: Sources, l: Joint) =>
+  toSink(plan, sources, l) && !toStorage(plan, l) && plan.links.some((q) => q.from === l.from && q.item === l.item && toStorage(plan, q));
+/** Who gets an item first: 0 is what needs it, then the storage, and then the sinks beside a storage. */
+export const turnOf = (plan: Plan, sources: Sources, l: Joint) => (!toSink(plan, sources, l) ? 0 : isOverflow(plan, sources, l) ? 2 : 1);
+/** What the connections carry when the storage is full. */
+function whenFull(plan: Plan, sources: Sources, flows: Record<string, number>): Record<string, number> {
+  const full = { ...flows };
+  for (const l of plan.links) {
+    if (!isOverflow(plan, sources, l)) continue;
+    const beside = plan.links.filter((q) => q.from === l.from && q.item === l.item),
+      sinks = beside.filter((q) => isOverflow(plan, sources, q)).length;
+    for (const q of beside) {
+      // What goes on from a container still goes on when that is full.
+      if (!toStorage(plan, q) || plan.links.some((o) => o.from === q.to && o.item === q.item)) continue;
+      full[l.id] = (full[l.id] ?? 0) + (flows[q.id] ?? 0) / sinks;
+      full[q.id] = 0;
+    }
+  }
+  return full;
+}
 /** A connection that brings back what a machine only has left, such as the water of aluminum scrap. */
 function comesBack(plan: Plan, sources: Sources, l: Joint) {
   const { machines } = sources.get(plan.places.find((p) => p.id === l.from)!.source)!.piece,
