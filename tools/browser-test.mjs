@@ -67,18 +67,28 @@ const visitNow = async (what, address, options, f) => {
 /** The colors of the balls in the 3D view: of the inputs, and of the outputs. */
 const BLUE = [111, 177, 255],
   ORANGE = [250, 149, 73];
-/** Where a ball of this color is in the 3D view. */
+/** Where a ball of this color is in the 3D view, once it stands still. On a slow computer, the layout and the camera can move it for some time. */
 const ballOf = async (page, rgb) => {
-  const found = await page.waitForFunction(([r, g, b]) => {
-    const c = document.querySelector("#view canvas"),
-      { data, width, height } = c.getContext("2d").getImageData(0, 0, c.width, c.height),
-      q = c.getBoundingClientRect(),
-      l = [];
-    for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - r) + Math.abs(data[i + 1] - g) + Math.abs(data[i + 2] - b) < 30) l.push(i / 4);
-    const at = l[l.length >> 1];
-    return at && { x: q.left + ((at % width) / width) * q.width, y: q.top + (Math.floor(at / width) / height) * q.height };
-  }, rgb);
-  return found.jsonValue();
+  const now = () =>
+    page.evaluate(([r, g, b]) => {
+      const c = document.querySelector("#view canvas"),
+        { data, width, height } = c.getContext("2d").getImageData(0, 0, c.width, c.height),
+        q = c.getBoundingClientRect(),
+        l = [];
+      for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - r) + Math.abs(data[i + 1] - g) + Math.abs(data[i + 2] - b) < 30) l.push(i / 4);
+      const at = l[l.length >> 1];
+      return at && { x: q.left + ((at % width) / width) * q.width, y: q.top + (Math.floor(at / width) / height) * q.height };
+    }, rgb);
+  let last,
+    same = 0;
+  for (let i = 0; i < 100; i++) {
+    const at = await now();
+    same = at && last && at.x === last.x && at.y === last.y ? same + 1 : 0;
+    if (same === 5) return at;
+    last = at;
+    await drawn(page, 150);
+  }
+  throw new Error("The ball in the 3D view does not stand still, or there is none.");
 };
 /** Wait until the layout is there: the page works it out beside all else. */
 const placed = (page) => page.waitForSelector("#model:not([aria-busy=true])", { state: "attached", timeout: 60000 });
