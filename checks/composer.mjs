@@ -12,7 +12,7 @@ import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, rotate, useBeside, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, turnedOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
-import { SINK, sinkSource, sinkWithRoom, storageSource, DEPOT, STACK, STORAGE } from "../src/sinks.ts";
+import { SINK, sinkSource, sinkWithRoom, storageSource, DEPOT, INDUSTRIAL, INDUSTRIAL_STACK, STACK, STORAGE } from "../src/sinks.ts";
 import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
 import { check, finish, looks, near, tidy } from "./looks.mjs";
 
@@ -1008,17 +1008,19 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   check(steel.clock > topSpeed(all.get(steel.source)) || !size().short.length, "clock: the speed that the page offers is not enough");
 }
 // Each kind of storage has its own buildings. On a container, one lift joins the Dimensional Depot to it.
-for (const [key, containers, depots, lifts] of [
-  [STORAGE, 1, 0, 0],
-  [DEPOT, 0, 1, 0],
-  [STACK, 1, 1, 1],
+for (const [key, openings, high, depots, lifts] of [
+  [STORAGE, 2, 4, 0, 0],
+  [INDUSTRIAL, 4, 8, 0, 0],
+  [DEPOT, 1, 0, 1, 0],
+  [STACK, 1, 4, 1, 1],
+  [INDUSTRIAL_STACK, 3, 8, 1, 1],
 ]) {
   const { name, blueprint, piece } = storageSource(key),
     count = (type) => blueprint.buildings.filter((b) => b.type.startsWith(type)).length,
     at = (type) => blueprint.buildings.find((b) => b.type.startsWith(type))?.position;
-  check(piece.ports.length === (key === STORAGE ? 2 : 1) && piece.min.join() === "0,0,0" && piece.max[0] % 8 === 0 && piece.max[2] % 8 === 0, `${name}: its opening and its size`);
+  check(piece.ports.length === openings && piece.min.join() === "0,0,0" && piece.max[0] % 8 === 0 && piece.max[2] % 8 === 0, `${name}: its opening and its size`);
   check(!piece.notes.length && !clashes(linesIn(blueprint.buildings)).length, `${name}: clashes`);
-  check(count("StorageContainer") === containers && count("CentralStorage") === depots && count("ConveyorLift") === lifts, `${name}: its buildings`);
-  if (depots) check(at("CentralStorage")[1] === (containers ? at("StorageContainer")[1] + 4 : 1) && piece.max[1] > at("CentralStorage")[1] + 4, `${name}: where the depot is`);
+  check(count("StorageContainer") === Number(high > 0) && count("CentralStorage") === depots && count("ConveyorLift") === lifts, `${name}: its buildings`);
+  if (depots) check(at("CentralStorage")[1] === 1 + high && piece.max[1] > at("CentralStorage")[1] + 4, `${name}: where the depot is`);
 }
 finish(`${EXAMPLES.length} blueprints and ${GUIDE.designs.length} designs agree with the guide`);

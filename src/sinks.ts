@@ -9,19 +9,25 @@ export const SINK_NAME = "AWESOME Sink";
 /** A place to keep what is left over. A plan counts it as a sink that takes all parts, but it needs no power and gives no points. */
 export const STORAGE = "storage";
 export const STORAGE_NAME = "Storage Container";
+/** The larger container. It has two inputs and two outputs, one above the other. */
+export const INDUSTRIAL = "storage industrial";
+export const INDUSTRIAL_NAME = "Industrial Storage Container";
 export const DEPOT = "depot";
 export const DEPOT_NAME = "Dimensional Depot";
-/** A container with a Dimensional Depot Uploader on top. No place in a plan has it, but the layout counts the two as one (stacked.ts). */
+/** Each container with a Dimensional Depot Uploader on top. No place in a plan has it, but the layout counts the two as one (stacked.ts). */
 export const STACK = "storage depot";
-/** The two parts of it, as the 3D view shows them: the container with the lift, and the uploader alone. */
+export const INDUSTRIAL_STACK = "storage industrial depot";
+/** The parts of it, as the 3D view shows them: the container with the lift, and the uploader alone. */
 export const BELOW = "storage below";
+export const INDUSTRIAL_BELOW = "storage industrial below";
 export const ONTOP = "depot on top";
 /** The height of the top of the container. */
 export const ON_TOP = 5;
-const STORAGES = [STORAGE, DEPOT, STACK, BELOW, ONTOP];
+export const ON_INDUSTRIAL = 9;
+const STORAGES = [STORAGE, INDUSTRIAL, DEPOT, STACK, INDUSTRIAL_STACK, BELOW, INDUSTRIAL_BELOW, ONTOP];
 export const isStorage = (key?: string) => STORAGES.includes(key ?? "");
 /** A container brings on what comes to it. From a depot, nothing comes back. */
-export const passesOn = (key?: string) => key === STORAGE;
+export const passesOn = (key?: string) => key === STORAGE || key === INDUSTRIAL;
 /** All that this source does is to take what is left over. */
 export const isSink = (s?: Source) => !!s && !Object.keys(s.piece.net).length && s.piece.ports.some((p) => p.sink);
 
@@ -51,78 +57,83 @@ export function sinkSource(): Source {
 
 /**
  * A container, a Dimensional Depot Uploader, or the one with the other on top, on its foundations. The input is at the same side as that of a sink.
- * On a container, one lift brings the uploader what comes out of the container.
+ * On a container, one lift brings the uploader what comes out of the container, and on an industrial one, what comes out of its upper output.
  */
 export function storageSource(key = STORAGE): Source {
   const TURNED: Building["rotation"] = [0, Math.SQRT1_2, 0, Math.SQRT1_2],
     BACK: Building["rotation"] = [0, -Math.SQRT1_2, 0, Math.SQRT1_2],
     MARK = BELTS.length,
+    industrial = key === INDUSTRIAL || key === INDUSTRIAL_STACK,
+    withDepot = key === STACK || key === INDUSTRIAL_STACK,
     buildings: Building[] = [],
     add = (type: string, position: Building["position"], more: Partial<Building> = {}) =>
       buildings.push({ id: String(buildings.length), type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more }),
-    input = { name: "Input0", pipe: false, to: ["1", "ConveyorAny1"] as [string, string] };
+    /** The openings of the container, each with the height of its belt. */
+    outputs = industrial ? ["Output2", "Output3"] : ["Output1"],
+    inputs = industrial ? ["Input0", "Input1"] : ["Input0"],
+    heights = [2, 6],
+    // The building comes first, then a belt for each input, and then what is at each output.
+    joined = [
+      ...inputs.map((name, i) => ({ name, pipe: false, to: [String(1 + i), "ConveyorAny1"] as [string, string] })),
+      ...outputs.map((name, i) => ({ name, pipe: false, to: [String(1 + inputs.length + i), "ConveyorAny0"] as [string, string] })),
+    ],
+    belt = (x: number, y: number, ends: Building["ends"]) =>
+      add("ConveyorBeltMk" + MARK, [x, y, 4], {
+        path: [
+          [0, 0, 0],
+          [4, 0, 0],
+        ],
+        ends,
+      });
   // The input of an uploader is at its other end.
-  if (key === DEPOT) add("CentralStorage", [7.9, 1, 4], { rotation: BACK, ends: [input] });
-  else add("StorageContainerMk1", [8, 1, 4], { rotation: TURNED, ends: [input, { name: "Output1", pipe: false, to: ["2", "ConveyorAny0"] }] });
-  add("ConveyorBeltMk" + MARK, [0, 2, 4], {
-    path: [
-      [0, 0, 0],
-      [4, 0, 0],
-    ],
-    ends: [
+  if (key === DEPOT) add("CentralStorage", [7.9, 1, 4], { rotation: BACK, ends: [joined[0]] });
+  else add(industrial ? "StorageContainerMk2" : "StorageContainerMk1", [8, 1, 4], { rotation: TURNED, ends: joined });
+  inputs.forEach((name, i) =>
+    belt(0, heights[i], [
       { name: "ConveyorAny0", pipe: false },
-      { name: "ConveyorAny1", pipe: false, to: ["0", "Input0"] },
-    ],
-  });
-  if (key === STACK) {
-    // The container is 4 m high, thus the two openings are 4 m apart. Both ends of the lift look to them.
-    add("ConveyorLiftMk" + MARK, [14, 2, 4], {
-      rotation: [0, 1, 0, 0],
-      top: [0, 4, 0],
-      ends: [
-        { name: "ConveyorAny0", pipe: false, to: ["0", "Output1"] },
-        { name: "ConveyorAny1", pipe: false, to: ["3", "Input0"] },
-      ],
-    });
-    add("CentralStorage", [8, 5, 4], { rotation: TURNED, ends: [{ name: "Input0", pipe: false, to: ["2", "ConveyorAny1"] }] });
-  }
-  if (key === STORAGE)
-    add("ConveyorBeltMk" + MARK, [12, 2, 4], {
-      path: [
-        [0, 0, 0],
-        [4, 0, 0],
-      ],
-      ends: [
-        { name: "ConveyorAny0", pipe: false, to: ["0", "Output1"] },
-        { name: "ConveyorAny1", pipe: false },
-      ],
+      { name: "ConveyorAny1", pipe: false, to: ["0", name] },
+    ]),
+  );
+  if (key !== DEPOT)
+    outputs.forEach((name, i) => {
+      const from = { name: "ConveyorAny0", pipe: false, to: ["0", name] as [string, string] };
+      if (!withDepot || i < outputs.length - 1) return belt(12, heights[i], [from, { name: "ConveyorAny1", pipe: false }]);
+      // From the highest output of a container, it is 4 m to the input of what stands on it. Both ends of the lift look to them.
+      const lift = String(buildings.length);
+      add("ConveyorLiftMk" + MARK, [14, heights[i], 4], {
+        rotation: [0, 1, 0, 0],
+        top: [0, 4, 0],
+        ends: [from, { name: "ConveyorAny1", pipe: false, to: [String(buildings.length + 1), "Input0"] }],
+      });
+      add("CentralStorage", [8, industrial ? ON_INDUSTRIAL : ON_TOP, 4], { rotation: TURNED, ends: [{ name: "Input0", pipe: false, to: [lift, "ConveyorAny1"] }] });
     });
   for (const x of [4, 12]) add("Foundation_8x1_01", [x, 0.5, 4]);
-  const name = key === DEPOT ? DEPOT_NAME : STORAGE_NAME,
-    blueprint: Blueprint = { name, description: "", designer: [2, 1, key === STACK ? 2 : 1], cost: [], buildings, gameBuild: 0 },
+  const name = key === DEPOT ? DEPOT_NAME : industrial ? INDUSTRIAL_NAME : STORAGE_NAME,
+    blueprint: Blueprint = { name, description: "", designer: [2, 1, 1 + Number(industrial) + Number(withDepot)], cost: [], buildings, gameBuild: 0 },
     piece = pieceOf(blueprint),
-    // The library does not know how high an uploader is: 4.4 m.
-    top = Math.max(piece.max[1], ...buildings.map((b) => (b.type === "CentralStorage" ? b.position[1] + 4.4 : 0))),
+    // The library does not know how high these are.
+    tall: Record<string, number> = { CentralStorage: 4.4, StorageContainerMk2: 8 },
+    top = Math.max(piece.max[1], ...buildings.map((b) => b.position[1] + (tall[b.type] ?? 0))),
     raised = ([x, , z]: Source["piece"]["max"]): Source["piece"]["max"] => [x, top, z],
     max = raised(piece.max),
     tight = { ...piece.tight, max: raised(piece.tight.max) };
   return { key, name, blueprint, piece: { ...piece, max, tight, ports: piece.ports.map((q) => (q.out ? q : { ...q, sink: true, stores: true })) } };
 }
 /** The container of a stack, with the lift to what is on it, or the uploader on it. All openings of the container are still there. */
-export function stackPart(key: typeof BELOW | typeof ONTOP): Source {
-  const { blueprint, piece } = storageSource(STACK),
-    { name, piece: own } = storageSource(key === BELOW ? STORAGE : DEPOT),
+export function stackPart(key: typeof BELOW | typeof INDUSTRIAL_BELOW | typeof ONTOP): Source {
+  const { blueprint, piece } = storageSource(key === INDUSTRIAL_BELOW ? INDUSTRIAL_STACK : STACK),
+    { name, piece: own } = storageSource(key === BELOW ? STORAGE : key === ONTOP ? DEPOT : INDUSTRIAL),
     isTop = (b: Building) => b.type === "CentralStorage",
     buildings = blueprint.buildings
-      .filter((b) => isTop(b) !== (key === BELOW))
+      .filter((b) => isTop(b) === (key === ONTOP))
       .map((b) => (isTop(b) ? { ...b, position: [b.position[0], 0, b.position[2]] as Building["position"] } : b));
   return {
     key,
     name,
     blueprint: { ...blueprint, name, buildings },
     piece:
-      key === BELOW
-        ? { ...own, max: [own.max[0], ON_TOP, own.max[2]] }
+      key !== ONTOP
+        ? { ...own, max: [own.max[0], key === BELOW ? ON_TOP : ON_INDUSTRIAL, own.max[2]] }
         : {
             ...piece,
             max: [piece.max[0], piece.max[1] - ON_TOP, piece.max[2]],

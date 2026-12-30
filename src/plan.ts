@@ -157,8 +157,8 @@ export interface Result extends Solution {
   machines: number;
   /** The machines of each place, with the power that they need, and the power that its generators make. */
   load: Record<string, { power: number; makes: number; machines: number }>;
-  /** sink is an item that can go to a sink, and then the problem is gone. */
-  problems: { place?: string; text: string; sink?: string; tight?: boolean; short?: boolean }[];
+  /** sink is an item that can go to a sink, and then the problem is gone. rate is how much of it, if it is not what is left over at the place. */
+  problems: { place?: string; text: string; sink?: string; rate?: number; tight?: boolean; short?: boolean }[];
   /** The goals that limits hold back: what is possible in a minute, and the places whose limits are too low, with the copies that they need and the speed that would do with the copies that they have. */
   short: Short[];
   /** The rates of the outposts that hold something back, with what goes through and what is needed, and the outputs that are too low. */
@@ -480,6 +480,24 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
   }
   // From here on, the containers are where they are.
   plan = real;
+  // Each output of a container gives all of its items. With several items on one belt, one that can't go on is in the way of the others.
+  for (const p of places.filter((p) => passesOn(p.source))) {
+    const items = storedAt(plan, p),
+      flow = (id: "from" | "to", item: string) => plan.links.reduce((sum, l) => sum + (l[id] === p.id && l.item === item ? (s.flows[l.id] ?? 0) : 0), 0),
+      sent = new Map(items.map((i) => [i, flow("from", i) + (s.spare[p.id]?.[i] ?? 0)]));
+    if (items.length < 2 || ![...sent.values()].some((v) => v > 0.01)) continue;
+    for (const [i, out] of sent) {
+      const stays = flow("to", i) - out;
+      if (stays > 0.01)
+        problems.push({
+          place: p.id,
+          text:
+            `${number(stays)}${unit(i)} of ${itemName(i)} can't go on from the ${of(p.id).name}. All its items leave on one belt, so this one stops the others.` +
+            (sinkPoints(i) ? "" : ` ${whyNotSunk(i)}`),
+          ...(sinkPoints(i) && { sink: i, rate: stays }),
+        });
+    }
+  }
   // All connections at one opening share its belt, and so do the copies. It gets the mark that it needs. If the fastest one is not enough, the
   // copies stand in more rows, thus only what is too much for one copy is a problem.
   for (const p of real.places.filter((p) => sources.has(p.source))) {

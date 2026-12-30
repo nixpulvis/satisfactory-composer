@@ -4,13 +4,14 @@ import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";
 import { connect, fill, giveWork, makeRoom, toSink, work } from "../src/plan.ts";
 import { askOf, reflow } from "../src/reflow.ts";
-import { BELOW, DEPOT, ONTOP, ON_TOP, SINK, STACK, STORAGE, sinkSource, sinksIt, stackPart, storageSource } from "../src/sinks.ts";
+import { rulesText, sortersOf } from "../src/mixed.ts";
+import { BELOW, DEPOT, INDUSTRIAL, INDUSTRIAL_BELOW, ONTOP, ON_INDUSTRIAL, ON_TOP, SINK, STACK, STORAGE, sinkSource, sinksIt, stackPart, storageSource } from "../src/sinks.ts";
 import { asOne, putOnTop, stacked } from "../src/stacked.ts";
-import { check, finish } from "./looks.mjs";
+import { check, finish, looks } from "./looks.mjs";
 
 const INGOT = "Desc_IronIngot",
   PLATE = "Desc_IronPlate",
-  sources = new Map([...[STORAGE, DEPOT].map((k) => [k, storageSource(k)]), [SINK, sinkSource()]]);
+  sources = new Map([...[STORAGE, INDUSTRIAL, DEPOT].map((k) => [k, storageSource(k)]), [SINK, sinkSource()]]);
 /** A plan of places by their names, each a key of a source or the item that it makes, and lines such as "ingot > box" of ingots. */
 function plan(places, lines, outposts) {
   const p = { places: [], links: [], ...(outposts && { outposts }) };
@@ -145,6 +146,122 @@ carries("a loop", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: STORAGE 
   giveWork(p, sources);
   const answer = reflow(askOf(p, sources, work(p, sources), 0));
   check(answer.spots.length === 3 && !answer.strands.some((l) => l.to === "d"), "the layout has no belt to the depot");
+}
+// An industrial container has a second output, thus it can fill something else beside the depot on top.
+const COPPER = "Desc_CopperIngot",
+  WIRE = "Desc_Wire",
+  stackedIn = (p) => [...stacked(p)].map((two) => two.map((q) => q.id).join(" on ")).join();
+{
+  const lines = ["m > c", "c > d", "c > u"],
+    make = (of, more = []) => plan({ m: { of: INGOT }, c: { of }, d: { of: DEPOT }, u: plates(20), e: { of: DEPOT }, n: { of: COPPER } }, [...lines, ...more]);
+  check(!stackedIn(make(STORAGE)), "a container with two connections has no depot on top");
+  const p = make(INDUSTRIAL);
+  putOnTop(p);
+  check(stackedIn(p) === "d on c", "an industrial one has");
+  const [, up, down] = p.links.map((l) => +l.fromPort.split(" ").at(-2));
+  check(up === 6 && down === 2, `the upper output is for the depot: ${up}, ${down}`);
+  const one = asOne(p, sources);
+  check(one.plan.links.length === 2 && one.sources.get(one.plan.places[1].source).piece.ports.some((q) => q.id === p.links[2].fromPort), "the lower output is still there");
+  check(!stackedIn(make(INDUSTRIAL, ["c > e"])), "with two depots, none is on top");
+  const two = make(INDUSTRIAL, [`n > c of ${COPPER}`]);
+  putOnTop(two);
+  check(!stackedIn(two) && two.links.filter((l) => l.from === "c").every((l) => l.fromPort.includes(" 2 ")), "with two items, no depot is on top, and all go out of one output");
+  check(new Set(two.links.filter((l) => l.to === "c").map((l) => l.toPort)).size === 2, "two items have an input each");
+  const single = plan({ m: { of: INGOT }, n: { of: COPPER }, c: { of: STORAGE }, d: { of: DEPOT } }, ["m > c", `n > c of ${COPPER}`, "c > d"]);
+  check(!stackedIn(single), "a container with two items has no depot on top");
+  const top = (b) => b.type === "CentralStorage",
+    all = storageSource("storage industrial depot").blueprint.buildings;
+  check(
+    stackPart(INDUSTRIAL_BELOW).piece.max[1] === ON_INDUSTRIAL &&
+      all.find(top).position[1] === ON_INDUSTRIAL &&
+      stackPart(INDUSTRIAL_BELOW).blueprint.buildings.length === all.length - 1,
+    "the depot is on top of the industrial container",
+  );
+}
+// Where a belt with several items parts, a Smart Splitter sorts them. Nothing that the page draws stands in something else.
+{
+  const u = (rate) => ({ of: PLATE, goal: { item: PLATE, rate } }),
+    w = (rate) => ({ of: WIRE, goal: { item: WIRE, rate } }),
+    ingots = { m: { of: INGOT }, n: { of: COPPER } },
+    into = ["m > c", `n > c of ${COPPER}`],
+    /** What each splitter lets through, such as "item Iron Ingot > u". */
+    rules = (name, places, lines, want) => {
+      for (const kind of [STORAGE, INDUSTRIAL])
+        for (const turn of [0, 1, 2, 3]) {
+          const p = plan({ ...ingots, c: { of: kind }, ...places }, [...into, ...lines]);
+          Object.assign(p, { manual: turn > 0 });
+          putOnTop(p);
+          const first = reflow(askOf(p, sources, work(p, sources), 0));
+          let answer = first;
+          for (const { id, ...spot } of first.spots)
+            Object.assign(
+              p.places.find((q) => q.id === id),
+              structuredClone(spot),
+            );
+          if (turn) {
+            // The same places with the container turned.
+            p.places.find((q) => q.id === "c").turn = turn;
+            putOnTop(p);
+            makeRoom(p, sources, work(p, sources).copies);
+            answer = reflow(askOf(p, sources, work(p, sources), 0));
+          }
+          const what = `${name}, ${kind}, turn ${turn}`,
+            r = work(p, sources),
+            whole = asOne(p, sources);
+          looks(whole.plan, whole.sources, r, what, answer);
+          const have = sortersOf(answer, (l) => toSink(p, sources, l))
+            .map(({ type, branches }) => {
+              const ends = (b) => [...new Set(b.links.map((id) => answer.strands.find((l) => l.id === id).to))].sort().join("+");
+              return `${type.split(" ")[0]}: ${branches.map((b) => `${rulesText(b)} > ${ends(b)}`).sort().join(", ")}`; // prettier-ignore
+            })
+            .sort();
+          check(
+            want.some((v) => v === have.join("; ")),
+            `${what}: ${have.join("; ")}`,
+          );
+        }
+    };
+  // What has no place to go stops the others on the belt, and a sink helps.
+  for (const [lines, want] of [
+    [["c > u"], [[COPPER, 30]]],
+    [["c > u", `c > s of ${COPPER}`], []],
+  ]) {
+    const p = plan({ ...ingots, c: { of: STORAGE }, u: u(20), s: { of: SINK } }, [...into, ...lines]),
+      have = work(p, sources).problems.filter((q) => q.place === "c");
+    check(
+      have.length === want.length && have.every((q, i) => q.sink === want[i][0] && Math.abs(q.rate - want[i][1]) < 0.01),
+      `what stops a mixed belt: ${have.map((q) => q.text)}`,
+    );
+  }
+  rules("two items", { u: u(20), w: w(30) }, ["c > u", `c > w of ${COPPER}`], ["Smart: Copper Ingot > w, Iron Ingot > u"]);
+  rules("an item to a depot", { u: u(20), d: { of: DEPOT } }, ["c > u", `c > d of ${COPPER}`], ["Smart: Copper Ingot > d, Iron Ingot > u"]);
+  rules("both to one place", { d: { of: DEPOT } }, ["c > d", `c > d of ${COPPER}`], [""]);
+  rules("one item for one place", { d: { of: DEPOT }, u: u(20) }, ["c > d", `c > d of ${COPPER}`, "c > u"], ["Programmable: Copper Ingot, Overflow > d, Iron Ingot > u"]);
+  rules(
+    "three places",
+    { u: u(20), w: w(30), v: u(10) },
+    ["c > u", `c > w of ${COPPER}`, "c > v"],
+    [
+      "Smart: Any > u+w, Iron Ingot > v; Smart: Copper Ingot > w, Iron Ingot > u",
+      "Smart: Any > v+w, Iron Ingot > u; Smart: Copper Ingot > w, Iron Ingot > v",
+      "Smart: Copper Ingot > w, Iron Ingot > u+v",
+    ],
+  );
+  rules(
+    "four items",
+    {
+      a: u(20),
+      b: w(30),
+      e: { of: "Desc_Cement", goal: { item: "Desc_Cement", rate: 15 } },
+      f: { of: "Desc_CopperSheet", goal: { item: "Desc_CopperSheet", rate: 10 } },
+      q: { of: DEPOT },
+    },
+    ["c > a", `c > b of ${COPPER}`, "c > e of Desc_Stone", `c > f of ${COPPER}`, "c > q of Desc_Stone"],
+    [
+      "Programmable: Any > a+b+e, Copper Ingot, Overflow > f+q; Smart: Any Undefined > a+b, Limestone > e; Smart: Copper Ingot > b, Iron Ingot > a; Smart: Any Undefined > q, Copper Ingot > f",
+      "Programmable: Copper Ingot, Overflow > f+q, Limestone > e; Smart: Any > e+f+q, Copper Ingot > b; Smart: Any Undefined > b+e+f+q, Iron Ingot > a; Smart: Any Undefined > q, Copper Ingot > f",
+    ].map((v) => v.split("; ").sort().join("; ")),
+  );
 }
 // Older plans have both as one place.
 {

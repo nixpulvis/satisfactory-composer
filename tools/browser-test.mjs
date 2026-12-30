@@ -2706,6 +2706,34 @@ await Promise.all([
       "storage: no checkbox, and the depot tells how much it uploads",
       /15 to 240\/min/.test(await page.locator("#chosen").innerText()) && !(await page.locator("#depot").count()),
     );
+    // An industrial container keeps its depot, beside a second connection.
+    await page.keyboard.press("Escape");
+    await box.locator(".name").click({ button: "right" });
+    await page.check("#industrial");
+    await placed(page);
+    const large = page.locator(".card", { hasText: "Industrial Storage Container" });
+    check("storage: a checkbox makes it industrial", (await large.count()) === 1 && (await saved()).places.some((p) => p.source === "storage industrial"));
+    await page.keyboard.press("Escape");
+    await large.locator(".end.out .dot").first().click();
+    await page.locator(".choices button", { hasText: "Iron Plate" }).first().click();
+    await placed(page);
+    const on = async () => {
+      const { places } = await saved(),
+        c = places.find((p) => p.source.startsWith("storage")),
+        d = places.find((p) => p.source === "depot");
+      return c.x === d.x && c.z === d.z;
+    };
+    check("storage: an industrial one has a depot on top and another connection", (await on()) && (await saved()).links.length === 3);
+    await page.keyboard.press("Escape");
+    await large.locator(".name").click({ button: "right" });
+    await page.uncheck("#industrial");
+    await placed(page);
+    check("storage: a usual one has only one output, thus the depot stands beside it", !(await on()));
+    for (let i = 0; i < 3; i++) await page.click("#undo");
+    await placed(page);
+    check("storage: three steps back", (await together()) && (await saved()).places.length === 3);
+    await page.keyboard.press("Escape");
+    await depot.locator(".name").click({ button: "right" });
     const turn = (await saved()).places.map((p) => p.turn);
     await page.locator("#chosen button", { hasText: "Rotate" }).click();
     await placed(page);

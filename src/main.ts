@@ -93,6 +93,10 @@ import { ALTERNATES, BLUEPRINTS, MACHINERY, groupsOf, type Offer } from "./offer
 import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import {
   BELOW,
+  INDUSTRIAL,
+  INDUSTRIAL_BELOW,
+  INDUSTRIAL_NAME,
+  ON_INDUSTRIAL,
   DEPOT,
   DEPOT_NAME,
   ONTOP,
@@ -113,12 +117,13 @@ import {
   sunkAt,
 } from "./sinks";
 import { putOnTop, stacked } from "./stacked";
+import { rulesText, sortersOf, type Sorter } from "./mixed";
 import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { beltMark, canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf, withMarks } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type ResourceLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
-import { sameStart, type Strand } from "./strands";
+import type { Strand } from "./strands";
 import { createTabs } from "./tabs";
 import {
   CARD,
@@ -287,7 +292,7 @@ function storage(key = STORAGE) {
   if (!sources.has(key)) sources.set(key, storageSource(key));
   return sources.get(key)!;
 }
-const stackParts = new Map(([BELOW, ONTOP] as const).map((key) => [key, stackPart(key)]));
+const stackParts = new Map(([BELOW, INDUSTRIAL_BELOW, ONTOP] as const).map((key) => [key, stackPart(key)]));
 
 async function addFiles(added: Added[]) {
   const { count, found, problems } = await bringPicked(added);
@@ -408,6 +413,8 @@ let plan: Plan = { places: [], links: [] },
   resourceLines: ResourceLine[] = [],
   joins: Join[] = [],
   overflows: Overflow[] = [],
+  /** The Smart Splitters on belts with several items, and in front of what takes only the rest. */
+  sorters: Sorter[] = [],
   splits: Split[] = [],
   /** A blueprint or an outpost. */
   chosen: string | undefined,
@@ -435,8 +442,13 @@ const byId = (id: string) => plan.places.find((p) => p.id === id)!,
   /** The containers that have a depot on top, and what a place with one looks like in the 3D view. */
   bodies = (places: Place[]): { p: Place; s: Source }[] => {
     const stacks = stacked(plan),
-      below = new Set(stacks.values());
-    return places.map((p) => (stacks.has(p) ? { p: { ...p, y: p.y + ON_TOP }, s: stackParts.get(ONTOP)! } : { p, s: below.has(p) ? stackParts.get(BELOW)! : sourceOf(p) }));
+      below = new Set(stacks.values()),
+      isLarge = (p?: Place) => p?.source === INDUSTRIAL;
+    return places.map((p) => {
+      const on = stacks.get(p);
+      if (on) return { p: { ...p, y: p.y + (isLarge(on) ? ON_INDUSTRIAL : ON_TOP) }, s: stackParts.get(ONTOP)! };
+      return { p, s: below.has(p) ? stackParts.get(isLarge(p) ? INDUSTRIAL_BELOW : BELOW)! : sourceOf(p) };
+    });
   },
   /** What a person moves: the depot on a container goes where the container goes. */
   baseOf = (p: Place) => stacked(plan).get(p) ?? p;
@@ -524,6 +536,7 @@ function use(answer: Answer) {
   for (const { id, ...spot } of answer.spots) Object.assign(byId(id), structuredClone(spot));
   putOnTop(plan);
   ({ strands, ways, resourceLines, joins, overflows, splits } = answer);
+  sorters = sortersOf(answer, (l) => toSink(plan, sources, l));
   result = work(plan, sources);
   if (isPlaced(plan)) return;
   // From now on, all stay where they are, and the belts for that are known.
@@ -1257,6 +1270,24 @@ function shapesOf(p: Place, s: Source) {
     // Nothing comes to the first node from another one of its row. At the other end, the row is the other way round.
     return (i: number) => mineShapeOf(s, mark, { first: back ? isLast(i) : isFirst(i), back, front: inFront(p, n) && (back ? isFirst(i) : isLast(i)) });
   }
+  if (passesOn(p.source)) {
+    // Each belt has the mark for what goes through its opening, and the lift for what goes to the depot on top.
+    const own = sourceOf(p),
+      rates = own.piece.ports.map((port) => ({ at: port.at, rate: rateAt(plan, p, own, port, result) })),
+      up = plan.links.reduce((sum, l) => sum + (l.from === p.id && stacked(plan).has(byId(l.to)) ? (result.flows[l.id] ?? 0) : 0), 0),
+      shape = shapeOf(
+        p,
+        s,
+        new Map(
+          s.blueprint.buildings.flatMap((b): [string, number][] => {
+            if (b.top) return [[b.id, beltMark(up, false)]];
+            const [x, y] = b.position;
+            return b.path ? [[b.id, beltMark(rates.find((q) => q.at[1] === y && (q.at[0] === x || q.at[0] === x + 4))?.rate ?? 0, false)]] : [];
+          }),
+        ),
+      );
+    return () => shape;
+  }
   if (s.key === SINK || isStorage(s.key)) {
     const mark = beltMark((sunk(p.id) / n) * stack.columns, false),
       shape = shapeOf(p, s, new Map(s.blueprint.buildings.flatMap((b) => (b.path || b.top ? [[b.id, mark]] : []))));
@@ -1306,9 +1337,11 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
   const ids = new Set(own.map((l) => l.id)),
     ours = (links: string[]) => links.some((id) => ids.has(id));
   for (const { path, pipe, rate } of linesBetween(own)) addPart(added, lineKey(pipe, beltMark(rate, pipe)), lengthOf(path));
-  for (const q of splits) if (ours(q.links)) split(isFluid(q.item), q.merges ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter");
+  /** If a Smart Splitter is there, in place of a splitter. */
+  const sorted = (at: Vec3) => sorters.some((q) => sameSpot(q.at, at));
+  for (const q of splits) if (ours(q.links) && !sorted(q.at)) split(isFluid(q.item), q.merges ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter");
   for (const q of joins) if (ours([...q.first, ...q.rest])) split(q.pipe, "ConveyorAttachmentMergerPriority");
-  for (const q of overflows) if (ours([q.link])) addBuilding(added, "ConveyorAttachmentSplitterSmart");
+  for (const q of sorters) if (ours(q.branches.flatMap((b) => b.links))) addBuilding(added, SORTER_TYPE[q.type]);
   for (const s of resourceLines) {
     if (!ours(s.links)) continue;
     addBuilding(added, "Foundation_8x1_01", foundationsOf(s));
@@ -1564,7 +1597,7 @@ function build(model: Model) {
     else if (!isSingle(p)) f.material = BLUEPRINT;
     const top = toWorld(p, s, [(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2], [far[0] / 2, far[1] / 2, far[2]]);
     model.label(s.name, top, {
-      sub: s.missing ? "Needs its file" : isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "",
+      sub: s.missing ? "Needs its file" : isSink(s) || isStorage(s.key) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "",
       color: p.id === chosen ? "#fa9549" : undefined,
     });
     for (const port of s.piece.ports) {
@@ -1602,7 +1635,7 @@ function build(model: Model) {
     splitter(model.root, { at: [at[0], at[1] - 1, at[2]], ports: portsAt(at, lines.map((l) => ({ path: l.path, ...set?.(l.links) }))) }); // prettier-ignore
   };
   for (const { at, item, links } of splits) {
-    if (links.filter((id) => shown.has(id)).length < 2) continue;
+    if (links.filter((id) => shown.has(id)).length < 2 || sorters.some((q) => sameSpot(q.at, at))) continue;
     if (isFluid(item)) pipelineJunction(model.root, { at });
     else drawSplitter(at, links);
   }
@@ -1613,12 +1646,17 @@ function build(model: Model) {
     else drawSplitter(j.at, [...j.first, ...j.rest], (links) => ({ priority: links.some((id) => j.first.includes(id)) ? 2 : 0 }));
     model.label(j.pipe ? "Priority junction" : "Priority Merger", [j.at[0], j.at[1] + 2, j.at[2]], { sub: `${itemName(to.item)} from ${sourceOf(byId(to.from)).name} goes first` });
   }
-  for (const { at, item, link } of overflows) {
-    const l = strands.find((q) => q.id === link)!;
-    if (!groups.has(l.from) || !groups.has(l.to)) continue;
-    const same = strands.filter((q) => sameStart(l, q)).map((q) => q.id);
-    drawSplitter(at, same, (links) => ({ rules: [links.every((id) => id === link) ? "overflow" : "any"] }));
-    model.label("Smart Splitter", [at[0], at[1] + 2, at[2]], { sub: `Overflow of ${itemName(item)} to the ${sourceOf(byId(l.to)).name}` });
+  for (const { at, type, branches } of sorters) {
+    const all = branches.flatMap((b) => b.links);
+    if (all.filter((id) => shown.has(id)).length < 2) continue;
+    drawSplitter(at, all, (links) => {
+      const own = branches.find((b) => links.every((id) => b.links.includes(id)));
+      // The belt that comes in has all of them.
+      return own ? { rules: own.rules.map((r) => r.type) } : {};
+    });
+    model.label(type, [at[0], at[1] + 2, at[2]], {
+      sub: branches.map((b) => `${rulesText(b)} to the ${endsOf(b)}`).join(" · "),
+    });
   }
   const chosenLinks = new Set(
     bundlesAt(plan, open)
@@ -1639,6 +1677,10 @@ function build(model: Model) {
     }),
   );
 }
+const sameSpot = (a: Vec3, b: Vec3) => a.every((v, k) => Math.abs(v - b[k]) < 0.05),
+  SORTER_TYPE = { "Smart Splitter": "ConveyorAttachmentSplitterSmart", "Programmable Splitter": "ConveyorAttachmentSplitterProgrammable" },
+  /** Where the belts of an output of a splitter go. */
+  endsOf = ({ links }: { links: string[] }) => [...new Set(strands.filter((l) => links.includes(l.id)).map((l) => sourceOf(byId(l.to)).name))].join(", ");
 /** A belt with its lifts, or a pipe. */
 function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number) {
   const mark = beltMark(rate, pipe);
@@ -2669,11 +2711,9 @@ function wayDetails(): Node[] {
       ),
     );
   }
-  if (overflows.some((o) => own.some((l) => l.id === o.link)))
-    parts.push(
-      el("h3", {}, "Only what is left over"),
-      el("p", { className: "soft" }, "Put a Smart Splitter where the two belts part. Set its output to the sink to Overflow, and the other one to Any."),
-    );
+  const passed = sorters.filter((q) => q.branches.some((o) => own.some((l) => o.links.includes(l.id))));
+  // The settings of each splitter that this connection goes through, from its start to its end.
+  for (const { type, branches } of passed) parts.push(el("h3", {}, type), ul(branches.map((o) => [endsOf(o), rulesText(o)])));
   for (const s of linesUsed) parts.push(fold("Resource line parts", ul(resourceLineParts(s))));
   if (now === "resource" && all.some((w) => !w.resourceLine))
     parts.push(el("p", { className: "warn" }, "The two are too near for a resource line. Drag one of them away in the 3D view."));
@@ -2743,12 +2783,12 @@ function keyed(text: string, key: string, onclick: () => void, props: Record<str
 /** The names of the keys that are not a letter. */
 const KEYS: Record<string, string> = { Del: "Delete Backspace", "⌘C": "Meta+C", "Ctrl+C": "Control+C" };
 const warnings = (l: Result["problems"]) =>
-  l.map(({ place, text, sink: item, tight }) => {
+  l.map(({ place, text, sink: item, rate, tight }) => {
     const w = el("p", { className: "warn" }, text);
     if (place && item)
       w.append(
         " ",
-        button("Sink the rest", () => sinkRest(byId(place), item)),
+        button("Sink the rest", () => sinkRest(byId(place), item, rate)),
       );
     if (tight)
       w.append(
@@ -3302,6 +3342,25 @@ function storageList(places: Place[]): Node[] {
     ),
   ];
 }
+/** If a container is the larger one, which has two inputs and two outputs. */
+function industrialBox(p: Place): Node {
+  const box = el("input", {
+    type: "checkbox",
+    id: "industrial",
+    checked: p.source === INDUSTRIAL,
+    onchange: () =>
+      change(() => {
+        p.source = storage(box.checked ? INDUSTRIAL : STORAGE).key;
+        // Each connection gets an opening again: two inputs have room for two items without a merger.
+        for (const l of plan.links) {
+          if (l.from === p.id) l.fromPort = "";
+          if (l.to === p.id) l.toPort = "";
+        }
+        mendLinks(plan, sources);
+      }),
+  });
+  return el("label", { className: "check", title: `${INDUSTRIAL_NAME}: two inputs and two outputs` }, box, "Industrial");
+}
 /** What a sink takes, and from where. */
 function sinkDetails(p: Place): Node[] {
   const s = sourceOf(p),
@@ -3318,6 +3377,7 @@ function sinkDetails(p: Place): Node[] {
         : `Drag an output here. It takes what the other connections leave over, or a rate that you set.`,
     ),
     ...(p.source === DEPOT ? [depotSpeed(items)] : []),
+    ...(passesOn(p.source) ? [industrialBox(p)] : []),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(passesOn(p.source) && items.length
       ? [el("h3", {}, "Outputs"), el("ul", { className: "items", id: "sent" }, ...items.map((item) => itemRow(p, item, true, sentFrom(p.id, item))))]
@@ -3781,6 +3841,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
       nodes = sum((p) => (mineOf(p.source) ? result.copies[p.id].copies : 0)),
       kept = (key: string) => sum((p) => (p.source === key ? result.copies[p.id].copies : 0)),
       containers = kept(STORAGE),
+      industrial = kept(INDUSTRIAL),
       depots = kept(DEPOT),
       sinks = sum((p) => (isSink(sourceOf(p)) && !isStorage(p.source) ? result.copies[p.id].copies : 0)),
       copies = sum((p) => (isSingle(p) ? 0 : result.copies[p.id].copies)),
@@ -3793,6 +3854,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(nodes ? [counted(nodes, "extractor")] : []),
         ...(sinks ? [counted(sinks, SINK_NAME)] : []),
         ...(containers ? [counted(containers, STORAGE_NAME)] : []),
+        ...(industrial ? [counted(industrial, INDUSTRIAL_NAME)] : []),
         ...(depots ? [counted(depots, DEPOT_NAME)] : []),
         counted(machines, "machine"),
         `${number(powerIn(places))} MW`,

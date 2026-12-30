@@ -265,10 +265,17 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
   const ways = new Map<string, Way>(),
     resourceLines: ResourceLine[] = [],
     joins: Join[] = [],
-    strands = strandsOf(plan, sources, result),
+    whole = strandsOf(plan, sources, result),
+    first = goesFirst(plan, sources),
+    /** Several items from one opening to another one are on the same belt all the way. The first one stands for all of them. */
+    leads = new Map<Strand, Strand>(),
+    strands = whole.filter((l, i) => {
+      const lead = whole.slice(0, i).find((o) => sameStart(l, o) && sameEnd(l, o) && first.has(l.of) === first.has(o.of));
+      if (lead) leads.set(l, leads.get(lead) ?? lead);
+      return !lead;
+    }),
     /** Some connections have more than one belt. */
     split = strands.length > plan.links.length,
-    first = goesFirst(plan, sources),
     early = new Set(strands.filter((l) => first.has(l.of)).map((l) => l.id)),
     /** The connection shares its opening with one that comes back, or it is that one. */
     special = (l: Strand) => {
@@ -603,14 +610,18 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     again.set(l, () => ground(l));
   }
   const tight = mend();
-  return { ways, resourceLines, joins, ...meetings(), strands, tight };
+  for (const [l, lead] of leads) {
+    if (ways.has(lead.id)) ways.set(l.id, ways.get(lead.id)!);
+    for (const list of [...resourceLines.map((r) => r.links), ...joins.flatMap((j) => [j.first, j.rest])]) if (list.includes(lead.id)) list.push(l.id);
+  }
+  return { ways, resourceLines, joins, ...meetings(whole), strands: whole, tight };
 
   /** The splitters and mergers of all ways. */
-  function meetings(): Pick<Ways, "overflows" | "splits"> {
+  function meetings(strands: Strand[]): Pick<Ways, "overflows" | "splits"> {
     // The belts of an opening part where its Smart Splitter is.
     const overflows = strands.flatMap((l): Overflow[] => {
       const own = ways.get(l.id)?.path,
-        others = strands.filter((o) => sameStart(l, o) && !toSink(plan, sources, o) && ways.has(o.id));
+        others = strands.filter((o) => sameStart(l, o) && !sameEnd(l, o) && o.item === l.item && !toSink(plan, sources, o) && ways.has(o.id));
       if (!own || !others.length || !toSink(plan, sources, l)) return [];
       const far = (p: Vec3) => p.reduce((sum, v, k) => sum + Math.abs(v - own[0][k]), 0),
         points = others.map((o) => parting(own, ways.get(o.id)!.path)).sort((a, b) => far(b) - far(a));
@@ -620,7 +631,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     for (const merges of [false, true])
       strands.forEach((l, i) => {
         for (const o of strands.slice(i + 1)) {
-          if (!(merges ? sameEnd(l, o) && raised(l) === raised(o) : sameStart(l, o))) continue;
+          if ((sameStart(l, o) && sameEnd(l, o)) || !(merges ? sameEnd(l, o) && raised(l) === raised(o) : sameStart(l, o))) continue;
           const [a, b] = [l, o].map((q) => ways.get(q.id)?.path);
           if (!a || !b) continue;
           const at = merges ? parting([...a].reverse(), [...b].reverse()) : parting(a, b),
@@ -656,7 +667,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
   }
   /** Where something is in the way of something else. */
   function faults(): Vec3[] {
-    const { overflows, splits } = meetings(),
+    const { overflows, splits } = meetings(strands),
       item = (id: string) => strands.find((l) => l.id === id)!.item,
       all = [
         ...splits.map(({ at, links }) => ({ at, links })),
@@ -803,10 +814,10 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     return { p, q, long: long + [from, to].filter((id) => place.has(id)).length * ROOM };
   }
   function resourceLine(from: string, to: string, links: Strand[], stands: Vec2[], { p, q, long: way }: Span): ResourceLine | undefined {
-    // What leaves one opening for the same place goes on one belt, and parts behind the deck.
+    // What leaves one opening for the same place goes on one belt, and parts behind the deck: a connection with several belts, or several items.
     const lines: Strand[][] = [];
     for (const l of links) {
-      const known = lines.find(([o]) => sameStart(l, o) && l.of === o.of);
+      const known = lines.find(([o]) => sameStart(l, o) && (l.of === o.of || l.item !== o.item));
       if (known) known.push(l);
       else lines.push([l]);
     }
