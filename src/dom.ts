@@ -29,6 +29,8 @@ export function hoverPanel(button: HTMLButtonElement, panel: HTMLElement) {
   button.append(svg("svg", { viewBox: "0 0 20 20", "aria-hidden": "true", class: "chevron" }));
   button.lastElementChild!.append(svg("path", { d: "M5 12.5l5-5 5 5" }));
   button.onclick = (e) => {
+    // The mouse may have just left, and it must not close what this press opens.
+    hold();
     // It is open because of the mouse, thus the press must not close it.
     if (isOpen() && !stays) e.preventDefault();
     stays = true;
