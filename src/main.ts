@@ -48,7 +48,7 @@ import {
 } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
 import { openChooser, type Choice, type Facts } from "./chooser";
-import { $, el, follow, openDialog, pullLine, splitButton, type Child } from "./dom";
+import { $, el, follow, hoverPanel, openDialog, pullLine, splitButton, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
   GATE,
@@ -1596,8 +1596,12 @@ const percent = (v: number) => (Math.abs(v - 1) < 5e-4 ? "100%" : `${+(v * 100).
 const viewer = createViewer($("view"), { controls: $("controls"), onPress: press, wheel: "always" });
 // The graph beside the model has the names. In a small view, they would cover the model.
 $("view").classList.add("bare");
-$("controls").querySelector("[data-a=labels]")!.textContent = "Show labels";
+{
+  const b = $("controls").querySelector("[data-a=labels]")!;
+  b.addEventListener("click", () => (b.ariaPressed = String(b.ariaPressed !== "true")));
+}
 
+/** See all of it again. Only the page does this, with a hidden button, because that is how the viewer takes it. */
 const resetView = () => $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
 /** What the 3D view shows now. */
 let shown = "",
@@ -1661,10 +1665,10 @@ function show() {
   showUndo();
   $("redo").hidden = !next.length;
   $("reflow").hidden = !!inside || placesIn(plan, open).length < 2;
-  // Without outposts there is nothing to choose.
+  // Without outposts, there is nothing more than what is here.
   const parted = withOutposts();
-  for (const b of reflowButton.parts) b.hidden = !parted;
-  reflowButton.main.title = reflowButton.parts[0].title =
+  reflowButton.parts[1].hidden = !parted;
+  reflowButton.parts[0].title =
     `Put ${open ? "what is in this outpost" : "the factory"} in order.` +
     (parted ? " Each outpost in it moves as one piece, and stays as it is inside." : "") +
     (open ? " The rest of the factory stays where it is." : "");
@@ -3396,12 +3400,15 @@ const inOrder = (what: Reflow) => {
   else if (what === "all" || !withOutposts()) delete plan.manual;
   else plan.reflow = what;
 };
-const reflowHere = () => change(() => inOrder("level")),
-  reflowButton = splitButton("Reflow", reflowHere, [
-    { name: "Here", label: "Reflow here", run: reflowHere },
-    { name: "All", label: "Reflow all", run: () => change(() => inOrder("all")) },
-  ]);
-reflowButton.main.id = "arrange";
+// Its name opens the settings, and the parts do it.
+const reflowButton = splitButton("Reflow", undefined, [
+  { name: "Here", label: "Reflow here", run: () => change(() => inOrder("level")) },
+  { name: "All", label: "Reflow all", run: () => change(() => inOrder("all")) },
+]);
+reflowButton.main.id = "reflow-name";
+reflowButton.main.ariaLabel = "Reflow settings";
+hoverPanel(reflowButton.main, $("reflow-settings"));
+reflowButton.parts[0].id = "arrange";
 reflowButton.parts[1].id = "arrange-all";
 $("reflow").append(reflowButton.whole);
 {
@@ -3548,10 +3555,11 @@ addEventListener("keydown", (e) => {
   // A question has its own keys.
   if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") {
-    // One press takes one step back: first what is chosen, then the open blueprint or outpost.
+    // One press takes one step back: first an open menu, which closes by itself, then what is chosen, then the open blueprint or outpost.
+    if (document.querySelector(":popover-open")) return;
     if (joining) stopJoining();
     else if (part || !$("details").hidden) pressOn([]);
-    else if ((inside || open) && !e.repeat && !document.querySelector(".chooser, :popover-open")) enter(levelAbove());
+    else if ((inside || open) && !e.repeat && !document.querySelector(".chooser")) enter(levelAbove());
   }
   if ((e.target as Element).closest?.(FIELDS)) return;
   if ((e.key === "Delete" || e.key === "Backspace") && (chosen || many.length || wire)) {

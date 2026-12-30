@@ -64,6 +64,12 @@ const visitNow = async (what, address, options, f) => {
 };
 /** Wait until the layout is there: the page works it out beside all else. */
 const placed = (page) => page.waitForSelector("#model:not([aria-busy=true])", { state: "attached", timeout: 60000 });
+/** Set the slider in the settings of Reflow, and close them. */
+const setSpread = async (page, v) => {
+  await page.click("#reflow-name");
+  await page.locator("#spread").fill(v);
+  await page.keyboard.press("Escape");
+};
 /** While window.held is a list, the answers of the worker wait in it. Thus a test can look at the busy page, however fast the computer is. */
 const holdWorker = () => {
   const Real = window.Worker;
@@ -212,7 +218,7 @@ await Promise.all([
     await page.mouse.wheel(0, -300);
     for (let i = 0; i < 50 && (await far()) >= d; i++) await page.waitForTimeout(100);
     check("app: the wheel zooms", (await far()) < d);
-    await page.click("[data-a=reset]");
+    await page.locator("[data-a=reset]").dispatchEvent("click");
     check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /Motor 10\/min\s+401\.7 MW/.test(await text("#summary")));
     const sum = await total();
     // The details take a part of the page, and all cards are still in sight.
@@ -577,7 +583,7 @@ await Promise.all([
     await page.click('#views [value="both"]');
     const step = () => page.inputValue("#spread"),
       slide = async (v) => {
-        await page.locator("#spread").fill(v);
+        await setSpread(page, v);
         await placed(page);
       },
       only = (now, old, level) => now.every((q, i) => q.level === level || q.at === old[i].at) && now.some((q, i) => q.at !== old[i].at);
@@ -602,7 +608,7 @@ await Promise.all([
     check("outposts: Undo of Reflow all", JSON.stringify(await spots()) === JSON.stringify(factory));
     await works.locator(".name").dblclick();
     check(`outposts: a new one starts with the step of the factory: ${await step()}`, (await step()) === "2");
-    check(`outposts: without another one in it, Reflow is one button: ${await parts()}`, (await parts()) === "Reflow" && !(await page.locator("#arrange-all").isVisible()));
+    check(`outposts: without another one in it, Reflow has one part: ${await parts()}`, (await parts()) === "Reflow Here" && !(await page.locator("#arrange-all").isVisible()));
     await slide("4");
     const wide = await spots();
     check("outposts: the slider in one moves nothing else", only(wide, factory, "o1"));
@@ -678,7 +684,7 @@ await Promise.all([
       const { saved } = toolsOf(page);
       await page.click("#views [value=model]");
       await placed(page);
-      await page.click("[data-a=reset]");
+      await page.locator("[data-a=reset]").dispatchEvent("click");
       await page.click("[data-a=top]");
       await page.waitForTimeout(400);
       const { x, y, width, height } = await page.locator("#view canvas").boundingBox(),
@@ -711,7 +717,7 @@ await Promise.all([
     await add("Iron Plate Constructor x4");
     await page.click("#views [value=model]");
     await placed(page);
-    await page.click("[data-a=reset]");
+    await page.locator("[data-a=reset]").dispatchEvent("click");
     await page.waitForTimeout(400);
     const found = await page.waitForFunction(() => {
         const c = document.querySelector("#view canvas"),
@@ -728,7 +734,7 @@ await Promise.all([
     const p = await saved();
     check("model: a pull in the 3D view adds and connects", p.places.length === 2 && p.links.length === 1 && p.links[0].from === "p2");
 
-    // Move the plates with the mouse. The middle of the view is on the model after Reset view.
+    // Move the plates with the mouse. The middle of the view is on the model after a reset.
     const at = () =>
       page.evaluate(() =>
         JSON.parse(localStorage["satisfactory-composer"])
@@ -737,7 +743,7 @@ await Promise.all([
       );
     const before = await at(),
       box = await page.locator("#view canvas").boundingBox();
-    await page.click("[data-a=reset]");
+    await page.locator("[data-a=reset]").dispatchEvent("click");
     await page.click("[data-a=top]");
     if (await page.locator("#close").isVisible()) await page.click("#close");
     await page.waitForTimeout(300);
@@ -1284,13 +1290,13 @@ await Promise.all([
         await placed(page);
       },
       slide = async (v) => {
-        await page.locator("#spread").fill(v);
+        await setSpread(page, v);
         await placed(page);
       },
       // What Reflow chose stands in an empty field.
       values = () => page.locator(".stack input").evaluateAll((l) => l.map((i) => i.value || i.placeholder)),
       chosen = () => page.locator(".stack input").evaluateAll((l) => l.some((i) => i.value));
-    check("layout: no slider without a factory", !(await page.locator("#spread").isVisible()));
+    check("layout: no Reflow without a factory", !(await page.locator("#reflow").isVisible()));
     await page.click("#example");
     await placed(page);
     await page.locator(".card .name", { hasText: "Rotor Assembler" }).click();
@@ -1343,21 +1349,73 @@ await Promise.all([
     await page.evaluate(() => (document.querySelector("#reflow").hidden = false));
     // Beside the graph, the 3D view has no space between the layout on the left and the camera on the right.
     await page.click("#views [value=model]");
-    const [slider, reflow, top] = await Promise.all(["#spread-field", "#arrange", "[data-a=top]"].map((q) => page.locator(q).boundingBox()));
+    const [reflow, top] = await Promise.all(["#reflow", "[data-a=top]"].map((q) => page.locator(q).boundingBox()));
+    check("layout: Reflow is on the left, the camera on the right", top.x - reflow.x - reflow.width > 100);
+    // Labels is one word, and its border says if they show.
+    const labels = page.locator("[data-a=labels]"),
+      sign = async () => {
+        await page.mouse.move(640, 300);
+        return labels.evaluate((b) => [b.innerText, b.ariaPressed, !document.querySelector("#view").classList.contains("bare"), getComputedStyle(b).borderColor]);
+      },
+      hides = await sign();
+    await labels.click();
+    const names = await sign();
+    await labels.click();
     check(
-      "layout: Reflow is next to the slider",
-      Math.abs(reflow.y + reflow.height / 2 - slider.y - slider.height / 2) < 1 && reflow.x - slider.x - slider.width < 20 && top.x - reflow.x - reflow.width > 100,
+      `layout: the Labels button: ${hides} and ${names}`,
+      hides.slice(0, 3).join() === "Labels,false,false" && names.slice(0, 3).join() === "Labels,true,true" && hides[3] !== names[3],
     );
+    check("layout: and off again", (await sign()).join() === hides.join());
+    check("layout: no Reset view", !(await page.locator("[data-a=reset]").isVisible()));
+    // The mouse on its name opens the settings, and they stay while it is on them.
+    const settings = page.locator("#reflow-settings"),
+      shows = () => settings.isVisible(),
+      away = () => page.mouse.move(640, 300),
+      later = () => page.waitForTimeout(500),
+      places = async () => JSON.stringify((await saved()).places),
+      still = await places();
+    await away();
+    await later();
+    check("reflow settings: closed at first", !(await shows()));
+    await page.hover("#reflow-name");
+    const box = await settings.boundingBox();
+    check("reflow settings: the mouse opens them, above the button", !!box && box.y + box.height <= reflow.y && Math.abs(box.x - reflow.x) < 20);
+    await page.hover("#spread");
+    await later();
+    check("reflow settings: they stay while the mouse is on them", await shows());
+    await away();
+    await later();
+    check("reflow settings: they close when it leaves", !(await shows()));
+    await page.hover("#reflow-name");
+    await page.click("#reflow-name");
+    await away();
+    await later();
+    check("reflow settings: after a press, they stay", await shows());
+    await page.click("#reflow-name");
+    check("reflow settings: the second press closes them", !(await shows()));
+    await away();
+    await page.focus("#reflow-name");
+    await page.keyboard.press("Enter");
+    check("reflow settings: the keyboard opens them", await shows());
+    await page.keyboard.press("Tab");
+    check("reflow settings: the slider is next", (await page.evaluate(() => document.activeElement.id)) === "spread");
+    await page.keyboard.press("Escape");
+    check("reflow settings: Esc closes them", !(await shows()));
+    check("reflow settings: to open them moves nothing", (await places()) === still);
     // The controls stay in one row, however narrow the view is.
     await page.evaluate(() => document.querySelectorAll("#reflow button").forEach((b) => (b.hidden = false)));
     for (const width of [1280, 700, 600, 390, 360, 320]) {
       await page.setViewportSize({ width, height: 800 });
       await page.waitForTimeout(200);
       const row = await page.evaluate(() => {
-        const all = [...document.querySelectorAll("#spread, #reflow button, #controls > button")].map((e) => e.getBoundingClientRect());
+        const all = [...document.querySelectorAll("#reflow button, #controls > button:not([hidden])")].map((e) => e.getBoundingClientRect());
         return { apart: all.every((b, i) => !i || b.left >= all[i - 1].right), left: Math.min(...all.map((b) => b.left)), right: Math.max(...all.map((b) => b.right)) };
       });
-      check(`layout: the controls are one row at ${width} px: ${JSON.stringify(row)}`, row.apart && row.left >= 0 && (width < 360 || row.right <= width - 8));
+      check(`layout: the controls are one row at ${width} px: ${JSON.stringify(row)}`, row.apart && row.left >= 0 && row.right <= width - 8);
+      await page.click("#reflow-name");
+      const box = await page.locator("#reflow-settings").boundingBox();
+      check(`reflow settings: all of them show at ${width} px`, box.x >= 0 && box.x + box.width <= width);
+      await page.keyboard.press("Escape");
     }
     await page.setViewportSize({ width: 1280, height: 900 });
     check("layout: draws it", await drawsModel(page));

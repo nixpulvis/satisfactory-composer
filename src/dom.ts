@@ -7,12 +7,48 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<
   e.append(...children);
   return e;
 }
-/** A button with smaller ones in it, for the ways to do the same thing. A press on its own name does the usual one. */
-export function splitButton(title: string, usual: () => void, parts: { name: string; label?: string; run(): void }[]) {
-  const button = (name: string, onclick: () => void, ariaLabel?: string) => el("button", { type: "button", onclick, ...(ariaLabel && { ariaLabel }) }, name),
+/** A button with smaller ones in it, for the ways to do the same thing. A press on its own name does the usual one, if there is one. */
+export function splitButton(title: string, usual: (() => void) | undefined, parts: { name: string; label?: string; run(): void }[]) {
+  const button = (name: string, onclick?: () => void, ariaLabel?: string) => el("button", { type: "button", ...(onclick && { onclick }), ...(ariaLabel && { ariaLabel }) }, name),
     main = button(title, usual),
     all = parts.map((p) => button(p.name, p.run, p.label));
   return { whole: el("div", { className: "split", role: "group", ariaLabel: title }, main, ...all), main, parts: all };
+}
+/** A small panel above its button. It shows while the mouse is on one of the two. After a press, it stays until a press beside it, a second one or Esc. */
+export function hoverPanel(button: HTMLButtonElement, panel: HTMLElement) {
+  let stays = false,
+    leaving = 0;
+  const isOpen = () => panel.matches(":popover-open"),
+    hold = () => clearTimeout(leaving),
+    // The mouse needs time to cross the space between the two.
+    leave = (e: PointerEvent) => {
+      hold();
+      if (e.pointerType === "mouse" && !stays) leaving = window.setTimeout(() => panel.hidePopover(), 300);
+    };
+  button.popoverTargetElement = panel;
+  button.append(svg("svg", { viewBox: "0 0 20 20", "aria-hidden": "true", class: "chevron" }));
+  button.lastElementChild!.append(svg("path", { d: "M5 12.5l5-5 5 5" }));
+  button.onclick = (e) => {
+    // It is open because of the mouse, thus the press must not close it.
+    if (isOpen() && !stays) e.preventDefault();
+    stays = true;
+  };
+  button.onpointerenter = (e) => {
+    hold();
+    // Not during a drag, and not over another panel that is open.
+    if (e.pointerType === "mouse" && !e.buttons && !document.querySelector(":popover-open")) panel.showPopover();
+  };
+  panel.onpointerenter = hold;
+  button.onpointerleave = panel.onpointerleave = leave;
+  // A drag in it can go outside of it. What the person changed there, they may change again.
+  panel.onpointerdown = () => (stays = true);
+  panel.addEventListener("beforetoggle", (e) => {
+    if ((e as ToggleEvent).newState === "closed") return void (stays = false);
+    const b = button.getBoundingClientRect();
+    panel.style.setProperty("--x", `${b.left}px`);
+    panel.style.bottom = `${innerHeight - b.top + 6}px`;
+  });
+  addEventListener("resize", () => panel.hidePopover());
 }
 /** A question over the page. A press beside it, or Esc, closes it without an answer. Its buttons that have a value close it with that. */
 export function openDialog(title: string, ...parts: Child[]): HTMLDialogElement {
