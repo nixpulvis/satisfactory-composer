@@ -201,6 +201,32 @@ for (let k = 0; k < COUNT; k++) {
     stored = Object.fromEntries(plan.links.filter((l) => l.to === "s").map((l) => [l.item, Math.round(flows[l.id] * 100) / 100]));
   check(JSON.stringify(stored) === JSON.stringify({ Desc_SteelPipe: 25, Desc_Wire: 20, Desc_Stator: 5 }), `what goes to the storage: ${JSON.stringify(stored)}`);
   // It takes parts that a sink refuses, but no fluids.
+  {
+    const maker = {
+        ...storageSource(),
+        key: "waste",
+        piece: {
+          ...storageSource().piece,
+          net: { Desc_NuclearWaste: 50 },
+          ports: [{ id: "o", out: true, pipe: false, at: [0, 1, 0], end: ["", ""], items: ["Desc_NuclearWaste"], most: 60 }],
+        },
+      },
+      some = new Map([
+        [STORAGE, storageSource()],
+        ["waste", maker],
+      ]),
+      plan = {
+        places: [
+          { id: "w", source: "waste", x: 0, y: 0, z: 0, turn: 0, limit: 1 },
+          { id: "s", source: STORAGE, x: 0, y: 0, z: 0, turn: 0 },
+        ],
+        links: [],
+      };
+    connect(plan, some, ...plan.places, "Desc_NuclearWaste");
+    giveWork(plan, some);
+    const { flows } = work(plan, some);
+    check(plan.links.length === 1 && Math.abs(flows[plan.links[0].id] - 50) < 0.01, `waste that goes to the storage: ${JSON.stringify(flows)}`);
+  }
   check(sinksIt(sources.get(STORAGE), "Desc_NuclearWaste") && !sinksIt(sources.get(STORAGE), "Desc_Water"), "the storage takes all parts, and no fluids");
 }
 console.log(COUNT, "random factories", JSON.stringify(seen));

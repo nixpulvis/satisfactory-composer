@@ -71,6 +71,7 @@ import {
 } from "./outposts";
 import { INSIDE, insideOf, type Inside } from "./inside";
 import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } from "./loaders";
+import { mendParts, readPlan } from "./mend";
 import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
 import { missingSource } from "./missing";
 import { ALTERNATES, BLUEPRINTS, MACHINERY, groupsOf, type Offer } from "./offers";
@@ -118,6 +119,7 @@ import {
   rowsHeight,
   rowsOf,
   snap,
+  MOST_COUNT,
   takes,
   putCards,
   toFree,
@@ -152,30 +154,51 @@ function putSource(s: Source) {
   sources.set(s.key, s);
   forgetShapes(s.key);
 }
-/** Take in what a loader brings. If a plan has one of the blueprints only by its name, the file goes to that one. */
-async function bring(loader: BlueprintLoader) {
-  const { blueprints, problems } = await loader.load();
+/** Take in what a loader brings. keysFor says which blueprints of the page a file is for. */
+async function bring(loader: BlueprintLoader, keysFor: (name: string) => string[]) {
+  const { blueprints, problems, bad } = await loader.load();
   let found = 0;
-  for (const { file, blueprint } of blueprints) {
-    const waits = sources.get("file:" + file.name) ?? [...sources.values()].find((s) => s.missing && sameName(s.name, file.name)),
-      name = waits?.name ?? file.name,
-      key = "file:" + name;
-    if (waits?.missing) found++;
-    addSource(key, name, blueprint);
-    files.set(key, { ...file, name });
-  }
-  return { count: blueprints.length, found, problems };
+  for (const { file, blueprint } of blueprints)
+    for (const key of keysFor(file.name)) {
+      const name = key.slice(5);
+      if (sources.get(key)?.missing && plan.places.some((p) => p.source === key)) found++;
+      addSource(key, name, blueprint);
+      files.set(key, { ...file, name });
+    }
+  return { count: blueprints.length, found, problems, bad };
 }
+const fileKey = (name: string) => "file:" + name;
 /** The files in a plan. Another plan can have another file with the same name. */
-const bringFrom = (list: OwnFile[]) =>
-  bring(
-    new PlanFiles(
-      list.filter((f) => {
-        const old = files.get("file:" + f.name);
-        return old?.main !== f.main || old.config !== f.config;
-      }),
-    ),
-  );
+async function bringFrom(list: OwnFile[]) {
+  const news = list.filter((f) => {
+      const old = files.get(fileKey(f.name));
+      return old?.main !== f.main || old.config !== f.config;
+    }),
+    { problems, bad } = await bring(new PlanFiles(news), (name) => [fileKey(name)]);
+  // The plan keeps a file that the page can't read, thus a later version of the page can.
+  for (const f of bad) {
+    files.set(fileKey(f.name), f);
+    sources.delete(fileKey(f.name));
+  }
+  return problems;
+}
+/** The files that a person picked. One goes to each blueprint of the plan that waits for this name, whatever its capitals. */
+const bringPicked = (added: Added[]) =>
+  bring(new PickedFiles(added), (name) => {
+    const waiting = [...new Set(plan.places.map((p) => p.source))].filter((k) => sources.get(k)?.missing && sameName(k.slice(5), name)),
+      own = fileKey(name);
+    return !waiting.length || files.has(own) ? [...new Set([...waiting, own])] : waiting;
+  });
+/** The plans that Undo and Redo can bring back. */
+const parsed = (...steps: string[][]) => steps.flat().map((t): Plan => JSON.parse(t));
+/** Put something in the place of each blueprint of the plan that the page has only by its name. The others are more places where its connections show. */
+function putMissing(now: Pick<Plan, "places" | "links">, ...others: Pick<Plan, "places" | "links">[]) {
+  for (const key of new Set(now.places.map((p) => p.source))) {
+    if (!key.startsWith("file:")) continue;
+    const s = sources.get(key);
+    if (!s || s.missing) putSource(missingSource(key, key.slice(5), [now, ...others]));
+  }
+}
 /** The blueprints of the person that are there, and not only their names. */
 const ownSources = () => [...sources.values()].filter((s) => s.key.startsWith("file:") && !s.missing);
 
@@ -227,7 +250,7 @@ function storage() {
 }
 
 async function addFiles(added: Added[]) {
-  const { count, found, problems } = await bring(new PickedFiles(added));
+  const { count, found, problems } = await bringPicked(added);
   fail(problems.join(" "));
   if (count) change(() => mendLinks(plan, sources), false);
   if (asking) return askForFiles(!found);
@@ -490,37 +513,31 @@ const filesFor = (places: Place[]) => {
 };
 /** The plan as text. Without the files, it has the blueprints of the person only by their names. */
 const toFile = (withFiles = true) => JSON.stringify({ planner: 1, ...plan, ...(withFiles && { files: filesFor(plan.places) }) });
-/** Get the blueprints, the machines and the mines that some places need. This gives the places that have theirs. */
-async function withSources({ places, links, files: own = [] }: Pick<Plan, "places" | "links"> & { files?: OwnFile[] }) {
+/** Get the blueprints, the machines and the mines that some places need. This gives the places that have theirs. old is the plan that they come to. */
+async function withSources({ places, links, files: own = [] }: Pick<Plan, "places" | "links"> & { files?: OwnFile[] }, ...old: Plan[]) {
   await loadExample();
-  const { problems } = await bringFrom(own);
-  fail(problems.join(" "));
+  fail((await bringFrom(own)).join(" "));
+  putMissing({ places, links }, ...old);
   for (const p of places)
-    if (p.source.startsWith("file:")) {
-      const s = sources.get(p.source);
-      if (!s || s.missing) putSource(missingSource(p.source, p.source.slice(5), { places, links }));
-    } else if (p.source.startsWith("example:")) fromExample(p.source.slice(8));
+    if (p.source.startsWith("example:")) fromExample(p.source.slice(8));
     else if (p.source === SINK) sink();
     else if (p.source === STORAGE) storage();
     else mine(p.source) ?? machine(p.source);
   return places.filter((p) => sources.has(p.source));
 }
 async function fromFile(text: string) {
-  // Older plans have another name for the example.
-  const data = JSON.parse(text.replaceAll('"guide:', '"example:')) as Plan & { planner: number; files?: OwnFile[] };
-  if (data.planner !== 1 || !Array.isArray(data.places) || !Array.isArray(data.links)) throw new Error("not a plan");
+  const data = readPlan(text);
   mendOutposts(data);
   const places = await withSources(data),
     has = new Set(places.map((p) => p.id));
   change(() => {
     plan = {
       places,
-      // Older plans have other names for a resource line.
-      links: data.links.filter((l) => has.has(l.from) && has.has(l.to)).map((l) => (["skyway", "utility"].includes(l.way as string) ? { ...l, way: "resource" as const } : l)),
-      manual: !!data.manual,
-      ...(Number.isFinite(data.spread) && { spread: data.spread }),
-      drawn: !!data.drawn || places.some((p) => p.node),
-      outposts: Array.isArray(data.outposts) ? data.outposts : [],
+      links: data.links.filter((l) => has.has(l.from) && has.has(l.to)),
+      manual: data.manual,
+      ...(data.spread !== undefined && { spread: data.spread }),
+      drawn: data.drawn || places.some((p) => p.node),
+      outposts: data.outposts,
     };
     mendLinks(plan, sources);
     if (plan.manual || places.length < 2) return;
@@ -575,6 +592,7 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
       open = inside = undefined;
       if (visit) {
         await bringFrom(visit.files.map(([, f]) => f));
+        putMissing(visit.plan, ...parsed(visit.past, visit.next));
         ({ open, chosen } = visit);
         later.push(...visit.later);
         change(() => mendLinks((plan = visit.plan), sources), false);
@@ -637,7 +655,8 @@ async function pasteText(text: string, node?: [number, number]) {
   if (inside) return;
   // The clipboard has something else.
   if (data?.composer !== 1 || ![data.places, data.links, data.outposts].every(Array.isArray)) return;
-  const places = await withSources(data);
+  data = { ...data, ...mendParts(data) };
+  const places = await withSources(data, plan, ...parsed(past, next));
   if (!places.length && !data.outposts.length) return;
   whenPlaced(() =>
     change(() => {
@@ -807,6 +826,8 @@ function goTo(id: string) {
 /** Open an outpost, a blueprint, or the whole factory. */
 function enter(id: string | undefined) {
   const p = id ? byId(id) : undefined;
+  // Without its file, there is nothing to look at.
+  if (p && sourceOf(p).missing) return askForFiles();
   inside = p?.id;
   if (p) {
     pick();
@@ -1217,7 +1238,8 @@ const FLOOR = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
 
 function ground(root: THREE.Object3D, x0: number, x1: number, z0: number, z1: number) {
   const p: number[] = [],
-    step = Math.max(x1 - x0, z1 - z0) > 800 ? 32 : 8;
+    size = Math.max(x1 - x0, z1 - z0),
+    step = size > 800 ? 32 * Math.ceil(size / 32_000) : 8;
   for (let x = x0; x <= x1; x += step) p.push(x, 0, z0, x, 0, z1);
   for (let z = z0; z <= z1; z += step) p.push(x0, 0, z, x1, 0, z);
   const g = new THREE.BufferGeometry();
@@ -2971,6 +2993,7 @@ function placeDetails(p: Place): Node[] {
       "Count",
       withUnit(
         numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), {
+          max: MOST_COUNT,
           props: { placeholder: number(copies), title: "Leave it empty to take as many as needed. The whole factory keeps to what you set." },
         }),
         copyWord(p, 2),

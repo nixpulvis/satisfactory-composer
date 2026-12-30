@@ -11,6 +11,8 @@ export interface Loaded {
   blueprints: { file: OwnFile; blueprint: Blueprint }[];
   /** What the page could not read, for the person. */
   problems: string[];
+  /** The files with these problems. */
+  bad: OwnFile[];
 }
 export interface BlueprintLoader {
   load(): Promise<Loaded>;
@@ -25,13 +27,15 @@ const toText = (b: ArrayBuffer) => {
 
 /** Read all files, and go on after one that is not a blueprint. */
 function readAll(files: OwnFile[]): Loaded {
-  const all: Loaded = { blueprints: [], problems: [] };
+  const all: Loaded = { blueprints: [], problems: [], bad: [] };
   for (const file of files)
     try {
       all.blueprints.push({ file, blueprint: readBlueprint(file.name, toBuffer(file.main), file.config ? toBuffer(file.config) : undefined) });
     } catch (e) {
-      if (!(e instanceof BlueprintError)) throw e;
-      all.problems.push(`${file.name}: ${e.message}`);
+      // One bad file must not stop the others.
+      if (!(e instanceof BlueprintError)) console.error(e);
+      all.problems.push(`${file.name}: ${e instanceof BlueprintError ? e.message : "This file is damaged."}`);
+      all.bad.push(file);
     }
   return all;
 }

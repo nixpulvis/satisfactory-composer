@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { linkTo } from "satisfactory-blueprint-viewer/plan";
 import { folder, launch, open } from "./browser.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, ".."),
@@ -969,7 +970,7 @@ await Promise.all([
     for (const [id, v, text] of [
       ["#goal", 0, "This must be more than 0. Leave it empty to make as much as possible."],
       ["#goal", -5, "This must be more than 0. Leave it empty to make as much as possible."],
-      ["#limit", -1, "This must be 0 or more."],
+      ["#limit", -1, "This must be from 0 to 10,000."],
       ["#clock", 400, "This must be from 1 to 250."],
     ]) {
       await put(id, v);
@@ -2025,13 +2026,52 @@ await Promise.all([
       await page.reload();
       await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
       check("share: a reload keeps what still needs its file", (await saved()).links.length === 2 && /Needs its file/.test(await card(FRAME).innerText()));
+      // Its connections come back after Undo, and after a look at another plan.
       await card(FRAME).locator(".name").click();
+      await page.keyboard.press("Delete");
+      await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
+      await page.keyboard.press("Control+z");
+      await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+      check("share: Undo brings back what needs its file, with its connection", core(await saved()) === core(mine));
+      await page.evaluate((hash) => (location.hash = hash), new URL(small).hash);
+      await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
+      await page.locator(".tab").first().click();
+      await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+      check("share: another plan does not change what needs its file", core(await saved()) === core(mine) && /Needs its file/.test(await card(FRAME).innerText()));
+      await placed(page);
+      // The press from before must not count for the double click.
+      await page.waitForTimeout(450);
+      await card(FRAME).locator(".name").dblclick();
+      await page.waitForSelector("#lacking");
+      check("share: a double click asks for the file", (await cards(page)) === 3);
+      await page.locator("dialog button", { hasText: "Later" }).click();
+      await page.waitForFunction(() => document.getElementById("chosen").textContent);
       check("share: the details say so too", /needs its file/.test(await page.locator("#chosen").innerText()));
       await page.setInputFiles("#file", own(FRAME));
       await page.waitForFunction(() => !/Needs its file/.test(document.getElementById("graph").textContent));
       await placed(page);
       check("share: with the files, the plan is the same", core(await saved()) === core(mine) && (await total()) === numbers);
       check("share: the 3D view has them too", await drawsModel(page));
+    });
+    // Somebody changed the plan by hand, or a program damaged it. The page shows what it can.
+    const damaged = {
+      planner: 1,
+      manual: true,
+      places: [
+        { id: "a", source: "example:iron-ingot", x: 0, y: 0, z: 0, turn: 0, clock: 0, stack: { rows: -1, floors: null } },
+        { id: "b", source: "example:iron-rod:2", x: 1e12, y: "5", z: 48, turn: 9, limit: 1e9, goal: {} },
+        { id: "c", source: "file:<img src=x onerror=alert(1)>", x: 80, y: 0, z: 0, turn: 0 },
+        null,
+      ],
+      links: [null, { id: "l", from: "a", to: "b", item: "Desc_IronIngot" }],
+      files: [{ name: "<img src=x onerror=alert(1)>", main: "%%%" }],
+    };
+    await other(await linkTo("http://site.test/", { name: "<img src=x>", text: JSON.stringify(damaged) }), async (page, { saved }) => {
+      await page.waitForSelector("#lacking");
+      await page.locator("dialog button", { hasText: "Later" }).click();
+      check("share: a damaged plan shows what is good in it", (await cards(page)) === 3 && (await drawsModel(page)));
+      check("share: names are only text", !(await page.locator("img[src=x]").count()) && /<img/.test(await page.locator(".tab").innerText()));
+      check("share: a file that the page can't read stays in the plan", (await saved()).files.length === 1);
     });
     await other(whole.slice(0, -400), async (page) => {
       await page.waitForSelector("#error:not([hidden])");

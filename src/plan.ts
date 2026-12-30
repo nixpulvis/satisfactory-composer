@@ -113,6 +113,8 @@ export const GRID = 8,
   GAP = 8,
   /** The mines are far from the factory, one after the other. */
   AWAY = 120;
+/** The highest count that a person can set. The page draws each copy, and many more than this stop the browser. */
+export const MOST_COUNT = 10_000;
 
 export const newId = (used: { id: string }[]) => {
   let n = used.length + 1;
@@ -334,7 +336,7 @@ export function work(plan: Plan, sources: Sources): Result {
       });
     }
   }
-  for (const [a, b] of overlaps(boxesOf(plan, sources, copies, filled)))
+  for (const [a, b] of overlaps(boxesOf(plan, sources, copies)))
     // The size of one without its file is only a guess.
     if (!of(a.p.id).missing && !of(b.p.id).missing)
       problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} stand in the same space. One of them must move.`, tight: true });
@@ -501,16 +503,21 @@ export function toFree(plan: Plan, sources: Sources, copies: Result["copies"], .
   }
 }
 
-interface Box {
-  min: Vec3;
-  max: Vec3;
+interface Box extends Space {
+  /** The space of the buildings alone. */
+  full: Space;
   p: Place;
 }
-const boxesOf = (plan: Plan, sources: Sources, copies: Result["copies"], of = space): Box[] =>
-  plan.places.flatMap((p) => (sources.has(p.source) ? [{ p, ...of(p, sources.get(p.source)!, copies[p.id].copies) }] : []));
-/** The pairs that stand in each other. */
+const boxesOf = (plan: Plan, sources: Sources, copies: Result["copies"]): Box[] =>
+  plan.places.flatMap((p) => {
+    const s = sources.get(p.source);
+    return s ? [{ p, ...space(p, s, copies[p.id].copies), full: filled(p, s, copies[p.id].copies) }] : [];
+  });
+/** The pairs whose buildings stand in each other. Two blueprints can share a foundation. */
 const overlaps = (boxes: Box[]) =>
-  boxes.flatMap((a, i) => boxes.slice(i + 1).flatMap((b) => ([0, 1, 2].every((k) => a.min[k] < b.max[k] - 0.1 && b.min[k] < a.max[k] - 0.1) ? [[a, b] as const] : [])));
+  boxes.flatMap((a, i) =>
+    boxes.slice(i + 1).flatMap((b) => ([0, 1, 2].every((k) => a.full.min[k] < b.full.max[k] - 0.1 && b.full.min[k] < a.full.max[k] - 0.1) ? [[a, b] as const] : [])),
+  );
 
 /**
  * Move blueprints away from the ones that they stand in. All that is behind a blueprint moves with it, so that the person's order stays, and
@@ -538,12 +545,14 @@ export function makeRoom(plan: Plan, sources: Sources, copies: Result["copies"],
     for (const b of boxes) {
       if (b === move.a || b.min[move.k] < move.from) continue;
       b.p[move.k ? "z" : "x"] += move.by;
-      b.min[move.k] += move.by;
-      b.max[move.k] += move.by;
+      for (const v of [b.min, b.max, b.full.min, b.full.max]) v[move.k] += move.by;
     }
   }
 }
-type Space = Pick<Box, "min" | "max">;
+interface Space {
+  min: Vec3;
+  max: Vec3;
+}
 type Spaces = Map<string, Space & { turn: number }>;
 const sizeIn = ({ min, max }: Space, k: number) => max[k] - min[k];
 /** The space of each place, for makeRoom. */

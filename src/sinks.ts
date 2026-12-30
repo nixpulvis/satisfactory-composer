@@ -55,7 +55,7 @@ export function storageSource(): Source {
   for (const x of [4, 12]) add("Foundation_8x1_01", [x, 0.5, 4]);
   const blueprint: Blueprint = { name: STORAGE_NAME, description: "", designer: [2, 1, 1], cost: [], buildings, gameBuild: 0 },
     piece = pieceOf(blueprint);
-  return { key: STORAGE, name: STORAGE_NAME, blueprint, piece: { ...piece, ports: piece.ports.map((q) => ({ ...q, sink: true })) } };
+  return { key: STORAGE, name: STORAGE_NAME, blueprint, piece: { ...piece, ports: piece.ports.map((q) => ({ ...q, sink: true, stores: true })) } };
 }
 /** If this sink or this storage takes an item. */
 export const sinksIt = (s: Source, item: string) => isSink(s) && (s.key === STORAGE ? !isFluid(item) : sinkPoints(item) > 0);

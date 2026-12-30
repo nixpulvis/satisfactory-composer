@@ -51,6 +51,12 @@ export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Leve
     // What comes to a sink from another part of the factory.
     if (isSink(sources.get(p.source)))
       for (const l of plan.links) if (l.to === p.id && !inside.has(l.from)) all.in.set(l.item, (all.in.get(l.item) ?? 0) + (result.flows[l.id] ?? 0));
+    // Nobody knows what a blueprint without its file makes, but its connections show.
+    if (sources.get(p.source)!.missing)
+      for (const l of plan.links) {
+        if (l.to === p.id && !inside.has(l.from)) all.in.set(l.item, all.in.get(l.item) ?? 0);
+        if (l.from === p.id && !inside.has(l.to)) all.out.set(l.item, all.out.get(l.item) ?? 0);
+      }
     for (const [item, v] of Object.entries(sources.get(p.source)!.piece.net)) {
       const out = v > 0,
         links = plan.links.filter((l) => l.item === item && (out ? l.from : l.to) === p.id),
