@@ -2874,7 +2874,7 @@ function changes(p: Place, s: Source, copies: number): Node[] {
   const title = changesTitle([
     "Each row is an input or output of the blueprint, and the Mk. that its belts or pipes need in place of the one in the file.",
     "The numbers in brackets are the copies in a row, counted from the opening. Without them, it is all copies.",
-    "Other end: the items come in at the other end of the row, because that is much shorter. Turn the splitters of this input around (180°), and build its belts in the other direction.",
+    "Other end: the items come in at the other end of the row, because that is shorter. Turn the splitters of this input around (180°), and build its belts in the other direction.",
   ]);
   return [title, el("div", { id: "changes" }, ul(list))];
 }

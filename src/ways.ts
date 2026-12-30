@@ -197,12 +197,9 @@ export function tangled(plan: Plan, sources: Sources, result: Result, { ways, st
   return n;
 }
 
-/** How much shorter the belts must be, in meters, so that a person turns the splitters of an input for it. */
-const WORTH = 8;
-
 /**
  * Each mine sends its items out where that gives the shortest belts: at one of the ends of its row, or at the front of its last node. An input
- * takes them at the other end of its row if that is much shorter. The usual end stays if there is almost no difference.
+ * takes them at the other end of its row if that is shorter.
  * It returns the ways of all belts and pipes.
  */
 export function chooseEnds(plan: Plan, sources: Sources, result: Result): Ways {
@@ -228,9 +225,9 @@ export function chooseEnds(plan: Plan, sources: Sources, result: Result): Ways {
       const links = plan.links.filter((l) => l.to === p.id && l.toPort === port.id);
       if (!port.turns || !links.length) continue;
       const usual = p.turned,
-        least = length(links) - WORTH;
+        least = length(links);
       p.turned = [...(usual ?? []), port.id];
-      if (length(links) > least) p.turned = usual;
+      if (length(links) > least - 0.01) p.turned = usual;
     }
   const ways = waysOf(plan, sources, result),
     turned = plan.places.filter((p) => p.turned).map((p) => [p, p.turned] as const),

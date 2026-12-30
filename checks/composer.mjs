@@ -233,7 +233,7 @@ for (const { id, name } of EXAMPLES) {
   check(close > 500, `only ${close} mines are close to the smelters`);
 }
 
-// An input takes its items at the other end of its row if that is much shorter, wherever the blueprint that brings them stands.
+// An input takes its items at the other end of its row if that is shorter, wherever the blueprint that brings them stands.
 {
   const [a, b] = ["Wire Constructor x2", "Stator Assembler x2"].map((name) => EXAMPLES.find((e) => e.name === name)),
     sources = new Map([a, b].map(({ id, name }) => [id, { key: id, name, blueprint: exampleBlueprint(id), piece: pieceOf(exampleBlueprint(id)) }]));
@@ -255,7 +255,7 @@ for (const { id, name } of EXAMPLES) {
           looks(plan, sources, r, name, found);
           if (!end.turned) continue;
           turned++;
-          check(length(found) <= before - 8, `${name}: the other end is not much better`);
+          check(length(found) < before, `${name}: the other end is not better`);
         }
   check(turned > 200, `only ${turned} inputs use the other end`);
   // The blueprint for it takes the same items there, and nothing in it stands in something else.
