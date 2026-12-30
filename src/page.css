@@ -1332,6 +1332,10 @@ button.open {
 .items .pair {
   gap: 6px;
 }
+/* Below the field of its rate. */
+.fields .items {
+  margin-top: -4px;
+}
 .big {
   margin-top: 2px;
   font-weight: 600;

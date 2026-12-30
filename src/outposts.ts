@@ -172,7 +172,11 @@ export function endsFor(plan: Plan, sources: Sources, result: Result, id: string
   const all = placesIn(plan, id).filter((q) => (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0),
     free = all.filter((q) => (out && outOf(plan, q, item).some((o) => o.id === id)) || !plan.links.some((l) => l.item === item && (out ? l.from : l.to) === q.id)),
     rest = all.filter((q) => (result[out ? "spare" : "needs"][q.id]?.[item] ?? 0) > 0);
-  return free.length ? free : rest.length ? rest : all;
+  if (free.length || rest.length) return free.length ? free : rest;
+  // Then those that are connected outside already, and not those that only work for others in the outpost.
+  const inside = new Set(placesIn(plan, id).map((q) => q.id)),
+    joined = all.filter((q) => plan.links.some((l) => l.item === item && (out ? l.from === q.id && !inside.has(l.to) : l.to === q.id && !inside.has(l.from))));
+  return joined.length ? joined : all;
 }
 
 /** The ends of the connections that leave an outpost, as they show inside it. */

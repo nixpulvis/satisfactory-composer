@@ -64,17 +64,20 @@ const visitNow = async (what, address, options, f) => {
   check(`${what}: asks no other site for anything ${s.blocked.join(" ")}`, !s.blocked.length);
   await s.close();
 };
-/** Where the blue ball of an input is in the 3D view. */
-const blueBall = async (page) => {
-  const found = await page.waitForFunction(() => {
+/** The colors of the balls in the 3D view: of the inputs, and of the outputs. */
+const BLUE = [111, 177, 255],
+  ORANGE = [250, 149, 73];
+/** Where a ball of this color is in the 3D view. */
+const ballOf = async (page, rgb) => {
+  const found = await page.waitForFunction(([r, g, b]) => {
     const c = document.querySelector("#view canvas"),
       { data, width, height } = c.getContext("2d").getImageData(0, 0, c.width, c.height),
       q = c.getBoundingClientRect(),
       l = [];
-    for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - 111) + Math.abs(data[i + 1] - 177) + Math.abs(data[i + 2] - 255) < 30) l.push(i / 4);
+    for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - r) + Math.abs(data[i + 1] - g) + Math.abs(data[i + 2] - b) < 30) l.push(i / 4);
     const at = l[l.length >> 1];
     return at && { x: q.left + ((at % width) / width) * q.width, y: q.top + (Math.floor(at / width) / height) * q.height };
-  });
+  }, rgb);
   return found.jsonValue();
 };
 /** Wait until the layout is there: the page works it out beside all else. */
@@ -821,7 +824,7 @@ await Promise.all([
     await placed(page);
     await page.locator("[data-a=reset]").dispatchEvent("click");
     await page.waitForTimeout(400);
-    const ball = await blueBall(page);
+    const ball = await ballOf(page, BLUE);
     await pull({ boundingBox: async () => ({ ...ball, width: 0, height: 0 }) }, graph.x + 30, graph.y + 400);
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).click();
     const p = await saved();
@@ -2456,6 +2459,66 @@ await Promise.all([
     await page.locator(".card.outpost .name").click();
     check("storage: so does an outpost", /Storage\s+Iron Ingot\s+Dimensional Depot\s+50\/min/i.test(await page.locator("#chosen").innerText()));
   }),
+  visit("more", "", { width: 1600, height: 900 }, async (page) => {
+    const { saved, card, add, clear, shut, pull } = toolsOf(page),
+      from = async (item) => (await saved()).links.filter((l) => l.item === item),
+      choose = async (item, name) => {
+        await page.locator(`[id='connect-${item}']`).click();
+        await page.locator(".choices button", { hasText: name }).first().click();
+      };
+    await page.click("#example");
+    await placed(page);
+    // An output of an outpost, which is connected already.
+    const outpost = card("Steel Works").locator(".name");
+    await outpost.click();
+    const [first] = await from("Desc_SteelPipe");
+    await choose("Desc_SteelPipe", /^Dimensional Depot/);
+    const two = await from("Desc_SteelPipe");
+    check("more: an outpost connects its output to another one", two.length === 2 && two[1].from === first.from && two[1].to !== first.to);
+    // The same from inside, and what the details list.
+    await outpost.click();
+    check("more: the details list both", /Stator Assembler x2[^]*Dimensional Depot[^]*Connect another/.test(await page.locator("#rates-out").innerText()));
+    await page.locator("#chosen button", { hasText: "Open" }).click();
+    await page.click("#way [aria-current]");
+    await choose("Desc_SteelPipe", /^Storage Container/);
+    check("more: an open outpost connects to what is outside", (await from("Desc_SteelPipe")).length === 3 && !(await saved()).places.at(-1).in);
+    await outpost.click();
+    await page.locator("#rates-out").getByRole("button", { name: "Disconnect Dimensional Depot" }).click();
+    check("more: × takes only one away", (await from("Desc_SteelPipe")).length === 2);
+    // A blueprint.
+    await card("Rotor Assembler").first().locator(".name").click();
+    await choose("Desc_Rotor", /^Storage Container/);
+    check("more: a blueprint connects its output to another one", (await from("Desc_Rotor")).length === 2);
+    // The graph.
+    await page.keyboard.press("Escape");
+    await card("Rotor Assembler").first().locator(".end.out .dot").click();
+    await page
+      .locator(".choices button", { hasText: /^Dimensional Depot/ })
+      .first()
+      .click();
+    check("more: so does its card", (await from("Desc_Rotor")).length === 3);
+    // The 3D view.
+    await clear();
+    await add("Rotor Assembler");
+    await shut();
+    await card("Rotor Assembler").first().locator(".end.out .dot").click();
+    await page
+      .locator(".choices button", { hasText: /^Storage Container/ })
+      .first()
+      .click();
+    await shut();
+    await page.click("#views [value=model]");
+    await placed(page);
+    await drawn(page, 400);
+    const ball = await ballOf(page, ORANGE),
+      view = await page.locator("#view").boundingBox();
+    await pull({ boundingBox: async () => ({ ...ball, width: 0, height: 0 }) }, view.x + 200, view.y + 200);
+    await page
+      .locator(".choices button", { hasText: /^Dimensional Depot/ })
+      .first()
+      .click();
+    check("more: so does its ball in the 3D view", (await from("Desc_Rotor")).length === 2);
+  }),
   visit("points", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card } = toolsOf(page),
       sink = card("AWESOME Sink"),
@@ -2529,7 +2592,7 @@ await Promise.all([
     await page.click("#views [value=model]");
     await placed(page);
     await page.waitForTimeout(400);
-    const ball = await blueBall(page),
+    const ball = await ballOf(page, BLUE),
       view = await page.locator("#view").boundingBox();
     await pull({ boundingBox: async () => ({ ...ball, width: 0, height: 0 }) }, [view.x + 60, view.y + 300]);
     await page

@@ -844,14 +844,14 @@ function joinCards(end: End, other: string, at?: [number, number]) {
   fail(bad);
 }
 /** Take a connection of the graph away. It can stand for more than one between two outposts. */
-function cut(id: string) {
-  const { links = [], sends = [], item = "", to = "" } = bundlesAt(plan, open).find((b) => b.id === id) ?? {};
+function cut(id: string, level = open) {
+  const { links = [], sends = [], item = "", to = "" } = bundlesAt(plan, level).find((b) => b.id === id) ?? {};
   wire = undefined;
   change(() => {
     plan.links = plan.links.filter((l) => !links.includes(l));
-    for (const p of sends) keepIn(plan, p, item, open!);
+    for (const p of sends) keepIn(plan, p, item, level!);
     // Without a connection to the output, its rate has nothing to say.
-    if (to === GATE.out && !bundlesAt(plan, open).some((b) => b.to === to && b.item === item)) setRate(plan, open!, item, true);
+    if (to === GATE.out && !bundlesAt(plan, level).some((b) => b.to === to && b.item === item)) setRate(plan, level!, item, true);
   });
 }
 /** Choose blueprints and outposts. If the one does not show, this opens the outpost that has it. */
@@ -2876,7 +2876,8 @@ function rateFields(o: Outpost, out: boolean): Node[] {
           },
         },
       );
-    fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true));
+    const ends = outpostEnds(o, item, out);
+    fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true), ends);
     if (set === undefined) continue;
     const low = result.tight.find((g) => g.outpost === o.id && g.item === item && g.out === out);
     if (low) showError(input, heldRate(low));
@@ -2930,28 +2931,64 @@ function details(): Node[] {
   if (chosen) return (isSink(sourceOf(byId(chosen))) ? sinkDetails : placeDetails)(byId(chosen));
   return wire ? wayDetails() : many.length ? severalDetails() : [];
 }
+/** The button that asks for the other end of a connection. */
+function connectButton(end: End, more: boolean) {
+  const b = button(
+    more ? "Connect another" : "Connect",
+    () => {
+      const { left, top } = b.getBoundingClientRect(),
+        o = outpostOf(plan, end.id);
+      // The other end of an outpost is outside of it.
+      if (o && o.in !== open) goTo(o.id);
+      askFor([end], [left, top], {});
+    },
+    { id: `connect-${end.item}`, ariaLabel: `${more ? "Connect another to" : "Connect"} ${itemName(end.item)}`, className: "quiet" },
+  );
+  return b;
+}
+/** The other end of a connection, and the button that takes it away. */
+const jointOf = (out: boolean, name: string, go: () => void, off: () => void) =>
+  el(
+    "span",
+    { className: "joint" },
+    el("span", { ariaHidden: "true" }, out ? "→" : "←"),
+    button(name, go, { ariaLabel: `${out ? "to" : "from"} ${name}` }),
+    button("×", off, { ariaLabel: `Disconnect ${name}`, title: "Disconnect", className: "off" }),
+  );
+/** What an input or an output of an outpost is connected to, and the button for one more. */
+function outpostEnds(o: Outpost, item: string, out: boolean) {
+  const all = bundlesAt(plan, o.in).filter((b) => b.item === item && (out ? b.from : b.to) === o.id);
+  return el(
+    "div",
+    { className: "items all" },
+    ...all.map((b) => {
+      const id = out ? b.to : b.from,
+        outside = id === GATE.out || id === GATE.in,
+        name = outside ? `${out ? "Output" : "Input"} of ${outpostOf(plan, o.in)!.name}` : nameOf(id),
+        rate = b.links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0) + b.sends.reduce((sum, p) => sum + (result.spare[p.id]?.[item] ?? 0), 0),
+        show = jointOf(
+          out,
+          name,
+          () => (outside ? enter(o.in) : goTo(id)),
+          () => cut(b.id, o.in),
+        );
+      return pair(show, rateText(item, rate));
+    }),
+    ...(out || !all.length ? [connectButton({ id: o.id, item, out }, all.length > 0)] : []),
+  );
+}
 /** An item of a blueprint, with the blueprints at the other end. One connection is on the line of the item, and more of them are below it. */
 function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string) {
   const links = plan.links.filter((l) => (out ? l.from : l.to) === p.id && l.item === i),
-    one = (l: Plan["links"][number]) => {
-      const name = sourceOf(byId(out ? l.to : l.from)).name;
-      return el(
-        "span",
-        { className: "joint" },
-        el("span", { ariaHidden: "true" }, out ? "→" : "←"),
-        button(name, () => goTo(out ? l.to : l.from), { ariaLabel: `${out ? "to" : "from"} ${name}` }),
-        button("×", () => change(() => (plan.links = plan.links.filter((q) => q !== l))), { ariaLabel: `Disconnect ${name}`, title: "Disconnect", className: "off" }),
-      );
-    },
+    one = (l: Plan["links"][number]) =>
+      jointOf(
+        out,
+        sourceOf(byId(out ? l.to : l.from)).name,
+        () => goTo(out ? l.to : l.from),
+        () => change(() => (plan.links = plan.links.filter((q) => q !== l))),
+      ),
     row = (left: Child[], right: string) => el("div", { className: "pair" }, el("span", { className: "goes" }, ...left), el("span", {}, right)),
-    connect = button(
-      "Connect",
-      () => {
-        const { left, top } = connect.getBoundingClientRect();
-        askFor([{ id: p.id, item: i, out }], [left, top], {});
-      },
-      { id: `connect-${i}`, ariaLabel: `Connect ${itemName(i)}`, className: "quiet" },
-    ),
+    connect = connectButton({ id: p.id, item: i, out }, links.length > 0),
     // Something is left, and it is not what the blueprint is for.
     // What goes to the output of an outpost where nothing is connected yet.
     outer = out && isOpen(plan, p, i) ? outOf(plan, p, i)[0] : undefined,
@@ -2984,6 +3021,8 @@ function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string)
     {},
     row([el("span", {}, itemName(i)), ...(ends.length === 1 ? [ends[0].show] : ends.length ? [] : [connect])], rateText(i, rate) + (more ? `, ${more}` : "")),
     ...(ends.length > 1 ? ends.map((e) => row([e.show], rateText(i, e.rate))) : []),
+    // An output can go to as many others as the person wants.
+    ...(out && ends.length ? [connect] : []),
     ...(rest ? [rest] : []),
   );
 }
