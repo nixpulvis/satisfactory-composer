@@ -2855,6 +2855,36 @@ await Promise.all([
       .click();
     check("more: so does its ball in the 3D view", (await from("Desc_Rotor")).length === 2);
   }),
+  visit("mixed", "", { width: 1600, height: 900 }, async (page) => {
+    const { saved } = toolsOf(page),
+      place = (id, source, x, z) => ({ id, source, x, y: 0, z, turn: 0 }),
+      link = (id, to, item) => ({ id, from: "box", fromPort: "", to, toPort: "", item }),
+      places = [place("box", "storage", 0, 16), place("a", "depot", 40, 0), place("b", "depot", 40, 32)],
+      plan = { planner: 1, manual: true, places, links: [link("1", "a", "Desc_IronIngot"), link("2", "b", "Desc_CopperIngot")] };
+    await page
+      .locator("input[type=file]")
+      .first()
+      .setInputFiles({ name: "mixed.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(plan)) });
+    await page.locator(".card").nth(2).waitFor({ state: "attached" });
+    await page.click("#views [value=model]");
+    await placed(page);
+    await drawn(page, 400);
+    // The only output is where the shared belt starts. Its ball is on the belt, and a right click there means the belt.
+    const at = await ballOf(page, ORANGE),
+      text = () => page.locator("#chosen").innerText();
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    check("mixed: a belt chooses all that it carries", (await page.locator("#carries li").count()) === 2 && /^Iron Ingot, Copper Ingot/.test(await text()));
+    check("mixed: its details say how to sort", /Smart Splitter\s+Dimensional Depot\s+Iron Ingot\s+Dimensional Depot\s+Copper Ingot/i.test(await text()));
+    await page.locator("#carries button").first().click();
+    check("mixed: one of them alone", !(await page.locator("#carries").count()) && /^Iron Ingot\s/.test(await text()));
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    await page.keyboard.press("Delete");
+    await drawn(page, 50);
+    check("mixed: Delete takes all away", !(await saved()).links.length);
+    await page.click("#undo");
+    await drawn(page, 50);
+    check("mixed: one step back brings all", (await saved()).links.length === 2);
+  }),
   visit("points", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card } = toolsOf(page),
       sink = card("AWESOME Sink"),

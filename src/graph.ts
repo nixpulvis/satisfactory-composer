@@ -278,7 +278,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       i = (out ? c.outputs : c.inputs).findIndex((s) => s.item === item);
     return [c.x + (out ? widthOf(c) : 0), c.y + inputY(Math.max(0, i), c.head)];
   }
-  let chosenWire: string | undefined;
+  let chosenWires: string[] = [];
   let paths = new Map<string, [number, number][]>(),
     /** What the paths are for. */
     drawn = "";
@@ -302,7 +302,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     const labels = labelsOf(paths, new Map(links.filter((l) => l.text).map((l) => [l.id, wideOf(l.text)])), boxes);
     for (const l of links) {
       const d = bent(paths.get(l.id)!),
-        on = l.id === chosenWire,
+        on = chosenWires.includes(l.id),
         hit = svg("path", { d, class: "hit" });
       hit.onpointerdown = (e) => {
         if (isRight(e)) return rightClick(e, () => act.cut(l.id));
@@ -625,10 +625,10 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   );
 
   return {
-    show(c: Card[], l: Wire[], on: string[], wire?: string) {
+    show(c: Card[], l: Wire[], on: string[], wiresOn: string[]) {
       const focus = box.contains(document.activeElement) ? document.activeElement!.id : "",
         more = c.some((q) => !cards.some((o) => o.id === q.id));
-      [cards, links, chosen, chosenWire] = [c, l, on, wire];
+      [cards, links, chosen, chosenWires] = [c, l, on, wiresOn];
       for (const n of nodes.values()) n.remove();
       nodes.clear();
       for (const q of cards) {

@@ -427,7 +427,8 @@ let plan: Plan = { places: [], links: [] },
   /** The machine in it that the person pressed. */
   part: string | undefined,
   /** A connection that the person pressed in the graph. */
-  wire: string | undefined,
+  /** The connections that the person chose: one in the graph, or all that a belt in the 3D view carries. */
+  wires: string[] = [],
   /** The numbers of the whole factory show. */
   summary = false,
   /** The person opened the details. What they choose then shows there. Without this, a press only chooses. */
@@ -905,7 +906,7 @@ function joinCards(end: End, other: string, at?: [number, number], on?: string):
     [from, to] = out ? [id, other] : [other, id],
     old = bundlesAt(plan, open).find((b) => b.from === from && b.to === to && b.item === item);
   let bad: string | undefined;
-  if (old) return cut(old.id);
+  if (old) return cut([old.id]);
   change(() => {
     const [a, b] = [meant({ id: from, item, out: true }), meant({ id: to, item, out: false })];
     if (to === GATE.out) for (const p of a) sendOut(plan, p, item, open!);
@@ -913,22 +914,25 @@ function joinCards(end: End, other: string, at?: [number, number], on?: string):
   });
   fail(bad);
 }
-/** Take a connection of the graph away. It can stand for more than one between two outposts. */
-function cut(id: string, level = open) {
-  const { links = [], sends = [], item = "", to = "" } = bundlesAt(plan, level).find((b) => b.id === id) ?? {};
-  wire = undefined;
+/** Take connections of the graph away. Each one can stand for more than one between two outposts. */
+function cut(ids: string[], level = open) {
+  const all = bundlesAt(plan, level).filter((b) => ids.includes(b.id));
+  wires = [];
   change(() => {
-    plan.links = plan.links.filter((l) => !links.includes(l));
-    for (const p of sends) keepIn(plan, p, item, level!);
-    // Without a connection to the output, its rate has nothing to say.
-    if (to === GATE.out && !bundlesAt(plan, level).some((b) => b.to === to && b.item === item)) setRate(plan, level!, item, true);
+    for (const { links, sends, item, to } of all) {
+      plan.links = plan.links.filter((l) => !links.includes(l));
+      for (const p of sends) keepIn(plan, p, item, level!);
+      // Without a connection to the output, its rate has nothing to say.
+      if (to === GATE.out && !bundlesAt(plan, level).some((b) => b.to === to && b.item === item)) setRate(plan, level!, item, true);
+    }
   });
 }
 /** Choose blueprints and outposts. If the one does not show, this opens the outpost that has it. */
 function pick(...ids: string[]) {
   chosen = ids.length === 1 ? ids[0] : undefined;
   many = ids.length > 1 ? ids : [];
-  wire = joining = part = undefined;
+  wires = [];
+  joining = part = undefined;
 }
 /** Close the details. What the person chose stays, so that they can move it, but not if it is what the views show. */
 function closeDetails() {
@@ -937,10 +941,10 @@ function closeDetails() {
   show();
 }
 /** The person pressed something in a view. This only chooses it. A press on nothing closes the details. */
-function pressOn(ids: string[], way?: string) {
+function pressOn(ids: string[], way: string[] = []) {
   summary = false;
   pick(...ids);
-  wire = way;
+  wires = way;
   show();
 }
 function goTo(id: string) {
@@ -962,7 +966,8 @@ function enter(id: string | undefined) {
   open = p ? p.in : id;
   if (chosen && !shownAs(plan, chosen, open)) chosen = undefined;
   many = [];
-  wire = joining = undefined;
+  wires = [];
+  joining = undefined;
   show();
   graph.fit();
 }
@@ -1660,8 +1665,8 @@ function build(model: Model) {
   }
   const chosenLinks = new Set(
     bundlesAt(plan, open)
-      .find((b) => b.id === wire)
-      ?.links.map((l) => l.id),
+      .filter((b) => wires.includes(b.id))
+      .flatMap((b) => b.links.map((l) => l.id)),
   );
   drawnLines = new Map(
     resourceLines.flatMap((s) => {
@@ -1822,7 +1827,7 @@ function showModel() {
     plan.outposts?.map((o) => ({ ...o, node: 0 })),
     result.copies,
     result.flows,
-    [open, inside, part, chosen, many, wire, joining?.place, joining?.port.id, edition],
+    [open, inside, part, chosen, many, wires, joining?.place, joining?.port.id, edition],
   ]);
   if (now === shown && shownTab === tabs.id()) return;
   shown = now;
@@ -1918,7 +1923,7 @@ let about = "";
 /** What the person chose, in a few words. */
 function chosenText() {
   if (chosen) return outpostOf(plan, chosen)?.name ?? sourceOf(byId(chosen)).name;
-  if (wire) return itemName(bundles.find((b) => b.id === wire)!.item);
+  if (wires.length) return itemsOn(chosenBundles()).map(itemName).join(", ");
   return `${many.length} chosen`;
 }
 /**
@@ -1942,7 +1947,7 @@ function showDetails() {
   $("more").firstElementChild!.textContent = parts.length ? chosenText() : "";
   if (focus && !at!.isConnected) document.getElementById(focus)?.focus();
   // Details that open start at the top. A change in open details keeps what the person looks at.
-  const now = $("details").hidden ? "" : JSON.stringify([tabs.id(), summary, chosen, many, wire]);
+  const now = $("details").hidden ? "" : JSON.stringify([tabs.id(), summary, chosen, many, wires]);
   if (now && now !== about) $("details").scrollTop = 0;
   about = now;
 }
@@ -1989,7 +1994,7 @@ const graph = createGraph($("graph"), {
   chooseWire(id) {
     if (inside) return;
     pick();
-    wire = id;
+    wires = [id];
     show();
   },
   details(id) {
@@ -1998,7 +2003,7 @@ const graph = createGraph($("graph"), {
     if (many.includes(id)) show();
     else pressOn([ofGate(id)]);
   },
-  cut: (id) => inside || cut(id),
+  cut: (id) => inside || cut([id]),
   // Only a press chooses, thus a drag chooses nothing.
   move(moved) {
     const one = openBlueprint();
@@ -2093,7 +2098,7 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
     return side(id, out, Object.fromEntries(items.map(([i, v]) => [i, -v])));
   }, true);
   // The cards have all rates. How the machines share a belt is not known for each pair of them.
-  graph.show(cards, bundles.map((b): Wire => ({ id: b.id, from: b.from, to: b.to, item: b.item, text: "", idle: !speed })), part ? [part] : []); // prettier-ignore
+  graph.show(cards, bundles.map((b): Wire => ({ id: b.id, from: b.from, to: b.to, item: b.item, text: "", idle: !speed })), part ? [part] : [], []); // prettier-ignore
   $("bare-outpost").hidden = cards.length > 0;
   $("bare-outpost").textContent = "This blueprint has no machines.";
 }
@@ -2229,7 +2234,7 @@ function showGraph() {
     return open ? withRates(open, !out, side(id, out, rates)) : side(id, out, rates);
   });
   const around = goesAround(plan, sources);
-  const wires = bundles.map((b): Wire => {
+  const lines = bundles.map((b): Wire => {
     const v = flowOf(b),
       // The cards say the rate, unless more than one connection shares it.
       shared = bundles.some((q) => q !== b && q.item === b.item && (q.from === b.from || q.to === b.to));
@@ -2237,7 +2242,7 @@ function showGraph() {
   });
   // A blueprint can be in an outpost that does not show its content here.
   const on = [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []);
-  graph.show(cards, wires, on, wire);
+  graph.show(cards, lines, on, wires);
   $("bare-outpost").hidden = !open || cards.length > 0;
   $("bare-outpost").textContent = "This outpost is empty. Double-click to add something.";
 }
@@ -2357,29 +2362,53 @@ function placesBelow(ray: THREE.Ray) {
 }
 /** The belts and the pipes of a line of the graph. */
 const strandsIn = (b: Bundle) => strands.filter((l) => b.links.some((q) => q.id === l.of));
-/** The connection below the pointer, if the graph shows it too. */
-function wayBelow(ray: THREE.Ray) {
-  let best: { id: string; far: number } | undefined;
-  const [a, b, hit] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-  for (const bundle of bundles)
-    for (const l of strandsIn(bundle)) {
-      if (!groups.has(l.from) || !groups.has(l.to)) continue;
-      for (const part of ways.get(l.id)?.flat ?? [])
-        part.slice(1).forEach((q, i) => {
-          const room = ray.distanceSqToSegment(a.set(...part[i]), b.set(...q), hit),
-            far = hit.distanceTo(ray.origin);
-          // From far away, a belt is thin.
-          if (room < Math.max(1.5, far * 0.01) ** 2 && (!best || far < best.far)) best = { id: bundle.id, far };
-        });
+/**
+ * The connections that go on the belt or the pipe below the pointer, if the graph shows them too. onTop is if it is a belt of a container or a sink,
+ * in front of its building. Then a press means the belt.
+ */
+function wayBelow(ray: THREE.Ray): { way: string[]; onTop: boolean } | undefined {
+  let best: { links: string[]; far: number; onTop: boolean } | undefined;
+  const [a, b, hit] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()],
+    look = (path: Vec3[], links: string[], hidden?: number) =>
+      path.slice(1).forEach((q, i) => {
+        const room = ray.distanceSqToSegment(a.set(...path[i]), b.set(...q), hit),
+          far = hit.distanceTo(ray.origin);
+        // From far away, a belt is thin.
+        if (room < Math.max(1.5, far * 0.01) ** 2 && far < (hidden ?? Infinity) && (!best || far < best.far)) best = { links, far, onTop: hidden !== undefined };
+      }),
+    own = bundles.flatMap(strandsIn).filter((l) => groups.has(l.from) && groups.has(l.to) && ways.has(l.id));
+  for (const { path, links } of linesBetween(own)) look(path, links);
+  for (const { p, s } of bodies(placesIn(plan, open))) {
+    if (!isSink(s)) continue;
+    const { ports, max } = s.piece,
+      // Its belts are 4 m long, and the building is between them.
+      points = [
+        [4, 1, 0],
+        [ports.some((q) => q.out) ? max[0] - 4 : max[0], max[1], max[2]],
+      ].map((at) => new THREE.Vector3(...toWorld(p, s, at as Vec3, [0, 0, 0]))),
+      body = ray.intersectBox(new THREE.Box3().setFromPoints(points), new THREE.Vector3())?.distanceTo(ray.origin) ?? Infinity;
+    for (const { at, out, id } of ports) {
+      const links = own.filter((l) => (out ? l.from === p.id && l.fromPort === id : l.to === p.id && l.toPort === id)).map((l) => l.id),
+        [x, y, z] = at;
+      if (links.length)
+        look(
+          [at, [out ? x - 4 : x + 4, y, z] as Vec3].map((q) => toWorld(p, s, q, [0, 0, 0])),
+          links,
+          body,
+        );
     }
-  return best?.id;
+  }
+  if (!best) return;
+  const on = new Set(best.links),
+    way = bundles.filter((q) => strandsIn(q).some((l) => on.has(l.id))).map((q) => q.id);
+  return way.length ? { way, onTop: best.onTop } : undefined;
 }
-/** A blueprint or an outpost, or a connection. */
-type Pressed = { id: string } | { way: string };
+/** A blueprint or an outpost, or the connections on one belt. */
+type Pressed = { id: string } | { way: string[] };
 /** Where the last click in the 3D view was, and all that is there. The first one is on top. */
 let spot: { x: number; y: number; list: Pressed[] } | undefined;
-const isPressed = (q: Pressed) => ("way" in q ? wire === q.way : chosen === q.id),
-  isThere = (q: Pressed) => ("way" in q ? bundles.some((b) => b.id === q.way) : !!byId(q.id) || !!outpostOf(plan, q.id));
+const isPressed = (q: Pressed) => ("way" in q ? wires.join("\n") === q.way.join("\n") : chosen === q.id),
+  isThere = (q: Pressed) => ("way" in q ? q.way.every((id) => bundles.some((b) => b.id === id)) : !!byId(q.id) || !!outpostOf(plan, q.id));
 /** All that is below the pointer. The first one is on top. */
 function allBelow(ray: THREE.Ray) {
   const found = placesBelow(ray),
@@ -2387,7 +2416,8 @@ function allBelow(ray: THREE.Ray) {
     ground = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()),
     // The outposts on this point of the ground. The one on top is the first.
     under = ground ? areas.filter((a) => a.box.containsPoint(ground.clone().setY(-0.5))).reverse() : [],
-    here: Pressed[] = [...found.map((q) => ({ id: q.place.id })), ...(line ? [{ way: line }] : []), ...under.map(({ id }) => ({ id }))];
+    belt = line ? [{ way: line.way }] : [],
+    here: Pressed[] = [...(line?.onTop ? belt : []), ...found.map((q) => ({ id: q.place.id })), ...(line?.onTop ? [] : belt), ...under.map(({ id }) => ({ id }))];
   return { found, line, ground, under, here };
 }
 // A right click opens the details at once, of what is chosen there or else of what is on top. A drag with that button moves the view.
@@ -2664,12 +2694,16 @@ function whereSelect(ids: string[], now: string | undefined) {
     );
   return field("Outpost", select, true);
 }
-/** A connection: what it carries, how it goes, and what to build. */
+const chosenBundles = () => bundles.filter((b) => wires.includes(b.id)),
+  itemsOn = (list: Bundle[]) => [...new Set(list.map((b) => b.item))];
+/** One connection, or all that share a belt: what it carries, how it goes, and what to build. */
 function wayDetails(): Node[] {
-  const b = bundles.find((q) => q.id === wire);
+  const list = chosenBundles(),
+    [b] = list;
   if (!b) return [];
   const pipe = isFluid(b.item),
-    now = b.links[0]?.way ?? "",
+    links = list.flatMap((q) => q.links),
+    now = links.length && links.every((l) => l.way === links[0].way) ? (links[0].way ?? "") : "",
     title = (id: string) => cards.find((c) => c.id === id)?.title ?? "",
     select = el(
       "select",
@@ -2677,7 +2711,7 @@ function wayDetails(): Node[] {
         id: "way-type",
         onchange: () =>
           change(() => {
-            for (const l of b.links)
+            for (const l of links)
               if (select.value) l.way = select.value as "belt" | "resource";
               else delete l.way;
           }),
@@ -2686,15 +2720,47 @@ function wayDetails(): Node[] {
       el("option", { value: "belt", selected: now === "belt" }, pipe ? "Pipe on the ground" : "Belt on the ground"),
       el("option", { value: "resource", selected: now === "resource" }, "Resource line"),
     ),
-    own = strandsIn(b),
+    own = list.flatMap(strandsIn),
     all = own.flatMap((l) => ways.get(l.id) ?? []),
     linesUsed = [...new Set(all.flatMap((w) => w.resourceLine ?? []))],
     parts: Node[] = [
-      el("h2", {}, itemName(b.item)),
-      el("p", { className: "soft" }, rateText(b.item, flowOf(b))),
-      el("p", { className: "soft" }, `${title(b.from)} to ${title(b.to)}`),
+      el("h2", {}, itemsOn(list).map(itemName).join(", ")),
+      el(
+        "p",
+        { className: "soft" },
+        rateText(
+          b.item,
+          list.reduce((sum, q) => sum + flowOf(q), 0),
+        ),
+      ),
+      ...(list.length > 1
+        ? [
+            el("h3", {}, pipe ? "On this pipe" : "On this belt"),
+            el(
+              "ul",
+              { id: "carries" },
+              ...list.map((q) =>
+                el(
+                  "li",
+                  { className: "pair" },
+                  el(
+                    "span",
+                    { className: "stored" },
+                    itemName(q.item),
+                    el(
+                      "small",
+                      {},
+                      button(`${title(q.from)} to ${title(q.to)}`, () => pressOn([], [q.id])),
+                    ),
+                  ),
+                  el("span", {}, rateText(q.item, flowOf(q))),
+                ),
+              ),
+            ),
+          ]
+        : [el("p", { className: "soft" }, `${title(b.from)} to ${title(b.to)}`)]),
       // It has no belt before something outside takes it.
-      ...(b.links.length ? [el("div", { className: "fields" }, field("Goes on", select, true))] : []),
+      ...(links.length ? [el("div", { className: "fields" }, field("Goes on", select, true))] : []),
       ...partLists([], own),
     ];
   const meet = joins.find((j) => own.some((l) => j.first.includes(l.id) || j.rest.includes(l.id)));
@@ -2721,7 +2787,7 @@ function wayDetails(): Node[] {
     el(
       "div",
       { className: "files" },
-      keyed("Disconnect", "Del", () => cut(b.id)),
+      keyed(list.length > 1 ? "Disconnect all" : "Disconnect", "Del", () => cut(wires)),
     ),
   );
   return parts;
@@ -3115,7 +3181,7 @@ function details(): Node[] {
   if (o) return outpostDetails(o);
   if (chosen && sourceOf(byId(chosen)).missing) return missingDetails(byId(chosen));
   if (chosen) return (isSink(sourceOf(byId(chosen))) ? sinkDetails : placeDetails)(byId(chosen));
-  return wire ? wayDetails() : many.length ? severalDetails() : [];
+  return wires.length ? wayDetails() : many.length ? severalDetails() : [];
 }
 /** The button that asks for the other end of a connection. */
 function connectButton(end: End, more: boolean) {
@@ -3165,7 +3231,7 @@ function outpostEnds(o: Outpost, item: string, out: boolean) {
           out,
           name,
           () => (outside ? enter(o.in) : goTo(id)),
-          () => cut(b.id, o.in),
+          () => cut([b.id], o.in),
         );
       return { show, rate: rateText(item, rate) };
     }),
@@ -4137,15 +4203,15 @@ addEventListener("keydown", (e) => {
     if (document.querySelector(":popover-open")) return;
     if (joining) stopJoining();
     else if (detailed) closeDetails();
-    else if (part || chosen || many.length || wire) pressOn([]);
+    else if (part || chosen || many.length || wires.length) pressOn([]);
     else if ((inside || open) && !e.repeat && !document.querySelector(".chooser")) enter(levelAbove());
   }
   if ((e.target as Element).closest?.(FIELDS)) return;
-  if ((e.key === "Delete" || e.key === "Backspace") && (chosen || many.length || wire)) {
+  if ((e.key === "Delete" || e.key === "Backspace") && (chosen || many.length || wires.length)) {
     e.preventDefault();
     if (chosen) removeAll([chosen]);
     else if (many.length) removeAll(many);
-    else cut(wire!);
+    else cut(wires);
   }
   const key = e.key.toLowerCase();
   // The letters on the buttons of the details. They wait while a list is open.

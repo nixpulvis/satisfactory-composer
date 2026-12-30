@@ -22,7 +22,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Press Add all that it needs, and the page brings the rest of the line. If a machine that is there already can make an item beside its product, and that needs fewer machines, it makes all of it, and a sink takes the product that is too much. Extractors and sinks do not count as machines for this.
 - Send what is left over to an AWESOME Sink, if the game lets you sink it. A fluid that is left over becomes more of what is made from it, if that goes to a sink.
 - Or send it to a Storage Container or a Dimensional Depot, for parts that you build with. What comes to a container goes on from its output: first to what needs it, and then to what takes the rest. If the container has only one item, and that goes to only one depot, the depot stands on the container in 3D, with one lift between the two. A container has one output, so to connect something else beside the depot on top, check Industrial in its details: then it has two inputs and two outputs. Both take what is left over, or a rate that you set for each item, and then the factory makes that. An AWESOME Sink can ask for a rate of each item too, and for points/min: the items without a rate then bring the points, all with the same rate. Drag from "Any item" on one of these cards to choose what comes in. The details of an outpost and of the plan list what goes to the storage.
-- Several items that leave one container share its belt. Where the belt parts, a Smart Splitter sorts them, or a Programmable Splitter if one output needs several rules. The labels in the 3D view and the details of a connection have the settings. If an item has no place to go, it stops the others on that belt, and the details of the container say so.
+- Several items that leave one container share its belt. Where the belt parts, a Smart Splitter sorts them, or a Programmable Splitter if one output needs several rules. The labels in the 3D view and the details of a connection have the settings. A press on a belt in the 3D view chooses all that it carries there, and in its details you can go to one connection. If an item has no place to go, it stops the others on that belt, and the details of the container say so.
 - See the graph, the 3D view, or both. The two are side by side in a wide window, and one above the other in a tall one. Press Both again to change that, and drag the line between them to give one more space. The browser remembers your last choice.
 - A belt goes in at the other end of a row if that is shorter. The details then say which splitters to turn around in the blueprint.
 - Press something to choose it, and drag to move it. The Details button at the top right opens its details, and so does a right click. In the graph, a right click on a connection removes it. While they are open, they show what you choose next. In the details of a blueprint, Plan has the rates and the settings, and Build says what to make in the game: what to place and at which clock speed, the Power Shards and Somersloops for the machines, all buildings, with those in the blueprints apart from the others, and the belts to change in the blueprints. Mark there what is built. Press the last name at the top left for the same two parts of the whole plan. Its Plan lists the numbers that you set. Choose several blueprints to give them one clock speed.
@@ -48,27 +48,27 @@ npm test        # the checks, a build, and the tests in a browser
 
 Each open pull request from a branch of this repository has a live preview at `/pr-preview/pr-<number>/` there. A comment on the pull request has the link. A preview starts with a copy of your plans in the live app, and never changes those. It goes away when the pull request closes.
 
-| Place | What it has |
-| --- | --- |
-| `src/plan.ts` | The plan: what works, what is missing, and the order of the columns |
-| `src/arrange.ts` | Where the blueprints stand, from compact to one lane for each chain, and how many rows and floors their copies have |
-| `src/stack.ts` | The rows, columns and floors of the copies, with the lines between them |
-| `src/reflow.ts`, `src/worker.ts`, `src/background.ts` | All that takes long after a change. It runs in a worker, so that the page never waits for it |
-| `src/ways.ts`, `src/router.ts` | The belts, pipes and resource lines between the blueprints |
-| `src/strands.ts` | How many belts or pipes a connection has, and which rows they join |
-| `src/offers.ts` | What a person can add, with one order and the same headings for all lists |
-| `src/machines.ts` | The single machines, each with the belts and pipes for its recipe |
-| `src/mixed.ts` | The settings of the splitters on belts with several items |
-| `src/through.ts`, `src/stacked.ts` | What goes through a container, and the depot that stands on one |
-| `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts` | What else is not a blueprint of the game |
-| `src/inside.ts` | The machines in a blueprint, for when it is open |
-| `src/graph.ts`, `src/wires.ts` | The graph |
-| `src/tabs.ts` | The tabs with the plans, and where the browser keeps them |
-| `src/loaders.ts` | The ways that blueprint files come in: from a plan, or from the person. Each one is a `BlueprintLoader` |
-| `src/missing.ts` | What stands for a blueprint that a plan has only by its name |
-| `src/main.ts` | The page and the 3D view |
-| `src/example` | The example blueprints |
-| `checks`, `tools/check.mjs`, `tools/browser-test.mjs` | The tests |
+| Place                                                 | What it has                                                                                                         |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `src/plan.ts`                                         | The plan: what works, what is missing, and the order of the columns                                                 |
+| `src/arrange.ts`                                      | Where the blueprints stand, from compact to one lane for each chain, and how many rows and floors their copies have |
+| `src/stack.ts`                                        | The rows, columns and floors of the copies, with the lines between them                                             |
+| `src/reflow.ts`, `src/worker.ts`, `src/background.ts` | All that takes long after a change. It runs in a worker, so that the page never waits for it                        |
+| `src/ways.ts`, `src/router.ts`                        | The belts, pipes and resource lines between the blueprints                                                          |
+| `src/strands.ts`                                      | How many belts or pipes a connection has, and which rows they join                                                  |
+| `src/offers.ts`                                       | What a person can add, with one order and the same headings for all lists                                           |
+| `src/machines.ts`                                     | The single machines, each with the belts and pipes for its recipe                                                   |
+| `src/mixed.ts`                                        | The settings of the splitters on belts with several items                                                           |
+| `src/through.ts`, `src/stacked.ts`                    | What goes through a container, and the depot that stands on one                                                     |
+| `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts`     | What else is not a blueprint of the game                                                                            |
+| `src/inside.ts`                                       | The machines in a blueprint, for when it is open                                                                    |
+| `src/graph.ts`, `src/wires.ts`                        | The graph                                                                                                           |
+| `src/tabs.ts`                                         | The tabs with the plans, and where the browser keeps them                                                           |
+| `src/loaders.ts`                                      | The ways that blueprint files come in: from a plan, or from the person. Each one is a `BlueprintLoader`             |
+| `src/missing.ts`                                      | What stands for a blueprint that a plan has only by its name                                                        |
+| `src/main.ts`                                         | The page and the 3D view                                                                                            |
+| `src/example`                                         | The example blueprints                                                                                              |
+| `checks`, `tools/check.mjs`, `tools/browser-test.mjs` | The tests                                                                                                           |
 
 ## The viewer library
 
