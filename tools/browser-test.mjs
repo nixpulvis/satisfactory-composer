@@ -64,6 +64,19 @@ const visitNow = async (what, address, options, f) => {
   check(`${what}: asks no other site for anything ${s.blocked.join(" ")}`, !s.blocked.length);
   await s.close();
 };
+/** Where the blue ball of an input is in the 3D view. */
+const blueBall = async (page) => {
+  const found = await page.waitForFunction(() => {
+    const c = document.querySelector("#view canvas"),
+      { data, width, height } = c.getContext("2d").getImageData(0, 0, c.width, c.height),
+      q = c.getBoundingClientRect(),
+      l = [];
+    for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - 111) + Math.abs(data[i + 1] - 177) + Math.abs(data[i + 2] - 255) < 30) l.push(i / 4);
+    const at = l[l.length >> 1];
+    return at && { x: q.left + ((at % width) / width) * q.width, y: q.top + (Math.floor(at / width) / height) * q.height };
+  });
+  return found.jsonValue();
+};
 /** Wait until the layout is there: the page works it out beside all else. */
 const placed = (page) => page.waitForSelector("#model:not([aria-busy=true])", { state: "attached", timeout: 60000 });
 /** Set the slider in the settings of Reflow, close them, and press Here. */
@@ -808,16 +821,7 @@ await Promise.all([
     await placed(page);
     await page.locator("[data-a=reset]").dispatchEvent("click");
     await page.waitForTimeout(400);
-    const found = await page.waitForFunction(() => {
-        const c = document.querySelector("#view canvas"),
-          { data, width, height } = c.getContext("2d").getImageData(0, 0, c.width, c.height),
-          q = c.getBoundingClientRect(),
-          l = [];
-        for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - 111) + Math.abs(data[i + 1] - 177) + Math.abs(data[i + 2] - 255) < 30) l.push(i / 4);
-        const at = l[l.length >> 1];
-        return at && { x: q.left + ((at % width) / width) * q.width, y: q.top + (Math.floor(at / width) / height) * q.height };
-      }),
-      ball = await found.jsonValue();
+    const ball = await blueBall(page);
     await pull({ boundingBox: async () => ({ ...ball, width: 0, height: 0 }) }, graph.x + 30, graph.y + 400);
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).click();
     const p = await saved();
@@ -2374,7 +2378,7 @@ await Promise.all([
     await card("Iron Ingot Smelter").locator(".end.out .dot").click();
     await page.locator(".choices button", { hasText: /^Storage Container/ }).click();
     const box = page.locator(".card", { hasText: /Storage Container|Container with Depot/ });
-    check("storage: takes what is left over", /Iron Ingot\s+180\/min\s+180\/min/.test(await box.innerText()));
+    check("storage: takes what is left over", /Iron Ingot\s+180\/min\s+Any item\s+180\/min/.test(await box.innerText()));
     await box.locator(".name").click();
     const text = await page.locator("#chosen").innerText();
     check("storage: has no points and no power", /1 item/.test(text) && !/points|MW/.test(text));
@@ -2411,9 +2415,8 @@ await Promise.all([
       /Only 180\/min is possible/.test(await page.locator("#chosen").innerText()) && /180 of 200\/min/.test(await depot.innerText()),
     );
     await ask("50");
-    // The button of the numbers moves while the details close.
     await shut();
-    await page.click("#summary");
+    await page.click("#way [aria-current]");
     check(
       "storage: the whole plan lists what is stored",
       (await page.locator("#storage li").count()) === 2 && /Dimensional Depot\s+50\/min/.test(await page.locator("#storage").innerText()),
@@ -2426,6 +2429,66 @@ await Promise.all([
     await page.keyboard.press("Escape");
     await page.locator(".card.outpost .name").click();
     check("storage: so does an outpost", /Storage\s+Iron Ingot\s+Dimensional Depot\s+50\/min/i.test(await page.locator("#chosen").innerText()));
+  }),
+  visit("any item", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card } = toolsOf(page),
+      any = card("Dimensional Depot").locator(".end", { hasText: "Any item" }).locator(".dot"),
+      titles = () => page.locator(".choices button b").allInnerTexts(),
+      pull = async (from, [x, y]) => {
+        const a = await from.boundingBox();
+        await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x, y, { steps: 6 });
+        await page.mouse.up();
+      };
+    await add("Dimensional Depot");
+    await page.keyboard.press("Escape");
+    const at = await any.boundingBox();
+    await pull(any, [at.x - 120, at.y + 60]);
+    check("any item: a drag from an empty depot opens the list", /Iron Ore/.test((await titles()).join()) && !/AWESOME Sink|Storage Container/.test((await titles()).join()));
+    await page.keyboard.type("Iron Plate");
+    await page
+      .locator(".choices button", { hasText: /^Iron Plate/ })
+      .first()
+      .click();
+    let plan = await saved();
+    check(
+      "any item: what the person chooses feeds it",
+      plan.places.length === 2 && plan.links.length === 1 && plan.links[0].item === "Desc_IronPlate" && plan.links[0].to === plan.places[0].id,
+    );
+    // A card that is there already.
+    await page.keyboard.press("Escape");
+    await add("Iron Ingot Smelter");
+    await page.keyboard.press("Escape");
+    const smelter = await card("Iron Ingot Smelter").boundingBox();
+    await pull(any, [smelter.x + smelter.width / 2, smelter.y + 10]);
+    plan = await saved();
+    check("any item: it joins the card where the person lets go", plan.links.length === 2 && plan.links[1].item === "Desc_IronIngot");
+    await any.click();
+    check("any item: a press opens the list too", (await titles()).length > 10);
+    await page.keyboard.press("Escape");
+    // The same in 3D.
+    await page.click("#new-plan");
+    await add("Storage Container");
+    await page.click("#views [value=model]");
+    await placed(page);
+    await page.waitForTimeout(400);
+    const ball = await blueBall(page),
+      view = await page.locator("#view").boundingBox();
+    await pull({ boundingBox: async () => ({ ...ball, width: 0, height: 0 }) }, [view.x + 60, view.y + 300]);
+    await page
+      .locator(".choices button", { hasText: /^Iron Ingot/ })
+      .first()
+      .click();
+    plan = await page.evaluate(
+      () =>
+        Object.keys(localStorage)
+          .filter((k) => /composer/.test(k))
+          .map((k) => localStorage[k])
+          .filter((v) => /"storage"/.test(v))
+          .map((v) => JSON.parse(v))[0],
+    );
+    check("any item: a pull in the 3D view opens the list too", plan.places.length === 2 && plan.links.length === 1 && plan.links[0].to === plan.places[0].id);
   }),
   visit("sinks", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
@@ -2455,7 +2518,7 @@ await Promise.all([
     await card("Iron Ingot Smelter").locator(".name").click();
     await page.locator("#chosen button", { hasText: "Sink the other 60/min" }).click();
     const sink = page.locator(".card.sink");
-    check("sinks: a button sinks what is left over", /Iron Ingot\s+60\/min\s+120 points\/min/.test(await sink.innerText()));
+    check("sinks: a button sinks what is left over", /Iron Ingot\s+60\/min\s+Any item\s+120 points\/min/.test(await sink.innerText()));
     // The same sink takes more, with a pull to its card.
     const plates = await card("Iron Plate Constructor x4").locator(".end.out i").boundingBox(),
       to = await sink.locator(".name").boundingBox();

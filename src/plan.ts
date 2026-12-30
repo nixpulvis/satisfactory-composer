@@ -1004,7 +1004,8 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
     const t = tradeOf(plan, sources, result, id);
     return rowsHeight(t.in.size, t.out.size);
   }
-  if (isSink(sources.get(p.source))) return rowsHeight(sunkAt(plan, id).length, 0);
+  // The last row is for any other item.
+  if (isSink(sources.get(p.source))) return rowsHeight(sunkAt(plan, id).length + 1, 0);
   const { piece, missing } = sources.get(p.source)!;
   if (missing) return rowsHeight(knownItems(piece, false).length, knownItems(piece, true).length);
   const v = Object.values(piece.net),

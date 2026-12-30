@@ -25,6 +25,8 @@ export interface Offer {
   /** More words to find it with, such as its products. */
   words: string;
   facts(): Facts;
+  /** What it makes, its main product first, if that is known without its blueprint. */
+  makes?: string[];
   /** Only when it is necessary, because it takes time to read a blueprint. */
   source(): Source;
 }

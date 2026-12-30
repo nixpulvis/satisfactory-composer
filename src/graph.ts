@@ -62,6 +62,7 @@ export interface Wire {
 }
 export interface End {
   id: string;
+  /** Without a text, it is the input of a sink for any item that it takes. */
   item: string;
   out: boolean;
 }
@@ -80,7 +81,7 @@ export interface GraphActions {
   into(ids: string[], outpost: string): void;
   open(id: string): void;
   /** The person let go of a connection on a card. */
-  join(end: End, id: string): void;
+  join(end: End, id: string, at: [number, number]): void;
   /** The person let go of a connection where nothing is, or pressed an input or an output. */
   pull(end: End, spot: Spot): void;
   /** Add a blueprint here. */
@@ -324,7 +325,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     c.id !== end.id &&
     // What only comes in and goes out again has nothing to do in the outpost.
     !(c.kind === "gate" && card(end.id)?.kind === "gate") &&
-    ((end.out ? c.inputs : c.outputs).some((s) => s.item === end.item) || (end.out && !!c.accepts?.(end.item)));
+    ((end.out ? c.inputs : c.outputs).some((s) => fits(end, s)) || (end.out && !!c.accepts?.(end.item)));
+  /** If an input or an output is for the item of a connection. */
+  const fits = (end: End, { item }: { item: string }) => item === end.item || (!end.item && !end.out && !!card(end.id).accepts?.(item));
   function pull(e: PointerEvent, end: End) {
     if (e.button) return;
     e.stopPropagation();
@@ -340,7 +343,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
           for (const c of cards) {
             nodes.get(c.id)!.classList.toggle("no", c.id !== end.id && !takes(end, c));
             for (const h of nodes.get(c.id)!.querySelectorAll<HTMLElement>(".end"))
-              h.classList.toggle("fits", takes(end, c) && h.dataset.item === end.item && (h.dataset.out === "1") !== end.out);
+              h.classList.toggle("fits", takes(end, c) && (fits(end, { item: h.dataset.item! }) || (end.out && !h.dataset.item)) && (h.dataset.out === "1") !== end.out);
           }
         }
         line.to(p.clientX, p.clientY);
@@ -357,7 +360,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         if (!moved || stopped) return;
         const id = under(p),
           r = box.getBoundingClientRect();
-        if (id) return id !== end.id && takes(end, card(id)) ? act.join(end, id) : undefined;
+        if (id) return id !== end.id && takes(end, card(id)) ? act.join(end, id, [p.clientX, p.clientY]) : undefined;
         if (p.clientX > r.left && p.clientX < r.right && p.clientY > r.top && p.clientY < r.bottom) act.pull(end, spot(p.clientX, p.clientY));
       },
     );
@@ -458,7 +461,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   function draw(c: Card, on: boolean) {
     const end = (s: Side, out: boolean) => {
         const e: End = { id: c.id, item: s.item, out },
-          title = c.fixed ? s.name : out ? `Drag to choose where the ${s.name} goes` : `Drag to choose where the ${s.name} comes from`,
+          title = c.fixed ? s.name : !s.item ? "Drag to choose what comes in" : out ? `Drag to choose where the ${s.name} goes` : `Drag to choose where the ${s.name} comes from`,
           // Only the square starts a connection. The rest moves the card.
           dot = el(
             "button",

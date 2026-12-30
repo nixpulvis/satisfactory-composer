@@ -315,13 +315,14 @@ const sourceFacts = (s: Source): Facts => {
 const mineOffer = (item: string): Offer => {
     // On a normal node. The details can change that.
     const source = () => mine(mineKey(item))!;
-    return { kind: "mine", name: mineName(item), words: itemName(item), facts: () => sourceFacts(source()), source };
+    return { kind: "mine", name: mineName(item), words: itemName(item), facts: () => sourceFacts(source()), makes: [item], source };
   },
   recipeOffer = (recipe: string, machineName: string): Offer => ({
     kind: isAlternate(recipe) ? "alternate" : "machine",
     name: shortName(recipe),
     words: [machineName, RECIPES[recipe].name, ...RECIPES[recipe].out.map(([i]) => itemName(i))].join("\n"),
     facts: () => recipeFacts(recipe),
+    makes: RECIPES[recipe].out.map(([i]) => i),
     source: () => machine(machineKey(recipe))!,
   }),
   sinkOffer = (needs: string, gives: string): Offer => ({ kind: "sink", name: SINK_NAME, words: "", facts: () => sinkFacts(needs, gives), source: sink }),
@@ -822,7 +823,14 @@ function addAt(s: Source, end: End, drop: Drop) {
   fail(bad);
 }
 /** Join two cards. If they are joined already, this takes the connection away. */
-function joinCards(end: End, other: string) {
+function joinCards(end: End, other: string, at?: [number, number]) {
+  if (!end.item) {
+    // If the other card has more than one item for a sink, the person chooses.
+    const to = sourceOf(byId(end.id)),
+      items = cards.find((c) => c.id === other)!.outputs.filter((q) => sinksIt(to, q.item) && !bundles.some((l) => l.item === q.item && l.from === other && l.to === end.id));
+    if (items.length === 1) return joinCards({ ...end, item: items[0].item }, other);
+    return items.length ? askForAny(end.id, at!, {}, undefined, other) : undefined;
+  }
   const { id, item, out } = end,
     [from, to] = out ? [id, other] : [other, id],
     old = bundlesAt(plan, open).find((b) => b.from === from && b.to === to && b.item === item);
@@ -916,6 +924,7 @@ function nameOutpost() {
 }
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
+  if (!ends[0].item) return askForAny(ends[0].id, at, drop, closed);
   const { out } = ends[0],
     many = ends.length > 1,
     names = ends.map((e) => itemName(e.item)).join(" or ");
@@ -952,6 +961,46 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         }
       }
       return [{ title: "Connect to", choices: here }, ...groupsOf(offers, text, (o) => addAt(o.source(), o.end, drop))];
+    },
+    closed,
+  );
+}
+/** What an offer makes that a sink takes, its main product first. */
+function feeds(o: Offer, to: Source) {
+  const made = () => {
+    const s = o.source(),
+      main = mainItem(s);
+    return [...(main ? [main] : []), ...Object.keys(s.piece.net).filter((i) => i !== main && s.piece.net[i] > 0)];
+  };
+  return (o.makes ?? made()).find((i) => sinksIt(to, i));
+}
+/** Ask what goes to a sink, with all that makes something for it. With from, only the outputs of that card. */
+function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => void, from?: string) {
+  const to = sourceOf(byId(id));
+  openChooser(
+    `Send to ${to.name}`,
+    ...at,
+    (text) => {
+      const here = cards.flatMap((card) =>
+          from && card.id !== from
+            ? []
+            : card.outputs
+                .filter(({ item }) => sinksIt(to, item) && !bundles.some((l) => l.item === item && l.from === card.id && l.to === id))
+                .filter(({ name }) => `${card.title}\n${name}`.toLowerCase().includes(text))
+                .map(({ item, name }): Choice => ({ name: card.title, facts: () => ({ makes: name }), run: () => joinCards({ id, item, out: false }, card.id) })),
+        ),
+        offers = from
+          ? []
+          : allOffers(!!text)
+              .filter((o) => o.kind !== "sink" && feeds(o, to))
+              // A person can find a blueprint by all of its items too.
+              .map((o) => (o.makes ? o : { ...o, words: [o.words, ...Object.keys(o.source().piece.net).map(itemName)].join("\n") }));
+      return [
+        { title: "Connect to", choices: here },
+        ...groupsOf(offers, text, (o) => {
+          addAt(o.source(), { id, item: feeds(o, to)!, out: false }, drop);
+        }),
+      ];
     },
     closed,
   );
@@ -1824,7 +1873,7 @@ const graph = createGraph($("graph"), {
   },
   into: (ids, outpost) => inside || moveTo(ids, outpost, false),
   open: enter,
-  join: (end, id) => inside || joinCards(end, id),
+  join: (end, id, at) => inside || joinCards(end, id, at),
   pull: (end, { at, to }) => inside || askFor([end], at, { node: to }),
   add: ({ at, to }) => inside || askAny(at, to),
   above: () => $("top").offsetTop + $("top").offsetHeight + 6,
@@ -1987,11 +2036,13 @@ function showGraph() {
           c.id,
           false,
           sunkAt(plan, c.id).map((item) => [item, sunk(c.id, item)]),
-        ).map((q) => {
-          const rate = c.asks?.[q.item],
-            full = rate !== undefined && sunk(c.id, q.item) > rate * 0.9995;
-          return rate === undefined ? q : { ...q, set: full || rateText(q.item, rate), ...(!full && { rate: number(sunk(c.id, q.item)), held: `Only ${q.rate} is possible.` }) };
-        }),
+        )
+          .map((q) => {
+            const rate = c.asks?.[q.item],
+              full = rate !== undefined && sunk(c.id, q.item) > rate * 0.9995;
+            return rate === undefined ? q : { ...q, set: full || rateText(q.item, rate), ...(!full && { rate: number(sunk(c.id, q.item)), held: `Only ${q.rate} is possible.` }) };
+          })
+          .concat({ item: "", name: "Any item", rate: "", fluid: false, joined: false }),
         outputs: [],
         accepts: (item) => sinksIt(s, item),
       };
@@ -2322,10 +2373,11 @@ function dropPort(id: string, port: Port, q: PointerEvent) {
     if (!item) return show();
     return change(() => void (port.out ? connect(plan, sources, p, other, item, { from: port }) : connect(plan, sources, other, p, item, { to: port })));
   }
-  if (it || !items.length) return stopJoining();
+  const any = !port.out && !items.length && isSink(sourceOf(p));
+  if (it || (!items.length && !any)) return stopJoining();
   const at = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -p.y), new THREE.Vector3());
   askFor(
-    items.map((item) => ({ id, item, out: port.out })),
+    (any ? [""] : items).map((item) => ({ id, item, out: port.out })),
     [q.clientX, q.clientY],
     { port, ground: at ? [at.x, at.z] : undefined },
     stopJoining,
