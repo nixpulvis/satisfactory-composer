@@ -329,46 +329,47 @@ button.icon {
 }
 .details {
   width: 344px;
-  padding: 16px;
+  padding: 0 16px 16px;
   overflow-y: auto;
+  /* What gets the focus is not below the title. */
+  scroll-padding-top: 64px;
   scrollbar-width: thin;
   border-inline-start: 1px solid #34363f;
   background: #202126;
 }
+/* The title and the close button stay at the top, and all else goes below them. The button takes no space, and the title leaves it free. */
 #close {
+  position: sticky;
+  z-index: 2;
+  top: 16px;
+  float: inline-end;
+  width: 36px;
+  min-height: 36px;
+  margin: 16px -8px -52px 0;
+  padding: 0;
+  background: none;
+}
+.details h2 {
   position: sticky;
   z-index: 1;
   top: 0;
-  float: inline-end;
-  width: auto;
-  min-width: 36px;
-  padding: 0 8px;
-  min-height: 36px;
-  margin: -8px -8px -12px 4px;
-  background: #202126;
-}
-/* At least as high as the close button, which would cover the line below. */
-.details h2 {
-  /* It stays beside the close button. */
-  display: flow-root;
-  min-height: 36px;
-  margin-bottom: 4px;
-  /* One line is in the middle of that height, as in the title of an outpost. */
-  padding-block: 4px;
+  margin: 0 -16px;
+  /* One line is in the middle of the close button. */
+  padding: 20px 52px 10px 16px;
   font-size: 24px;
   line-height: 28px;
+  overflow-wrap: anywhere;
+  background: #202126;
 }
 /* As the cards: a line around an outpost and a blueprint, in the color of its kind. The text is where it is in other titles. */
 .details h2:has(.kind) {
-  margin-block: -2px 2px;
-  padding: 2px 2px 2px 0;
+  padding-block: 16px 6px;
 }
 .details h2 .kind {
   display: inline-block;
   max-width: calc(100% + 7px);
   margin-inline-start: -7px;
   padding: 4px 7px;
-  overflow-wrap: anywhere;
   vertical-align: top;
   border-radius: 8px;
   box-shadow: 0 0 0 2px var(--tone, #4a78a8);

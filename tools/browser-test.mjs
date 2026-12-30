@@ -1000,6 +1000,26 @@ await Promise.all([
     await page.locator("#close").click();
     await open("Iron Ore Mine");
     check("details: a mine has one list of buildings", (await page.locator("#all-buildings").count()) === 1 && !(await page.locator("#other-buildings").count()));
+    await page.setViewportSize({ width: 1280, height: 450 });
+    await drawn(page, 200);
+    // Of a long name, a second line. While the rest scrolls, the title stays, and nothing gets below the close button.
+    await page.evaluate(() => (document.querySelector("#details h2").firstChild.textContent = "A blueprint with a name that needs a second line"));
+    const top = () =>
+        page.evaluate(() => {
+          const h = document.querySelector("#details h2"),
+            words = document.createRange(),
+            cross = document.querySelector("#close").getBoundingClientRect();
+          words.selectNodeContents(h);
+          const title = h.getBoundingClientRect();
+          return { at: [title.top, cross.top].join(), free: words.getBoundingClientRect().right < cross.left && cross.bottom < title.bottom, high: title.height > 80 };
+        }),
+      first = await top();
+    const scrolled = await page.evaluate(() => (document.querySelector("#details").scrollTop = 150) && document.querySelector("#details").scrollTop);
+    const then = await top();
+    check(
+      `details: the title and the close button stay, and nothing overlaps: ${JSON.stringify([first, then])}`,
+      scrolled === 150 && first.free && first.high && then.free && first.at === then.at,
+    );
   }),
   visit("choose", "", { width: 1400, height: 900 }, async (page) => {
     await flatExample(page);
