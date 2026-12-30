@@ -1233,6 +1233,8 @@ function partLists(places: Place[], own?: Strand[]): Node[] {
 }
 const GROUND = new THREE.LineBasicMaterial({ color: 0x3a3c45 }),
   PICKED = new THREE.LineBasicMaterial({ color: 0xfa9549 }),
+  /** The blue of the blueprints in the graph, brighter for a thin line. */
+  BLUEPRINT = new THREE.LineBasicMaterial({ color: 0x5b9bdc }),
   mark = (color: number) => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }),
   MARK = { in: mark(0x6fb1ff), out: mark(0xfa9549), fits: mark(0xffffff) },
   BALL = new THREE.SphereGeometry(1, 16, 12);
@@ -1398,7 +1400,10 @@ function build(model: Model) {
           at: [(low[0] + high[0]) / 2, low[1] + i * stack.floorHeight + slab / 2, (low[2] + high[2]) / 2],
           material: MAT.slab,
         });
+    // The box has the color of the outpost that it is in. Outside of them, a blueprint is blue, as in the graph.
     if (p.id === chosen || many.includes(p.id)) f.material = PICKED;
+    else if (p.in) f.material = areaOf(colorOf(plan, p.in)).edge;
+    else if (!isSingle(p)) f.material = BLUEPRINT;
     const top = toWorld(p, s, [(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2], [far[0] / 2, far[1] / 2, far[2]]);
     model.label(s.name, top, {
       sub: s.missing ? "Needs its file" : isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "",
