@@ -85,6 +85,10 @@ export interface Outpost {
   node?: [x: number, y: number];
   /** The cards in it have their places. */
   drawn?: boolean;
+  /** How far apart the blueprints in it stand, as in Plan. Each outpost has its own. */
+  spread?: number;
+  /** The person asked for a new order of what is in it, and the page has not done that yet. The rest of the factory stays where it is. */
+  reflow?: boolean;
 }
 export interface Joint {
   id: string;
@@ -104,7 +108,7 @@ export interface Plan {
   manual?: boolean;
   /** The same for the cards of the graph. */
   drawn?: boolean;
-  /** How far apart the page puts the blueprints: a step of SPREAD in arrange.ts. Without it, the middle one. */
+  /** How far apart the page puts the blueprints: a step of SPREAD in outposts.ts. Without it, the middle one. */
   spread?: number;
 }
 export type Sources = Map<string, Source>;

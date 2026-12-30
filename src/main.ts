@@ -52,11 +52,14 @@ import { $, el, follow, openDialog, pullLine, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
   GATE,
+  SPREAD,
   addOutpost,
   bundlesAt,
   copyOf,
   dissolve,
   endsFor,
+  isPlaced,
+  keepPlaces,
   mendOutposts,
   moveInto,
   outpostOf,
@@ -65,6 +68,7 @@ import {
   pathTo,
   placesIn,
   shownAs,
+  spreadOf,
   tradeOf,
   type Bundle,
   type Clip,
@@ -77,7 +81,7 @@ import { missingSource } from "./missing";
 import { ALTERNATES, BLUEPRINTS, MACHINERY, groupsOf, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import { SINK, SINK_NAME, STORAGE, STORAGE_NAME, isSink, sinkSource, sinkWithRoom, sinksIt, storageSource, sunkAt } from "./sinks";
-import { SPREAD, spreadOf, stackFor } from "./arrange";
+import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { beltMark, canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf, withMarks } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type ResourceLine, type Split, type Way } from "./ways";
@@ -423,7 +427,7 @@ function change(f: () => void, undo = true) {
   if (known) use(known);
   else {
     // Where it still has to put them, it does not matter if two stand in the same space.
-    if (!plan.manual) result.problems = result.problems.filter((q) => !q.tight);
+    if (!isPlaced(plan)) result.problems = result.problems.filter((q) => !q.tight);
     inBackground(ask);
   }
   tabs.save();
@@ -452,9 +456,9 @@ function use(answer: Answer) {
   for (const { id, ...spot } of answer.spots) Object.assign(byId(id), structuredClone(spot));
   ({ strands, ways, resourceLines, joins, overflows, splits } = answer);
   result = work(plan, sources);
-  if (plan.manual) return;
+  if (isPlaced(plan)) return;
   // From now on, all stay where they are, and the belts for that are known.
-  plan.manual = true;
+  keepPlaces(plan);
   remember(keyOf(plan, result, edition), answer);
 }
 function remember(key: string, answer: Answer) {
@@ -1626,9 +1630,10 @@ function show() {
   );
   showUndo();
   $("redo").hidden = !next.length;
-  $("arrange").hidden = $("spread-field").hidden = !!inside || plan.places.length < 2;
+  $("arrange").hidden = $("spread-field").hidden = !!inside || placesIn(plan, open).length < 2;
+  $("arrange").title = open ? "Put the blueprints in this outpost in order. The rest of the factory stays where it is" : "Put all blueprints in order, also those in the outposts";
   $<HTMLButtonElement>("add").disabled = !!inside;
-  $<HTMLInputElement>("spread").value = String(spreadOf(plan));
+  $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $("tidy").hidden = cards.length < 2;
   $("hint").hidden = !joining && !told;
   if (joining) $("hint").textContent = `A white opening connects to ${sourceOf(byId(joining.place)).name}. Drag to an empty place to add something there.`;
@@ -2085,7 +2090,7 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
         if (!moved || !(dx || dz)) return;
         change(() => {
           for (const q of all) ((q.x += dx), (q.z += dz));
-          plan.manual = true;
+          keepPlaces(plan);
         });
       },
     );
@@ -2121,7 +2126,7 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
       if (!moved) return pressOn([p.id]);
       change(() => {
         Object.assign(p, { x: next.x, z: next.z });
-        plan.manual = true;
+        keepPlaces(plan);
       });
     },
   );
@@ -2754,7 +2759,7 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
     // What the person chooses stays, also if it is one row.
     put = (stack: { rows: number; floors: number }) => (p.stack = stack),
     // An empty field: Reflow chooses all three.
-    free = () => (delete p.stack, (p.stack = stackFor(p, s, copies, spreadOf(plan)))),
+    free = () => (delete p.stack, (p.stack = stackFor(p, s, copies, spreadOf(plan, p.in)))),
     /** Each number, with the stack that has it. */
     ways = {
       rows: (v: number) => ({ rows: v, floors }),
@@ -3313,8 +3318,11 @@ $("redo").onclick = () => {
   past.push(JSON.stringify(plan));
   change(() => (plan = JSON.parse(last)), false);
 };
+/** Put what is in the open outpost in order, or the whole factory. */
 const inOrder = () => {
-  delete plan.manual;
+  const o = outpostOf(plan, open);
+  if (o) o.reflow = true;
+  else delete plan.manual;
 };
 $("arrange").onclick = () => change(inOrder);
 {
@@ -3325,7 +3333,7 @@ $("arrange").onclick = () => change(inOrder);
   input.oninput = () => {
     change(() => {
       inOrder();
-      plan.spread = +input.value;
+      (outpostOf(plan, open) ?? plan).spread = +input.value;
     }, !going);
     going = true;
   };

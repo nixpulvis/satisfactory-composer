@@ -6,7 +6,7 @@ import { chainPower, markOf } from "satisfactory-blueprint-viewer/blueprint";
 import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { insideOf } from "../src/inside.ts";
-import { SPREAD } from "../src/arrange.ts";
+import { SPREAD } from "../src/outposts.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, rotate, useBeside, work } from "../src/plan.ts";
