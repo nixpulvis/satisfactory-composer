@@ -23,6 +23,7 @@ import { gatesIn, hasRate, solverGates, type Gate } from "./gates.ts";
 import { recipeOf } from "./machines.ts";
 import { pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
+import { pipesFor } from "./wells.ts";
 import { asksOf, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, whyNotSunk } from "./sinks.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
@@ -64,6 +65,8 @@ export interface Place {
   stack?: { rows: number; floors: number; auto?: boolean };
   /** How many copies the fastest belt or pipe can serve, by the id of the opening, where it can't serve all. The page works it out. */
   most?: Record<string, number>;
+  /** Only for a resource well: how many of its extractors share each pipe. The page works it out from the clock speed. */
+  pipes?: number[];
   limit?: number;
   /** The highest clock speed, 1 for 100%. Without it, only a mine goes faster than 100%, and only if its nodes are not enough. */
   clock?: number;
@@ -193,7 +196,7 @@ function mostClock(plan: Plan, p: Place, s: Source) {
 /** What the copies of a place are. */
 export const copyWord = ({ source }: Pick<Place, "source">, n: number) => {
   const mine = mineOf(source),
-    one = mine ? (mine.item === "Desc_Water" ? "pump" : "node") : recipeOf(source) ? "machine" : "";
+    one = mine ? (mine.nodes ? "well" : mine.item === "Desc_Water" ? "pump" : "node") : recipeOf(source) ? "machine" : "";
   return one ? one + (n === 1 ? "" : "s") : n === 1 ? "copy" : "copies";
 };
 export const limitText = (p: Place, output = false) =>
@@ -520,6 +523,14 @@ function solved(real: Plan, past: Past, sources: Sources): Result {
   // copies stand in more rows, thus only what is too much for one copy is a problem.
   for (const p of real.places.filter((p) => sources.has(p.source))) {
     delete p.most;
+    delete p.pipes;
+    // Each well has as many pipes as it needs, and shares none.
+    const nodes = mineOf(p.source)?.nodes;
+    if (nodes) {
+      p.pipes = pipesFor(nodes, copies[p.id].speed);
+      p.most = { out: 1 };
+      continue;
+    }
     for (const port of of(p.id).piece.ports) {
       const rate = rateAt(plan, p, of(p.id), port, { copies, flows: s.flows });
       if (markFor(rate, port.pipe)) continue;

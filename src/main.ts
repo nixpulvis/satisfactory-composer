@@ -86,7 +86,8 @@ import { gatesIn, setRate } from "./gates";
 import { INSIDE, insideOf, type Inside } from "./inside";
 import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } from "./loaders";
 import { mendParts, readPlan } from "./mend";
-import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
+import { MINERS, RAW, groundOf, inWells, mineKey, mineName, mineOf, mineShape, mineSource, purities, wellKey, type Mine } from "./mines";
+import { MOST_NODES, wellBlueprint } from "./wells";
 import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
 import { POWER, itemName, madeBy, purposeOf, rateText, tradeIn, unit } from "./power";
@@ -361,7 +362,7 @@ const sourceFacts = (s: Source): Facts => {
       facts = factsOf(tradeIn(s.piece), mainItem(s), piecePower(s.piece));
     // Without a recipe on its machines, a blueprint has no items. The notes say so.
     if (!facts.needs && !facts.makes) facts.needs = notes.join(" ") || "Makes nothing";
-    if (m) return { ...facts, needs: kindOf(m.machine).name + (m.item === "Desc_Water" ? "" : `, ${m.purity} node`) };
+    if (m) return { ...facts, needs: groundOf(m) };
     return facts;
   },
   recipeFacts = (recipe: string): Facts => {
@@ -373,7 +374,7 @@ const sourceFacts = (s: Source): Facts => {
 const mineOffer = (item: string): Offer => {
     // On a normal node. The details can change that.
     const source = () => mine(mineKey(item))!;
-    return { kind: "mine", name: mineName(item), words: itemName(item), facts: () => sourceFacts(source()), makes: [item], needs: [], source };
+    return { kind: "mine", name: mineName(mineOf(mineKey(item))!), words: itemName(item), facts: () => sourceFacts(source()), makes: [item], needs: [], source };
   },
   recipeOffer = (recipe: string, machineName: string): Offer => ({
     kind: isAlternate(recipe) ? "alternate" : "machine",
@@ -1301,6 +1302,13 @@ function shapesOf(p: Place, s: Source) {
     stack = stackOf(p, s, copies),
     rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
     mine = mineOf(s.key);
+  if (mine?.nodes) {
+    const { item, nodes } = mine,
+      { pipes, back } = p,
+      size = s.piece.max,
+      shape = shapeAs([s.key, pipes, speed, !!back].join(" "), () => wellBlueprint(s.name, item, nodes, size, { pipes, speed, back }));
+    return () => shape;
+  }
   if (mine) {
     const mark = beltMark(stack.columns * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)),
       back = !!p.back,
@@ -2920,11 +2928,44 @@ function mineFields(p: Place, m: Mine): Node[] {
       return select;
     },
     out: Node[] = [];
-  if (purities(m.item).length > 1)
+  if (inWells(m.item) && m.item !== "Desc_NitrogenGas")
+    out.push(
+      field(
+        "From",
+        pickOne("from", [["node", kindOf(mineOf(mineKey(m.item))!.machine).name], ["well", "Resource Well"]], m.nodes ? "well" : "node", (v) => (v === "well" ? wellKey(m.item) : mineKey(m.item))), // prettier-ignore
+      ),
+    );
+  if (m.nodes)
+    for (const [i, purity] of ["Impure", "Normal", "Pure"].entries()) {
+      const others = m.nodes.reduce((sum, n, k) => sum + (k === i ? 0 : n), 0);
+      out.push(
+        field(
+          `${purity} nodes`,
+          numberInput(
+            `nodes-${purity.toLowerCase()}`,
+            m.nodes[i],
+            (v) =>
+              remake(
+                p,
+                wellKey(
+                  m.item,
+                  m.nodes!.map((n, k) => (k === i ? (v ?? 0) : n)),
+                ),
+              ),
+            {
+              min: others ? 0 : 1,
+              max: MOST_NODES,
+              whole: true,
+            },
+          ),
+        ),
+      );
+    }
+  else if (purities(m).length > 1)
     out.push(
       field(
         "Node",
-        pickOne("node", purities(m.item).map((q) => [q, q[0].toUpperCase() + q.slice(1)]), m.purity, (v) => mineKey(m.item, v as Mine["purity"], m.machine)), // prettier-ignore
+        pickOne("node", purities(m).map((q) => [q, q[0].toUpperCase() + q.slice(1)]), m.purity, (v) => mineKey(m.item, v as Mine["purity"], m.machine)), // prettier-ignore
       ),
     );
   if (MINERS.includes(m.machine))
@@ -3658,7 +3699,7 @@ function toPlace(p: Place, s: Source): Node[] {
       "div",
       { id: "place" },
       ul([
-        [first[0].toUpperCase() + first.slice(1), number(copies) + (m && purities(m.item).length > 1 ? `, ${m.purity}` : "") + (lines ? ` in ${lines}` : "")],
+        [first[0].toUpperCase() + first.slice(1), number(copies) + (m && !m.nodes && purities(m).length > 1 ? `, ${m.purity}` : "") + (lines ? ` in ${lines}` : "")],
         ...(recipe ? ([["Recipe", RECIPES[recipe].name]] as [Child, string][]) : []),
         // The machines of a blueprint can have clock speeds of their own.
         ...(clocks.size > 1
@@ -3978,7 +4019,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
       depots = kept(DEPOT),
       sinks = sum((p) => (isSink(sourceOf(p)) && !isStorage(p.source) ? result.copies[p.id].copies : 0)),
       copies = sum((p) => (isSingle(p) ? 0 : result.copies[p.id].copies)),
-      machines = sum((p) => result.load[p.id].machines) - nodes;
+      machines = sum((p) => (mineOf(p.source) ? 0 : result.load[p.id].machines));
     return el(
       "p",
       { className: "soft" },

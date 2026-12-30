@@ -251,7 +251,7 @@ export function chooseEnds(plan: Plan, sources: Sources, result: Result): Ways {
     const links = plan.links.filter((l) => l.from === p.id);
     if (!links.length || !mineOf(p.source)) continue;
     // Only one row can send its items out at the front, because the next row would stand there.
-    const choices = oneRow(p, result.copies[p.id].copies) ? [{}, { back: true }, { front: true }, { back: true, front: true }] : [{}, { back: true }],
+    const choices = !mineOf(p.source)!.nodes && oneRow(p, result.copies[p.id].copies) ? [{}, { back: true }, { front: true }, { back: true, front: true }] : [{}, { back: true }],
       set = ({ back, front }: Pick<Place, "back" | "front">) => Object.assign(p, { back, front });
     let [best, least] = [choices[0], Infinity];
     for (const c of choices) {

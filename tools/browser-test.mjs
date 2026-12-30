@@ -806,6 +806,39 @@ await Promise.all([
     await page.click("#add-mines");
     check("mines: a button adds them for the raw items", (await saved()).places[1].source === "mine:Desc_OreIron normal MinerMk2" && (await saved()).links.length === 1);
   }),
+  visit("wells", "", { width: 1600, height: 900 }, async (page) => {
+    // A resource well has a number of sub-nodes, and oil can come from one too.
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      chosen = async () => (await page.locator("#chosen").innerText()).replace(/\s+/g, " "),
+      add = async (name) => {
+        await page.click("#add");
+        await page.fill(".chooser [type=search]", name);
+        const row = page.locator(".choices button:visible", { hasText: name }).first(),
+          facts = (await row.innerText()).replace(/\s+/g, " ");
+        await row.click();
+        return facts;
+      };
+    const facts = await add("Nitrogen Gas Resource Well");
+    check(`wells: the list says what is in one: ${facts}`, facts === "Nitrogen Gas Resource Well 150 MW Resource Well Pressurizer, 6 normal nodes → 360 m³/min Nitrogen Gas");
+    await openDetails(page);
+    check("wells: draws one", await drawsModel(page));
+    await page.fill("#nodes-pure", "4");
+    await page.press("#nodes-pure", "Tab");
+    await page.waitForFunction(() => /840 m³/.test(document.getElementById("chosen").innerText));
+    check("wells: the nodes stay in the plan", (await saved()).places[0].source === "mine:Desc_NitrogenGas 0-6-4 FrackingSmasher");
+    await page.fill("#nodes-normal", "0.5");
+    await page.press("#nodes-normal", "Tab");
+    check("wells: half a node is wrong", /whole number/.test(await chosen()));
+    await page.click("#close");
+    await add("Crude Oil Well");
+    await openDetails(page);
+    await page.selectOption("#from", "well");
+    await page.waitForSelector("#nodes-normal");
+    check(`wells: oil from one: ${await chosen()}`, /Crude Oil Resource Well/.test(await chosen()) && !(await page.locator("#node").count()));
+    await page.selectOption("#from", "node");
+    await page.waitForSelector("#node");
+    check("wells: and from a node again", (await saved()).places[1].source === "mine:Desc_LiquidOil normal OilPump");
+  }),
   visit(
     "overlap",
     "",
