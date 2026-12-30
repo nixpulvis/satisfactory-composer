@@ -1,6 +1,7 @@
 // The rates that a person sets for what goes in and out of an outpost, as the solver of the library takes them.
 import type { Cap, Link, Stop } from "satisfactory-blueprint-viewer/plan";
 import { outOf, pathTo, placesIn, type Level } from "./outposts.ts";
+import { stepsOf } from "./through.ts";
 import type { Joint, Place, Plan, Sources } from "./plan.ts";
 
 /** A rate of a person. */
@@ -44,11 +45,12 @@ export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => 
     links: Link[] = [],
     caps: Cap[] = [],
     net = (p: Place, item: string) => sources.get(p.source)?.piece.net[item] ?? 0,
-    into = (l: Joint, some: Set<string>) => some.has(l.to) && !some.has(l.from);
+    into = (l: Joint, some: Set<string>) => stepsOf(l).some((q) => some.has(q.to) && !some.has(q.from)),
+    outFrom = (l: Joint, some: Set<string>) => stepsOf(l).some((q) => some.has(q.from) && !some.has(q.to));
   for (const { id, outpost, item, out, rate } of gatesIn(plan)) {
     const all = placesIn(plan, outpost as Level),
       own = new Set(all.map((p) => p.id)),
-      crossing = plan.links.filter((l) => l.item === item && (out ? own.has(l.from) && !own.has(l.to) : into(l, own))),
+      crossing = plan.links.filter((l) => l.item === item && (out ? outFrom(l, own) : into(l, own))),
       // The ends of the outposts around this one take from it too.
       ends = links.filter((l) => out && l.item === item && own.has(l.from));
     if (!out) {
@@ -57,7 +59,7 @@ export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => 
       continue;
     }
     const makers = all.filter((p) => net(p, item) > 0);
-    if (!makers.length) continue;
+    if (!makers.length && !crossing.length) continue;
     if (ends.length || crossing.some((l) => !toSink(l))) {
       // What is left goes out too, unless a sink in here takes it.
       const rest = makers.filter((p) => !plan.links.some((l) => l.from === p.id && l.item === item && own.has(l.to) && toSink(l)));

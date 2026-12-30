@@ -436,7 +436,7 @@ await Promise.all([
     await pull(page.locator(".card .end.in i"), graph.x + 60, graph.y + 60);
     check(
       "graph: offers only what fits",
-      (await page.locator(".choices button").allInnerTexts()).every((t) => /Ingot/i.test(t)),
+      (await page.locator(".choices button").allInnerTexts()).every((t) => /Ingot|^Storage Container/i.test(t)),
     );
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).click();
     let p = await saved();
@@ -2609,8 +2609,8 @@ await Promise.all([
     await placed(page);
     await card("Iron Ingot Smelter").locator(".end.out .dot").click();
     await page.locator(".choices button", { hasText: /^Storage Container/ }).click();
-    const box = page.locator(".card", { hasText: /Storage Container|Container with Depot/ });
-    check("storage: takes what is left over", /Iron Ingot\s+180\/min\s+Any item\s+180\/min/.test(await box.innerText()));
+    const box = page.locator(".card", { hasText: "Storage Container" });
+    check("storage: takes what is left over", /Iron Ingot\s+180\/min\s+Any item\s+Iron Ingot\s+180\/min/.test(await box.innerText()));
     await box.locator(".name").click({ button: "right" });
     const text = await page.locator("#chosen").innerText();
     check("storage: has no points and no power", /1 item/.test(text) && !/points|MW/.test(text));
@@ -2618,22 +2618,48 @@ await Promise.all([
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
     check("storage: a reload keeps it", (await saved()).places.some((p) => p.source === "storage") && /180\/min/.test(await box.innerText()));
-    // A Dimensional Depot goes on top, and takes the same.
-    await box.locator(".name").click({ button: "right" });
-    await page.check("#depot");
-    check("storage: a depot goes on top", (await saved()).places.some((p) => p.source === "storage depot") && /Container with Depot[^]*180\/min/.test(await box.innerText()));
-    check("storage: the depot tells how much it uploads", /15 to 240\/min/.test(await page.locator("#chosen").innerText()));
-    await page.uncheck("#depot");
-    check("storage: the depot comes off again", (await saved()).places.some((p) => p.source === "storage") && !(await saved()).places.some((p) => p.source === "storage depot"));
+    // Its output brings the same to a depot, which then stands on it.
+    await box.locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: /^Dimensional Depot/ }).click();
+    await placed(page);
+    const depot = page.locator(".card", { hasText: "Dimensional Depot" }),
+      places = async () => ["storage", "depot"].map(async (key) => (await saved()).places.find((p) => p.source === key)),
+      together = async () => {
+        const [a, b] = await Promise.all(await places());
+        return a.x === b.x && a.z === b.z && a.y === b.y;
+      };
+    check("storage: a depot on its output", /180\/min/.test(await depot.innerText()) && (await page.locator(".card").count()) === 3);
+    check("storage: the depot stands on the container", await together());
+    await openDetails(page);
+    check(
+      "storage: no checkbox, and the depot tells how much it uploads",
+      /15 to 240\/min/.test(await page.locator("#chosen").innerText()) && !(await page.locator("#depot").count()),
+    );
+    const turn = (await saved()).places.map((p) => p.turn);
+    await page.locator("#chosen button", { hasText: "Rotate" }).click();
+    await placed(page);
+    check("storage: both turn together", (await together()) && (await saved()).places.filter((p, i) => p.turn !== turn[i]).length === 2);
+    await page.locator("#chosen button", { hasText: "Remove" }).first().click();
+    await placed(page);
+    check("storage: without the depot, all stays in the container", (await page.locator(".card").count()) === 2 && /180\/min/.test(await box.innerText()));
+    // An empty container has an output too.
+    await page.keyboard.press("Escape");
+    await add("Storage Container");
+    const empty = page.locator(".card", { hasText: "Nothing to store" });
+    check("storage: an empty container has an output", (await empty.locator(".end.out").count()) === 1);
+    await empty.locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: "Iron Plate" }).first().click();
+    await placed(page);
+    const link = (await saved()).links.at(-1);
+    check("storage: its output opens a list of what needs parts", link.item === "Desc_IronIngot" && (await saved()).places.at(-1).id === link.to);
+    for (let i = 0; i < 2; i++) await page.click("#undo");
+    await placed(page);
+    check("storage: two steps back", (await page.locator(".card").count()) === 2);
     // A depot is also a card of its own. Without a rate, the two share what is left over.
     await page.keyboard.press("Escape");
     await card("Iron Ingot Smelter").locator(".end.out .dot").click();
     await page.locator(".choices button", { hasText: /^Dimensional Depot/ }).click();
-    const depot = page.locator(".card", { hasText: "Dimensional Depot" });
-    check(
-      "storage: a depot needs no container",
-      (await saved()).places.some((p) => p.source === "depot") && /90\/min/.test(await depot.innerText()) && !(await page.locator("#depot").count()),
-    );
+    check("storage: a depot needs no container", (await saved()).places.some((p) => p.source === "depot") && /90\/min/.test(await depot.innerText()) && !(await together()));
     await openDetails(page);
     // With a rate, it gets that, and the container gets the rest.
     const ask = async (v) => {
@@ -3148,7 +3174,10 @@ await Promise.all([
     check("machines: as many as the rate needs", (await sizeOf(page)) === "5 at 90%" && /Iron Ingot\s[^/]*\s135\/min/.test(await chosen()));
     // The list of an input has the order of Add: machines, alternate recipes, blueprints.
     await card("Constructor: Iron Plate").locator(".end.in .dot").click();
-    const groups = await page.locator(".choices h3").allInnerTexts();
+    // A container can bring it too. In Add, a search for the ingot does not find that.
+    const all = await page.locator(".choices h3").allInnerTexts(),
+      groups = all.filter((t) => t !== "Sinks and storage");
+    check("machines: a container can bring what an input needs", all.length === groups.length + 1);
     // Both lists come from the same place in the code. This compares what they show.
     await page.keyboard.press("Escape");
     await page.click("#add");

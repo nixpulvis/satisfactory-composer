@@ -1,8 +1,10 @@
 // All that takes long after a change: where the blueprints stand, and the way of each belt and pipe. It knows nothing about the page, because it runs
 // in a worker (background.ts).
 import { arrange, arrangeIn } from "./arrange.ts";
+
 import { isPlaced, someFixed, spreadOf, waitingIn } from "./outposts.ts";
 import type { Place, Plan, Result, Source, Sources } from "./plan.ts";
+import { asOne } from "./stacked.ts";
 import { chooseEnds, type Ways } from "./ways.ts";
 
 export interface Ask {
@@ -40,11 +42,13 @@ export function keyOf(plan: Plan, { copies, flows }: Result, edition: number): s
   ]);
 }
 /** What a plan needs from here. */
-export function askOf(plan: Plan, sources: Sources, result: Result, edition: number): Ask {
-  const { copies, flows } = result,
+export function askOf(real: Plan, known: Sources, result: Result, edition: number): Ask {
+  // A depot on its container is not a thing of its own there.
+  const { plan, sources } = asOne(real, known),
+    { copies, flows } = result,
     used = new Set(plan.places.map((p) => p.source));
   return {
-    key: keyOf(plan, result, edition),
+    key: keyOf(real, result, edition),
     // The person can change the plan before the worker gets this.
     plan: structuredClone(plan),
     sources: new Map([...sources].flatMap(([key, { name, piece }]) => (used.has(key) ? [[key, { key, name, piece }]] : []))),

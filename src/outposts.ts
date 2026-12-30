@@ -1,6 +1,6 @@
 // Outposts: a part of the factory with a name, such as a mine or a steel works. An outpost is like a folder: it holds blueprints and
 // other outposts. The connections always join two blueprints, thus an outpost changes no number.
-import { isSink } from "./sinks.ts";
+import { isSink, isStorage } from "./sinks.ts";
 import type { Joint, Outpost, Place, Plan, Result, Sources } from "./plan";
 
 /** The outpost that is open. Without one, it is the whole factory. */
@@ -135,9 +135,16 @@ export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Leve
     all = { in: new Map<string, number>(), out: new Map<string, number>() };
   for (const p of plan.places) {
     if (!inside.has(p.id)) continue;
-    // What comes to a sink from another part of the factory.
-    if (isSink(sources.get(p.source)))
-      for (const l of plan.links) if (l.to === p.id && !inside.has(l.from)) all.in.set(l.item, (all.in.get(l.item) ?? 0) + (result.flows[l.id] ?? 0));
+    // What comes to a sink from another part of the factory, and what a container sends to one.
+    if (isSink(sources.get(p.source))) {
+      const add = (side: Map<string, number>, item: string, rate = 0) => side.set(item, (side.get(item) ?? 0) + rate);
+      for (const l of plan.links) {
+        if (l.to === p.id && !inside.has(l.from)) add(all.in, l.item, result.flows[l.id]);
+        if (l.from === p.id && !inside.has(l.to)) add(all.out, l.item, result.flows[l.id]);
+      }
+      for (const item of Object.keys(p.sends ?? {}))
+        if (typeof some !== "string" || outOf(plan, p, item).some((o) => o.id === some)) add(all.out, item, result.spare[p.id]?.[item]);
+    }
     // Nobody knows what a blueprint without its file makes, but its connections show.
     if (sources.get(p.source)!.missing)
       for (const l of plan.links) {
@@ -169,7 +176,9 @@ export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Leve
 export function endsFor(plan: Plan, sources: Sources, result: Result, id: string, item: string, out: boolean): Place[] {
   const p = plan.places.find((q) => q.id === id);
   if (p) return [p];
-  const all = placesIn(plan, id).filter((q) => (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0),
+  // A container is only an end if the person sends the item out of it.
+  const sends = (q: Place) => !!q.sends?.[item] || plan.links.some((l) => l.from === q.id && l.item === item && !shownAs(plan, l.to, id)),
+    all = placesIn(plan, id).filter((q) => (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0 || (out && isStorage(q.source) && sends(q))),
     free = all.filter((q) => (out && outOf(plan, q, item).some((o) => o.id === id)) || !plan.links.some((l) => l.item === item && (out ? l.from : l.to) === q.id)),
     rest = all.filter((q) => (result[out ? "spare" : "needs"][q.id]?.[item] ?? 0) > 0);
   if (free.length || rest.length) return free.length ? free : rest;

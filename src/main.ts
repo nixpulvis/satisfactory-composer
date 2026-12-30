@@ -90,7 +90,28 @@ import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities
 import { missingSource } from "./missing";
 import { ALTERNATES, BLUEPRINTS, MACHINERY, groupsOf, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
-import { DEPOT, DEPOT_NAME, SINK, SINK_NAME, STACK, STORAGE, STORAGE_NAME, isSink, isStorage, sinkSource, sinkWithRoom, sinksIt, storageSource, sunkAt } from "./sinks";
+import {
+  BELOW,
+  DEPOT,
+  DEPOT_NAME,
+  ONTOP,
+  ON_TOP,
+  SINK,
+  SINK_NAME,
+  STORAGE,
+  STORAGE_NAME,
+  isSink,
+  isStorage,
+  passesOn,
+  sinkSource,
+  sinkWithRoom,
+  sinksIt,
+  stackPart,
+  storageSource,
+  storedAt,
+  sunkAt,
+} from "./sinks";
+import { putOnTop, stacked } from "./stacked";
 import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { beltMark, canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf, withMarks } from "./stack";
@@ -109,6 +130,7 @@ import {
   cardsAt,
   goesAround,
   common,
+  madeBy,
   comesAfter,
   limitText,
   outputRun,
@@ -264,6 +286,7 @@ function storage(key = STORAGE) {
   if (!sources.has(key)) sources.set(key, storageSource(key));
   return sources.get(key)!;
 }
+const stackParts = new Map(([BELOW, ONTOP] as const).map((key) => [key, stackPart(key)]));
 
 async function addFiles(added: Added[]) {
   const { count, found, problems } = await bringPicked(added);
@@ -315,7 +338,7 @@ const sourceFacts = (s: Source): Facts => {
 const mineOffer = (item: string): Offer => {
     // On a normal node. The details can change that.
     const source = () => mine(mineKey(item))!;
-    return { kind: "mine", name: mineName(item), words: itemName(item), facts: () => sourceFacts(source()), makes: [item], source };
+    return { kind: "mine", name: mineName(item), words: itemName(item), facts: () => sourceFacts(source()), makes: [item], needs: [], source };
   },
   recipeOffer = (recipe: string, machineName: string): Offer => ({
     kind: isAlternate(recipe) ? "alternate" : "machine",
@@ -323,11 +346,12 @@ const mineOffer = (item: string): Offer => {
     words: [machineName, RECIPES[recipe].name, ...RECIPES[recipe].out.map(([i]) => itemName(i))].join("\n"),
     facts: () => recipeFacts(recipe),
     makes: RECIPES[recipe].out.map(([i]) => i),
+    needs: RECIPES[recipe].in.map(([i]) => i),
     source: () => machine(machineKey(recipe))!,
   }),
   sinkOffer = (needs: string, gives: string): Offer => ({ kind: "sink", name: SINK_NAME, words: "", facts: () => sinkFacts(needs, gives), source: sink }),
-  storageOffers = (needs: string): Offer[] =>
-    [STORAGE, DEPOT].map((key) => ({
+  storageOffers = (needs: string, keys = [STORAGE, DEPOT]): Offer[] =>
+    keys.map((key) => ({
       kind: "sink",
       name: key === DEPOT ? DEPOT_NAME : STORAGE_NAME,
       words: "",
@@ -406,7 +430,15 @@ const past: string[] = [],
   /** What Undo took back. */
   next: string[] = [];
 const byId = (id: string) => plan.places.find((p) => p.id === id)!,
-  sourceOf = (p: Place) => sources.get(p.source)!;
+  sourceOf = (p: Place) => sources.get(p.source)!,
+  /** The containers that have a depot on top, and what a place with one looks like in the 3D view. */
+  bodies = (places: Place[]): { p: Place; s: Source }[] => {
+    const stacks = stacked(plan),
+      below = new Set(stacks.values());
+    return places.map((p) => (stacks.has(p) ? { p: { ...p, y: p.y + ON_TOP }, s: stackParts.get(ONTOP)! } : { p, s: below.has(p) ? stackParts.get(BELOW)! : sourceOf(p) }));
+  },
+  /** What a person moves: the depot on a container goes where the container goes. */
+  baseOf = (p: Place) => stacked(plan).get(p) ?? p;
 
 /** Do something to the plan, and show the result. */
 function change(f: () => void, undo = true) {
@@ -414,8 +446,17 @@ function change(f: () => void, undo = true) {
     old = plan,
     levels = pathTo(plan, open).map((o) => o.id),
     was = inside ?? open,
-    [sizes, heights] = undo && result ? [spacesOf(plan, sources, result.copies), heightsOf(plan, sources, result)] : [];
+    [sizes, heights] = undo && result ? [spacesOf(plan, sources, result.copies), heightsOf(plan, sources, result)] : [],
+    stacks = stacked(plan);
   f();
+  if (plan === old && plan.manual) {
+    // A depot that does not stand on its container any more gets a place of its own.
+    const now = stacked(plan);
+    for (const [depot, container] of stacks)
+      if ([depot, container].every((p) => plan.places.includes(p)) && !now.has(depot) && depot.x === container.x && depot.z === container.z)
+        beside(plan, sources, result.copies, depot, container, 1);
+  }
+  putOnTop(plan);
   giveWork(plan, sources);
   giveHues(plan);
   if (undo && JSON.stringify(plan) !== before) {
@@ -480,6 +521,7 @@ const later: (() => void)[] = [],
 /** Put everything where the layout has it. */
 function use(answer: Answer) {
   for (const { id, ...spot } of answer.spots) Object.assign(byId(id), structuredClone(spot));
+  putOnTop(plan);
   ({ strands, ways, resourceLines, joins, overflows, splits } = answer);
   result = work(plan, sources);
   if (isPlaced(plan)) return;
@@ -501,6 +543,10 @@ function runLater() {
 }
 /** What a sink gets in a minute: of one item, or of all. */
 const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + (l.to === id && (!item || l.item === item) ? (result.flows[l.id] ?? 0) : 0), 0),
+  /** What a container sends on in a minute, also out of its outpost. */
+  sentFrom = (id: string, item: string) => plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item ? (result.flows[l.id] ?? 0) : 0), result.spare[id]?.[item] ?? 0),
+  /** The items of a sink, a depot or a container. */
+  itemsAt = (p: Place) => (passesOn(p.source) ? storedAt(plan, p) : sunkAt(plan, p.id)),
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
   sinkText = (id: string) => {
     const stores = isStorage(byId(id).source);
@@ -814,7 +860,7 @@ function addAt(s: Source, end: End, drop: Drop) {
         i = Object.keys(s.piece.net)
           .filter((k) => s.piece.net[k] > 0 !== out)
           .indexOf(item);
-      putCard(plan, sources, result, q, out ? x : x - CARD.w, y - CARD.head - CARD.row * (i + 0.5));
+      putCard(plan, sources, result, q, out ? x : x - CARD.w, y - CARD.head - CARD.row * (Math.max(0, i) + 0.5));
       drawn();
     }
     giveWork(plan, sources);
@@ -827,6 +873,12 @@ function addAt(s: Source, end: End, drop: Drop) {
 }
 /** Join two cards. If they are joined already, this takes the connection away. For a sink that takes any item, on is the output that the person let go on. */
 function joinCards(end: End, other: string, at?: [number, number], on?: string): void {
+  if (!end.item && end.out) {
+    // The same for an empty container, with the inputs of the other card.
+    const items = cards.find((c) => c.id === other)!.inputs.filter((q) => q.item && !isFluid(q.item));
+    if (on || items.length === 1) return joinCards({ ...end, item: on ?? items[0].item }, other);
+    return items.length ? askForUser(end.id, at!, {}, undefined, other) : undefined;
+  }
   if (!end.item) {
     // If the other card has more than one item for a sink, and the person let go on none of them, the person chooses.
     const to = sourceOf(byId(end.id)),
@@ -935,7 +987,7 @@ function nameOutpost() {
 }
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
-  if (!ends[0].item) return askForAny(ends[0].id, at, drop, closed);
+  if (!ends[0].item) return (ends[0].out ? askForUser : askForAny)(ends[0].id, at, drop, closed);
   const { out } = ends[0],
     many = ends.length > 1,
     names = ends.map((e) => itemName(e.item)).join(" or ");
@@ -958,12 +1010,14 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         }
         if (out && sinkPoints(e.item)) add(sinkOffer("Leftover parts", `${points(e.item)} each`));
         if (out && !isFluid(e.item)) storageOffers("Leftover parts, or a rate that you set").forEach(add);
+        // It can stand between what makes the item and what needs it.
+        if (!out && !isFluid(e.item)) storageOffers("Any parts", [STORAGE]).forEach(add);
         const self = shownAs(plan, e.id, open) ?? e.id;
         for (const card of cards) {
           if (
             card.id === self ||
             (card.kind === "gate" && (self === GATE.in || self === GATE.out)) ||
-            !((out ? card.inputs : card.outputs).some((q) => q.item === e.item) || (out && card.accepts?.(e.item)))
+            !((out ? card.inputs : card.outputs).some((q) => q.item === e.item) || (out ? card.accepts : card.gives)?.(e.item))
           )
             continue;
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
@@ -1012,6 +1066,27 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
           addAt(o.source(), { id, item: feeds(o, to)!, out: false }, drop);
         }),
       ];
+    },
+    closed,
+  );
+}
+/** The first item of an offer that a container can bring to it. */
+const wants = (o: Offer) => (o.needs ?? Object.entries(o.source().piece.net).flatMap(([i, v]) => (v < 0 ? [i] : []))).find((i) => !isFluid(i));
+/** Ask where an empty container brings something, with all that needs parts. With to, only the inputs of that card. */
+function askForUser(id: string, at: [number, number], drop: Drop, closed?: () => void, to?: string) {
+  openChooser(
+    `Send from ${sourceOf(byId(id)).name} to`,
+    ...at,
+    (text) => {
+      const here = cards.flatMap((card) =>
+          card.id === id || (to && card.id !== to)
+            ? []
+            : card.inputs
+                .filter(({ item, name }) => item && !isFluid(item) && `${card.title}\n${name}`.toLowerCase().includes(text))
+                .map(({ item, name }): Choice => ({ name: card.title, facts: () => ({ needs: name }), run: () => joinCards({ id, item, out: true }, card.id) })),
+        ),
+        offers = to ? [] : allOffers(!!text).filter((o) => o.kind !== "sink" && wants(o));
+      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, text, (o) => addAt(o.source(), { id, item: wants(o)!, out: true }, drop))];
     },
     closed,
   );
@@ -1179,9 +1254,8 @@ function shapeAs(key: string, blueprint: () => Blueprint) {
   return { g, belts: belts.get(key)!, parts: partsOf.get(key)! };
 }
 /** The model of each copy of a place. Its belts are as fast as its place in the row needs. */
-function shapesOf(p: Place) {
-  const s = sourceOf(p),
-    { copies, speed } = result.copies[p.id],
+function shapesOf(p: Place, s: Source) {
+  const { copies, speed } = result.copies[p.id],
     n = Math.max(1, copies),
     stack = stackOf(p, s, copies),
     rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
@@ -1219,12 +1293,11 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
   const inside: Parts = new Map(),
     added: Parts = new Map(),
     split = (pipe: boolean, type: string, n = 1) => addBuilding(added, pipe ? "PipelineJunction_Cross" : type, n);
-  for (const p of places) {
+  for (const { p, s } of bodies(places)) {
     const { copies, speed } = result.copies[p.id];
     if (!copies) continue;
-    const s = sourceOf(p),
-      stack = stackOf(p, s, copies),
-      shapeAt = shapesOf(p),
+    const stack = stackOf(p, s, copies),
+      shapeAt = shapesOf(p, s),
       rate = (port: Port) => rateAt(plan, p, s, port, result),
       shards = pieceShards(s.piece, speed) * copies,
       { w, l } = sizeOf(s),
@@ -1363,9 +1436,9 @@ function ground(root: THREE.Object3D, x0: number, x1: number, z0: number, z1: nu
 /** The space of blueprints in the 3D view. */
 const all = (places = placesIn(plan, open)) => {
   const b = new THREE.Box3();
-  for (const p of places) {
-    const s = space(p, sourceOf(p), result.copies[p.id].copies);
-    b.expandByPoint(new THREE.Vector3(...s.min)).expandByPoint(new THREE.Vector3(...s.max));
+  for (const { p, s } of bodies(places)) {
+    const { min, max } = space(p, s, result.copies[p.id].copies);
+    b.expandByPoint(new THREE.Vector3(...min)).expandByPoint(new THREE.Vector3(...max));
   }
   return b.isEmpty() ? new THREE.Box3(new THREE.Vector3(-32, 0, -32), new THREE.Vector3(32, 16, 32)) : b;
 };
@@ -1373,7 +1446,7 @@ const all = (places = placesIn(plan, open)) => {
 function fits(p: Place, port: Port) {
   if (!joining || joining.place === p.id || joining.port.out === port.out) return [];
   const o = byId(joining.place);
-  return joining.port.out ? common(sourceOf(o), joining.port, sourceOf(p), port) : common(sourceOf(p), port, sourceOf(o), joining.port);
+  return joining.port.out ? common(plan, sources, o, joining.port, p, port) : common(plan, sources, p, port, o, joining.port);
 }
 
 /** A machine in a blueprint can be faster than 100%. */
@@ -1391,7 +1464,7 @@ const openBlueprint = (): (Inside & { p: Place; s: Source; speed: number }) | un
 /** One copy of the open blueprint, as it stands in the factory: the first one of its row. */
 function buildInside(model: Model, { p, s, parts, speed }: NonNullable<ReturnType<typeof openBlueprint>>) {
   const { min, max, slab } = s.piece,
-    { g, belts } = shapesOf(p)(0),
+    { g, belts } = shapesOf(p, s)(0),
     up = slab - min[1],
     raised = ([x, y, z]: Vec3): Vec3 => [x, y + up, z],
     edge = (v: number) => Math.sign(v) * (Math.ceil(Math.abs(v) / 8) * 8 + 16);
@@ -1453,9 +1526,8 @@ function build(model: Model) {
     areas.push({ id: o.id, box: new THREE.Box3(new THREE.Vector3(min.x, -1, min.z), new THREE.Vector3(max.x, 0, max.z)), parts: [floor, line] });
     model.label(o.name, [min.x + w / 2, 0, max.z], { sub: "Outpost", color: on ? "#fa9549" : color });
   }
-  for (const p of placesIn(plan, open)) {
-    const s = sourceOf(p),
-      { min, max } = s.piece,
+  for (const { p, s } of bodies(placesIn(plan, open))) {
+    const { min, max } = s.piece,
       { w, l } = sizeOf(s),
       { copies, speed } = result.copies[p.id],
       n = Math.max(1, copies),
@@ -1463,7 +1535,7 @@ function build(model: Model) {
       far: [number, number, number] = [stack.columns - 1, stack.rows - 1, stack.floors - 1],
       g = turned(model.root, { at: [p.x, p.y, p.z], turns: p.turn }),
       rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
-      shapeAt = shapesOf(p);
+      shapeAt = shapesOf(p, s);
     groups.set(p.id, g);
     const items: Vec3[][] = [],
       /** Where each shape stands. Many copies have the same one. */
@@ -2000,6 +2072,8 @@ function pressPart(id?: string) {
   part = id;
   show();
 }
+/** The row of a card for an item that it does not have yet. */
+const ANY: Side = { item: "", name: "Any item", rate: "", fluid: false, joined: false };
 function showGraph() {
   const one = openBlueprint();
   if (one) return showInside(one);
@@ -2075,16 +2149,25 @@ function showGraph() {
         inputs: side(
           c.id,
           false,
-          sunkAt(plan, c.id).map((item) => [item, sunk(c.id, item)]),
+          itemsAt(c).map((item) => [item, sunk(c.id, item)]),
         )
           .map((q) => {
             const rate = c.asks?.[q.item],
               full = rate !== undefined && sunk(c.id, q.item) > rate * 0.9995;
             return rate === undefined ? q : { ...q, set: full || rateText(q.item, rate), ...(!full && { rate: number(sunk(c.id, q.item)), held: `Only ${q.rate} is possible.` }) };
           })
-          .concat({ item: "", name: "Any item", rate: "", fluid: false, joined: false }),
-        outputs: [],
+          .concat(ANY),
+        outputs: !passesOn(c.source)
+          ? []
+          : itemsAt(c).length
+            ? side(
+                c.id,
+                true,
+                itemsAt(c).map((item) => [item, sentFrom(c.id, item)]),
+              ).map((q) => (q.joined ? q : { ...q, rate: "" }))
+            : [ANY],
         accepts: (item) => sinksIt(s, item),
+        ...(passesOn(c.source) && { gives: (item) => !isFluid(item) }),
       };
     return {
       ...at,
@@ -2236,7 +2319,8 @@ function below(ray: THREE.Ray) {
 function placesBelow(ray: THREE.Ray) {
   return placesIn(plan, open)
     .flatMap((place) => {
-      const s = space(place, sourceOf(place), result.copies[place.id].copies),
+      const [{ p, s: source }] = bodies([place]),
+        s = space(p, source, result.copies[place.id].copies),
         at = ray.intersectBox(new THREE.Box3(new THREE.Vector3(...s.min), new THREE.Vector3(...s.max)), new THREE.Vector3());
       return at ? [{ place, at, far: at.distanceTo(ray.origin) }] : [];
     })
@@ -2388,22 +2472,25 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
   }
   const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -at!.y),
     to = new THREE.Vector3(),
+    base = baseOf(p),
     was = { x: p.x, z: p.z },
-    next = { ...p };
+    next = { ...base },
+    // A container and the depot on it move together.
+    moved3D = plan.places.filter((q) => baseOf(q) === base).map((q) => groups.get(q.id)!);
   follow(
     e,
     (q) => {
       if (!viewer.ray(q.clientX, q.clientY).intersectPlane(plane, to)) return;
       Object.assign(next, { x: was.x + to.x - at!.x, z: was.z + to.z - at!.z });
-      snap(next, sourceOf(p));
-      groups.get(p.id)!.position.set(next.x, p.y, next.z);
+      snap(next, sourceOf(base));
+      for (const g of moved3D) g.position.set(next.x, g.position.y, next.z);
       viewer.refresh();
     },
     (_, moved) => {
       if (!moved) return click();
       spot = undefined;
       change(() => {
-        Object.assign(p, { x: next.x, z: next.z });
+        Object.assign(base, { x: next.x, z: next.z });
         keepPlaces(plan);
       });
     },
@@ -2422,20 +2509,21 @@ function dropPort(id: string, port: Port, q: PointerEvent) {
     it = below(ray),
     p = byId(id),
     net = sourceOf(p).piece.net,
-    items = Object.keys(net).filter((i) => net[i] > 0 === port.out && port.pipe === isFluid(i) && (!port.items.length || port.items.includes(i)));
+    items = (port.out ? madeBy(plan, sources, p) : Object.keys(net).filter((i) => net[i] < 0)).filter(
+      (i) => port.pipe === isFluid(i) && (!port.items.length || port.items.includes(i)),
+    );
   if (it && "ball" in it && it.ball!.place !== id) return fits(byId(it.ball!.place), it.ball!.port).length ? pressPort(it.ball!.place, it.ball!.port) : stopJoining();
   const other = it && "place" in it && it.place !== p ? it.place : undefined;
   if (other) {
     const s = sourceOf(other),
-      has = s.piece.net,
       // A sink takes what the other one makes.
-      fit = port.out ? items.filter((i) => takes(s, i)) : Object.keys(has).filter((i) => has[i] > 0 && takes(sourceOf(p), i)),
+      fit = port.out ? madeBy(plan, sources, p, s).filter((i) => takes(s, i)) : madeBy(plan, sources, other, sourceOf(p)).filter((i) => takes(sourceOf(p), i)),
       item = fit.find((i) => !plan.links.some((l) => l.to === (port.out ? other.id : id) && l.item === i)) ?? fit[0];
     joining = undefined;
     if (!item) return show();
     return change(() => void (port.out ? connect(plan, sources, p, other, item, { from: port }) : connect(plan, sources, other, p, item, { to: port })));
   }
-  const any = !port.out && !items.length && isSink(sourceOf(p));
+  const any = !items.length && isSink(sourceOf(p));
   if (it || (!items.length && !any)) return stopJoining();
   const at = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -p.y), new THREE.Vector3());
   askFor(
@@ -3098,17 +3186,19 @@ const placeButtons = (p: Place) =>
     "div",
     { className: "actions" },
     ...(isSingle(p) || sourceOf(p).missing || p.id === inside ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
-    keyed("Rotate", "R", () => byHand(p, (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
+    keyed("Rotate", "R", () => byHand(baseOf(p), (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
     copyButton(),
     keyed("Remove", "Del", () => removePlace(p.id, false), { id: "remove" }),
   );
 /** How high it stands. */
-const heightField = (p: Place) =>
-  field(
+function heightField(p: Place) {
+  const base = baseOf(p);
+  return field(
     "Height above ground (m)",
-    numberInput("height", p.y, (v) => (p.y = v ?? 0), { props: { step: "4" }, run: (f) => byHand(p, f) }),
+    numberInput("height", base.y, (v) => (base.y = v ?? 0), { props: { step: "4" }, run: (f) => byHand(base, f) }),
     true,
   );
+}
 /** How the copies stand, and where. This changes no rate. */
 const layoutPart = (p: Place, rows: Node[] = []) =>
   el("div", { id: "layout" }, el("h3", {}, "Layout"), ...rows, el("div", { className: "fields" }, heightField(p), whereSelect([p.id], p.in)));
@@ -3120,17 +3210,9 @@ const missingDetails = (p: Place): Node[] => [
   layoutPart(p),
   placeButtons(p),
 ];
-/** How fast a Dimensional Depot is, and for a container, the switch that puts one on it. */
-const depotSwitch = (p: Place, items: string[]): Node[] => {
-  // From the wiki: 15/min, and twice as much with each of four upgrades.
-  const about =
-    p.source === STORAGE
-      ? []
-      : [el("p", { className: "soft" }, `It uploads 15 to 240/min, by your research.${items.length > 1 ? " It has one input, so it works best with one item." : ""}`)];
-  if (p.source === DEPOT) return about;
-  const box = el("input", { type: "checkbox", id: "depot", checked: p.source === STACK, onchange: () => change(() => (p.source = storage(box.checked ? STACK : STORAGE).key)) });
-  return [el("label", { className: "check" }, box, "Dimensional Depot on top"), ...about];
-};
+/** How fast a Dimensional Depot is. From the wiki: 15/min, and twice as much with each of four upgrades. */
+const depotSpeed = (items: string[]): Node =>
+  el("p", { className: "soft" }, `It uploads 15 to 240/min, by your research.${items.length > 1 ? " It has one input, so it works best with one item." : ""}`);
 /** Why a sink does not get the points that the person set. */
 function heldPoints(p: Place): string | undefined {
   const now = pointsAt(p.id),
@@ -3164,7 +3246,7 @@ function sinkInputs(p: Place, items: string[]): Node[] {
         const rate = result.flows[l.id] ?? 0;
         return { show: linkJoint(l, false), rate: rateText(item, rate), points: isStorage(p.source) || !rate ? undefined : points(item, rate) };
       });
-    fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true), endsBelow(ends));
+    fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true), endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)])));
     if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is possible.`);
   }
   return [el("h3", {}, "Inputs"), fields];
@@ -3182,7 +3264,11 @@ function pointsField(p: Place): Node {
 }
 /** What goes to the storage in some places, and to which kind. A part that only goes to a container is not in the Dimensional Depot. */
 function storageList(places: Place[]): Node[] {
-  const rows = places.filter((p) => isStorage(p.source)).flatMap((p) => sunkAt(plan, p.id).map((item) => ({ p, item, rate: sunk(p.id, item) })));
+  const rows = places
+    .filter((p) => isStorage(p.source))
+    .flatMap((p) => sunkAt(plan, p.id).map((item) => ({ p, item, rate: Math.max(0, sunk(p.id, item) - sentFrom(p.id, item)) })))
+    // What a container sends on does not stay there.
+    .filter(({ p, item, rate }) => rate > 1e-3 || !(sentFrom(p.id, item) > 0));
   if (!rows.length) return [];
   return [
     el("h3", {}, "Storage"),
@@ -3212,7 +3298,7 @@ function storageList(places: Place[]): Node[] {
 /** What a sink takes, and from where. */
 function sinkDetails(p: Place): Node[] {
   const s = sourceOf(p),
-    items = sunkAt(plan, p.id),
+    items = itemsAt(p),
     stores = isStorage(p.source);
   return [
     el("h2", {}, s.name),
@@ -3224,9 +3310,12 @@ function sinkDetails(p: Place): Node[] {
         ? `${stores ? counted(items.length, "item") : `${number(sunk(p.id))}/min, ${number(result.load[p.id].power)} MW`}`
         : `Drag an output here. It takes what the other connections leave over, or a rate that you set.`,
     ),
-    ...(stores && items.length ? [el("p", { className: "soft" }, "When it is full, the machines that only fill it stop.")] : []),
-    ...(stores ? depotSwitch(p, items) : []),
+    ...(stores && items.some((i) => sunk(p.id, i) - sentFrom(p.id, i) > 1e-3) ? [el("p", { className: "soft" }, "When it is full, the machines that only fill it stop.")] : []),
+    ...(p.source === DEPOT ? [depotSpeed(items)] : []),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
+    ...(passesOn(p.source) && items.length
+      ? [el("h3", {}, "Outputs"), el("ul", { className: "items", id: "sent" }, ...items.map((item) => itemRow(p, item, true, sentFrom(p.id, item))))]
+      : []),
     ...(stores || !items.length ? [] : [pointsField(p)]),
     ...sinkInputs(p, items),
     layoutPart(p),
@@ -3673,9 +3762,9 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
   sizeText = (places: Place[]) => {
     const sum = (f: (p: Place) => number) => places.reduce((a, p) => a + f(p), 0),
       nodes = sum((p) => (mineOf(p.source) ? result.copies[p.id].copies : 0)),
-      kept = (...keys: string[]) => sum((p) => (keys.includes(p.source) ? result.copies[p.id].copies : 0)),
-      containers = kept(STORAGE, STACK),
-      depots = kept(DEPOT, STACK),
+      kept = (key: string) => sum((p) => (p.source === key ? result.copies[p.id].copies : 0)),
+      containers = kept(STORAGE),
+      depots = kept(DEPOT),
       sinks = sum((p) => (isSink(sourceOf(p)) && !isStorage(p.source) ? result.copies[p.id].copies : 0)),
       copies = sum((p) => (isSingle(p) ? 0 : result.copies[p.id].copies)),
       machines = sum((p) => result.load[p.id].machines) - nodes;

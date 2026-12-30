@@ -1016,7 +1016,7 @@ for (const [key, containers, depots, lifts] of [
   const { name, blueprint, piece } = storageSource(key),
     count = (type) => blueprint.buildings.filter((b) => b.type.startsWith(type)).length,
     at = (type) => blueprint.buildings.find((b) => b.type.startsWith(type))?.position;
-  check(piece.ports.length === 1 && piece.min.join() === "0,0,0" && piece.max[0] % 8 === 0 && piece.max[2] % 8 === 0, `${name}: its opening and its size`);
+  check(piece.ports.length === (key === STORAGE ? 2 : 1) && piece.min.join() === "0,0,0" && piece.max[0] % 8 === 0 && piece.max[2] % 8 === 0, `${name}: its opening and its size`);
   check(!piece.notes.length && !clashes(linesIn(blueprint.buildings)).length, `${name}: clashes`);
   check(count("StorageContainer") === containers && count("CentralStorage") === depots && count("ConveyorLift") === lifts, `${name}: its buildings`);
   if (depots) check(at("CentralStorage")[1] === (containers ? at("StorageContainer")[1] + 4 : 1) && piece.max[1] > at("CentralStorage")[1] + 4, `${name}: where the depot is`);

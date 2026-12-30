@@ -11,11 +11,17 @@ export const STORAGE = "storage";
 export const STORAGE_NAME = "Storage Container";
 export const DEPOT = "depot";
 export const DEPOT_NAME = "Dimensional Depot";
-/** A container with a Dimensional Depot Uploader on top. Its name is short, so that a card has room for it. */
+/** A container with a Dimensional Depot Uploader on top. No place in a plan has it, but the layout counts the two as one (stacked.ts). */
 export const STACK = "storage depot";
-export const STACK_NAME = "Container with Depot";
-const STORAGES = [STORAGE, DEPOT, STACK];
+/** The two parts of it, as the 3D view shows them: the container with the lift, and the uploader alone. */
+export const BELOW = "storage below";
+export const ONTOP = "depot on top";
+/** The height of the top of the container. */
+export const ON_TOP = 5;
+const STORAGES = [STORAGE, DEPOT, STACK, BELOW, ONTOP];
 export const isStorage = (key?: string) => STORAGES.includes(key ?? "");
+/** A container brings on what comes to it. From a depot, nothing comes back. */
+export const passesOn = (key?: string) => key === STORAGE;
 /** All that this source does is to take what is left over. */
 export const isSink = (s?: Source) => !!s && !Object.keys(s.piece.net).length && s.piece.ports.some((p) => p.sink);
 
@@ -57,7 +63,7 @@ export function storageSource(key = STORAGE): Source {
     input = { name: "Input0", pipe: false, to: ["1", "ConveyorAny1"] as [string, string] };
   // The input of an uploader is at its other end.
   if (key === DEPOT) add("CentralStorage", [7.9, 1, 4], { rotation: BACK, ends: [input] });
-  else add("StorageContainerMk1", [8, 1, 4], { rotation: TURNED, ends: [input, { name: "Output1", pipe: false, ...(key === STACK && { to: ["2", "ConveyorAny0"] }) }] });
+  else add("StorageContainerMk1", [8, 1, 4], { rotation: TURNED, ends: [input, { name: "Output1", pipe: false, to: ["2", "ConveyorAny0"] }] });
   add("ConveyorBeltMk" + MARK, [0, 2, 4], {
     path: [
       [0, 0, 0],
@@ -80,21 +86,62 @@ export function storageSource(key = STORAGE): Source {
     });
     add("CentralStorage", [8, 5, 4], { rotation: TURNED, ends: [{ name: "Input0", pipe: false, to: ["2", "ConveyorAny1"] }] });
   }
+  if (key === STORAGE)
+    add("ConveyorBeltMk" + MARK, [12, 2, 4], {
+      path: [
+        [0, 0, 0],
+        [4, 0, 0],
+      ],
+      ends: [
+        { name: "ConveyorAny0", pipe: false, to: ["0", "Output1"] },
+        { name: "ConveyorAny1", pipe: false },
+      ],
+    });
   for (const x of [4, 12]) add("Foundation_8x1_01", [x, 0.5, 4]);
-  const name = key === DEPOT ? DEPOT_NAME : key === STACK ? STACK_NAME : STORAGE_NAME,
+  const name = key === DEPOT ? DEPOT_NAME : STORAGE_NAME,
     blueprint: Blueprint = { name, description: "", designer: [2, 1, key === STACK ? 2 : 1], cost: [], buildings, gameBuild: 0 },
     piece = pieceOf(blueprint),
     // The library does not know how high an uploader is: 4.4 m.
     top = Math.max(piece.max[1], ...buildings.map((b) => (b.type === "CentralStorage" ? b.position[1] + 4.4 : 0))),
-    max: Source["piece"]["max"] = [piece.max[0], top, piece.max[2]];
-  // Only what comes in from outside is an opening.
-  return { key, name, blueprint, piece: { ...piece, max, ports: piece.ports.filter((q) => !q.out).map((q) => ({ ...q, sink: true, stores: true })) } };
+    raised = ([x, , z]: Source["piece"]["max"]): Source["piece"]["max"] => [x, top, z],
+    max = raised(piece.max),
+    tight = { ...piece.tight, max: raised(piece.tight.max) };
+  return { key, name, blueprint, piece: { ...piece, max, tight, ports: piece.ports.map((q) => (q.out ? q : { ...q, sink: true, stores: true })) } };
+}
+/** The container of a stack, with the lift to what is on it, or the uploader on it. All openings of the container are still there. */
+export function stackPart(key: typeof BELOW | typeof ONTOP): Source {
+  const { blueprint, piece } = storageSource(STACK),
+    { name, piece: own } = storageSource(key === BELOW ? STORAGE : DEPOT),
+    isTop = (b: Building) => b.type === "CentralStorage",
+    buildings = blueprint.buildings
+      .filter((b) => isTop(b) !== (key === BELOW))
+      .map((b) => (isTop(b) ? { ...b, position: [b.position[0], 0, b.position[2]] as Building["position"] } : b));
+  return {
+    key,
+    name,
+    blueprint: { ...blueprint, name, buildings },
+    piece:
+      key === BELOW
+        ? { ...own, max: [own.max[0], ON_TOP, own.max[2]] }
+        : {
+            ...piece,
+            max: [piece.max[0], piece.max[1] - ON_TOP, piece.max[2]],
+            tight: { min: piece.min, max: [piece.max[0], piece.max[1] - ON_TOP, piece.max[2]] },
+            ports: [],
+            slab: 0,
+          },
+  };
 }
 /** If this sink or this storage takes an item. */
 export const sinksIt = (s: Source, item: string) => isSink(s) && (isStorage(s.key) ? !isFluid(item) : sinkPoints(item) > 0);
 
 /** The items that come to a sink, each one once. */
 export const sunkAt = (plan: Plan, id: string) => [...new Set(plan.links.filter((l) => l.to === id).map((l) => l.item))];
+/** The items that a container has: what comes in, and what goes out, also if nothing brings it yet. */
+export function storedAt(plan: Plan, { id, source, sends }: Place): string[] {
+  if (!passesOn(source)) return [];
+  return [...new Set([...sunkAt(plan, id), ...plan.links.filter((l) => l.from === id).map((l) => l.item), ...Object.keys(sends ?? {})])];
+}
 /**
  * How much of each item a sink or a storage asks for in a minute: the rates that the person set. If the person set points, the items without a rate
  * bring the rest of them, all with the same rate.

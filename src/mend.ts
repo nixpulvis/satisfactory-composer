@@ -1,7 +1,8 @@
 // Makes a plan from outside safe to use. A link or a file can be damaged, or somebody changed it by hand, and one bad number must not stop the page.
 import type { OwnFile } from "./loaders.ts";
+import { DEPOT, STACK, STORAGE, sunkAt } from "./sinks.ts";
 import { HUES, SPREAD } from "./outposts.ts";
-import { MOST_COUNT, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
+import { CARD, MOST_COUNT, newId, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
 
 /** Farther than this from the middle, nothing can be. The map of the game is about 7,500 m wide. */
 const FAR = 100_000,
@@ -88,6 +89,27 @@ export function mendParts(data: Partial<Record<keyof Parts, unknown>>): Parts {
   };
 }
 
+/** Older plans have a container and the depot on it as one place. Now they are two, with a connection for each item. */
+function splitStacks({ places, links }: Parts) {
+  for (const p of places.filter((p) => p.source === STACK)) {
+    p.source = STORAGE;
+    const items = sunkAt({ places, links }, p.id);
+    if (!items.length) continue;
+    const depot: Place = {
+      id: newId(places),
+      source: DEPOT,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      turn: p.turn,
+      ...(p.in && { in: p.in }),
+      ...(p.node && { node: [p.node[0] + CARD.w + CARD.gap, p.node[1]] }),
+    };
+    places.push(depot);
+    for (const item of items) links.push({ id: newId(links), from: p.id, fromPort: "", to: depot.id, toPort: "", item });
+  }
+}
+
 /** The plan in some text. It throws if the text is not a plan. */
 export function readPlan(text: string): Plan & Parts {
   // Older plans have another name for the example.
@@ -96,6 +118,7 @@ export function readPlan(text: string): Plan & Parts {
   const parts = mendParts(data);
   // A plan can be empty, but not all of it bad.
   if (data.places.length && !parts.places.length) throw new Error("not a plan");
+  splitStacks(parts);
   // Older plans have one step for all.
   for (const o of parts.outposts) o.spread ??= isNumber(data.spread) ? data.spread : SPREAD.usual;
   return {

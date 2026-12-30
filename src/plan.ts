@@ -24,9 +24,11 @@ import {
 } from "satisfactory-blueprint-viewer/plan";
 import { gatesIn, hasRate, solverGates, type Gate } from "./gates.ts";
 import { recipeOf } from "./machines.ts";
+import { pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
-import { asksOf, isSink, sinkWithRoom, sinksIt, sunkAt, whyNotSunk } from "./sinks.ts";
+import { asksOf, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, whyNotSunk } from "./sinks.ts";
 import { filled, sizeOf, space } from "./stack.ts";
+import { asOne, putOnTop } from "./stacked.ts";
 import type { Vec3 } from "./router.ts";
 import { bundlesAt, isOpen, outpostOf, pathTo, shownAs, tradeOf, type Bundle, type Level } from "./outposts.ts";
 
@@ -167,6 +169,8 @@ export interface Short {
   can: number;
   /** The rates of outposts that are too low for it. */
   gates: Gate[];
+  /** The containers on the way that take too little, because of a rate that the person set. */
+  stores: Held[];
   /** rate is what it must make in a minute, if its own output is what holds the goal back. */
   by: { id: string; copies: number; speed: number; rate?: number }[];
 }
@@ -199,7 +203,16 @@ export const limitText = (p: Place, output = false) =>
 /** How much of a place makes the output that the person set. */
 export const outputRun = ({ goal }: Place, { piece: { net } }: Source) => (goal && !goal.most && net[goal.item] > 0 ? goal.rate / net[goal.item] : undefined);
 
-export function work(plan: Plan, sources: Sources): Result {
+export function work(real: Plan, sources: Sources): Result {
+  const first = pastStorage(real, sources);
+  // What a container asks for is all that comes to it. Thus the part that it keeps is known only after the others have theirs.
+  if (!first.held.length) return solved(real, first, sources);
+  const { flows } = solved(real, first, sources);
+  return solved(real, pastStorage(real, sources, flows), sources);
+}
+/** Solve a plan where the containers are only at the ends, and put what goes through them back. */
+function solved(real: Plan, past: Past, sources: Sources): Result {
+  let { plan } = past;
   const places = plan.places.filter((p) => sources.has(p.source)),
     gates = gatesIn(plan),
     /** If a connection goes out of the outpost of a rate. */
@@ -256,12 +269,13 @@ export function work(plan: Plan, sources: Sources): Result {
     })),
     /** What each sink or storage asks for is an end of its own, which needs all of it. */
     asks = places.flatMap((p) => Object.entries(asksOf(plan, p) ?? {}).map(([item, rate]) => ({ id: `ask ${p.id} ${item}`, place: p.id, item, rate }))),
+    caps = [...extra.caps, ...past.caps],
     links = [...plan.links.map((l) => ({ ...l, to: asks.find((q) => q.place === l.to && q.item === l.item)?.id ?? l.to, first: early.has(l.id) })), ...extra.links],
     all = [...stops, ...extra.stops, ...asks.map(({ id, item, rate }) => ({ id, piece: { net: { [item]: -rate, [id]: rate } }, goal: { item: id, rate } }))],
     /** Who gets an item that a place has left over. */
     usersOf = (p: Place, item: string) =>
       s.spare[p.id][item] > 0.01 && !leaves(p, item) ? plan.links.filter((l) => l.from === p.id && l.item === item && !toSink(plan, sources, l)).map((l) => l.to) : [],
-    s = solve(all, links, extra.caps),
+    s = solve(all, links, caps),
     // Where a set output also goes to a sink, or out of an outpost, it makes all of that output, after the ends of the plan have what they get without that.
     toSinks = places.filter(
       (p) =>
@@ -282,7 +296,7 @@ export function work(plan: Plan, sources: Sources): Result {
           return !item ? { ...q, ...limit } : { ...q, ...limit, goal: own ? { item, rate: q.piece.net[item], most: true } : { item, rate: left(q, item) } };
         }),
         links,
-        extra.caps,
+        caps,
       );
     Object.assign(s, { runs, flows, needs, spare });
   };
@@ -309,12 +323,14 @@ export function work(plan: Plan, sources: Sources): Result {
   // What goes out of an outpost is left over in the plan, or goes to a sink there.
   for (const l of extra.links) {
     const out = s.flows[l.id] ?? 0,
-      gate = gates.find((g) => g.id === l.to)!,
-      sinks = plan.links.filter((q) => q.from === l.from && toSink(plan, sources, q) && leavesFrom(gate, q));
+      gate = gates.find((g) => g.id === l.to)!;
+    delete s.flows[l.id];
+    // A container that sends the item out of this outpost does that for the machines that fill it.
+    if (past.sendOut(s, l.from, gate, out)) continue;
+    const sinks = plan.links.filter((q) => q.from === l.from && toSink(plan, sources, q) && leavesFrom(gate, q));
     for (const q of sinks) s.flows[q.id] = (s.flows[q.id] ?? 0) + out / sinks.length;
     if (!sinks.length && out > 1e-6) s.spare[l.from][l.item] = (s.spare[l.from][l.item] ?? 0) + out;
     for (const q of sinks) if (out > 1e-6) s.runs[q.to] ||= 1;
-    delete s.flows[l.id];
   }
   // The solver gives all sinks the same. Those outside an outpost get no more than its rate, and those in it get the rest.
   for (const g of gates.filter((g) => g.out)) {
@@ -333,16 +349,18 @@ export function work(plan: Plan, sources: Sources): Result {
     }
   }
   for (const { id, place } of asks) if (s.runs[id] > 1e-6) s.runs[place] ||= 1;
+  past.fill(s);
   // All nodes that the person has come first, and then the clock speed.
   const copies = Object.fromEntries(places.map((p) => [p.id, copiesOf(s.runs[p.id], { clock: clock(p), have: p.limit })])),
     asked = new Map(all.map((q) => [q.id, q.goal?.rate ?? 0])),
-    low = shortfalls(all, links, s, extra.caps).map(({ id, by }): Short & { needs: Map<string, number> } => {
+    low = shortfalls(all, links, s, caps).map(({ id, by }): Short & { needs: Map<string, number> } => {
       const rate = asked.get(id)!;
       return {
         id,
         can: s.reached[id] * rate,
         needs: new Map(by.map((q) => [q.id, q.run])),
         gates: gates.filter((g) => by.some((q) => q.id === g.id)),
+        stores: past.held.filter((h) => by.some((q) => q.id === h.id)),
         by: by
           .filter((q) => places.some((p) => p.id === q.id))
           .map((q) => {
@@ -362,7 +380,7 @@ export function work(plan: Plan, sources: Sources): Result {
     }),
     outpostName = (g: Gate) => outpostOf(plan, g.outpost)!.name,
     /** Why something is not made: the limits that are too low, by the name of what has them. */
-    reasons = ({ by, gates }: Short, own?: Place) => [
+    reasons = ({ by, gates, stores }: Short, own?: Place) => [
       ...by.map((q) =>
         q.id === own?.id
           ? `it is limited to ${limitText(own)}`
@@ -372,6 +390,7 @@ export function work(plan: Plan, sources: Sources): Result {
             )}`,
       ),
       ...gates.map((g) => `${outpostName(g)} ${g.out ? "sends out" : "takes in"} only ${number(g.rate)}${unit(g.item)} of ${itemName(g.item)}`),
+      ...stores.map((h) => `${of(h.place).name} takes in only ${number(h.rate)}${unit(h.item)} of ${itemName(h.item)}`),
     ],
     tight = gates.flatMap((g): Result["tight"] => {
       const need = Math.max(...low.map((q) => q.needs.get(g.id) ?? 0)),
@@ -459,9 +478,11 @@ export function work(plan: Plan, sources: Sources): Result {
       });
     }
   }
+  // From here on, the containers are where they are.
+  plan = real;
   // All connections at one opening share its belt, and so do the copies. It gets the mark that it needs. If the fastest one is not enough, the
   // copies stand in more rows, thus only what is too much for one copy is a problem.
-  for (const p of places) {
+  for (const p of real.places.filter((p) => sources.has(p.source))) {
     delete p.most;
     for (const port of of(p.id).piece.ports) {
       const rate = rateAt(plan, p, of(p.id), port, { copies, flows: s.flows });
@@ -545,8 +566,19 @@ export function mendLinks(plan: Plan, sources: Sources) {
 /** If something can come in: the blueprint needs it, or a sink takes it. */
 export const takes = (s: Source, item: string) => s.piece.net[item] < 0 || sinksIt(s, item);
 /** The items that can go from one opening to the other. */
-export function common(a: Source, from: Port, b: Source, to: Port): string[] {
-  return Object.keys(a.piece.net).filter((i) => a.piece.net[i] > 0 && takes(b, i) && canCarry(from, i) && canCarry(to, i));
+export function common(plan: Plan, sources: Sources, p: Place, from: Port, q: Place, to: Port): string[] {
+  const b = sources.get(q.source)!;
+  return madeBy(plan, sources, p, b).filter((i) => takes(b, i) && canCarry(from, i) && canCarry(to, i));
+}
+/** What can come out of a place. A container without anything for the other one can still get what that one needs. */
+export function madeBy(plan: Plan, sources: Sources, p: Place, to?: Source): string[] {
+  const { net } = sources.get(p.source)!.piece,
+    has = storedAt(plan, p);
+  if (passesOn(p.source)) {
+    if (!to || has.some((i) => takes(to, i))) return has;
+    return Object.keys(to.piece.net).filter((i) => to.piece.net[i] < 0 && !isFluid(i));
+  }
+  return Object.keys(net).filter((i) => net[i] > 0);
 }
 /** The item at an opening in this plan. Without a connection, it is one that no connection brings to another opening. */
 export function itemAt(plan: Plan, p: Place, s: Source, port: Port): string | undefined {
@@ -675,11 +707,13 @@ interface Box extends Space {
   full: Space;
   p: Place;
 }
-const boxesOf = (plan: Plan, sources: Sources, copies: Result["copies"]): Box[] =>
-  plan.places.flatMap((p) => {
+function boxesOf(real: Plan, known: Sources, copies: Result["copies"]): Box[] {
+  const { plan, sources } = asOne(real, known);
+  return plan.places.flatMap((p) => {
     const s = sources.get(p.source);
-    return s ? [{ p, ...space(p, s, copies[p.id].copies), full: filled(p, s, copies[p.id].copies) }] : [];
+    return s ? [{ p: real.places.find((q) => q.id === p.id)!, ...space(p, s, copies[p.id].copies), full: filled(p, s, copies[p.id].copies) }] : [];
   });
+}
 /** The pairs whose buildings stand in each other. Two blueprints can share a foundation. */
 const overlaps = (boxes: Box[]) =>
   boxes.flatMap((a, i) =>
@@ -706,7 +740,7 @@ export function makeRoom(plan: Plan, sources: Sources, copies: Result["copies"],
     paths = new Map(boxes.map((b) => [b, pathTo(plan, b.p.in).map((o) => o.id)]));
   for (;;) {
     const pair = overlaps(boxes).find((q) => !meant.has(name(q)));
-    if (!pair) return;
+    if (!pair) return putOnTop(plan);
     // The outposts that have both stay open. Each other one is a piece, and so is a blueprint that is in none of the others.
     const [p, q] = pair.map((b) => paths.get(b)!),
       pieces = new Map<string, Box[]>();
@@ -847,10 +881,11 @@ export function useBeside(plan: Plan, sources: Sources, old: Set<string>, sink: 
     now = solved(plan);
   }
 }
-/** A connection that takes what is left over. */
-export const toSink = (plan: Plan, sources: Sources, l: Pick<Joint, "to" | "item">) => {
+/** A connection that takes what is left over. One to a container does not, if something after the container needs the item. */
+export const toSink = (plan: Plan, sources: Sources, l: Pick<Joint, "to" | "item">, seen: string[] = []): boolean => {
   const to = plan.places.find((p) => p.id === l.to);
-  return isSink(sources.get(to?.source ?? "")) && !asksOf(plan, to!)?.[l.item];
+  if (!to || !isSink(sources.get(to.source)) || asksOf(plan, to)?.[l.item]) return false;
+  return !isStorage(to.source) || !plan.links.some((q) => q.from === to.id && q.item === l.item && !seen.includes(q.to) && !toSink(plan, sources, q, [...seen, to.id]));
 };
 /** A connection that brings back what a machine only has left, such as the water of aluminum scrap. */
 function comesBack(plan: Plan, sources: Sources, l: Joint) {
@@ -862,7 +897,12 @@ function comesBack(plan: Plan, sources: Sources, l: Joint) {
 /** The connections that go in before others with the same item: what comes back, and what a machine only has left beside its product. */
 export function goesFirst(plan: Plan, sources: Sources): Set<string> {
   const back = goesAround(plan, sources),
-    main = (l: Joint) => mainItem(sources.get(plan.places.find((p) => p.id === l.from)!.source)!) === l.item;
+    main = (l: Joint, seen: string[] = []): boolean => {
+      const { source } = plan.places.find((p) => p.id === l.from)!;
+      // What comes out of a container is what goes in.
+      if (isStorage(source)) return seen.includes(l.from) || plan.links.filter((q) => q.to === l.from && q.item === l.item).every((q) => main(q, [...seen, l.from]));
+      return mainItem(sources.get(source)!) === l.item;
+    };
   return new Set([
     ...back,
     ...plan.links.filter((l) => !main(l) && !toSink(plan, sources, l) && plan.links.some((q) => q.to === l.to && q.item === l.item && !back.has(q.id) && main(q))).map((l) => l.id),
@@ -1009,7 +1049,10 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
     return rowsHeight(t.in.size, t.out.size);
   }
   // The last row is for any other item.
-  if (isSink(sources.get(p.source))) return rowsHeight(sunkAt(plan, id).length + 1, 0);
+  if (isSink(sources.get(p.source))) {
+    const has = storedAt(plan, p).length;
+    return passesOn(p.source) ? rowsHeight(has + 1, Math.max(1, has)) : rowsHeight(sunkAt(plan, id).length + 1, 0);
+  }
   const { piece, missing } = sources.get(p.source)!;
   if (missing) return rowsHeight(knownItems(piece, false).length, knownItems(piece, true).length);
   const v = Object.values(piece.net),

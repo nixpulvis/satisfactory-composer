@@ -50,6 +50,8 @@ export interface Card {
   empty?: string;
   /** A sink also takes items that it does not have yet, and so does the output of an outpost. */
   accepts?(item: string): boolean;
+  /** A container also gives items that nothing brings to it yet. */
+  gives?(item: string): boolean;
 }
 export interface Wire {
   id: string;
@@ -324,9 +326,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     c.id !== end.id &&
     // What only comes in and goes out again has nothing to do in the outpost.
     !(c.kind === "gate" && card(end.id)?.kind === "gate") &&
-    ((end.out ? c.inputs : c.outputs).some((s) => fits(end, s)) || (end.out && !!c.accepts?.(end.item)));
+    ((end.out ? c.inputs : c.outputs).some((s) => fits(end, s)) || (!!end.item && !!(end.out ? c.accepts : c.gives)?.(end.item)));
   /** If an input or an output is for the item of a connection. */
-  const fits = (end: End, { item }: { item: string }) => item === end.item || (!end.item && !end.out && !!card(end.id).accepts?.(item));
+  const fits = (end: End, { item }: { item: string }) => !!item && (item === end.item || (!end.item && !!(end.out ? card(end.id).gives : card(end.id).accepts)?.(item)));
   function pull(e: PointerEvent, end: End) {
     if (e.button) return;
     e.stopPropagation();
@@ -337,9 +339,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       under = (p: PointerEvent) => at(p, ".card")?.dataset.id,
       /** If the connection can go to this input or output of a card. */
       takesAt = (id: string, h: HTMLElement) =>
-        takes(end, card(id)) && (h.dataset.out === "1") !== end.out && (fits(end, { item: h.dataset.item! }) || (end.out && !h.dataset.item)),
-      /** An output that goes to this sink already. */
-      has = (id: string, h: HTMLElement) => !end.item && links.some((l) => l.from === id && l.to === end.id && l.item === h.dataset.item),
+        takes(end, card(id)) && (h.dataset.out === "1") !== end.out && (fits(end, { item: h.dataset.item! }) || (!!end.item && !h.dataset.item)),
+      /** What is connected to this sink or this container already. */
+      has = (id: string, h: HTMLElement) => !end.item && links.some((l) => l[end.out ? "to" : "from"] === id && l[end.out ? "from" : "to"] === end.id && l.item === h.dataset.item),
       /** What the connection goes to if the person lets go here: one input or output, or else the whole card. */
       target = (p: PointerEvent) => {
         const id = under(p),
@@ -478,7 +480,13 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   function draw(c: Card, on: boolean) {
     const end = (s: Side, out: boolean) => {
         const e: End = { id: c.id, item: s.item, out },
-          title = c.fixed ? s.name : !s.item ? "Drag to choose what comes in" : out ? `Drag to choose where the ${s.name} goes` : `Drag to choose where the ${s.name} comes from`,
+          title = c.fixed
+            ? s.name
+            : !s.item
+              ? `Drag to choose what ${out ? "goes out" : "comes in"}`
+              : out
+                ? `Drag to choose where the ${s.name} goes`
+                : `Drag to choose where the ${s.name} comes from`,
           // Only the square starts a connection. The rest moves the card.
           dot = el(
             "button",
