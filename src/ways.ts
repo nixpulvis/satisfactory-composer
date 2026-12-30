@@ -751,6 +751,8 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         part: Vec2 = parts ? [t[0] - e.to.out[0] * PART, t[1] - e.to.out[1] * PART] : t,
         low = feet[1][1];
       if (parts) for (const o of every) lay(o, [feet[1], [part[0], low, part[1]]], true);
+      // The next lift of the belt can't stand right beside the one from the deck.
+      else nodes.push({ links: [], at: feet[1], merges: false });
       for (const o of laid) if (o.link === l) o.start = true;
       const land = (o: Strand) => {
         const { to } = ends(o)!,
