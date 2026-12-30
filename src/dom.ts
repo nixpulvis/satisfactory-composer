@@ -73,6 +73,28 @@ export function svg<K extends keyof SVGElementTagNameMap>(tag: K, props: Record<
   return e;
 }
 
+export const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform);
+/** A press with the right button. On a Mac, Control and a click is the same. */
+export const isRight = (e: PointerEvent) => e.button === 2 || (MAC && e.button === 0 && e.ctrlKey);
+/**
+ * A right click here is ours, so the menu of the browser stays closed. On Windows it comes only when the button goes up, and then something
+ * else can be below the mouse already.
+ */
+export function noMenu() {
+  const done = new AbortController(),
+    once = { capture: true, signal: done.signal };
+  addEventListener(
+    "contextmenu",
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      done.abort();
+    },
+    once,
+  );
+  for (const type of ["pointerdown", "keydown"]) addEventListener(type, () => done.abort(), once);
+}
+
 /** Follow a pointer until the person lets go. move gets only a real move, not the small one of a press. */
 export function follow(e: PointerEvent, move: (q: PointerEvent) => void, done: (q: PointerEvent, moved: boolean, stopped: boolean) => void) {
   let moved = false;

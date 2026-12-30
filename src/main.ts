@@ -48,7 +48,7 @@ import {
 } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
 import { openChooser, type Choice, type Facts } from "./chooser";
-import { $, el, follow, hoverPanel, openDialog, pullLine, splitButton, type Child } from "./dom";
+import { $, el, follow, hoverPanel, isRight, MAC, openDialog, pullLine, splitButton, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
   GATE,
@@ -398,6 +398,8 @@ let plan: Plan = { places: [], links: [] },
   wire: string | undefined,
   /** The numbers of the whole factory show. */
   summary = false,
+  /** The person opened the details. What they choose then shows there. Without this, a press only chooses. */
+  detailed = false,
   /** The opening that waits for its other end. */
   joining: { place: string; port: Port } | undefined;
 const past: string[] = [],
@@ -586,6 +588,7 @@ interface Visit {
   next: string[];
   open?: string;
   chosen?: string;
+  detailed: boolean;
   later: (() => void)[];
   look: () => void;
 }
@@ -617,18 +620,19 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
         next: next.splice(0),
         open,
         chosen,
+        detailed,
         later: later.splice(0),
         look: graph.look(),
       };
     },
     async enter(visit, text) {
       pick();
-      summary = false;
+      summary = detailed = false;
       open = inside = undefined;
       if (visit) {
         await bringFrom(visit.files.map(([, f]) => f));
         putMissing(visit.plan, ...parsed(visit.past, visit.next));
-        ({ open, chosen } = visit);
+        ({ open, chosen, detailed } = visit);
         later.push(...visit.later);
         change(() => mendLinks((plan = visit.plan), sources), false);
         past.push(...visit.past);
@@ -656,8 +660,7 @@ interface Copied extends Clip {
 const levelNow = () => `${tabs.id()} ${open ?? ""}`;
 /** The last copy of this page, for screens without keys. */
 let copied: string | undefined;
-const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform),
-  COPY = MAC ? "⌘C" : "Ctrl+C",
+const COPY = MAC ? "⌘C" : "Ctrl+C",
   PASTE = MAC ? "⌘V" : "Ctrl+V";
 function copyChosen() {
   const ids = chosen ? [chosen] : many;
@@ -861,7 +864,13 @@ function pick(...ids: string[]) {
   many = ids.length > 1 ? ids : [];
   wire = joining = part = undefined;
 }
-/** The person pressed something in a view. A press on nothing closes the details. */
+/** Close the details. What the person chose stays, so that they can move it, but not if it is what the views show. */
+function closeDetails() {
+  summary = detailed = false;
+  if (chosen && (chosen === inside || chosen === open)) pick();
+  show();
+}
+/** The person pressed something in a view. This only chooses it. A press on nothing closes the details. */
 function pressOn(ids: string[], way?: string) {
   summary = false;
   pick(...ids);
@@ -920,6 +929,7 @@ function moveTo(ids: string[], where: string, choose = true) {
 /** The person gives a new outpost its name. The field for it is in Plan. */
 function nameOutpost() {
   tab = "Plan";
+  detailed = true;
   showDetails();
   $("outpost-name").focus();
 }
@@ -1774,6 +1784,7 @@ function showNumbers() {
   const id = inside ?? open;
   pick(...(id ? [id] : []));
   summary = !id;
+  detailed = true;
   show();
 }
 function show() {
@@ -1803,7 +1814,16 @@ function show() {
 }
 /** What the open details are about. */
 let about = "";
-/** The details of what the person chose, or the numbers of the factory if they opened those. Without both, nothing covers the views. */
+/** What the person chose, in a few words. */
+function chosenText() {
+  if (chosen) return outpostOf(plan, chosen)?.name ?? sourceOf(byId(chosen)).name;
+  if (wire) return itemName(bundles.find((b) => b.id === wire)!.item);
+  return `${many.length} chosen`;
+}
+/**
+ * The details of what the person chose, or the numbers of the factory if they opened those. Until the person opens them, there is only a button
+ * for them. They are in the page before that, because the keys press their buttons.
+ */
 function showDetails() {
   typed = false;
   const { activeElement: at } = document,
@@ -1814,7 +1834,11 @@ function showDetails() {
   if (empty || parts.length) summary = false;
   $("chosen").replaceChildren(...parts);
   $("total").replaceChildren(...(summary ? total() : []));
-  $("details").hidden = !parts.length && !summary;
+  // The next thing that the person chooses must not open them.
+  detailed &&= !!parts.length || summary;
+  $("details").hidden = !detailed;
+  $("more").hidden = detailed || !parts.length;
+  $("more").firstElementChild!.textContent = parts.length ? chosenText() : "";
   if (focus && !at!.isConnected) document.getElementById(focus)?.focus();
   // Details that open start at the top. A change in open details keeps what the person looks at.
   const now = $("details").hidden ? "" : JSON.stringify([tabs.id(), summary, chosen, many, wire]);
@@ -1853,11 +1877,12 @@ const powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.i
   isSingle = (p: Place) => !!recipeOf(p.source) || !!mineOf(p.source) || p.source === SINK || isStorage(p.source);
 
 // ---- The graph ----
+/** The rates of the input and the output are those of the open outpost. */
+const ofGate = (id: string) => (id === GATE.in || id === GATE.out ? open! : id);
 const graph = createGraph($("graph"), {
   choose(ids) {
     if (inside) pressPart(ids[0]);
-    // The rates of the input and the output are those of the open outpost.
-    else pressOn(ids.map((id) => (id === GATE.in || id === GATE.out ? open! : id)));
+    else pressOn(ids.map(ofGate));
   },
   chooseWire(id) {
     if (inside) return;
@@ -1865,8 +1890,13 @@ const graph = createGraph($("graph"), {
     wire = id;
     show();
   },
-  cut: (id) => inside || cut(id),
-  // Only a click opens the details, thus a drag chooses nothing.
+  details(id, isWire) {
+    detailed = true;
+    // With several chosen, the details are for all of them.
+    if (isWire ? wire === id : many.includes(id)) show();
+    else pressOn(isWire ? [] : [ofGate(id)], isWire ? id : undefined);
+  },
+  // Only a press chooses, thus a drag chooses nothing.
   move(moved) {
     const one = openBlueprint();
     if (one) {
@@ -2235,6 +2265,33 @@ type Pressed = { id: string } | { way: string };
 let spot: { x: number; y: number; list: Pressed[] } | undefined;
 const isPressed = (q: Pressed) => ("way" in q ? wire === q.way : chosen === q.id),
   isThere = (q: Pressed) => ("way" in q ? bundles.some((b) => b.id === q.way) : !!byId(q.id) || !!outpostOf(plan, q.id));
+/** All that is below the pointer. The first one is on top. */
+function allBelow(ray: THREE.Ray) {
+  const found = placesBelow(ray),
+    line = wayBelow(ray),
+    ground = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()),
+    // The outposts on this point of the ground. The one on top is the first.
+    under = ground ? areas.filter((a) => a.box.containsPoint(ground.clone().setY(-0.5))).reverse() : [],
+    here: Pressed[] = [...found.map((q) => ({ id: q.place.id })), ...(line ? [{ way: line }] : []), ...under.map(({ id }) => ({ id }))];
+  return { found, line, ground, under, here };
+}
+// A right click opens the details at once, of what is chosen there or else of what is on top. A drag with that button moves the view.
+$("view").addEventListener("pointerdown", (e) => {
+  if (!isRight(e)) return;
+  follow(
+    e,
+    () => {},
+    (_, moved, stopped) => {
+      if (moved || stopped || waiting || inside) return;
+      const { here } = allBelow(viewer.ray(e.clientX, e.clientY)),
+        one = here.find((q) => isPressed(q) || ("id" in q && many.includes(q.id))) ?? here[0];
+      if (!one) return;
+      detailed = true;
+      if ("id" in one && many.includes(one.id)) show();
+      else pressOn("id" in one ? [one.id] : [], "way" in one ? one.way : undefined);
+    },
+  );
+});
 function press(e: PointerEvent, ray: THREE.Ray): boolean {
   // The old model can still turn, but what it shows is not the plan.
   if (waiting) return false;
@@ -2268,15 +2325,10 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
     );
     return true;
   }
-  const found = placesBelow(ray),
-    line = wayBelow(ray),
-    ground = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()),
-    // The outposts on this point of the ground. The one on top is the first.
-    under = ground ? areas.filter((a) => a.box.containsPoint(ground.clone().setY(-0.5))).reverse() : [],
-    here: Pressed[] = [...found.map((q) => ({ id: q.place.id })), ...(line ? [{ way: line }] : []), ...under.map(({ id }) => ({ id }))],
+  const { found, line, ground, under, here } = allBelow(ray),
     has = (q?: Pressed) => !!q && !!spot?.list.some((o) => JSON.stringify(o) === JSON.stringify(q)),
     far = spot ? Math.hypot(e.clientX - spot.x, e.clientY - spot.y) : Infinity,
-    // When the details open, the view gets another size, and something else can be below the pointer. The next click there still means the same things.
+    // The pointer can move a little between two clicks. The next one still means the same things.
     same = spot && spot.list.length > 1 && spot.list.some(isPressed) && (far < 8 || (far < 24 && has(here[0]))),
     list = same ? spot!.list : here,
     now = list.findIndex(isPressed),
@@ -2592,6 +2644,7 @@ function tabbed(plan: Node[], build: Node[], nothing = "Nothing to build yet."):
           name[0],
           () => {
             tab = name;
+            detailed = true;
             $("details").scrollTop = 0;
             showDetails();
           },
@@ -3723,7 +3776,11 @@ for (const id of ["file", "folder"])
   };
 $("add").onclick = $("first").onclick = addFromList;
 $("error").onclick = () => fail();
-$("close").onclick = () => pressOn([]);
+$("close").onclick = closeDetails;
+$("more").onclick = () => {
+  detailed = true;
+  show();
+};
 $("undo").onclick = () => {
   if (tabs.canUnclose()) return tabs.unclose();
   const last = past.pop();
@@ -3905,10 +3962,11 @@ addEventListener("keydown", (e) => {
   // A question has its own keys.
   if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") {
-    // One press takes one step back: first an open menu, which closes by itself, then what is chosen, then the open blueprint or outpost.
+    // One press takes one step back: first an open menu, which closes by itself, then the details, then what is chosen, then the open blueprint or outpost.
     if (document.querySelector(":popover-open")) return;
     if (joining) stopJoining();
-    else if (part || !$("details").hidden) pressOn([]);
+    else if (detailed) closeDetails();
+    else if (part || chosen || many.length || wire) pressOn([]);
     else if ((inside || open) && !e.repeat && !document.querySelector(".chooser")) enter(levelAbove());
   }
   if ((e.target as Element).closest?.(FIELDS)) return;
@@ -3933,11 +3991,11 @@ addEventListener("keydown", (e) => {
 });
 const over = (on: boolean) => document.body.classList.toggle("over", on);
 /**
- * A press in the views can open something below the finger, such as the details. The click that a phone sends after it must not reach that.
+ * A press in the views can open something below the finger, such as the button for the details. The click that a phone sends after it must not reach that.
  * A click from the keyboard or from this page has no detail.
  */
 let inViews = false;
-const isInViews = (e: Event) => !!(e.target as Element).closest?.(".panes");
+const isInViews = (e: Event) => !!(e.target as Element).closest?.(".panes") && !(e.target as Element).closest("#more");
 addEventListener("pointerdown", (e) => (inViews = isInViews(e)), true);
 addEventListener(
   "click",
