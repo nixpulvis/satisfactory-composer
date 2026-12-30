@@ -1697,6 +1697,53 @@ await Promise.all([
       );
     }
   }),
+  visit("fingers", "", { width: 390, height: 844, isMobile: true, hasTouch: true }, async (page) => {
+    const finger = await page.context().newCDPSession(page),
+      scale = () => page.evaluate(() => visualViewport.scale),
+      middle = async (at) => {
+        const b = await page.locator(at).first().boundingBox();
+        return [b.x + b.width / 2, b.y + b.height / 2];
+      },
+      touch = (type, ...touchPoints) => finger.send("Input.dispatchTouchEvent", { type, touchPoints }),
+      // Two fingers move apart.
+      pinch = async ([x, y]) => {
+        const two = (d) => [
+          { x: x - d, y, id: 0 },
+          { x: x + d, y, id: 1 },
+        ];
+        await touch("touchStart", two(15)[0]);
+        await touch("touchStart", ...two(15));
+        for (let d = 20; d <= 80; d += 5) {
+          await touch("touchMove", ...two(d));
+          await page.waitForTimeout(16);
+        }
+        await touch("touchEnd");
+        await page.waitForTimeout(100);
+      };
+    await page.tap("#example");
+    await page.waitForSelector(".card");
+    await drawn(page, 200);
+    for (const at of ["#plans", "#summary", ".bar", "#graph"]) {
+      await pinch(await middle(at));
+      check(`fingers: a pinch does not zoom the page: ${at} ${await scale()}`, (await scale()) === 1);
+    }
+    const wide = () => page.evaluate(() => document.querySelector(".card").getBoundingClientRect().width),
+      before = await wide(),
+      [x, y] = await page.evaluate(() => {
+        const b = document.getElementById("graph").getBoundingClientRect();
+        for (let y = b.top + 60; y < b.bottom - 60; y += 10)
+          for (let x = b.left + 60; x < b.right - 60; x += 10)
+            if ([-15, 0, 15].every((d) => document.elementFromPoint(x + d, y)?.closest("#graph") && !document.elementFromPoint(x + d, y).closest(".card, .hit"))) return [x, y];
+      });
+    await pinch([x, y]);
+    check(`fingers: a pinch still zooms the graph: ${before} to ${await wide()}`, (await wide()) > before * 1.1 && (await scale()) === 1);
+    await page.tap("#add");
+    await page.waitForSelector(".chooser");
+    await pinch(await middle(".chooser"));
+    check("fingers: a pinch does not zoom the list", (await scale()) === 1);
+    // A phone waits for a second tap only where two taps can zoom.
+    check("fingers: the page allows no zoom", (await page.evaluate(() => getComputedStyle(document.documentElement).touchAction)) === "pan-x pan-y");
+  }),
   visit("pipes", "", {}, async (page) => {
     await page.click("#add");
     await page.fill(".chooser [type=search]", "Alumina Solution");
