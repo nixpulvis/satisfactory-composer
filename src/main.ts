@@ -122,6 +122,7 @@ import {
   remove,
   rowsHeight,
   rowsOf,
+  rotate,
   snap,
   takes,
   putCards,
@@ -1688,6 +1689,7 @@ const graph = createGraph($("graph"), {
   join: (end, id) => inside || joinCards(end, id),
   pull: (end, { at, to }) => inside || askFor([end], at, { node: to }),
   add: ({ at, to }) => inside || askAny(at, to),
+  above: () => Math.max(52, $("way").offsetTop + $("way").offsetHeight + 6),
 });
 /** What the graph shows now. */
 let cards: Card[] = [],
@@ -1909,6 +1911,8 @@ function views(what: string) {
   $("stage").dataset.views = what;
   $("stage").dataset.side = String(side);
   $("divide").ariaOrientation = side ? "vertical" : "horizontal";
+  // The way back is at the graph. If only the 3D model shows, it is there.
+  $(what === "model" ? "view" : "graph").after($("way"));
   for (const b of $("views").querySelectorAll("button")) {
     b.ariaPressed = String(b.value === what);
     if (b.value === "both") b.title = what !== "both" ? "" : side ? "Press again to put one view above the other" : "Press again to put the views side by side";
@@ -2596,6 +2600,7 @@ function outpostDetails(o: Outpost): Node[] {
           "div",
           { className: "actions" },
           ...(o.id === open ? [] : [keyed("Open", "O", () => enter(o.id), { className: "primary" })]),
+          ...(places.length ? [keyed("Rotate", "R", () => rotateOutpost(o.id))] : []),
           copyButton(),
           keyed("Remove", "Del", () => removeAll([o.id]), { title: "This removes the blueprints in it too." }),
         ),
@@ -2654,6 +2659,10 @@ function itemRow(p: Place, i: string, out: boolean, rate: number, more?: string)
 const byHand = (p: Place, f: (p: Place) => void) =>
   whenPlaced(() => {
     if (byId(p.id)) change(() => f(byId(p.id)));
+  });
+const rotateOutpost = (id: string) =>
+  whenPlaced(() => {
+    if (outpostOf(plan, id)) change(() => rotate(placesIn(plan, id), sources, result.copies));
   });
 const placeButtons = (p: Place) =>
   el(

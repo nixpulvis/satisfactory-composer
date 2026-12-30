@@ -1431,6 +1431,13 @@ kbd {
   #views [value="both"] {
     display: none;
   }
+  /* There is no room for both the way back and the numbers of the factory in one line. */
+  .way {
+    top: 54px;
+  }
+  .panes:has(.way:not([hidden])) .hint {
+    top: 104px;
+  }
 }
 /* On a phone, the list comes up from the bottom, above the keyboard. */
 @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {

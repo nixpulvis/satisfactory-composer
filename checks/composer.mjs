@@ -9,7 +9,7 @@ import { insideOf } from "../src/inside.ts";
 import { SPREAD } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
-import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, useBeside, work } from "../src/plan.ts";
+import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, rotate, useBeside, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, turnedOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, sinkSource, sinkWithRoom } from "../src/sinks.ts";
@@ -791,6 +791,52 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
     }
   // Each second one has the rows and floors of the person.
   check(small[0] < 0.75 * small[1], `Reflow takes ${small[0]} m² with its own stacks, and ${small[1]} m² with those of the person`);
+}
+// Places that rotate together keep their places to each other, stay on the foundations, and come back after four times. The belts still find their ways.
+{
+  const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }]));
+  for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
+  for (const start of ["Motor Assembler", "Computer", "Aluminum Ingot"]) {
+    const s = [...all.values()].find((q) => q.name.startsWith(start)),
+      item = Object.keys(s.piece.net).find((i) => s.piece.net[i] > 0),
+      end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate: 2 * s.piece.net[item] } },
+      plan = { places: [end], links: [] };
+    fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
+    const r = work(plan, all);
+    tidy(plan, all, r);
+    // All of it, and parts of it with another size and first turn.
+    for (let from = 0; from < plan.places.length; from++) {
+      const some = plan.places.slice(from),
+        spots = () => some.map(({ x, y, z, turn }) => [x, y, z, turn]),
+        middle = () =>
+          [0, 2].map((k) =>
+            ((b) => (Math.min(...b.map((q) => q.min[k])) + Math.max(...b.map((q) => q.max[k]))) / 2)(some.map((p) => space(p, all.get(p.source), r.copies[p.id].copies))),
+          ),
+        first = spots();
+      for (let i = 1; i <= 4; i++) {
+        const old = spots(),
+          was = middle(),
+          name = `${s.name} from ${from}, rotated ${i} times`;
+        rotate(some, all, r.copies);
+        const now = spots(),
+          [dx, dz] = [now[0][0] - old[0][2], now[0][2] + old[0][0]];
+        check(
+          now.every(([x, y, z, turn], k) => x === old[k][2] + dx && z === dz - old[k][0] && y === old[k][1] && turn === (old[k][3] + 1) % 4),
+          `${name}: the places to each other change`,
+        );
+        check(dx % 8 === 0 && dz % 8 === 0, `${name}: not on the foundations: ${dx}, ${dz}`);
+        check(
+          middle().every((v, k) => Math.abs(v - was[k]) <= 8),
+          `${name}: the middle goes from ${was} to ${middle()}`,
+        );
+        if (!from) {
+          check(!work(plan, all).problems.some((q) => /same space/.test(q.text)), `${name}: two are in the same space`);
+          looks(plan, all, r, name);
+        }
+      }
+      check(JSON.stringify(spots()) === JSON.stringify(first), `${s.name} from ${from}: four times is not all the way round`);
+    }
+  }
 }
 // With a rate of the person, fewer or more nodes change nothing after the mine: the nodes go faster. Without a rate, the factory uses all of them.
 {
