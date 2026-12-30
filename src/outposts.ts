@@ -60,10 +60,10 @@ export function pathTo(plan: Plan, level: Level): Outpost[] {
  * The hues of the outposts in the factory: violet, green, pink and yellow. They leave out blue, which means a blueprint, and orange, which means
  * what is chosen. After each hue there is room for the outposts in it.
  */
-export const HUES = [305, 140, 350, 92];
-/** Each level turns the hue by one step more, and makes it lighter. The steps go there and back, thus an outpost never has the color of the one around it. */
+export const HUES = [298, 138, 355, 95];
+/** Each level turns the hue by one step more, and makes it clearly lighter. The steps go there and back, thus an outpost never has the color of the one around it. */
 const STEPS = [0, 1, 2, 1],
-  TURN = 12;
+  TURN = 14;
 /** Each outpost in the factory keeps its hue. A new one gets the hue that the fewest others have. */
 export function giveHues(plan: Plan) {
   const top = (plan.outposts ?? []).filter((o) => !o.in),
@@ -75,7 +75,7 @@ export function giveHues(plan: Plan) {
 export function colorOf(plan: Plan, id: string) {
   const path = pathTo(plan, id),
     step = STEPS[(path.length - 1) % STEPS.length];
-  return fromOklch(0.68 + 0.05 * step, 0.13, HUES[path[0].hue ?? 0] + TURN * step);
+  return fromOklch(0.6 + 0.1 * step, 0.17, HUES[path[0].hue ?? 0] + TURN * step);
 }
 /** In OKLCH, colors with the same lightness look equally bright. The 3D view can't read that notation. */
 function fromOklch(light: number, chroma: number, hue: number) {

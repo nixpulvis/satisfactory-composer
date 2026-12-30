@@ -40,7 +40,7 @@ for (const o of top) {
     const next = addOutpost(small, at.id),
       [a, b] = [at, next].map((q) => hueIn(color(q))),
       far = Math.abs(((a - b + 540) % 360) - 180);
-    check(color(at) !== color(next) && far < 40, `level ${i + 2} of ${o.id}: from ${color(at)} to ${color(next)}`);
+    check(color(at) !== color(next) && far < 60, `level ${i + 2} of ${o.id}: from ${color(at)} to ${color(next)}`);
     check(b < 190 || b > 250, `level ${i + 2} of ${o.id} is blue: ${color(next)}`);
     at = next;
   }

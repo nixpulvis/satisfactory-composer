@@ -1246,7 +1246,7 @@ const FLOOR = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
   areaOf = (color: string) => {
     if (!areaLooks.has(color))
       areaLooks.set(color, {
-        floor: new THREE.MeshBasicMaterial({ color: new THREE.Color(0x26272d).lerp(new THREE.Color(color), 0.16) }),
+        floor: new THREE.MeshBasicMaterial({ color: new THREE.Color(0x26272d).lerp(new THREE.Color(color), 0.35) }),
         edge: new THREE.LineBasicMaterial({ color }),
       });
     return areaLooks.get(color)!;
