@@ -1689,6 +1689,7 @@ const graph = createGraph($("graph"), {
   join: (end, id) => inside || joinCards(end, id),
   pull: (end, { at, to }) => inside || askFor([end], at, { node: to }),
   add: ({ at, to }) => inside || askAny(at, to),
+  above: () => Math.max(52, $("way").offsetTop + $("way").offsetHeight + 6),
 });
 /** What the graph shows now. */
 let cards: Card[] = [],
@@ -1910,6 +1911,8 @@ function views(what: string) {
   $("stage").dataset.views = what;
   $("stage").dataset.side = String(side);
   $("divide").ariaOrientation = side ? "vertical" : "horizontal";
+  // The way back is at the graph. If only the 3D model shows, it is there.
+  $(what === "model" ? "view" : "graph").after($("way"));
   for (const b of $("views").querySelectorAll("button")) {
     b.ariaPressed = String(b.value === what);
     if (b.value === "both") b.title = what !== "both" ? "" : side ? "Press again to put one view above the other" : "Press again to put the views side by side";
