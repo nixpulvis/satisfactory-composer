@@ -84,7 +84,7 @@ import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSour
 import { SINK, SINK_NAME, isSink, sinkSource, sinkWithRoom, sunkAt } from "./sinks";
 import { SPREAD, spreadOf, stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
-import { beltMark, canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, withMarks } from "./stack";
+import { beltMark, canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf, withMarks } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type ResourceLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import { sameStart, type Strand } from "./strands";
@@ -1020,13 +1020,13 @@ const shapes = new Map<string, THREE.Object3D>(),
 /** The models of a blueprint, with each set of marks, are made again when its file changes. */
 const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === source || k.startsWith(source + " ")).forEach((k) => shapes.delete(k));
 /** The model of a blueprint, for all copies with the same belts. */
-const shapeOf = (s: Source, marks: Map<string, number>) => shapeAs([s.key, ...marks].join(" "), () => withMarks(s.blueprint, marks));
+const shapeOf = (p: Place, s: Source, marks: Map<string, number>) => shapeAs([s.key, ...marks, ...(p.turned ?? [])].join(" "), () => withMarks(turnedOf(p, s), marks));
 /** A mine has the belt that its row needs, and nothing comes from before its first node. */
 const mineShapeOf = (s: Source, mark: number, ends: { first: boolean; back: boolean; front: boolean }) =>
   shapeAs([s.key, mark, ...Object.values(ends)].join(" "), () => mineShape(s.blueprint, mark, ends));
 /** Each opening of a machine has the belt or the pipe that its row needs. */
-const machineShapeOf = (s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
-  shapeAs([s.key, ...Object.values(marks), first, last].join(" "), () => machineShape(s.blueprint, marks, first, last));
+const machineShapeOf = (p: Place, s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
+  shapeAs([s.key, ...Object.values(marks), first, last, ...(p.turned ?? [])].join(" "), () => machineShape(turnedOf(p, s), marks, first, last, p.turned));
 /** Power goes from machine to machine, and not over poles. It is a setting of the app, and not of a plan. The person's own blueprints stay as they are. */
 const POWER = LIVE + " power";
 let chained = setting(POWER) === "chained";
@@ -1072,16 +1072,16 @@ function shapesOf(p: Place) {
   }
   if (s.key === SINK) {
     const mark = beltMark((sunk(p.id) / n) * stack.columns, false),
-      shape = shapeOf(s, new Map(s.blueprint.buildings.flatMap((b) => (b.path ? [[b.id, mark]] : []))));
+      shape = shapeOf(p, s, new Map(s.blueprint.buildings.flatMap((b) => (b.path ? [[b.id, mark]] : []))));
     return () => shape;
   }
   const machine = !!recipeOf(s.key),
     inner = machine ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed);
   return (i: number) => {
-    if (inner) return shapeOf(s, new Map([...inner, ...marksIn(s, stack, i, (port) => rate.get(port)!)]));
+    if (inner) return shapeOf(p, s, new Map([...inner, ...marksIn(s, stack, i, (port) => rate.get(port)!)]));
     const column = i % stack.columns,
       marks = Object.fromEntries(s.piece.ports.map((q) => [q.id, beltMark(rate.get(q)! * stack.carries(q, i), q.pipe)]));
-    return machineShapeOf(s, marks, !column, column === stack.columns - 1 || i === n - 1);
+    return machineShapeOf(p, s, marks, !column, column === stack.columns - 1 || i === n - 1);
   };
 }
 /** What to build: everything, what the blueprints bring, and what a person adds to them by hand. */
@@ -2552,8 +2552,9 @@ function severalDetails(): Node[] {
 function buildFor(places: Place[]): Node[] {
   const has = new Set(places.map((p) => p.id)),
     changed = places.flatMap((p): [Child, string][] => {
-      const { marks } = changesOf(p, sourceOf(p), result.copies[p.id].copies);
-      return marks.length ? [[button(sourceOf(p).name, () => goTo(p.id)), marks.join(", ")]] : [];
+      const { marks, list } = changesOf(p, sourceOf(p), result.copies[p.id].copies);
+      const all = [...marks, ...(p.turned && list.length ? ["other end"] : [])];
+      return all.length ? [[button(sourceOf(p).name, () => goTo(p.id)), all.join(", ")]] : [];
     });
   return [
     ...toBuild(places),
@@ -2563,7 +2564,9 @@ function buildFor(places: Place[]): Node[] {
     ),
     ...(changed.length
       ? [
-          changesTitle(["Each row is a blueprint, and the Mk. that some of its belts or pipes need in place of the one in the file. Press a name to see which."]),
+          changesTitle([
+            "Each row is a blueprint, and the Mk. that some of its belts or pipes need in place of the one in the file. Other end is for one with an input that comes in at its other end. Press a name to see which.",
+          ]),
           el("div", { id: "to-change" }, ul(changed)),
         ]
       : []),
@@ -2858,6 +2861,7 @@ function changesOf(p: Place, s: Source, copies: number): { marks: string[]; list
         start += q.copies;
         return text;
       });
+      if (p.turned?.includes(lane.port.id)) texts.push("other end");
       return texts.length ? [[portName(p, lane.port), texts.join(", ")] as [string, string]] : [];
     });
   return { marks: [...marks].sort(), list };
@@ -2870,6 +2874,7 @@ function changes(p: Place, s: Source, copies: number): Node[] {
   const title = changesTitle([
     "Each row is an input or output of the blueprint, and the Mk. that its belts or pipes need in place of the one in the file.",
     "The numbers in brackets are the copies in a row, counted from the opening. Without them, it is all copies.",
+    "Other end: the items come in at the other end of the row, because that is much shorter. Turn the splitters of this input around (180°), and build its belts in the other direction.",
   ]);
   return [title, el("div", { id: "changes" }, ul(list))];
 }

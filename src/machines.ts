@@ -198,7 +198,16 @@ export function machineSource(key: string): Source | undefined {
       const last = parts.at(-1)!;
       join(last.b, last.far, body, end, pipe);
       // The items come in at the start of the row, and go out at its end. The belts get the level that they need.
-      ports.push({ id, out, pipe, at: [out ? W : 0, y, z], end: [(out ? after : before).id, out ? stop : start], items: [item], most: (pipe ? PIPES : BELTS).at(-1)! });
+      ports.push({
+        id,
+        out,
+        pipe,
+        at: [out ? W : 0, y, z],
+        end: [(out ? after : before).id, out ? stop : start],
+        items: [item],
+        most: (pipe ? PIPES : BELTS).at(-1)!,
+        ...(!out && !pipe && { turns: true }),
+      });
     }
   });
   const name = machineName(recipe),
@@ -222,10 +231,16 @@ export function machineSource(key: string): Source | undefined {
   };
 }
 
-/** The model of one machine of a row. marks has the belt or the pipe of each opening. No belt goes past the ends of the row, and the first machine needs no merger. */
-export function machineShape(blueprint: Blueprint, marks: Record<string, number>, first: boolean, last: boolean): Blueprint {
+/**
+ * The model of one machine of a row. marks has the belt or the pipe of each opening, and turned the inputs that come in at the other end. No
+ * belt goes past the ends of the row, and the first machine needs no merger.
+ */
+export function machineShape(blueprint: Blueprint, marks: Record<string, number>, first: boolean, last: boolean, turned: string[] = []): Blueprint {
   const markOf = (b: Building) => Object.entries(marks).find(([id]) => b.id.startsWith(id + " "))?.[1],
-    gone = new Set(blueprint.buildings.flatMap((b) => ((first && /^out .* before$/.test(b.id)) || (last && /^in .* after$/.test(b.id)) ? [b.id] : [])));
+    isTurned = (b: Building) => turned.some((id) => b.id.startsWith(id + " ")),
+    /** The end of a line that leads nowhere. */
+    isLoose = (b: Building) => (first && /^out .* before$/.test(b.id)) || (isTurned(b) ? first && / before$/.test(b.id) : last && /^in .* after$/.test(b.id)),
+    gone = new Set(blueprint.buildings.filter(isLoose).map((b) => b.id));
   return {
     ...blueprint,
     buildings: withoutLoneMergers(

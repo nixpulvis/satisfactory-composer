@@ -1,6 +1,6 @@
 // The copies of a place, as a stack of the library. A place without rows and floors is one row on the ground.
 import { markOf, withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
-import { BELTS, Stack, canHaveRows as fitsRows, flowsOf, lanesOf, markFor, type Gate, type Lane, type Port, type Spot } from "satisfactory-blueprint-viewer/plan";
+import { BELTS, Stack, canHaveRows as fitsRows, flowsOf, lanesOf, markFor, turnLanes, type Gate, type Lane, type Port, type Spot } from "satisfactory-blueprint-viewer/plan";
 import { mineOf } from "./mines.ts";
 import type { Vec3 } from "./router.ts";
 import type { Place, Source } from "./plan.ts";
@@ -40,7 +40,7 @@ export function stackOf(p: Place, s: Source, copies: number) {
   const { rows = 1, floors = 1 } = (canStack(s) && p.stack) || {},
     least = Math.ceil(copies / longest(p)),
     size = canHaveRows(s) ? { rows: Math.max(rows, Math.ceil(least / floors)), floors } : { rows: 1, floors: Math.max(floors, least) };
-  return new (inFront(p, copies) ? FrontRow : Stack)(s.piece, { copies, ...size, most: p.most, at: [p.x, p.y, p.z], turns: p.turn, back: p.back });
+  return new (inFront(p, copies) ? FrontRow : Stack)(s.piece, { copies, ...size, most: p.most, at: [p.x, p.y, p.z], turns: p.turn, back: p.turned ?? p.back });
 }
 /** The place of a point of a blueprint in the plan. */
 export const toWorld = (p: Place, s: Source, point: Vec3, spot?: Spot) => stackOf(p, s, 1).toWorld(point, spot);
@@ -58,6 +58,14 @@ export function lanesIn({ blueprint, piece }: Source): Lane[] {
   if (!found.has(blueprint)) found.set(blueprint, lanesOf(blueprint, piece.ports));
   return found.get(blueprint)!;
 }
+/** The blueprint as this place needs it, with the lanes of its turned inputs the other way round. */
+export const turnedOf = (p: Place, s: Source): Blueprint =>
+  p.turned
+    ? turnLanes(
+        s.blueprint,
+        lanesIn(s).filter(({ port }) => p.turned!.includes(port.id)),
+      )
+    : s.blueprint;
 /** The mark of a belt, a lift or a pipe in the file that a person builds the blueprint from. */
 export const builtMark = (s: Source, b: Building) => s.built ?? markOf(b);
 /** The blueprint with exactly these marks, faster or slower than in its file. Where nothing tells the rate, it stays as it is. */

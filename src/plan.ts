@@ -51,6 +51,8 @@ export interface Place {
   back?: boolean;
   /** Only for a mine: the row sends its items out at the side that the miners look to, from its last node. The page finds this too. */
   front?: boolean;
+  /** The inputs, by their ids, that take their items at the other end of the row. A person must turn their splitters in the blueprint. The page finds these too. */
+  turned?: string[];
   /**
    * How its copies stand. The columns follow from the number of copies. Without it, all are in one row on the ground. auto is a choice of the
    * page, which a new layout can change.

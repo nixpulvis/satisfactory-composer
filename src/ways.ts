@@ -197,24 +197,51 @@ export function tangled(plan: Plan, sources: Sources, result: Result, { ways, st
   return n;
 }
 
-/** Each mine sends its items out where that gives the shortest belts: at one of the ends of its row, or at the front of its last node. The usual end stays if there is almost no difference. */
-export function chooseEnds(plan: Plan, sources: Sources, result: Result) {
+/** How much shorter the belts must be, in meters, so that a person turns the splitters of an input for it. */
+const WORTH = 8;
+
+/**
+ * Each mine sends its items out where that gives the shortest belts: at one of the ends of its row, or at the front of its last node. An input
+ * takes them at the other end of its row if that is much shorter. The usual end stays if there is almost no difference.
+ * It returns the ways of all belts and pipes.
+ */
+export function chooseEnds(plan: Plan, sources: Sources, result: Result): Ways {
+  const length = (links: Joint[]) => [...waysOf({ ...plan, links }, sources, result).ways.values()].reduce((sum, w) => sum + w.length, 0);
   for (const p of plan.places) {
-    p.back = p.front = undefined;
+    p.back = p.front = p.turned = undefined;
     const links = plan.links.filter((l) => l.from === p.id);
     if (!links.length || !mineOf(p.source)) continue;
     // Only one row can send its items out at the front, because the next row would stand there.
     const choices = oneRow(p, result.copies[p.id].copies) ? [{}, { back: true }, { front: true }, { back: true, front: true }] : [{}, { back: true }],
-      set = ({ back, front }: Pick<Place, "back" | "front">) => Object.assign(p, { back, front }),
-      length = () => [...waysOf({ ...plan, links }, sources, result).ways.values()].reduce((sum, w) => sum + w.length, 0);
+      set = ({ back, front }: Pick<Place, "back" | "front">) => Object.assign(p, { back, front });
     let [best, least] = [choices[0], Infinity];
     for (const c of choices) {
       set(c);
-      const l = length();
+      const l = length(links);
       if (l <= least - 4) [best, least] = [c, l];
     }
     set(best);
   }
+  // The inputs come after all mines, because these need no turned splitters.
+  for (const p of plan.places)
+    for (const port of sources.get(p.source)!.piece.ports) {
+      const links = plan.links.filter((l) => l.to === p.id && l.toPort === port.id);
+      if (!port.turns || !links.length) continue;
+      const usual = p.turned,
+        least = length(links) - WORTH;
+      p.turned = [...(usual ?? []), port.id];
+      if (length(links) > least) p.turned = usual;
+    }
+  const ways = waysOf(plan, sources, result),
+    turned = plan.places.filter((p) => p.turned).map((p) => [p, p.turned] as const),
+    knots = turned.length && tangled(plan, sources, result, ways);
+  if (!knots) return ways;
+  // Alone, each of these belts is better there, but together they are in the way of each other. Then all inputs stay at the usual end, if that helps.
+  for (const [p] of turned) p.turned = undefined;
+  const usual = waysOf(plan, sources, result);
+  if (tangled(plan, sources, result, usual) < knots) return usual;
+  for (const [p, ids] of turned) p.turned = ids;
+  return ways;
 }
 
 /** tries is how many belts get another way at most, if some are in the way of each other. */

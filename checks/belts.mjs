@@ -1,13 +1,13 @@
 // Large factories, where one belt or pipe is not enough for a connection.
 import { isFluid, itemName, markFor, pieceOf } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
-import { SPREAD, arrange } from "../src/arrange.ts";
+import { SPREAD } from "../src/arrange.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { fill, makersOf, work } from "../src/plan.ts";
 import { space } from "../src/stack.ts";
 import { waysOf } from "../src/ways.ts";
-import { check, finish, looks, near } from "./looks.mjs";
+import { check, finish, looks, near, tidy } from "./looks.mjs";
 
 // More than one belt can carry: the copies stand in more rows or floors, and each part has a belt of its own to what it joins.
 {
@@ -35,7 +35,7 @@ import { check, finish, looks, near } from "./looks.mjs";
         const name = `${rate} of ${start}, ${way ?? "with resource lines"}, step ${spread}`;
         plan.spread = spread;
         for (const l of plan.links) l.way = way;
-        arrange(plan, all, work(plan, all));
+        tidy(plan, all, work(plan, all));
         const r = work(plan, all),
           found = waysOf(plan, all, r),
           { strands } = found,
@@ -76,7 +76,7 @@ if (!process.argv[2] || process.argv[2] === "machines") {
   fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : machine(i)));
   const [least, usual] = [SPREAD.least, SPREAD.usual].map((spread) => {
     plan.spread = spread;
-    arrange(plan, all, work(plan, all));
+    tidy(plan, all, work(plan, all));
     const r = work(plan, all),
       boxes = plan.places.filter((p) => !mineOf(p.source)).map((p) => space(p, all.get(p.source), r.copies[p.id].copies)),
       [w, l] = [0, 2].map((k) => Math.max(...boxes.map((b) => b.max[k])) - Math.min(...boxes.map((b) => b.min[k])));
