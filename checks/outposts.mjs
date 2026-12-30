@@ -2,7 +2,7 @@
 import { pieceOf } from "satisfactory-blueprint-viewer/plan";
 import { arrangeIn } from "../src/arrange.ts";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
-import { SPREAD, addOutpost, placesIn } from "../src/outposts.ts";
+import { HUES, SPREAD, addOutpost, colorOf, giveHues, moveInto, pathTo, placesIn } from "../src/outposts.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { fill, giveWork, makersOf, work } from "../src/plan.ts";
 import { space } from "../src/stack.ts";
@@ -22,6 +22,40 @@ const r = work(plan, all),
   inner = addOutpost(plan, outer.id),
   other = addOutpost(plan, undefined);
 check([outer, inner, other].map((o) => o.spread).join() === "1,1,1", "a new outpost has the step of where it is");
+// Colors: each outpost in the factory has a hue of its own, keeps it, and gives it to those in it, a little turned. None of them is blue.
+const small = { places: [], links: [] },
+  top = HUES.map(() => addOutpost(small, undefined)),
+  color = (o) => colorOf(small, o.id),
+  hueIn = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)),
+      most = Math.max(r, g, b),
+      wide = most - Math.min(r, g, b);
+    return (60 * (most === r ? (g - b) / wide + 6 : most === g ? (b - r) / wide + 2 : (r - g) / wide + 4)) % 360;
+  };
+giveHues(small);
+check(new Set(top.map(color)).size === HUES.length, "two outposts have the same color");
+for (const o of top) {
+  let at = o;
+  for (let i = 0; i < 5; i++) {
+    const next = addOutpost(small, at.id),
+      [a, b] = [at, next].map((q) => hueIn(color(q))),
+      far = Math.abs(((a - b + 540) % 360) - 180);
+    check(color(at) !== color(next) && far < 60, `level ${i + 2} of ${o.id}: from ${color(at)} to ${color(next)}`);
+    check(b < 190 || b > 250, `level ${i + 2} of ${o.id} is blue: ${color(next)}`);
+    at = next;
+  }
+}
+giveHues(small);
+const kept = color(top[2]);
+small.outposts = small.outposts.filter((o) => !pathTo(small, o.id).includes(top[1]));
+giveHues(small);
+check(color(top[2]) === kept, "an outpost gets another color when one goes away");
+const fresh = addOutpost(small, undefined);
+giveHues(small);
+check(fresh.hue === 1, `a new outpost does not take the free hue, but ${fresh.hue}`);
+moveInto(small, [fresh.id], top[0].id);
+giveHues(small);
+check(fresh.hue === undefined && Math.abs(hueIn(color(fresh)) - hueIn(color(top[0]))) < 40, "an outpost keeps its old hue in another one");
 for (const p of plan.places)
   if (makes(p, "Desc_Rotor")) p.in = outer.id;
   else if (makes(p, "Desc_IronIngot", "Desc_OreIron")) p.in = inner.id;

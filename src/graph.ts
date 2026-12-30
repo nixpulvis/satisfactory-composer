@@ -20,6 +20,8 @@ export interface Card {
   id: string;
   /** A mine is a machine too. A part is a machine in a blueprint: it only shows what is there. A gate stands for what is outside the open outpost. It stays where it is. */
   kind: "blueprint" | "machine" | "part" | "outpost" | "gate" | "sink";
+  /** The color of an outpost. */
+  color?: string;
   title: string;
   x: number;
   y: number;
@@ -476,6 +478,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
             ]),
       );
     n.dataset.id = c.id;
+    if (c.color) n.style.setProperty("--tone", c.color);
     n.onpointerdown = (e) => drag(e, c);
     return n;
   }
