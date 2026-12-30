@@ -1688,6 +1688,7 @@ const graph = createGraph($("graph"), {
   join: (end, id) => inside || joinCards(end, id),
   pull: (end, { at, to }) => inside || askFor([end], at, { node: to }),
   add: ({ at, to }) => inside || askAny(at, to),
+  above: () => Math.max(52, $("way").offsetTop + $("way").offsetHeight + 6),
 });
 /** What the graph shows now. */
 let cards: Card[] = [],

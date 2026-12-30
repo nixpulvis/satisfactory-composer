@@ -1537,6 +1537,24 @@ await Promise.all([
     await page.setViewportSize(size);
     await page.locator(".chooser .shut").click();
     check("phone: closes the list", !(await page.locator(".chooser").count()));
+    // The way back from an outpost and the numbers of the factory do not cover each other, nor the cards.
+    await page.locator(".card .name", { hasText: "Steel Ingot Foundry" }).click();
+    await page.locator(".card .name", { hasText: "Steel Pipe Constructor" }).click({ modifiers: ["Shift"] });
+    await page.keyboard.press("g");
+    await page.keyboard.type("Steel works");
+    await page.keyboard.press("Enter");
+    await page.locator(".card.outpost .name").dblclick();
+    for (const v of ["model", "graph"]) {
+      await page.click(`#views [value="${v}"]`);
+      await drawn(page, 200);
+      const [way, sum] = [await page.locator("#way").boundingBox(), await page.locator("#summary").boundingBox()];
+      check(`phone: the numbers do not cover the way back: ${v}`, sum.y + sum.height <= way.y);
+      const tops = await page.locator(".card:visible").evaluateAll((l) => l.map((c) => c.getBoundingClientRect().top));
+      check(
+        `phone: the way back covers no card: ${v}`,
+        tops.every((y) => y >= way.y + way.height),
+      );
+    }
   }),
   visit("pipes", "", {}, async (page) => {
     await page.click("#add");
