@@ -1977,7 +1977,8 @@ await Promise.all([
       await page.click(`#views [value="${v}"]`);
       await drawn(page, 200);
       const [way, sum] = [await page.locator("#way").boundingBox(), await page.locator("#summary").boundingBox()];
-      check(`phone: the numbers do not cover the way back: ${v}`, sum.y >= way.y + way.height);
+      check(`phone: the numbers do not cover the way back: ${v}`, sum.x >= way.x + way.width);
+      check(`phone: the numbers are on the line of the way back: ${v}`, sum.y === way.y && sum.height === 36 && way.height === 36);
       const views = await page.locator(".panes").boundingBox();
       check(`phone: the way back is at the top: ${v}`, Math.abs(way.y - views.y - 10) < 2);
       const tops = await page.locator(".card:visible").evaluateAll((l) => l.map((c) => c.getBoundingClientRect().top));
@@ -1986,6 +1987,16 @@ await Promise.all([
         tops.every((y) => y >= way.y + way.height),
       );
     }
+    // A long way back takes more than one row, with space between the lines around the names.
+    const rows = await page.evaluate(() => {
+      const way = document.querySelector("#way"),
+        more = [1, 2].map(() => way.lastChild.cloneNode(true));
+      way.append(...more);
+      const at = [...way.children].map((b) => b.getBoundingClientRect());
+      more.forEach((b) => b.remove());
+      return at.filter((b) => b.top > at[0].top).map((b) => b.top - at[0].bottom);
+    });
+    check(`phone: the rows of the way back do not touch ${rows}`, rows.length > 0 && rows.every((y) => y >= 16));
     // Also in a blueprint, where the numbers of the factory do not show.
     await page.locator(".card", { hasText: "Steel Ingot Foundry" }).getByRole("button", { name: "Open" }).click();
     for (const v of ["model", "graph"]) {
