@@ -53,12 +53,15 @@ export function recipesFor(item: string, out: boolean): { recipe: string; altern
     .sort((a, b) => a.by.map((v, i) => v - b.by[i]).find((v) => v) ?? 0)
     .map(({ recipe }) => ({ recipe, alternate: isAlternate(recipe) }));
 }
-/** The recipe that a person expects for an item: the one with its name, or the only one. If there are more, the person has to choose. */
+/**
+ * The recipe that a person expects for an item: the one with its name, or the only one. If there are more, the person has to choose. An alternate one
+ * counts only if no other recipe is for the item, such as for Compacted Coal.
+ */
 export function usualRecipe(item: string): string | undefined {
-  const all = recipesFor(item, true)
-    .filter(({ recipe: r, alternate }) => !alternate && RECIPES[r].out[0]?.[0] === item && !RECIPES[r].name.startsWith("Unpackage"))
-    .map(({ recipe }) => recipe);
-  return all.find((r) => RECIPES[r].name === itemName(item)) ?? (all.length === 1 ? all[0] : undefined);
+  const all = recipesFor(item, true).filter(({ recipe: r }) => RECIPES[r].out[0]?.[0] === item && !RECIPES[r].name.startsWith("Unpackage")),
+    base = all.filter((r) => !r.alternate),
+    list = (base.length ? base : all).map(({ recipe }) => recipe);
+  return list.find((r) => RECIPES[r].name === itemName(item)) ?? (list.length === 1 ? list[0] : undefined);
 }
 
 /** An opening of the machine that its recipe uses, and the height of its line. */
