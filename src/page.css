@@ -174,7 +174,6 @@ select {
   outline-offset: -3px;
 }
 .panes {
-  container: panes / inline-size;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -211,14 +210,11 @@ select {
   border-color: var(--or);
   color: var(--dk);
 }
-/* The way back is always first. The numbers of the plan are beside it, or below it if one line has no room for both. */
+/* The way back. */
 .top {
   position: absolute;
   inset: 10px 10px auto;
   display: flex;
-  flex-wrap: wrap;
-  align-items: start;
-  gap: 8px;
   pointer-events: none;
 }
 .top > * {
@@ -328,69 +324,6 @@ button.icon {
 }
 [data-side="true"] #views svg {
   transform: rotate(90deg);
-}
-.summary {
-  z-index: 2;
-  margin-inline-start: auto;
-  gap: 12px;
-  min-height: 36px;
-  background: #26272d;
-  border-color: #4d505c;
-}
-/* Without a box, Chrome would keep the look of a button with the pointer on it until the button comes back. */
-#summary[hidden] {
-  display: inline-flex !important;
-  visibility: hidden;
-}
-.summary span {
-  font-weight: 400;
-  color: #b3b5be;
-}
-.summary i {
-  min-width: 22px;
-  padding: 0 6px;
-  font-style: normal;
-  line-height: 22px;
-  text-align: center;
-  border-radius: 11px;
-  background: var(--or);
-  color: var(--dk);
-}
-/* In narrow views, the power goes below the output, thus the numbers fit beside the way back. A long name is cut first, then a long way back wraps. */
-@container panes (max-width: 560px) {
-  .top {
-    flex-wrap: nowrap;
-  }
-  .summary {
-    display: grid;
-    grid: auto auto / minmax(0, auto) auto;
-    flex: 0 1000 auto;
-    justify-content: end;
-    gap: 0;
-    min-width: 90px;
-    padding: 0 8px;
-    font-size: 13px;
-    line-height: 16px;
-    white-space: nowrap;
-    text-align: end;
-  }
-  .summary:has(i) {
-    min-width: 118px;
-  }
-  #summary[hidden] {
-    display: grid !important;
-  }
-  .summary b {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .summary span {
-    grid-area: 2 / 1;
-  }
-  .summary i {
-    grid-area: 1 / 2 / 3;
-    margin-inline-start: 8px;
-  }
 }
 .details {
   width: 344px;
@@ -937,21 +870,52 @@ button.open {
   display: flex;
   flex-wrap: wrap;
   /* The lines around the names take 8px of it. */
-  gap: 16px 24px;
-  /* Without the "/" before the first name of a row, which the edge of the screen would cut. */
-  clip-path: inset(-6px);
+  row-gap: 16px;
 }
 .way button {
   position: relative;
+  display: grid;
+  grid: auto auto / minmax(0, auto) auto;
+  max-width: calc(100% - 24px);
   min-height: 36px;
-  padding: 0 10px;
+  padding: 0 8px;
+  font-size: 13px;
+  line-height: 16px;
+  text-align: start;
+  white-space: nowrap;
   background: #26272d;
   border-color: #4d505c;
 }
-.way button + button::before {
+.way b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.way span {
+  grid-row: 2;
+  font-weight: 400;
+  color: #b3b5be;
+}
+/* How many things need a look. */
+.way i {
+  grid-area: 1 / 2 / 3;
+  min-width: 22px;
+  margin-inline-start: 8px;
+  padding: 0 6px;
+  font-style: normal;
+  line-height: 22px;
+  text-align: center;
+  border-radius: 11px;
+  background: var(--or);
+  color: var(--dk);
+}
+/* The "/" belongs to the name before it, thus it stays on the same row. */
+.way button:not(:last-child) {
+  margin-inline-end: 24px;
+}
+.way button:not(:last-child)::after {
   content: "/";
   position: absolute;
-  left: -16px;
+  left: calc(100% + 9px);
   color: #b3b5be;
 }
 /* As the cards: a second line around what can be open, in the color of its kind. */
@@ -959,6 +923,9 @@ button.open {
   box-shadow:
     0 0 0 2px var(--dk),
     0 0 0 4px var(--tone, #4a78a8);
+}
+.way .outpost span {
+  color: inherit;
 }
 .way .outpost {
   background: color-mix(in srgb, var(--tone) 58%, #2a2c33);

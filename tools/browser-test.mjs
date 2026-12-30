@@ -125,7 +125,7 @@ const toolsOf = (page) => {
     // The numbers show on a press, and only if nothing is chosen. This reads all of them, and closes them again.
     total = async () => {
       await shut();
-      await page.click("#summary");
+      await page.click("#way [aria-current]");
       await page.evaluate(() => document.querySelectorAll("#total details").forEach((d) => (d.open = true)));
       const plan = await text("#total");
       await half(page, "Build");
@@ -197,7 +197,7 @@ await Promise.all([
     for (let i = 0; i < 50 && (await far()) >= d; i++) await page.waitForTimeout(100);
     check("app: the wheel zooms", (await far()) < d);
     await page.locator("[data-a=reset]").dispatchEvent("click");
-    check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /Motor 10\/min\s+401\.7 MW/.test(await text("#summary")));
+    check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /^Plan 1\s+401\.7 MW$/.test(await text("#way")));
     const sum = await total();
     // The details take a part of the page, and the views get the rest.
     await press("Motor Assembler");
@@ -460,13 +460,13 @@ await Promise.all([
     check("graph: a click opens the details", await page.locator("#chosen").isVisible());
     // The details of a blueprint take the place of those of the factory, and closing them does not bring those back.
     await page.click("#close");
-    await page.click("#summary");
+    await page.click("#way [aria-current]");
     await card("Iron Plate Constructor x4").locator(".end.out span").click();
     check("graph: a click on the name of an item opens the details", (await page.locator("#chosen h2").innerText()) === "Iron Plate Constructor x4");
     await page.click("#close");
     check("graph: closing them does not go back to the factory", !(await page.isVisible("#details")));
     await card("Iron Plate Constructor x4").locator(".name").click();
-    await page.click("#summary");
+    await page.click("#way [aria-current]");
     check(
       "graph: the factory takes the place of a blueprint too",
       (await page.locator("#details h2").allInnerTexts()).join() === "Plan 1" && !(await page.locator(".card.on").count()),
@@ -515,8 +515,14 @@ await Promise.all([
       ways = [];
     for (const v of ["both", "graph", "model"]) {
       await page.click(`#views [value="${v}"]`);
-      ways.push((await way.isVisible()) && (await way.innerText()).replace(/\s+/g, " "));
+      ways.push((await way.isVisible()) && (await way.locator("b").allInnerTexts()).join(" "));
     }
+    // Each step has its power, and a press on the last one opens its details.
+    const powers = (await way.locator("span").allInnerTexts()).map(parseFloat);
+    check(`outposts: the way back has the power of each level: ${powers}`, powers.length === 2 && powers[1] > 0 && powers[1] < powers[0]);
+    await way.locator("[aria-current]").click();
+    check("outposts: the last step opens the details of the outpost", (await page.locator("#details h2").allInnerTexts()).join() === "Steel works");
+    await page.click("#close");
     check(`outposts: each view has the way back: ${ways}`, ways.length === 3 && ways.every((w) => w === "Plan 1 Steel works"));
     // The color of its level is the same in the graph and in the way back, and an outpost in it has another one.
     const tone = (e) => e.evaluate((n) => getComputedStyle(n).getPropertyValue("--tone")),
@@ -538,7 +544,7 @@ await Promise.all([
     await page.click("#undo");
     await page.click('#views [value="model"]');
     await way.locator("button").first().click();
-    check("outposts: the way back works in the 3D view", !(await way.isVisible()));
+    check("outposts: the way back works in the 3D view", (await way.locator("button").count()) === 1);
     await page.click('#views [value="both"]');
     check("outposts: an outer one has the same color as in the way back", (await tone(works)) === outer);
     await page.click('#views [value="model"]');
@@ -627,7 +633,7 @@ await Promise.all([
     await page.reload();
     await page.waitForSelector(".card");
     check("outposts: a reload keeps that it is off", (await saved()).outposts[0].fixed === true);
-    if (await way.isVisible()) await way.locator("button").first().click();
+    if ((await way.locator("button").count()) > 1) await way.locator("button").first().click();
     await works.locator(".name").waitFor();
     check("outposts: only for that one", !(await page.locator("#arrange").isDisabled()) && !(await page.locator("#fixed").isChecked()));
     const own = shape(await spots());
@@ -674,7 +680,7 @@ await Promise.all([
     await clear();
     await add("Iron Ingot Smelter");
     await shut();
-    await page.click("#summary");
+    await page.click("#way [aria-current]");
     await page.click("#add-mines");
     check("mines: a button adds them for the raw items", (await saved()).places[1].source === "mine:Desc_OreIron normal MinerMk2" && (await saved()).links.length === 1);
   }),
@@ -872,10 +878,10 @@ await Promise.all([
       saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       factory = async () => {
         await page.click("#close");
-        await page.click("#summary");
+        await page.click("#way [aria-current]");
       };
     await flatExample(page);
-    await page.click("#summary");
+    await page.click("#way [aria-current]");
     check("details: no constraints at first", !(await page.locator("#constraints").count()));
     await open("Stator Assembler");
     await put("#limit", 2);
@@ -1609,7 +1615,7 @@ await Promise.all([
       await page.keyboard.type("Motors");
       await page.keyboard.press("Enter");
       check("tabs: Enter ends the rename", !(await page.locator(".tab input").count()));
-      await page.click("#summary");
+      await page.click("#way [aria-current]");
       check("tabs: the details have the name of the plan", (await page.locator("#details h2").allInnerTexts()).join() === "Motors");
       await page.click("#close");
       await page.reload();
@@ -1870,7 +1876,7 @@ await Promise.all([
               }
           const what = `slide ${where}: ${view}${zoomed ? ", zoomed in" : ""}`;
           await keep();
-          await page.click("#summary");
+          await page.click("#way [aria-current]");
           const opened = await moved();
           check(`${what}: the middle stays the middle beside the details ${JSON.stringify(opened)}`, good(opened) && (view === "graph" || opened.size));
           await page.click("#close");
@@ -1971,14 +1977,13 @@ await Promise.all([
     await page.setViewportSize(size);
     await page.locator(".chooser .shut").click();
     check("phone: closes the list", !(await page.locator(".chooser").count()));
-    // The way back from an outpost and the numbers of the factory do not cover each other, nor the cards.
+    // The way back from an outpost does not cover the cards.
     await page.locator(".card.outpost").getByRole("button", { name: "Open" }).click();
     for (const v of ["model", "graph"]) {
       await page.click(`#views [value="${v}"]`);
       await drawn(page, 200);
-      const [way, sum] = [await page.locator("#way").boundingBox(), await page.locator("#summary").boundingBox()];
-      check(`phone: the numbers do not cover the way back: ${v}`, sum.x >= way.x + way.width);
-      check(`phone: the numbers are on the line of the way back: ${v}`, sum.y === way.y && sum.height === 36 && way.height === 36);
+      const way = await page.locator("#way").boundingBox();
+      check(`phone: the way back is one row: ${v}`, way.height === 36);
       const views = await page.locator(".panes").boundingBox();
       check(`phone: the way back is at the top: ${v}`, Math.abs(way.y - views.y - 10) < 2);
       const tops = await page.locator(".card:visible").evaluateAll((l) => l.map((c) => c.getBoundingClientRect().top));
@@ -1992,12 +1997,18 @@ await Promise.all([
       const way = document.querySelector("#way"),
         more = [1, 2].map(() => way.lastChild.cloneNode(true));
       way.append(...more);
-      const at = [...way.children].map((b) => b.getBoundingClientRect());
+      const at = [...way.children].map((b) => b.getBoundingClientRect()),
+        slashes = [...way.children].map((b) => getComputedStyle(b, "::after").content),
+        room = at.slice(0, -1).map((b) => way.getBoundingClientRect().right - b.right);
       more.forEach((b) => b.remove());
-      return at.filter((b) => b.top > at[0].top).map((b) => b.top - at[0].bottom);
+      return { gaps: at.filter((b) => b.top > at[0].top).map((b) => b.top - at[0].bottom), slashes, room };
     });
-    check(`phone: the rows of the way back do not touch ${rows}`, rows.length > 0 && rows.every((y) => y >= 16));
-    // Also in a blueprint, where the numbers of the factory do not show.
+    check(`phone: the rows of the way back do not touch ${rows.gaps}`, rows.gaps.length > 0 && rows.gaps.every((y) => y >= 16));
+    check(
+      `phone: a "/" with its space is after each name but the last, also at the end of a row: ${rows.slashes} ${rows.room}`,
+      rows.slashes.every((s, i, all) => (s === '"/"') === i < all.length - 1) && rows.room.every((x) => x >= 24),
+    );
+    // Also in a blueprint.
     await page.locator(".card", { hasText: "Steel Ingot Foundry" }).getByRole("button", { name: "Open" }).click();
     for (const v of ["model", "graph"]) {
       await page.click(`#views [value="${v}"]`);
@@ -2046,7 +2057,7 @@ await Promise.all([
     if (await page.locator("#details").isVisible()) await page.tap("#close");
     await page.tap("#fit");
     await drawn(page, 200);
-    for (const at of ["#plans", "#summary", ".bar", "#graph"]) {
+    for (const at of ["#plans", "#way", ".bar", "#graph"]) {
       await pinch(await middle(at));
       check(`fingers: a pinch does not zoom the page: ${at} ${await scale()}`, (await scale()) === 1);
     }
@@ -2202,7 +2213,7 @@ await Promise.all([
     await page.locator("#chosen .primary", { hasText: "Add all" }).click();
     await page.waitForTimeout(200);
     await page.locator("#close").click();
-    await page.click("#summary");
+    await page.click("#way [aria-current]");
     check("loop: all that it needs has the pump too", !(await page.locator("#add-mines").count()));
     await page.click("#close");
     // The cards stay where they are when new ones come, thus only the tidy graph has few lines that cross.
@@ -2388,7 +2399,7 @@ await Promise.all([
     }
     check(`inside: the edges of the cards are on full pixels at each zoom: ${between}`, between === 0);
     check("inside: joins them to what comes in and goes out", (await gates.count()) === 2 && (await page.locator(".wires .hit").count()) === 6);
-    check("inside: the way back has its name", (await page.locator("#way").innerText()).replace(/\s+/g, " ") === "Plan 1 Motor Assembler x2");
+    check("inside: the way back has its name", (await page.locator("#way b").allInnerTexts()).join(" ") === "Plan 1 Motor Assembler x2");
     const model = await picture();
     check("inside: the 3D view shows only this blueprint", model !== factory);
     await page.locator(".card.part .name").first().click();
@@ -2397,16 +2408,15 @@ await Promise.all([
     // Nothing of the plan changes here.
     await page.keyboard.press("Delete");
     await page.locator(".wires .hit").first().dispatchEvent("contextmenu");
-    check("inside: the numbers of the factory do not cover the way back", !(await page.locator("#summary").isVisible()));
     check("inside: nobody can add or remove something", (await page.locator("#add").isDisabled()) && JSON.stringify(await saved()) === plan);
     await page.locator("#way button", { hasText: "Plan 1" }).click();
-    check("inside: goes back to the factory", (await page.locator(".card").count()) === 9 && !(await page.locator("#way").isVisible()));
+    check("inside: goes back to the factory", (await page.locator(".card").count()) === 9 && (await page.locator("#way button").count()) === 1);
     const { x, y } = await card("Rotor Assembler").locator(".name").boundingBox();
     await page.mouse.dblclick(x + 30, y + 10);
     check("inside: a double-click opens it too", /Rotor Assembler/.test(await page.locator("#way").innerText()));
     // Esc takes one step back: what is chosen, then the blueprint, then each outpost.
     const esc = () => page.keyboard.press("Escape"),
-      where = async () => ((await page.locator("#way").isVisible()) ? (await page.locator("#way").innerText()).replace(/\s+/g, " ") : "Plan 1");
+      where = async () => (await page.locator("#way b").allInnerTexts()).join(" ");
     await page.locator(".card.part .name").first().click();
     await esc();
     check("inside: Esc first lets go of the machine", !(await page.locator(".card.part.on").count()) && /Rotor Assembler/.test(await where()));
@@ -2431,6 +2441,16 @@ await Promise.all([
     const details = await page.locator("#details").isVisible();
     await esc();
     check("inside: Esc closes the details before the outpost", details && !(await page.locator("#details").isVisible()) && (await where()) === "Plan 1 Outer");
+    // The last step opens the details of what is open, also in a blueprint.
+    const here = async () => (await page.locator("#way [aria-current]").click(), (await page.locator("#details h2").allInnerTexts()).join());
+    await card("Inner").getByRole("button", { name: "Open" }).click();
+    await card("Motor Assembler").getByRole("button", { name: "Open" }).click();
+    check("inside: the last step opens the details of the blueprint", (await here()) === "Motor Assembler x2");
+    await esc();
+    await esc();
+    check("inside: and of an outpost", (await here()) === "Inner");
+    await page.getByRole("button", { name: "Take apart" }).click();
+    check(`inside: without the open outpost, the one around it shows: ${await where()}`, (await where()) === "Plan 1 Outer" && (await card("Motor Assembler").count()) === 1);
   }),
   visit("machines", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
@@ -2597,7 +2617,7 @@ await Promise.all([
       blue = borders.filter((b) => b.includes("rgb(74, 120, 168)"));
     check(`machines: only the blueprint has a second line, a blue one: ${blue.length} of ${borders.length}`, blue.length === 1 && borders.length === 5);
     await page.click("#undo");
-    await page.click("#summary");
+    await page.click("#way [aria-current]");
     await half(page, "Build");
     const sum = await page.locator("#total").innerText();
     check("machines: do not count as blueprints", /^Machines$/m.test(sum) && !/blueprint/i.test(sum));

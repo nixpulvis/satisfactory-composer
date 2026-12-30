@@ -396,6 +396,8 @@ const byId = (id: string) => plan.places.find((p) => p.id === id)!,
 function change(f: () => void, undo = true) {
   const before = JSON.stringify(plan),
     old = plan,
+    levels = pathTo(plan, open).map((o) => o.id),
+    was = inside ?? open,
     [sizes, heights] = undo && result ? [spacesOf(plan, sources, result.copies), heightsOf(plan, sources, result)] : [];
   f();
   giveWork(plan, sources);
@@ -406,7 +408,8 @@ function change(f: () => void, undo = true) {
     tabs.edited();
   }
   const there = (id?: string) => !!id && (!!byId(id) || !!outpostOf(plan, id));
-  if (!there(open)) open = undefined;
+  // Without the open outpost, the views show the one around it.
+  if (!there(open)) open = levels.reverse().find(there);
   if (inside && !byId(inside)) inside = part = undefined;
   if (!there(chosen)) chosen = undefined;
   if (!many.every(there)) many = [];
@@ -438,6 +441,7 @@ function change(f: () => void, undo = true) {
   }
   tabs.save();
   show();
+  if (was && was !== (inside ?? open)) graph.fit();
   if (known) runLater();
 }
 /** The key of the layout that the 3D view waits for. */
@@ -1656,23 +1660,43 @@ function chosenBox() {
     .reduce((b, q) => b.union(q.box), new THREE.Box3());
 }
 const showUndo = () => ($("undo").hidden = !past.length && !tabs.canUnclose());
-/** The way back. It starts with the name of the plan. */
+/** The way back: the plan, and each outpost or blueprint that is open, with its power. The last one is what the views show, and a press opens its details. */
 function showWay() {
-  $("way").hidden = !open && !inside;
-  const above = levelAbove();
+  $("way").hidden = isEmpty();
+  const n = result.problems.length,
+    steps: { id?: string; name: string; className?: string }[] = [
+      { name: tabs.name() },
+      ...pathTo(plan, open).map(({ id, name }) => ({ id, name, className: "outpost" })),
+      ...(inside ? [{ id: inside, name: sourceOf(byId(inside)).name, className: "blueprint" }] : []),
+    ];
   $("way").replaceChildren(
-    ...[undefined, ...pathTo(plan, open)].map((o) => {
-      const here = !inside && o?.id === open,
-        title = !here && o?.id === above ? "Go back (Esc)" : "",
-        b = el("button", { type: "button", title, ariaCurrent: here ? "true" : null, onclick: () => enter(o?.id) }, o?.name ?? tabs.name());
-      if (o) {
-        b.className = "outpost";
-        b.style.setProperty("--tone", colorOf(plan, o.id));
-      }
+    ...steps.map(({ id, name, className = "" }, i) => {
+      const left = steps.length - 1 - i,
+        places = id && id === inside ? [byId(id)] : placesIn(plan, id),
+        b = el(
+          "button",
+          {
+            type: "button",
+            className,
+            title: ["Show the details", "Go back (Esc)"][left] ?? "",
+            ariaCurrent: left ? null : "true",
+            onclick: () => (left ? enter(id) : showNumbers()),
+          },
+          el("b", {}, name),
+          el("span", {}, `${number(powerIn(places))} MW`),
+          ...(n && !i ? [el("i", { title: `${n} thing${n === 1 ? "" : "s"} to look at` }, String(n))] : []),
+        );
+      if (className === "outpost") b.style.setProperty("--tone", colorOf(plan, id!));
       return b;
     }),
-    ...(inside ? [el("button", { type: "button", ariaCurrent: "true", className: "blueprint", onclick: () => enter(inside) }, sourceOf(byId(inside)).name)] : []),
   );
+}
+/** Open the details of what the views show: the plan, an outpost or a blueprint. */
+function showNumbers() {
+  const id = inside ?? open;
+  pick(...(id ? [id] : []));
+  summary = !id;
+  show();
 }
 function show() {
   showModel();
@@ -1711,9 +1735,6 @@ function showDetails() {
   $("chosen").replaceChildren(...parts);
   $("total").replaceChildren(...(summary ? total() : []));
   $("details").hidden = !parts.length && !summary;
-  // They are about the factory, and on a phone they would cover the way back.
-  $("summary").hidden = empty || !!inside || summary;
-  $("summary").replaceChildren(...summaryText());
   if (focus && !at!.isConnected) document.getElementById(focus)?.focus();
 }
 
@@ -1742,7 +1763,8 @@ function countText(places: Place[]) {
     [blueprints, machines] = [sum(false), sum(true)];
   return [...(blueprints || !machines ? [counted(blueprints, "blueprint")] : []), ...(machines ? [counted(machines, "machine")] : [])].join(", ");
 }
-const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
+const powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].power, 0),
+  counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
   /** One that is not in a blueprint: a machine, a miner, a pump or a sink. */
   isSingle = (p: Place) => !!recipeOf(p.source) || !!mineOf(p.source) || p.source === SINK || p.source === STORAGE;
 
@@ -2796,7 +2818,7 @@ const placeButtons = (p: Place) =>
   el(
     "div",
     { className: "actions" },
-    ...(isSingle(p) || sourceOf(p).missing ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
+    ...(isSingle(p) || sourceOf(p).missing || p.id === inside ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
     keyed("Rotate", "R", () => byHand(p, (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
     copyButton(),
     keyed("Remove", "Del", () => removePlace(p.id, false), { id: "remove" }),
@@ -3289,7 +3311,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(sinks ? [counted(sinks, SINK_NAME)] : []),
         ...(stores ? [counted(stores, STORAGE_NAME)] : []),
         counted(machines, "machine"),
-        `${number(sum((p) => result.load[p.id].power))} MW`,
+        `${number(powerIn(places))} MW`,
         ...(sum((p) => result.load[p.id].makes) ? [`makes ${number(sum((p) => result.load[p.id].makes))} MW`] : []),
       ].join(", "),
     );
@@ -3300,17 +3322,6 @@ function tradeLists(t: ReturnType<typeof tradeOf>, needs: string): Node[] {
     return some.length ? [el("h3", {}, title), ul(rates(Object.fromEntries(some)))] : [];
   };
   return [...list("Outputs", t.out), ...list(needs, t.in)];
-}
-/** The numbers of the factory in a few words: what it makes, its power, and how many things need a look. */
-function summaryText(): Node[] {
-  const made = [...tradeOf(plan, sources, result, undefined).out].filter(([, v]) => v > 1e-6),
-    [first] = made,
-    n = result.problems.length;
-  return [
-    el("b", {}, first ? `${itemName(first[0])} ${number(first[1])}${unit(first[0])}` + (made.length > 1 ? ` +${made.length - 1}` : "") : tabs.name()),
-    el("span", {}, `${number(plan.places.reduce((a, p) => a + result.load[p.id].power, 0))} MW`),
-    ...(n ? [el("i", { title: `${n} thing${n === 1 ? "" : "s"} to look at` }, String(n))] : []),
-  ];
 }
 /** What the person has to build, and how many: the blueprints, and the machines that are in none. */
 function toBuild(places: Place[]): Node[] {
@@ -3393,11 +3404,6 @@ for (const id of ["file", "folder"])
   };
 $("add").onclick = $("first").onclick = addFromList;
 $("error").onclick = () => fail();
-$("summary").onclick = () => {
-  pick();
-  summary = true;
-  show();
-};
 $("close").onclick = () => pressOn([]);
 $("undo").onclick = () => {
   if (tabs.canUnclose()) return tabs.unclose();
