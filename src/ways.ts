@@ -764,6 +764,15 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     });
     return found;
   }
+  /** Where a belt or a pipe on the ground comes back to a place where it was, or makes a very small step to its side. Others that go another way can give it room. */
+  function curls(): Vec3[] {
+    return [...ways.values()].flatMap(({ path, resourceLine }) => {
+      const parts = resourceLine ? [] : path.slice(1).map((q, i): [Vec3, Vec3] => [path[i], q]);
+      return parts.flatMap(([p, q], i) =>
+        parts.slice(i + 2).flatMap(([s, t]) => (p[1] === q[1] && s[1] === t[1] && meets(p, q, { from: s, to: t, room: 0.5, over: 0.5 }) >= 0.2 ? [s] : [])),
+      );
+    });
+  }
   /** Where something is in the way of something else. */
   function faults(): Vec3[] {
     const { overflows, splits } = meetings(),
@@ -781,6 +790,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       nodesOf = (pipe: boolean) => all.filter((n) => isFluid(item(n.links[0])) === pipe).map((n) => n.at);
     return [
       ...crossings(),
+      ...curls(),
       ...clashes({ belts: pathsOf(false), pipes: pathsOf(true), splitters: nodesOf(false), junctions: nodesOf(true) }).map((c) => c.at),
       ...splits.flatMap(({ at, links }) =>
         links.flatMap((id) =>
@@ -795,36 +805,44 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
   /** Give some belts another way, now that all the others have theirs. A new one stays only if it is better. */
   function mend(): number {
     higher = true;
+    const keep = <T>(list: T[], those: T[]) => void list.splice(0, list.length, ...those),
+      /** Those that go through a place with a fault. What comes through one belt counts once. */
+      near = () =>
+        strands.filter((l) => {
+          const path = ways.get(l.id)?.path;
+          return again.has(l) && siblings(l)[0] === l && path?.slice(1).some((q, i) => now.some((at) => reaches(path[i], q, at)));
+        }),
+      /** Take some of them away, and lay them again one after the other. */
+      better = (list: Strand[]) => {
+        const own = list.flatMap(siblings),
+          old = { laid: [...laid], risers: [...risers], nodes: [...nodes], ways: own.map((l) => ways.get(l.id)!) };
+        keep(laid, laid.filter((o) => !own.includes(o.link) || o.start)); // prettier-ignore
+        keep(risers, risers.filter((o) => !own.includes(o.link) || o.start)); // prettier-ignore
+        keep(nodes, nodes.filter((o) => !o.links.some((l) => own.includes(l)))); // prettier-ignore
+        for (const l of own) ways.delete(l.id);
+        for (const l of list) again.get(l)!();
+        const then = faults();
+        if (then.length < now.length) {
+          now = then;
+          return true;
+        }
+        (keep(laid, old.laid), keep(risers, old.risers), keep(nodes, old.nodes));
+        own.forEach((l, i) => ways.set(l.id, old.ways[i]));
+        return false;
+      };
     let now = faults(),
-      tried = new Set<Strand>();
-    for (let n = 0; n < tries && now.length; n++) {
-      const next = strands.find(
-        (l) =>
-          again.has(l) &&
-          !tried.has(l) &&
-          ways
-            .get(l.id)
-            ?.path.slice(1)
-            .some((q, i, path) => now.some((at) => reaches(i ? path[i - 1] : ways.get(l.id)!.path[0], q, at))),
-      );
+      tried = new Set<Strand>(),
+      n = 0;
+    for (; n < tries && now.length; n++) {
+      const next = near().find((l) => !tried.has(l));
       if (!next) break;
       tried.add(next);
-      const own = siblings(next),
-        old = { laid: [...laid], risers: [...risers], nodes: [...nodes], ways: own.map((l) => ways.get(l.id)!) },
-        keep = <T>(list: T[], those: T[]) => void list.splice(0, list.length, ...those);
-      keep(laid, laid.filter((o) => !own.includes(o.link) || o.start)); // prettier-ignore
-      keep(risers, risers.filter((o) => !own.includes(o.link) || o.start)); // prettier-ignore
-      keep(nodes, nodes.filter((o) => !o.links.some((l) => own.includes(l)))); // prettier-ignore
-      for (const l of own) ways.delete(l.id);
-      again.get(next)!();
-      const then = faults();
-      if (then.length < now.length) {
-        now = then;
-        tried = new Set([next]);
-        continue;
-      }
-      (keep(laid, old.laid), keep(risers, old.risers), keep(nodes, old.nodes));
-      own.forEach((l, i) => ways.set(l.id, old.ways[i]));
+      if (better([next])) tried = new Set([next]);
+    }
+    // Two that are in the way of each other: the one that came later goes first.
+    for (let found = true; found && n < tries && now.length;) {
+      const list = near();
+      found = list.some((a, i) => list.slice(0, i).some((b) => n++ < tries && better([a, b])));
     }
     return now.length;
   }
@@ -951,15 +969,24 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       }
     });
     // Two resource lines that cross or share their way are one above the other.
-    const parts = (l: Vec2[]) => l.slice(1).map((e, i) => [0, 1].map((k) => [Math.min(e[k], l[i][k]) - wide / 2, Math.max(e[k], l[i][k]) + wide / 2])),
-      mine = parts(path);
+    const parts = (l: Vec2[], by = wide / 2) => l.slice(1).map((e, i) => [0, 1].map((k) => [Math.min(e[k], l[i][k]) - by, Math.max(e[k], l[i][k]) + by])),
+      // The lifts of each higher deck stand farther beyond the end of the lowest one, and its belts go there.
+      longer = path.map((p, i): Vec2 => {
+        const next = path[i ? i - 1 : 1],
+          by = 6 * (decks - 1);
+        return i && i < path.length - 1 ? p : [p[0] + Math.sign(p[0] - next[0]) * by, p[1] + Math.sign(p[1] - next[1]) * by];
+      }),
+      mine = parts(longer);
     const cross = (list: number[][][]) => list.some((a) => mine.some((b) => [0, 1].every((k) => a[k][0] < b[k][1] && b[k][0] < a[k][1]))),
       // The lifts of another resource line go from the ground to its deck, thus a deck can't be lower there.
       lifts = (o: ResourceLine) => o.links.flatMap((id) => ways.get(id)!.lifts.map(({ x, z }) => [[x - 1, x + 1], [z - 1, z + 1]])), // prettier-ignore
+      // A belt can go on beyond the end of its deck, to its lift.
+      lanes = (o: ResourceLine) => o.links.flatMap((id) => (ways.has(id) ? parts(ways.get(id)!.main.map(([x, , z]): Vec2 => [x, z]), 1) : [])), // prettier-ignore
       // The hypertube on the top deck needs the room of one more.
       above = (o: ResourceLine) => o.y + (o.decks + 1) * DECK.up;
     let y = low0;
-    for (let hit; (hit = resourceLines.find((o) => y < above(o) && ((o.y < y + (decks + 1) * DECK.up && cross(parts(o.path))) || cross(lifts(o)))));) y = above(hit);
+    for (let hit; (hit = resourceLines.find((o) => y < above(o) && ((o.y < y + (decks + 1) * DECK.up && cross([...parts(o.path), ...lanes(o)])) || cross(lifts(o)))));)
+      y = above(hit);
     const built: ResourceLine = { from, to, links: links.map((l) => l.id), lines: lines.length, path, decks, y, legs, length: long };
     resourceLines.push(built);
     const free = Array.from({ length: decks }, () => [...DECK.lanes[2]]),

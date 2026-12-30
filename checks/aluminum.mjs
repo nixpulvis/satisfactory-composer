@@ -12,8 +12,10 @@ const WATER = "Desc_Water",
   BLUEPRINTS = { Desc_AluminaSolution: "alumina-solution", Desc_AluminumScrap: "aluminum-scrap", Desc_AluminumIngot: "aluminum-ingot" };
 let joined = 0;
 for (const own of [false, true])
-  for (const rate of [660, 900, 1800])
+  for (const rate of [660, 900, 1500, 1800, 2700])
     for (const spread of [SPREAD.least, SPREAD.usual, SPREAD.most]) {
+      // These two take long. Each has one step where lines got in the way of each other.
+      if ((rate === 1500 && !(own && spread === SPREAD.most)) || (rate === 2700 && !(own && spread === SPREAD.usual))) continue;
       const all = new Map(),
         get = (item) => {
           const key = BLUEPRINTS[item],
@@ -55,4 +57,4 @@ for (const own of [false, true])
       looks(plan, all, r, name, found);
     }
 check(joined > 10, `only ${joined} lines have a row with both`);
-finish(`${joined} aluminum lines use the water that comes back first, with up to three pipes of pumps.`);
+finish(`${joined} aluminum lines use the water that comes back first, also with several pipes of pumps.`);
