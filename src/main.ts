@@ -827,6 +827,7 @@ function goTo(id: string) {
   pick(id);
   if (inside || !shownAs(plan, id, open)) enter((byId(id) ?? outpostOf(plan, id))?.in);
   else show();
+  graph.reveal();
 }
 /** Open an outpost, a blueprint, or the whole factory. */
 function enter(id: string | undefined) {
@@ -1588,7 +1589,12 @@ function tubeAlong(path: Vec2[], y: number): THREE.CurvePath<THREE.Vector3> {
 }
 const percent = (v: number) => (Math.abs(v - 1) < 5e-4 ? "100%" : `${+(v * 100).toFixed(1)}%`);
 
-const viewer = createViewer($("view"), { controls: $("controls"), onPress: press, wheel: "always" });
+/** What gives the views their size, without the details. While it is the same, they keep their zoom. */
+function viewFrame() {
+  const { views, side } = $("stage").dataset;
+  return [innerWidth, innerHeight, views, side, $("divide").parentElement!.style.getPropertyValue("--share")].join();
+}
+const viewer = createViewer($("view"), { controls: $("controls"), onPress: press, wheel: "always", frame: viewFrame });
 // The graph beside the model has the names. In a small view, they would cover the model.
 $("view").classList.add("bare");
 $("controls").querySelector("[data-a=labels]")!.textContent = "Show labels";
@@ -1631,7 +1637,15 @@ function showModel() {
       return { az: -2.85, el: 0.8, dist: Math.max(piece ? 45 : 70, Math.hypot(size.x, size.z) * 1.5), cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2 };
     },
     height: () => 6,
+    focus: chosenBox,
   });
+}
+/** The space that the chosen things take in the 3D view. */
+function chosenBox() {
+  const ids = chosen ? [chosen, ...many] : many;
+  return [...placesIn(plan, open).map((p) => ({ id: p.id, box: all([p]) })), ...areas, ...(inside ? partBoxes : [])]
+    .filter(({ id }) => (inside ? id === part : ids.includes(id)))
+    .reduce((b, q) => b.union(q.box), new THREE.Box3());
 }
 const showUndo = () => ($("undo").hidden = !past.length && !tabs.canUnclose());
 function show() {
@@ -1661,6 +1675,7 @@ function show() {
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $("tidy").hidden = cards.length < 2;
   showDetails();
+  graph.follow();
 }
 /** The details of what the person chose, or the numbers of the factory if they opened those. Without both, nothing covers the views. */
 function showDetails() {
@@ -1740,6 +1755,7 @@ const graph = createGraph($("graph"), {
   pull: (end, { at, to }) => inside || askFor([end], at, { node: to }),
   add: ({ at, to }) => inside || askAny(at, to),
   above: () => $("top").offsetTop + $("top").offsetHeight + 6,
+  frame: viewFrame,
 });
 /** What the graph shows now. */
 let cards: Card[] = [],
