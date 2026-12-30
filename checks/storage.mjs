@@ -1,5 +1,7 @@
 // What comes out of a container: it goes to what needs it, then to what takes the rest, and only then does it stay.
 import { sendOut, tradeOf } from "../src/outposts.ts";
+import { burning } from "satisfactory-blueprint-viewer/plan";
+import { mineKey, mineSource } from "../src/mines.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";
 import { connect, fill, giveWork, makeRoom, toSink, work } from "../src/plan.ts";
@@ -7,6 +9,7 @@ import { askOf, reflow } from "../src/reflow.ts";
 import { rulesText, sortersOf } from "../src/mixed.ts";
 import { BELOW, DEPOT, INDUSTRIAL, INDUSTRIAL_BELOW, ONTOP, ON_INDUSTRIAL, ON_TOP, SINK, STACK, STORAGE, sinkSource, sinksIt, stackPart, storageSource } from "../src/sinks.ts";
 import { asOne, putOnTop, stacked } from "../src/stacked.ts";
+import { POWER } from "../src/power.ts";
 import { check, finish, looks } from "./looks.mjs";
 
 const INGOT = "Desc_IronIngot",
@@ -341,5 +344,38 @@ const COPPER = "Desc_CopperIngot",
     for (const [id, runs] of Object.entries(usual.runs))
       check(Math.abs(now.runs[id] - runs) < 1e-3 * (1 + runs), `${item} with containers: ${id} runs ${now.runs[id]} times and not ${runs}`);
   }
+}
+// A power plant in an outpost: its coal comes through a container, and also by a rate of the outpost.
+{
+  const COAL = "Desc_Coal",
+    WATER = "Desc_Water",
+    make = (goal, { asks, rates } = {}) => {
+      const g = machineSource(machineKey(burning("GeneratorCoal", COAL)));
+      sources.set("generator", { ...g, key: "generator" });
+      for (const i of [COAL, WATER]) sources.set(i, { ...mineSource(mineKey(i)), key: i });
+      return plan(
+        {
+          m: { of: COAL },
+          w: { of: WATER },
+          c: { of: STORAGE, ...(asks && { asks: { [COAL]: asks } }) },
+          d: { of: DEPOT },
+          g: { of: "generator", in: "o", ...(goal && { goal: { item: POWER, rate: goal } }) },
+        },
+        [`m > c of ${COAL}`, `c > g of ${COAL}`, `c > d of ${COAL}`, `w > g of ${WATER}`],
+        [{ id: "o", name: "Power", ...(rates && { rates }) }],
+      );
+    };
+  const power = (name, p, mw, want) => {
+    const r = carries(name, p, want);
+    check(Math.abs(r.load.g.makes - mw) < 1e-3, `${name}: ${r.load.g.makes} MW and not ${mw}`);
+    return r;
+  };
+  power("a power plant with a container", make(300), 300, [60, 60, 0, 180]);
+  power("a power plant and a depot", make(300, { asks: 100 }), 300, [100, 60, 40, 180]);
+  const low = power("a power plant with too little coal", make(300, { rates: { in: { [COAL]: 30 } } }), 150, [30, 30, 0, 90]);
+  check(
+    low.problems.some((q) => /makes only 150 of 300 MW, because Power takes in only 30/.test(q.text)),
+    `a power plant with too little coal: ${low.problems.map((q) => q.text)}`,
+  );
 }
 finish("What comes out of a container is what goes in, and a depot stands on it");

@@ -1,21 +1,24 @@
 // Single machines, to think a production line through before there is a blueprint for it. Each one stands on its own foundations. Its belts and
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
 import { connectorsOf, kindOf, withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
-import { BELTS, PIPES, RECIPES, isFluid, itemName, pieceOf, recipesOf, type Port } from "satisfactory-blueprint-viewer/plan";
+import { BELTS, PIPES, RECIPES, isFluid, isGenerator, itemName, pieceOf, recipesOf, type Port } from "satisfactory-blueprint-viewer/plan";
 import { withoutLoneMergers } from "./mines.ts";
 import type { Source } from "./plan";
+import { purposeOf } from "./power.ts";
 
 type Vec3 = Building["position"];
 const FIRST = ["SmelterMk1", "ConstructorMk1", "AssemblerMk1", "FoundryMk1", "OilRefinery", "Packager", "ManufacturerMk1", "Blender"],
-  rank = (machine: string) => (FIRST.includes(machine) ? FIRST.indexOf(machine) : FIRST.length),
-  // What comes out of the ground, and what a generator burns.
-  isOther = (recipe: string) => /^(Extract|Burn) /.test(recipe),
+  /** The generators are the last ones, from the first one of the game to the last. */
+  LAST = ["GeneratorBiomass_Automated", "GeneratorCoal", "GeneratorFuel", "GeneratorNuclear"],
+  rank = (machine: string) => (FIRST.includes(machine) ? FIRST.indexOf(machine) : FIRST.length + 1 + LAST.indexOf(machine)),
+  // What comes out of the ground.
+  isOther = (recipe: string) => recipe.startsWith("Extract "),
   /** The game names them so. */
   ALTERNATE = "Alternate: ";
 export const isAlternate = (recipe: string) => RECIPES[recipe].name.startsWith(ALTERNATE),
   /** The name of a recipe in a list that has only alternate ones, or none. */
   shortName = (recipe: string) => RECIPES[recipe].name.replace(ALTERNATE, "");
-/** The recipes of each machine, without what comes out of the ground (mines.ts) and without the generators. The alternate recipes are last. */
+/** The recipes of each machine, without what comes out of the ground (mines.ts). The recipes of a generator are its fuels. The alternate recipes are last. */
 export const MACHINES: { machine: string; name: string; recipes: string[] }[] = [
   ...new Set(
     Object.keys(RECIPES)
@@ -43,7 +46,7 @@ export function recipesFor(item: string, out: boolean): { recipe: string; altern
   const side = out ? "out" : "in",
     // To unpack something, somebody has to pack it first. And a Converter makes what usually comes out of the ground.
     odd = ({ machine, name }: (typeof RECIPES)[string]) => +(machine === "Converter" || name.startsWith("Unpackage")),
-    order = (r: string) => [+isAlternate(r), odd(RECIPES[r]), +(out && RECIPES[r].out[0][0] !== item), +(out && RECIPES[r].name !== itemName(item))];
+    order = (r: string) => [+isAlternate(r), odd(RECIPES[r]), +(out && purposeOf(r) !== item), +(out && RECIPES[r].name !== itemName(item))];
   return MACHINES.flatMap((m) => m.recipes)
     .filter((r) => RECIPES[r][side].some(([i]) => i === item))
     .map((recipe) => ({ recipe, by: order(recipe) }))
@@ -53,7 +56,7 @@ export function recipesFor(item: string, out: boolean): { recipe: string; altern
 /** The recipe that a person expects for an item: the one with its name, or the only one. If there are more, the person has to choose. */
 export function usualRecipe(item: string): string | undefined {
   const all = recipesFor(item, true)
-    .filter(({ recipe: r, alternate }) => !alternate && RECIPES[r].out[0][0] === item && !RECIPES[r].name.startsWith("Unpackage"))
+    .filter(({ recipe: r, alternate }) => !alternate && RECIPES[r].out[0]?.[0] === item && !RECIPES[r].name.startsWith("Unpackage"))
     .map(({ recipe }) => recipe);
   return all.find((r) => RECIPES[r].name === itemName(item)) ?? (all.length === 1 ? all[0] : undefined);
 }
@@ -67,6 +70,12 @@ interface Opening {
   at: Vec3;
   line: number;
 }
+/** The size of a generator with a model of its own, along x and z. The model does not say it. */
+const SIZES: Record<string, { w: number; l: number }> = { GeneratorCoal: { w: 10, l: 27 }, GeneratorFuel: { w: 20, l: 20 } },
+  sizeOf = (machine: string) => {
+    const { shape } = kindOf(machine);
+    return SIZES[machine] ?? { w: "w" in shape ? shape.w : 8, l: "l" in shape ? shape.l : 10 };
+  };
 const FLOOR = 1,
   /** From the line along the row to the edge of the foundations: half of a splitter. */
   EDGE = 2,
@@ -76,8 +85,7 @@ const FLOOR = 1,
 
 /** The openings at one side, with their lines one above the other: fluids at the bottom, and then the belts, with lifts at the machine. */
 function openings(machine: string, items: string[], out: boolean, turned: boolean): Opening[] {
-  const shape = kindOf(machine).shape,
-    long = "l" in shape ? shape.l : 10,
+  const { l: long } = sizeOf(machine),
     known = connectorsOf(machine).filter((c) => /out/i.test(c.name) === out),
     all = [true, false].flatMap((pipe) => {
       const mine = items.filter((i) => isFluid(i) === pipe),
@@ -106,8 +114,7 @@ export function machineSource(key: string): Source | undefined {
   const recipe = recipeOf(key);
   if (!recipe) return;
   const { machine, in: needs, out: makes } = RECIPES[recipe],
-    shape = kindOf(machine).shape,
-    wide = "w" in shape ? shape.w : 8,
+    { w: wide, l: long } = sizeOf(machine),
     // The items go through each machine from -z to +z.
     turned = connectorsOf(machine).some((c) => /in/i.test(c.name) && !/out/i.test(c.name) && c.way[2] > 0),
     sides = [needs, makes].map((l, i) =>
@@ -119,7 +126,7 @@ export function machineSource(key: string): Source | undefined {
       ),
     ),
     /** The space from the middle of the machine to the edge. */
-    room = sides.map((l) => Math.max(("l" in shape ? shape.l : 10) / 2, ...l.map((o) => Math.abs(o.at[2]) + EDGE + (o.line > o.at[1] ? LIFT + BEFORE : o.pipe ? 2 : 3)))),
+    room = sides.map((l) => Math.max(long / 2, ...l.map((o) => Math.abs(o.at[2]) + EDGE + (o.line > o.at[1] ? LIFT + BEFORE : o.pipe ? 2 : 3)))),
     W = Math.ceil(wide / 8) * 8,
     L = Math.ceil((room[0] + room[1]) / 8) * 8,
     x0 = W / 2,
@@ -138,7 +145,7 @@ export function machineSource(key: string): Source | undefined {
   for (let x = 4; x < W; x += 8) for (let z = 4; z < L; z += 8) add(`floor ${x} ${z}`, "Foundation_8x1_01", [x, 0.5, z]);
   const body = add("machine", machine, [x0, FLOOR, z0], { recipeClass: recipe, ...(turned && { rotation: [0, 1, 0, 0] }) });
   // The pole is in the corner from which its line goes around the machine.
-  add("pole", "PowerPoleMk1", [machine === "Blender" ? 0.5 : W - 0.5, FLOOR, machine === "OilRefinery" ? L - 0.5 : 0.5]);
+  add("pole", "PowerPoleMk1", [machine === "Blender" ? 0.5 : W - 0.5, FLOOR, machine === "OilRefinery" || isGenerator(machine) ? L - 0.5 : 0.5]);
   add("power", "PowerLine", [0, 0, 0], { wire: ["pole", "machine"], ends: undefined });
 
   sides.forEach((list, k) => {
