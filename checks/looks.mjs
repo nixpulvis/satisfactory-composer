@@ -1,13 +1,20 @@
 // How the belts and the pipes look, for all checks. A check that fails is in the list of problems.
 import { clashes, isFluid, itemName } from "satisfactory-blueprint-viewer/plan";
+import { arrange } from "../src/arrange.ts";
+import { work } from "../src/plan.ts";
 import { meets } from "../src/router.ts";
 import { space, stackOf } from "../src/stack.ts";
 import { sameEnd, sameStart } from "../src/strands.ts";
-import { DECK, stretches, waysOf } from "../src/ways.ts";
+import { DECK, chooseEnds, stretches, waysOf } from "../src/ways.ts";
 
 const problems = [];
 export const check = (ok, what) => ok || problems.push(what),
   near = (a, b) => Math.abs(a - b) < 0.02 * Math.max(1, Math.abs(b)) ** 0.5;
+/** Put a plan in order as the page does: where the blueprints stand, and then the ends of their rows. */
+export function tidy(plan, sources, r) {
+  arrange(plan, sources, r);
+  chooseEnds(plan, sources, work(plan, sources));
+}
 /** Print the problems, or the text if there are none. */
 export function finish(text) {
   if (problems.length) {

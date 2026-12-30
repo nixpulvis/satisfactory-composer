@@ -2,7 +2,7 @@
 // in a worker (background.ts).
 import { arrange, spreadOf } from "./arrange.ts";
 import type { Place, Plan, Result, Source, Sources } from "./plan.ts";
-import { chooseEnds, waysOf, type Ways } from "./ways.ts";
+import { chooseEnds, type Ways } from "./ways.ts";
 
 export interface Ask {
   /** The same text for two plans that need the same answer. */
@@ -12,7 +12,7 @@ export interface Ask {
   sources: Map<string, Omit<Source, "blueprint">>;
   result: Pick<Result, "copies" | "flows">;
 }
-export type Spot = Pick<Place, "id" | "x" | "y" | "z" | "turn" | "stack" | "back" | "front">;
+export type Spot = Pick<Place, "id" | "x" | "y" | "z" | "turn" | "stack" | "back" | "front" | "turned">;
 export interface Answer extends Ways {
   key: string;
   spots: Spot[];
@@ -47,6 +47,6 @@ export function reflow({ key, plan, sources: known, result: some }: Ask): Answer
   const sources = known as Sources,
     result = some as Result;
   if (!plan.manual) arrange(plan, sources, result);
-  chooseEnds(plan, sources, result);
-  return { key, spots: plan.places.map(({ id, x, y, z, turn, stack, back, front }) => ({ id, x, y, z, turn, stack, back, front })), ...waysOf(plan, sources, result) };
+  const ways = chooseEnds(plan, sources, result);
+  return { key, spots: plan.places.map(({ id, x, y, z, turn, stack, back, front, turned }) => ({ id, x, y, z, turn, stack, back, front, turned })), ...ways };
 }

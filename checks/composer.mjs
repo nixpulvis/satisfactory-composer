@@ -6,15 +6,15 @@ import { chainPower, markOf } from "satisfactory-blueprint-viewer/blueprint";
 import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { insideOf } from "../src/inside.ts";
-import { SPREAD, arrange } from "../src/arrange.ts";
+import { SPREAD } from "../src/arrange.ts";
 import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, rotate, useBeside, work } from "../src/plan.ts";
-import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, withMarks } from "../src/stack.ts";
+import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, turnedOf, withMarks } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
 import { SINK, STORAGE_NAME, sinkSource, sinkWithRoom, storageSource } from "../src/sinks.ts";
 import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
-import { check, finish, looks, near } from "./looks.mjs";
+import { check, finish, looks, near, tidy } from "./looks.mjs";
 
 const GUIDE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "guide.json"), "utf8"));
 check(GUIDE.blueprints.length === EXAMPLES.length, "guide.json and the example are not of the same time");
@@ -171,7 +171,7 @@ for (const { id, name } of EXAMPLES) {
           if (!back && !front) continue;
           const other = waysOf(plan, sources, r);
           looks(plan, sources, r, `mine at ${x}, ${z}, turn ${turn}, the other end`, other);
-          check(other.ways.get("l").length <= before - 4, `mine at ${x}, ${z}, turn ${turn}: the other end is not better`);
+          check(other.ways.get("l").length < before, `mine at ${x}, ${z}, turn ${turn}: the other end is not better`);
           if (front) fronts++;
           else others++;
         }
@@ -233,6 +233,67 @@ for (const { id, name } of EXAMPLES) {
   check(close > 500, `only ${close} mines are close to the smelters`);
 }
 
+// An input takes its items at the other end of its row if that is shorter, wherever the blueprint that brings them stands.
+{
+  let turned = 0;
+  for (const [from, to, item, stack] of [
+    ["Wire Constructor x2", "Stator Assembler x2", "Desc_Wire"],
+    ["Wire Constructor x2", "Stator Assembler x2", "Desc_Wire", { rows: 2, floors: 2 }],
+  ]) {
+    const [a, b] = [from, to].map((name) => EXAMPLES.find((e) => e.name === name)),
+      sources = new Map([a, b].map(({ id, name }) => [id, { key: id, name, blueprint: exampleBlueprint(id), piece: pieceOf(exampleBlueprint(id)) }]));
+    for (let turn = 0; turn < 4; turn++)
+      for (let x = -80; x <= 80; x += 16)
+        for (let z = -80; z <= 80; z += 16) {
+          const end = { id: "b", source: b.id, x: 0, y: 0, z: 0, turn: 0, limit: stack ? stack.rows * stack.floors : 1, stack },
+            plan = { manual: true, places: [{ id: "a", source: a.id, x, y: 0, z, turn }, end], links: [] };
+          connect(plan, sources, plan.places[0], end, item);
+          const r = work(plan, sources),
+            [p, q] = plan.places.map((o) => space(o, sources.get(o.source), r.copies[o.id].copies));
+          if ([0, 2].every((k) => p.min[k] < q.max[k] + 7.9 && q.min[k] < p.max[k] + 7.9)) continue;
+          const length = ({ ways }) => [...ways.values()].reduce((sum, w) => sum + w.length, 0),
+            before = length(waysOf(plan, sources, r)),
+            found = chooseEnds(plan, sources, r),
+            name = `${from} at ${x}, ${z}, turn ${turn}, for ${to}${stack ? ` with ${stack.rows} rows and ${stack.floors} floors` : ""}`;
+          looks(plan, sources, r, name, found);
+          if (!end.turned) continue;
+          turned++;
+          check(length(found) < before, `${name}: the other end is not better`);
+        }
+  }
+  // All inputs of a stack are nearer at the other end, but there is no room for all of their lines in front of its rows.
+  for (const rows of [1, 2])
+    for (const floors of [2, 3]) {
+      const names = ["Computer Manufacturer", "Cable Constructor", "Circuit Board Assembler x2", "Plastic Refinery"],
+        found = names.map((name) => EXAMPLES.find((e) => e.name === name)),
+        sources = new Map(found.map(({ id, name }) => [id, { key: id, name, piece: pieceOf(exampleBlueprint(id)) }])),
+        end = { id: "0", source: found[0].id, x: 0, y: 0, z: 0, turn: 0, limit: 2 * rows * floors, stack: { rows, floors } },
+        plan = { manual: true, places: [end, ...found.slice(1).map(({ id }, i) => ({ id: String(i + 1), source: id, x: 320, y: 0, z: 160 * (i - 1), turn: 2 }))], links: [] };
+      ["Desc_Cable", "Desc_CircuitBoard", "Desc_Plastic"].forEach((item, i) => connect(plan, sources, plan.places[i + 1], end, item));
+      const r = work(plan, sources),
+        ways = chooseEnds(plan, sources, r);
+      check(end.turned, `computers in ${rows} rows and ${floors} floors: no input uses the other end`);
+      looks(plan, sources, r, `computers in ${rows} rows and ${floors} floors`, ways);
+    }
+  check(turned > 200, `only ${turned} inputs use the other end`);
+  // The blueprint for it takes the same items there, and nothing in it stands in something else.
+  for (const { id, name } of EXAMPLES) {
+    const blueprint = exampleBlueprint(id),
+      s = { blueprint, piece: pieceOf(blueprint) },
+      ports = s.piece.ports.filter((p) => p.turns);
+    if (!ports.length) continue;
+    const other = turnedOf({ turned: ports.map((p) => p.id) }, s),
+      piece = pieceOf(other),
+      inputs = (p, way) => p.ports.filter((q) => !q.out && !q.pipe).map((q) => [q.at[0] * way, q.at[1], q.at[2], ...[...q.items].sort()].join()).sort().join(" "); // prettier-ignore
+    check(
+      near(s.piece.min[0], -s.piece.max[0]) ? inputs(piece, -1) === inputs(s.piece, 1) : piece.ports.length === s.piece.ports.length,
+      `${name}: the turned inputs are not at the other end`,
+    );
+    check(JSON.stringify(piece.net) === JSON.stringify(s.piece.net), `${name}: another rate with turned inputs`);
+    check(clashes(linesIn(other.buildings)).length <= clashes(linesIn(blueprint.buildings)).length, `${name}: turned inputs clash`);
+  }
+}
+
 // Each blueprint that takes more than one thing, with what brings them.
 {
   const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }]));
@@ -252,7 +313,7 @@ for (const { id, name } of EXAMPLES) {
     for (const way of ["belt", undefined]) {
       for (const l of plan.links) l.way = way;
       const r = work(plan, all);
-      arrange(plan, all, r);
+      tidy(plan, all, r);
       looks(plan, all, work(plan, all), `what brings the items of ${s.name}${way ? ", on the ground" : ""}`);
       scenes++;
     }
@@ -311,7 +372,7 @@ for (const { id, name } of EXAMPLES) {
         check(near(from(scrap), runs(scrap)), `water, ${name}: ${from(scrap)} of ${runs(scrap)} comes back`);
         check(near(from(pump), runs(alumina) - runs(scrap)), `water, ${name}: the pump brings ${from(pump)}, and not ${runs(alumina) - runs(scrap)}`);
         check(!Object.keys(r.needs[alumina]).length, `water, ${name}: something is missing`);
-        arrange(plan, all, r);
+        tidy(plan, all, r);
         looks(plan, all, work(plan, all), `water, ${name}`);
         const { joins } = waysOf(plan, all, r);
         check(joins.length && joins.every((j) => j.pipe && j.first.length && j.rest.length), `water, ${name}: no priority for what comes back`);
@@ -414,7 +475,7 @@ for (const [rate, machines, sunk] of [
   });
   for (let spread = SPREAD.least; spread <= SPREAD.most; spread++) {
     plan.spread = spread;
-    arrange(plan, all, work(plan, all));
+    tidy(plan, all, work(plan, all));
     const r = work(plan, all),
       count = plan.places.filter((p) => !mineOf(p.source) && p.source !== SINK).reduce((n, p) => n + r.load[p.id].machines, 0),
       name = `all for ${rate} aluminum ingots, step ${spread}`,
@@ -460,7 +521,7 @@ for (const [rate, machines, sunk] of [
         sinkWithRoom(plan, all, r.flows, undefined, 1200 - flow + 1) === undefined && sinkWithRoom(plan, all, r.flows, undefined, 1200 - flow - 1)?.id === "s",
         `${s.name}: a full sink`,
       );
-      arrange(plan, all, r);
+      tidy(plan, all, r);
       const found = waysOf(plan, all, r),
         { overflows } = found;
       check(overflows.length === (user ? 1 : 0), `${s.name}: ${overflows.length} Smart Splitters`);
@@ -478,7 +539,7 @@ for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
     plan = { places: [end], links: [] };
   fill(plan, sources, end, (i) => makersOf(i, sources.values())[0]);
   const r = work(plan, sources);
-  arrange(plan, sources, r);
+  tidy(plan, sources, r);
   for (const p of plan.places) {
     const net = sources.get(p.source).piece.net,
       made = Math.max(...Object.values(net).filter((v) => v > 0)) * r.runs[p.id];
@@ -656,7 +717,7 @@ for (const [name, b] of [
       for (let spread = SPREAD.least; spread <= SPREAD.most; spread++) {
         const name = `${s.name}${stack ? " in stacks" : ""}, step ${spread}`;
         plan.spread = spread;
-        arrange(plan, all, r);
+        tidy(plan, all, r);
         check(!work(plan, all).problems.some((q) => /same space/.test(q.text)), `${name}: two are in the same space`);
         looks(plan, all, r, name);
       }
@@ -728,7 +789,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
       for (let spread = SPREAD.least; spread <= SPREAD.most; spread++) {
         const name = `${s.name}${stack ? " in stacks" : ""}, step ${spread}`;
         plan.spread = spread;
-        arrange(plan, all, r);
+        tidy(plan, all, r);
         const boxes = plan.places.filter((p) => !mineOf(p.source)).map((p) => space(p, all.get(p.source), r.copies[p.id].copies)),
           size = (k) => Math.max(...boxes.map((b) => b.max[k])) - Math.min(...boxes.map((b) => b.min[k]));
         areas.push(size(0) * size(2));
@@ -750,7 +811,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
             `${name}: no stacks`,
           );
         const again = JSON.stringify(plan);
-        arrange(plan, all, r);
+        tidy(plan, all, r);
         check(JSON.stringify(plan) === again, `${name}: another layout the second time`);
       }
       check(
@@ -774,7 +835,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
       plan = { places: [end], links: [] };
     fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
     const r = work(plan, all);
-    arrange(plan, all, r);
+    tidy(plan, all, r);
     // All of it, and parts of it with another size and first turn.
     for (let from = 0; from < plan.places.length; from++) {
       const some = plan.places.slice(from),

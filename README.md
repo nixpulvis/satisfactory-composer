@@ -17,6 +17,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Send what is left over to an AWESOME Sink, if the game lets you sink it. A fluid that is left over becomes more of what is made from it, if that goes to a sink.
 - Or send it to a Storage Container, for parts that you build with.
 - See the graph, the 3D view, or both. The two are side by side in a wide window, and one above the other in a tall one. Press Both again to change that, and drag the line between them to give one more space.
+- A belt goes in at the other end of a row if that is shorter. The details then say which splitters to turn around in the blueprint.
 - Press a blueprint to see its details. Plan has the rates and the settings, and Build says what to make in the game: what to place and at which clock speed, all buildings, with those in the blueprints apart from the others, and the belts to change in the blueprints. Mark there what is built. Press the name of the factory at the top right for the same two parts of all of it. Its Plan lists the numbers that you set. Choose several blueprints to give them one clock speed.
 - Use the keys that the buttons of the details show, such as R to rotate, Del to remove, and P and B for the two parts.
 - Copy and paste with the usual keys, also from one plan to another. A copy keeps the connections between the blueprints that you chose together.

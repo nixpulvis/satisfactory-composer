@@ -631,6 +631,31 @@ await Promise.all([
     check("model: moves a blueprint on the grid", (await at()) !== before);
     check("model: a drag in the 3D view opens no details", !(await page.locator("#chosen").isVisible()));
   }),
+  // The wire comes from the other end of the assemblers. Its belt goes in there, and the details say what to turn.
+  visit(
+    "ends",
+    "",
+    {
+      before: () =>
+        (localStorage["satisfactory-composer"] = JSON.stringify({
+          planner: 1,
+          places: [
+            { id: "p1", source: "example:wire:2", x: 58, y: 0, z: -10, turn: 2, limit: 2 },
+            { id: "p2", source: "example:stator:2", x: 0, y: 0, z: 0, turn: 0, limit: 2 },
+          ],
+          links: [{ id: "p1", from: "p1", fromPort: "out ConveyorBeltMk1 8 1 6", to: "p2", toPort: "in ConveyorBeltMk2 -10 6 -12", item: "Desc_Wire" }],
+          manual: true,
+        })),
+    },
+    async (page) => {
+      check("ends: draws the model", await drawsModel(page));
+      await page.locator(".card .name", { hasText: "Stator" }).click();
+      await half(page, "Build");
+      const texts = (await page.locator("#changes li").allTextContents()).join(" / ");
+      check(`ends: says which input comes in at the other end: ${texts}`, /Wire in[^/]*other end/.test(texts) && !/Steel Pipe in[^/]*other end/.test(texts));
+      if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    },
+  ),
   // A long row: the belts near its opening are faster than those of the file, and the details say which ones.
   visit("row", "", {}, async (page) => {
     await page.click("#add");
