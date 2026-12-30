@@ -26,8 +26,8 @@ export interface TabActions<Visit> {
   undoes(): void;
 }
 
-/** key is the storage of this page. The first plan can still be under legacy, the name that it had before. */
-export function createTabs<Visit>(box: HTMLElement, key: string, legacy: string | undefined, page: TabActions<Visit>) {
+/** key is the storage of this page. */
+export function createTabs<Visit>(box: HTMLElement, key: string, page: TabActions<Visit>) {
   let tabs: Tab<Visit>[] = [],
     now: Tab<Visit> | undefined,
     /** The plan that the person closed, if they did nothing else after that. Undo brings it back. */
@@ -65,7 +65,7 @@ export function createTabs<Visit>(box: HTMLElement, key: string, legacy: string 
         // Then there is nothing to remove.
       }
     },
-    textOf = (id: string) => get(nameOf(key, id)) ?? (id || !legacy ? null : get(legacy)),
+    textOf = (id: string) => get(nameOf(key, id)),
     readList = (text: string | null): { open?: string; tabs: Names } => {
       try {
         const { open, tabs } = JSON.parse(text ?? "{}");

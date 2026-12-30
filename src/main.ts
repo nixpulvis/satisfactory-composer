@@ -362,8 +362,7 @@ function keepSetting(key: string, value: string) {
 }
 // ---- The plan ----
 /** What the page keeps in the browser has names that start with this. Each preview of a pull request has its own, because all of them share one storage with the live app. */
-const PREVIEW = /\/pr-preview\/pr-\d+\//.exec(location.pathname)?.[0] ?? "",
-  KEY = "satisfactory-composer" + PREVIEW;
+const KEY = "satisfactory-composer" + (/\/pr-preview\/pr-\d+\//.exec(location.pathname)?.[0] ?? "");
 let plan: Plan = { places: [], links: [] },
   result: Result,
   strands: Strand[] = [],
@@ -581,7 +580,7 @@ interface Visit {
   look: () => void;
 }
 const isEmpty = () => !plan.places.length && !plan.outposts?.length,
-  tabs = createTabs<Visit>($("plans"), KEY, PREVIEW ? undefined : "satisfactory-planner", {
+  tabs = createTabs<Visit>($("plans"), KEY, {
     text: () => toFile(),
     empty: () => isEmpty(),
     emptyText(text) {

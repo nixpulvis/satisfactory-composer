@@ -1831,7 +1831,6 @@ await Promise.all([
       before: () => {
         // What the live app and another preview keep: two plans, and all settings.
         const plan = JSON.stringify({ planner: 1, places: [{ id: "p1", source: "example:motor:2", x: 0, y: 0, z: 0, turn: 0 }], links: [] });
-        localStorage["satisfactory-planner"] = plan;
         for (const key of ["satisfactory-composer", "satisfactory-composer/pr-preview/pr-8/"])
           Object.assign(localStorage, {
             [key]: plan,
