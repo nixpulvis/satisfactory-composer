@@ -87,6 +87,13 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
     r.problems.some((q) => q.text.endsWith("fills with only 6 of 15/min of Iron Ingot, because it takes in only 60/min.")),
     `why it fills with less: ${r.problems.map((q) => q.text)}`,
   );
+  // Another way to the user makes room to fill a container. That takes nothing from the user, and the container with a rate says what it lacks.
+  const ways = { a: { of: INGOT, limit: 3.5 }, b: { of: INGOT }, c: { of: STORAGE, asks: { [INGOT]: 100 } }, u: { of: PLATE } };
+  r = carries("filling past an input", plan({ ...ways, d: { of: STORAGE, fills: { [INGOT]: 20 } } }, ["a > c", "a > d", "c > u", "d > u", "b > u"]), [85, 20, 85, 0, 20]);
+  check(
+    r.problems.some((q) => q.place === "c" && q.text === "Storage Container gets only 85 of 100/min of Iron Ingot."),
+    `an input gets less: ${r.problems.map((q) => q.text)}`,
+  );
   carries("filling beside a sink", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: box(), u: plates(40), s: { of: SINK } }, [...lines, "c > s"]), [90, 60, 30]);
   carries("filling alone", plan({ m: { of: INGOT }, c: box() }, ["m > c"]), [15], { m: 0.5 });
   carries("filling the second of two", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: box(), u: plates(40) }, ["m > c", "c > d", "d > u"]), [75, 75, 60]);

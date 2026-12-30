@@ -218,7 +218,10 @@ export function work(real: Plan, sources: Sources): Result {
   const slow = new Map<string, Goal>(),
     solveIt = () => {
       const r = solved(real, first, sources, slow);
-      return first.held.length ? solved(real, pastStorage(real, sources, r.flows), sources, slow) : r;
+      if (!first.held.length) return r;
+      // What fills another container can bring a user its items on another way. A container keeps nothing for that.
+      const bare = first.fills.length ? solved(real, first, sources, slow, false).flows : r.flows;
+      return solved(real, pastStorage(real, sources, r.flows, bare), sources, slow);
     };
   let r = solveIt();
   // A machine that only a depot takes from makes no more than that uploads, if the person set no output.
@@ -232,7 +235,7 @@ export function work(real: Plan, sources: Sources): Result {
   return r;
 }
 /** Solve a plan where the containers are only at the ends, and put what goes through them back. */
-function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal>): Result & { over: ReturnType<typeof limitDepots> } {
+function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal>, filling = true): Result & { over: ReturnType<typeof limitDepots> } {
   let { plan } = past;
   const places = plan.places.filter((p) => sources.has(p.source)),
     gates = gatesIn(plan),
@@ -342,7 +345,7 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
     ownerOf = (id: string) => past.ownerOf(asks.find((q) => q.id === id)!.place);
   fillNow([...depots]);
   // Of several containers in a row, the last one fills first, because the others bring that on.
-  for (let rest = [...fillers].filter((id) => !past.blocked.has(asks.find((q) => q.id === id)!.place)); rest.length;) {
+  for (let rest = [...fillers].filter((id) => filling && !past.blocked.has(asks.find((q) => q.id === id)!.place)); rest.length;) {
     const last = rest.filter((a) => !rest.some((b) => comesAfter(real, ownerOf(a), ownerOf(b)) && !comesAfter(real, ownerOf(b), ownerOf(a))));
     fillNow(last);
     rest = rest.filter((id) => !last.includes(id));
@@ -481,8 +484,8 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
     if (s.reached[id] > 0.999) continue;
     const it = low.find((q) => q.id === id),
       why = it ? reasons(it) : [];
-    // What fills a container follows below, from what stays there in the end.
-    if (past.ownerOf(place) !== place) continue;
+    // What fills a container, and what comes to one that passes its items on, follow below, from the flows in the end.
+    if (past.ownerOf(place) !== place || past.held.some((h) => h.place === place && h.item === item)) continue;
     problems.push({
       place,
       text:
@@ -549,6 +552,17 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
   plan = real;
   /** What already stops its belt, as "place item". */
   const stuck = new Set<string>();
+  for (const { place, item, rate } of past.held) {
+    const comes = plan.links.reduce((sum, l) => sum + (l.to === place && l.item === item ? (s.flows[l.id] ?? 0) : 0), 0);
+    if (comes > rate * 0.999) continue;
+    const it = low.find((q) => q.id === asks.find((a) => a.place === place && a.item === item)?.id),
+      why = it ? reasons(it) : [];
+    problems.push({
+      place,
+      text: `${of(place).name} gets only ${number(comes)} of ${number(rate)}${unit(item)} of ${itemName(item)}` + (why.length ? `, because ${why.join(" and ")}.` : "."),
+      short: why.length > 0,
+    });
+  }
   for (const p of plan.places)
     for (const [item, rate] of Object.entries(p.fills ?? {})) {
       const flow = (id: "from" | "to") => plan.links.reduce((sum, l) => sum + (l[id] === p.id && l.item === item ? (s.flows[l.id] ?? 0) : 0), 0),

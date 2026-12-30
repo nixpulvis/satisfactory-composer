@@ -79,8 +79,8 @@ function withFills(plan: Plan, sources: Sources): { plan: Plan; owner: Map<strin
   const all = places.map((p) => (p.source === DEPOT && (p.asks || uploads.has(p.id)) ? { ...p, asks: { ...asksOf(plan, p), ...uploads.get(p.id) } } : p));
   return { plan: { ...plan, upload: Infinity, places: [...all, ...ends], links: [...plan.links, ...links] }, owner, blocked, before, rooms };
 }
-/** flows are those of the plan with the containers, from the solution before, if there is one. */
-export function pastStorage(real: Plan, sources: Sources, flows?: Record<string, number>): Past {
+/** flows are those of the plan with the containers, from the solution before, if there is one. Those in bare are without what fills containers. */
+export function pastStorage(real: Plan, sources: Sources, flows?: Record<string, number>, bare = flows): Past {
   const { plan, owner, blocked, before, rooms } = withFills(real, sources),
     ownerOf = (id: string) => owner.get(id) ?? id,
     stores = plan.places.filter((p) => isStorage(p.source)),
@@ -113,7 +113,12 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
         .map(([item, rate]): Held => ({ id: `most ${p.id} ${item}`, place: p.id, item, rate })),
     ),
     /** What a container keeps of an item that it asks for, or sends to where all that is left goes. */
-    keeps = new Map(held.map((h) => [h, Math.max(0, h.rate - sum(outFrom(h.place, h.item).filter((l) => !rests.has(l.id)).map((l) => flows?.[l.id] ?? 0)))])), // prettier-ignore
+    keeps = new Map(
+      held.map((h) => {
+        const on = (some?: Record<string, number>) => sum(outFrom(h.place, h.item).filter((l) => !rests.has(l.id)).map((l) => some?.[l.id] ?? 0)); // prettier-ignore
+        return [h, Math.max(0, h.rate - Math.max(on(flows), on(bare)))];
+      }),
+    ),
     full = held.filter((h) => !flows || keeps.get(h)! < 1e-6),
     /** The containers that send an item of a place out of an outpost, with the ways to them. */
     sendersOf = (from: string, item: string, outpost: string) =>

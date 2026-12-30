@@ -90,6 +90,14 @@ for (let n = 0; n < COUNT; n++) {
       say(Math.abs(made - out(q, q.source)) < 0.01, `${q.id} loses something`);
       say(made < Math.min(30 * (q.limit ?? Infinity), q.goal && !q.goal.auto ? q.goal.rate : Infinity) + 0.01, `${q.id} makes too much`);
     }
+    for (const [item, rate] of Object.entries((q.source === STORAGE && q.asks) || {})) {
+      const less = isFed(q.id, item) && sum("to", q.id, item) < rate - 0.1;
+      if (less)
+        say(
+          r.problems.some((o) => o.place === q.id && o.text.includes(item === INGOT ? "Iron" : "Copper")),
+          `${q.id} says nothing about its Input rate`,
+        );
+    }
     if (q.source !== STORAGE) continue;
     for (const item of items) {
       const stays = sum("to", q.id, item) - out(q, item),
