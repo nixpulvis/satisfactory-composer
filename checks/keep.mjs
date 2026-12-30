@@ -1,0 +1,88 @@
+// What a person arranged by hand in an outpost stays. Random factories, with outposts in outposts: Here moves only what is on its level, with each
+// outpost in it as one piece, and so does a blueprint that gets larger. For more of them: COUNT=300 SEED=5 node checks/keep.mjs
+import { pieceOf } from "satisfactory-blueprint-viewer/plan";
+import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
+import { RAW, mineKey, mineSource } from "../src/mines.ts";
+import { addOutpost, keepPlaces, outpostOf, outpostsIn, placesIn } from "../src/outposts.ts";
+import { fill, giveWork, makeRoom, makersOf, snap, spacesOf, work } from "../src/plan.ts";
+import { reflow } from "../src/reflow.ts";
+import { filled } from "../src/stack.ts";
+import { check, finish } from "./looks.mjs";
+
+const COUNT = +(process.env.COUNT ?? 40);
+let seed = +(process.env.SEED ?? 1);
+const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647,
+  int = (n) => Math.floor(random() * n),
+  one = (list) => list[int(list.length)];
+const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }]));
+for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
+const spots = (places, [x, y, z] = [0, 0, 0]) => JSON.stringify(places.map((p) => [p.id, p.x - x, p.y - y, p.z - z, p.turn, p.stack])),
+  /** What is in an outpost, measured from the first blueprint in it. */
+  shape = (plan, id) => {
+    const own = placesIn(plan, id);
+    return own.length ? spots(own, [own[0].x, own[0].y, own[0].z]) : "";
+  },
+  /** The pairs that stand in each other. */
+  pairs = (plan, copies) => {
+    const boxes = plan.places.map((p) => [p.id, filled(p, all.get(p.source), copies[p.id].copies)]);
+    return boxes.flatMap(([a, p], i) =>
+      boxes.slice(i + 1).flatMap(([b, q]) => ([0, 1, 2].every((k) => p.min[k] < q.max[k] - 0.1 && q.min[k] < p.max[k] - 0.1) ? [a + " " + b] : [])),
+    );
+  };
+let presses = 0,
+  moves = 0;
+for (let n = 0; n < COUNT; n++) {
+  const item = one(["Desc_Motor", "Desc_Rotor", "Desc_Stator"]),
+    end = { id: "end", source: makersOf(item, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate: 5 + int(20) } },
+    plan = { places: [end], links: [], outposts: [], spread: int(5) },
+    levels = () => [undefined, ...plan.outposts.map((o) => o.id)];
+  fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
+  giveWork(plan, all);
+  for (let i = 0; i < 4; i++) addOutpost(plan, one(levels())).spread = int(5);
+  for (const p of plan.places) {
+    const level = one(levels());
+    if (level) p.in = level;
+  }
+  const r = work(plan, all),
+    run = () => {
+      reflow({ key: "", plan, sources: all, result: r });
+      keepPlaces(plan);
+    };
+  run();
+  for (let press = 0; press < 4; press++) {
+    for (let i = 0; i < 3; i++) {
+      const p = one(plan.places);
+      Object.assign(p, { x: p.x + 8 * (int(31) - 15), z: p.z + 8 * (int(31) - 15), turn: int(4) });
+      if (int(3) === 0) p.stack = { rows: 1 + int(3), floors: 1 + int(2), ...(int(2) && { auto: true }) };
+      snap(p, all.get(p.source));
+    }
+    const level = one(levels().filter((id) => placesIn(plan, id).length)),
+      inner = outpostsIn(plan, level),
+      others = level ? plan.places.filter((p) => !placesIn(plan, level).includes(p)) : [],
+      was = [spots(others), ...inner.map((o) => shape(plan, o.id))],
+      spread = int(5);
+    Object.assign(outpostOf(plan, level) ?? plan, { spread, reflow: "level" });
+    run();
+    presses++;
+    const now = [spots(others), ...inner.map((o) => shape(plan, o.id))];
+    check(now[0] === was[0], `factory ${n}, Here in ${level} at step ${spread}: something outside moved`);
+    check(now.slice(1).join() === was.slice(1).join(), `factory ${n}, Here in ${level ?? "the factory"} at step ${spread}: an outpost changed inside`);
+  }
+  // One blueprint gets larger. It can move what is on its way, but it takes no outpost apart.
+  for (let i = 0; i < 4; i++) {
+    const { id } = one(plan.places),
+      before = spacesOf(plan, all, r.copies),
+      copies = { ...r.copies, [id]: { ...r.copies[id], copies: r.copies[id].copies * 3 + 2 } },
+      kept = plan.outposts.filter((o) => !placesIn(plan, o.id).some((p) => p.id === id)),
+      was = kept.map((o) => shape(plan, o.id)),
+      old = spots(plan.places),
+      meant = pairs(plan, r.copies);
+    makeRoom(plan, all, copies, before);
+    if (spots(plan.places) !== old) moves++;
+    check(kept.every((o, i) => shape(plan, o.id) === was[i]), `factory ${n}: ${id} gets larger, and an outpost without it changed inside`); // prettier-ignore
+    const left = pairs(plan, copies).filter((q) => !meant.includes(q));
+    check(!left.length, `factory ${n}: ${id} gets larger, and these stand in each other: ${left}`);
+  }
+}
+check(moves > COUNT / 4, `only ${moves} blueprints that got larger moved something`);
+finish(`Outposts keep what is in them: Here ${presses} times, and ${moves} times something made room.`);

@@ -382,16 +382,24 @@ button.icon {
   min-height: 0;
 }
 .pane .tools {
-  flex-wrap: wrap;
   position: absolute;
   inset: auto 0 0;
   pointer-events: none;
+  /* Always one row. What has no room in it, even when it is small, comes in with a swipe. */
+  justify-content: safe end;
+  overflow-x: auto;
+  scrollbar-width: none;
+  container-type: inline-size;
+}
+.pane .tools > * {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 /* All cards show, thus there is nothing to go back to. */
 [data-whole="true"] ~ .tools #fit {
   display: none;
 }
-.pane .tools button {
+.pane .tools > button {
   min-height: 36px;
   padding: 0 10px;
   font-size: 14px;
@@ -402,27 +410,117 @@ button.icon {
 #controls [data-a="top"] {
   margin-inline-start: auto;
 }
-#spread-field {
+#reflow {
   display: flex;
   align-items: center;
-  gap: 8px;
   min-height: 36px;
-  padding: 0 10px;
-  font-size: 14px;
-  font-weight: 600;
   border: 1px solid #4d505c;
   border-radius: 6px;
   background: #26272d;
   pointer-events: auto;
 }
-#spread-field[hidden] {
+#reflow[hidden] {
   display: none;
 }
+#reflow .split {
+  flex: none;
+  padding-inline: 3px;
+}
+#reflow .split button {
+  min-height: 30px;
+  font-size: 14px;
+}
+#reflow .split button + button {
+  color: inherit;
+  background: #43454f;
+}
+#reflow .split button:hover {
+  border-color: var(--or);
+}
+#reflow .split button:nth-child(2):has(+ [hidden]) {
+  border-radius: 5px;
+}
+/* Nothing stays chosen, thus the color shows only during a press. */
+#reflow .split button + button:active {
+  color: var(--dk);
+  background: var(--or);
+}
+#reflow .chevron {
+  width: 14px;
+  height: 14px;
+  margin-inline: 4px -2px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+[aria-expanded="true"] > .chevron {
+  transform: rotate(180deg);
+}
+#reflow-settings {
+  --width: min(300px, 100vw - 16px);
+  position: fixed;
+  inset: auto;
+  left: clamp(8px, var(--x), 100vw - var(--width) - 8px);
+  width: var(--width);
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid #4d505c;
+  border-radius: 8px;
+  background: #202126;
+  box-shadow: 0 10px 40px #0008;
+}
+#spread-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  font-size: 14px;
+  font-weight: 600;
+}
 #spread {
-  width: 96px;
-  min-height: 0;
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
   padding: 0;
   accent-color: var(--or);
+}
+/* The pictures stand beside the words, so that they are known where there is no room for the words. */
+#controls > [data-a]:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+#controls > [data-a]::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  mask: var(--picture);
+}
+#controls > [data-a="top"] {
+  --picture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 2v8M6.5 6.5 10 10l3.5-3.5M3 14h14M3 18h14'/%3E%3C/svg%3E");
+}
+#controls > [data-a="labels"] {
+  --picture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3h7l7.5 7.5-7 7L3 10z'/%3E%3Ccircle cx='7' cy='7' r='.6'/%3E%3C/svg%3E");
+}
+/* Orange says that they show. Thus the mouse on it needs a different color. */
+#controls > [data-a="labels"]:hover {
+  border-color: var(--soft);
+}
+#controls > [data-a="labels"][aria-pressed="true"] {
+  border-color: var(--or);
+}
+/* In a narrow view, only the pictures show. The words are still there for a screen reader. */
+@container (max-width: 364px) {
+  #controls > [data-a]:not([hidden]) {
+    justify-content: center;
+    gap: 0;
+    width: 36px;
+    padding: 0;
+    font-size: 0;
+  }
 }
 /* --share is the part of the graph. */
 [data-views="both"] .pane {
@@ -1016,7 +1114,7 @@ button.open {
 .halves > .open {
   background: #43454f;
 }
-/* A tab with a switch in it: what it has, and which part of that shows */
+/* A button with smaller ones in it: a tab with a switch for what shows, or the ways to do something */
 .split {
   flex: 2.4;
   display: flex;
@@ -1027,7 +1125,9 @@ button.open {
 }
 .split button {
   flex: 1 1 auto;
+  justify-content: center;
   padding: 0 8px;
+  border-color: transparent;
 }
 .split button + button {
   min-height: 30px;
