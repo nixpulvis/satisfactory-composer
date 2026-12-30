@@ -674,8 +674,9 @@ await Promise.all([
       }
       check(`overlap: clicks choose one after the other: ${names}`, names.join() === "Inner,Other,Outer,Inner");
       await page.mouse.click(...middle);
+      // The pointer can move a little.
       await page.mouse.click(middle[0] + 40, middle[1]);
-      check("overlap: a click at another spot starts from the top", (await name()) === "Inner");
+      check("overlap: a click beside it goes on", (await name()) === "Outer");
       for (let i = 0; i < 2; i++) await page.mouse.click(...middle);
       await page.mouse.move(...middle);
       await page.mouse.down();

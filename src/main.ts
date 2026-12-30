@@ -2066,19 +2066,8 @@ function wayBelow(ray: THREE.Ray) {
 }
 /** A blueprint or an outpost, or a connection. */
 type Pressed = { id: string } | { way: string };
-/**
- * Where the last click in the 3D view was, all that is there, and which one it chose. The next click at the same spot chooses the next one. The
- * list stays the same, because the view can get another size when the details open.
- */
-let spot: { x: number; y: number; list: Pressed[]; at: number } | undefined;
-addEventListener(
-  "pointerdown",
-  (e) => {
-    if (spot && Math.hypot(e.clientX - spot.x, e.clientY - spot.y) > 8) spot = undefined;
-  },
-  true,
-);
-$("view").addEventListener("wheel", () => (spot = undefined), { capture: true, passive: true });
+/** Where the last click in the 3D view was, and all that is there. The first one is on top. */
+let spot: { x: number; y: number; list: Pressed[] } | undefined;
 const isPressed = (q: Pressed) => ("way" in q ? wire === q.way : chosen === q.id),
   isThere = (q: Pressed) => ("way" in q ? bundles.some((b) => b.id === q.way) : !!byId(q.id) || !!outpostOf(plan, q.id));
 function press(e: PointerEvent, ray: THREE.Ray): boolean {
@@ -2119,19 +2108,22 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
     ground = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()),
     // The outposts on this point of the ground. The one on top is the first.
     under = ground ? areas.filter((a) => a.box.containsPoint(ground.clone().setY(-0.5))).reverse() : [],
-    // The last click here chose something, and that is still so.
-    again = spot && isPressed(spot.list[spot.at]) ? spot : undefined,
-    /** A click chooses what is on top, and the next one here what is below that. */
+    here: Pressed[] = [...found.map((q) => ({ id: q.place.id })), ...(line ? [{ way: line }] : []), ...under.map(({ id }) => ({ id }))],
+    has = (q?: Pressed) => !!q && !!spot?.list.some((o) => JSON.stringify(o) === JSON.stringify(q)),
+    far = spot ? Math.hypot(e.clientX - spot.x, e.clientY - spot.y) : Infinity,
+    // When the details open, the view gets another size, and something else can be below the pointer. The next click there still means the same things.
+    same = spot && spot.list.length > 1 && spot.list.some(isPressed) && (far < 8 || (far < 24 && has(here[0]))),
+    list = same ? spot!.list : here,
+    now = list.findIndex(isPressed),
+    // A click chooses what is on top, and the next one what is below that. The pointer can move a little, if the same thing is on top.
+    again = now === 0 || (now > 0 && JSON.stringify(list[0]) === JSON.stringify(spot?.list[0])),
     click = () => {
-      const list = again ? again.list : [...found.map((q) => ({ id: q.place.id })), ...(line ? [{ way: line }] : []), ...under.map(({ id }) => ({ id }))],
-        after = again ? list.map((_, i) => (again.at + 1 + i) % list.length) : list.map((_, i) => i),
-        at = after.find((i) => isThere(list[i]));
-      spot = at === undefined ? undefined : { x: e.clientX, y: e.clientY, list, at };
-      const one = at === undefined ? undefined : list[at];
+      const one = (again ? [...list.slice(now + 1), ...list.slice(0, now + 1)] : list).find(isThere);
+      spot = one && { x: e.clientX, y: e.clientY, list };
       pressOn(one && "id" in one ? [one.id] : [], one && "way" in one ? one.way : undefined);
     },
     // A drag moves what the last click here chose, also if something else is on top.
-    held = again && chosen,
+    held = again ? chosen : undefined,
     heldArea = under.find((a) => a.id === held),
     { place: p, at } = found.find((q) => q.place.id === held) ?? (heldArea ? undefined : found[0]) ?? {},
     area = heldArea ?? (p || line ? undefined : under.find((a) => a.id === chosen));
