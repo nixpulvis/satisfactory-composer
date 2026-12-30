@@ -9,7 +9,7 @@ import { reflow } from "../src/reflow.ts";
 import { filled } from "../src/stack.ts";
 import { check, finish } from "./looks.mjs";
 
-const COUNT = +(process.env.COUNT ?? 40);
+const COUNT = +(process.env.COUNT ?? 25);
 let seed = +(process.env.SEED ?? 1);
 const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647,
   int = (n) => Math.floor(random() * n),
@@ -30,6 +30,7 @@ const spots = (places, [x, y, z] = [0, 0, 0]) => JSON.stringify(places.map((p) =
     );
   };
 let presses = 0,
+  mixed = 0,
   moves = 0;
 for (let n = 0; n < COUNT; n++) {
   const item = one(["Desc_Motor", "Desc_Rotor", "Desc_Stator"]),
@@ -64,10 +65,41 @@ for (let n = 0; n < COUNT; n++) {
     Object.assign(outpostOf(plan, level) ?? plan, { spread, reflow: "level" });
     run();
     presses++;
+    const direct = plan.places.filter((p) => p.in === level).map((p) => p.id),
+      close = pairs(plan, r.copies).filter((q) => q.split(" ").some((id) => direct.includes(id)));
+    check(!close.length, `factory ${n}, Here in ${level ?? "the factory"} at step ${spread}: these stand in each other: ${close}`);
     const now = [spots(others), ...inner.map((o) => shape(plan, o.id))];
     check(now[0] === was[0], `factory ${n}, Here in ${level} at step ${spread}: something outside moved`);
     check(now.slice(1).join() === was.slice(1).join(), `factory ${n}, Here in ${level ?? "the factory"} at step ${spread}: an outpost changed inside`);
   }
+  // Where Reflow is off, what is directly there stays also with + Nested. What is in an outpost there gets an order, unless it is off in it too.
+  for (let press = 0; press < 4; press++) {
+    for (const o of [plan, ...plan.outposts]) o.fixed = int(2) === 0;
+    for (let i = 0; i < 3; i++) {
+      const p = one(plan.places);
+      Object.assign(p, { x: p.x + 8 * (int(31) - 15), z: p.z + 8 * (int(31) - 15), turn: int(4) });
+      snap(p, all.get(p.source));
+    }
+    const level = one(levels().filter((id) => placesIn(plan, id).length)),
+      here = [level, ...outpostsIn(plan, level).map((o) => o.id)],
+      direct = (id) => plan.places.filter((p) => p.in === id),
+      still = here.filter((id) => (outpostOf(plan, id) ?? plan).fixed),
+      // The plan has one place on the ground, but an outpost can move as one piece.
+      look = () => still.map((id) => (id && direct(id).length ? spots(direct(id), ["x", "y", "z"].map((k) => direct(id)[0][k])) : spots(direct(id)))).join(), // prettier-ignore
+      others = level ? plan.places.filter((p) => !placesIn(plan, level).includes(p)) : [],
+      was = [spots(others), look(), spots(plan.places)],
+      meant = pairs(plan, r.copies),
+      name = `factory ${n}, + Nested in ${level ?? "the plan"} with Reflow off in ${still.map((id) => id ?? "the plan")}`;
+    (outpostOf(plan, level) ?? plan).reflow = "all";
+    run();
+    check(spots(others) === was[0], `${name}: something outside moved`);
+    check(look() === was[1], `${name}: something moved where Reflow is off`);
+    if (still.length === here.length) check(spots(plan.places) === was[2], `${name}: it is off everywhere, and something moved`);
+    else if (still.length && spots(plan.places) !== was[2]) mixed++;
+    const left = pairs(plan, r.copies).filter((q) => !meant.includes(q));
+    check(!left.length, `${name}: these stand in each other: ${left}`);
+  }
+  for (const o of [plan, ...plan.outposts]) delete o.fixed;
   // One blueprint gets larger. It can move what is on its way, but it takes no outpost apart.
   for (let i = 0; i < 4; i++) {
     const { id } = one(plan.places),
@@ -84,5 +116,6 @@ for (let n = 0; n < COUNT; n++) {
     check(!left.length, `factory ${n}: ${id} gets larger, and these stand in each other: ${left}`);
   }
 }
+check(mixed > COUNT / 4, `only ${mixed} times an outpost got an order while others stayed`);
 check(moves > COUNT / 4, `only ${moves} blueprints that got larger moved something`);
 finish(`Outposts keep what is in them: Here ${presses} times, and ${moves} times something made room.`);

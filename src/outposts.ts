@@ -12,6 +12,10 @@ export const SPREAD = { least: 0, usual: 2, most: 4 };
 export const outpostOf = (plan: Plan, id: Level): Outpost | undefined => plan.outposts?.find((o) => o.id === id);
 /** The step of an outpost, or of the factory. */
 export const spreadOf = (plan: Plan, level?: Level) => Math.min(SPREAD.most, Math.max(SPREAD.least, Math.round((outpostOf(plan, level) ?? plan).spread ?? SPREAD.usual)));
+/** If Reflow is off for what is directly in an outpost, or in the factory. */
+export const isFixed = (plan: Plan, level?: Level) => !!(outpostOf(plan, level) ?? plan).fixed;
+/** If it is off somewhere. Then the old places matter for each new order. */
+export const someFixed = (plan: Plan) => !!plan.fixed || !!plan.outposts?.some((o) => o.fixed);
 /** The outposts that wait for a new order, the inner ones first, because the order around them needs their size. */
 export const waitingIn = (plan: Plan) =>
   (plan.outposts ?? []).filter((o) => o.reflow && !pathTo(plan, o.in).some((q) => q.reflow === "all")).sort((a, b) => pathTo(plan, b.id).length - pathTo(plan, a.id).length);
@@ -161,7 +165,14 @@ const newName = (plan: Plan) => {
 export function addOutpost(plan: Plan, level: Level, node?: [number, number]): Outpost {
   let n = 1;
   while (outpostOf(plan, "o" + n)) n++;
-  const o: Outpost = { id: "o" + n, name: newName(plan), spread: spreadOf(plan, level), ...(level && { in: level }), ...(node && { node }) };
+  const o: Outpost = {
+    id: "o" + n,
+    name: newName(plan),
+    spread: spreadOf(plan, level),
+    ...(isFixed(plan, level) && { fixed: true }),
+    ...(level && { in: level }),
+    ...(node && { node }),
+  };
   (plan.outposts ??= []).push(o);
   return o;
 }
@@ -212,6 +223,8 @@ export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: 
   const where = (q: Place | Outpost) => (q.in && names.get(q.in)) || level;
   for (const o of outposts) {
     const c = outpostOf(plan, names.get(o.id))!;
+    // It has its own settings, not those of the level that it comes to.
+    delete c.fixed;
     Object.assign(c, o, { id: c.id, in: where(o), name: !o.in && taken.has(o.name) ? `${o.name} copy` : o.name });
     // A copy is another outpost, thus it gets a hue of its own.
     delete c.hue;

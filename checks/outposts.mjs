@@ -2,7 +2,7 @@
 import { pieceOf } from "satisfactory-blueprint-viewer/plan";
 import { arrangeIn } from "../src/arrange.ts";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
-import { HUES, SPREAD, addOutpost, colorOf, giveHues, moveInto, pathTo, placesIn } from "../src/outposts.ts";
+import { HUES, SPREAD, addOutpost, colorOf, copyOf, giveHues, moveInto, paste, pathTo, placesIn } from "../src/outposts.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { fill, giveWork, makersOf, work } from "../src/plan.ts";
 import { space } from "../src/stack.ts";
@@ -29,6 +29,14 @@ check([outer, inner, other].map((o) => o.spread).join() === "1,1,1", "a new outp
   a.spread = 0;
   const b = addOutpost(p, a.id);
   a.spread = 4;
+  a.fixed = true;
+  const c = addOutpost(p, a.id);
+  delete a.fixed;
+  check(c.fixed && !b.fixed && !addOutpost(p, a.id).fixed, "a new outpost does not copy if Reflow is off");
+  // One that comes from the clipboard has its own settings.
+  a.fixed = true;
+  const [d] = paste(p, copyOf(p, [b.id]), a.id, () => "x");
+  check(d.in === a.id && !d.fixed && d.spread === 0, "a pasted outpost gets the settings of where it comes to");
   check([p, a, b].map((o) => o.spread).join() === "3,4,0", `a new outpost has not the step of the outpost around it, but ${b.spread}`);
 }
 // Colors: each outpost in the factory has a hue of its own, keeps it, and gives it to those in it, a little turned. None of them is blue.

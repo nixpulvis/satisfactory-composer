@@ -1,7 +1,7 @@
 // Puts the blueprints of a plan at their places on the ground. The person chooses between two ends: each chain in a lane of its own, or the least
 // area with short belts. In the middle, the blueprints stand in columns.
 import { mineOf } from "./mines.ts";
-import { SPREAD, pathTo, placesIn, shownAs, spreadOf, type Level } from "./outposts.ts";
+import { SPREAD, isFixed, pathTo, placesIn, shownAs, spreadOf, type Level } from "./outposts.ts";
 import { AISLE, AWAY, GAP, GRID, forward, inOrder, type Place, type Plan, type Reflow, type Result, type Source, type Sources } from "./plan.ts";
 import { canStack, portAt, space, stackOf } from "./stack.ts";
 import { span, type Vec2 } from "./router.ts";
@@ -115,21 +115,27 @@ export function stackFor(p: Place, s: Source, copies: number, spread: number): P
 const found = new Map<string, Pick<Place, "id" | "x" | "y" | "z" | "turn" | "stack">[]>();
 /**
  * Put all places on the ground, or only those in an outpost. An outpost in it stands apart. What is in that one gets an order by itself, with its own
- * step, or it stays as it is.
+ * step, or it stays as it is. Where Reflow is off, only the outposts get an order, each at its place.
  */
 export function arrange(plan: Plan, sources: Sources, result: Pick<Result, "copies" | "flows">, id?: Level, what: Reflow = "all") {
+  if (isFixed(plan, id)) {
+    if (what === "all") for (const o of plan.outposts ?? []) if (o.in === id) arrangeIn(plan, sources, result, o.id, what, true);
+    return;
+  }
   const { copies, flows } = result,
     places = placesIn(plan, id),
+    // Without a place that stays, the old ones say nothing.
+    fresh = what === "all" && !places.some((p) => pathTo(plan, p.in).some((o) => o.fixed)),
     spread = spreadOf(plan, id),
     // The search takes a moment, and most changes, such as another name, need no new one.
     all = JSON.stringify([
       plan.places.map((p) => [p.id, p.source, p.in, copies[p.id]?.copies, p.stack?.auto ? 0 : p.stack, sources.get(p.source)?.piece.min, sources.get(p.source)?.piece.max, p.most]),
       // How much they carry says something only where one belt is not enough.
       plan.links.map((l) => [l.id, l.from, l.fromPort, l.to, l.toPort, l.way, plan.places.some((p) => p.most && (p.id === l.from || p.id === l.to)) && flows[l.id]]),
-      plan.outposts?.map((o) => [o.id, o.in, spreadOf(plan, o.id)]),
-      what === "all" || places.filter((p) => p.in !== id).map((p) => [p.id, p.x, p.y, p.z, p.turn, p.stack]),
+      plan.outposts?.map((o) => [o.id, o.in, spreadOf(plan, o.id), !!o.fixed]),
+      fresh || places.filter((p) => p.in !== id).map((p) => [p.id, p.x, p.y, p.z, p.turn, p.stack]),
     ]),
-    key = [spread, id, all].join(),
+    key = [spread, id, what, all].join(),
     old = found.get(key);
   if (old) return void places.forEach((p, i) => Object.assign(p, old[i]));
   for (const p of places) p.back = p.front = p.turned = undefined;
@@ -146,17 +152,21 @@ function spaceOf(places: Place[], sources: Sources, { copies }: Pick<Result, "co
     [x1, z1] = [0, 2].map((k) => Math.max(...all.map((b) => b.max[k])));
   return { x0, z0, w: x1 - x0, l: z1 - z0 };
 }
-/** Arrange only what is in an outpost. Nothing else moves. The outpost keeps its corner, and if it has no room there, all of it goes to the nearest place that is free. */
-export function arrangeIn(plan: Plan, sources: Sources, result: Pick<Result, "copies" | "flows">, id: string, what: Reflow) {
+/** Arrange only what is in an outpost. Nothing else moves. The outpost keeps its corner, and if it has no room there, all of it goes to the nearest place that is free. beside is for one that only its own level can be in the way of. */
+export function arrangeIn(plan: Plan, sources: Sources, result: Pick<Result, "copies" | "flows">, id: string, what: Reflow, beside = false) {
   const inside = placesIn(plan, id),
-    old = spaceOf(inside, sources, result);
+    old = spaceOf(inside, sources, result),
+    spots = () => inside.map((p) => [p.x, p.z, p.turn, p.stack]),
+    was = JSON.stringify(spots());
   if (!old) return;
   arrange(plan, sources, result, id, what);
+  // Where all stays, nothing needs more room than before.
+  if (isFixed(plan, id) && JSON.stringify(spots()) === was) return;
   const now = spaceOf(inside, sources, result)!,
     // The same foundation as before. Thus it does not creep away when the person moves the slider to and fro.
     corner = (a: number, b: number) => (Math.floor(a / GRID + 0.01) - Math.floor(b / GRID + 0.01)) * GRID,
-    start: Vec2 = [corner(old.x0, now.x0), corner(old.z0, now.z0)],
-    path = pathTo(plan, id),
+    start: Vec2 = isFixed(plan, id) ? [0, 0] : [corner(old.x0, now.x0), corner(old.z0, now.z0)],
+    path = pathTo(plan, id).slice(beside ? -1 : 0),
     // What stands beside it, and beside each outpost that it is in.
     others = path.flatMap(({ id: own, in: level }) => [
       ...plan.places.filter((p) => p.in === level).map((p) => [p]),
@@ -238,7 +248,9 @@ function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flow
   for (const o of plan.outposts ?? []) {
     const inside = placesIn(plan, o.id);
     if (o.in !== id || !inside.length) continue;
-    const box = what === "all" ? level(plan, sources, work, spreadOf(plan, o.id), o.id, what) : (spaceOf(inside, sources, work) ?? boxOf([])),
+    const alone = what === "all" && !isFixed(plan, o.id);
+    if (what === "all" && !alone) arrange(plan, sources, work, o.id, what);
+    const box = alone ? level(plan, sources, work, spreadOf(plan, o.id), o.id, what) : (spaceOf(inside, sources, work) ?? boxOf([])),
       by = APART[spread],
       [x0, z0] = [box.x0 - by, box.z0 - by],
       at = inside.map((p): Vec2 => [p.x, p.z]);
@@ -429,6 +441,14 @@ function inLanes({ parts, links }: Task, ahead: Ahead, { aisle, gap }: { aisle: 
     const before = next(id, "from");
     if (next(id, "to").length || !before.length || before.some((q) => lane.get(q) === lane.get(id))) continue;
     spots.get(id)!.x = Math.max(...before.map((q) => spots.get(q)!.x + up(spots.get(q)!.shape.w))) + aisle;
+  }
+  // In a loop, none is in front of all that it feeds. Two that got the same place in a lane stand one after the other.
+  for (const list of all) {
+    let left = Infinity;
+    for (const s of list.map((id) => spots.get(id)!).sort((a, b) => b.x - a.x)) {
+      if (s.x + s.shape.w > left) s.x = left - aisle - up(s.shape.w);
+      left = s.x;
+    }
   }
   return spots;
 }

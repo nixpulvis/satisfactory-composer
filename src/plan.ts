@@ -89,6 +89,8 @@ export interface Outpost {
   drawn?: boolean;
   /** How far apart the blueprints in it stand, as in Plan. Each outpost has its own. */
   spread?: number;
+  /** Reflow is off for what is directly in it, as in Plan. */
+  fixed?: boolean;
   /** The person asked for a new order of what is in it, and the page has not done that yet. The rest of the factory stays where it is. */
   reflow?: Reflow;
 }
@@ -110,8 +112,10 @@ export interface Plan {
   outposts?: Outpost[];
   /** The blueprints have their places, and stay there. Without this, the page puts all of them in order: at first, and when the person asks for it. */
   manual?: boolean;
-  /** The person asked for a new order of the factory without what is in the outposts, and the page has not done that yet. */
-  reflow?: "level";
+  /** The person asked for a new order of the plan where some places stay, and the page has not done that yet. */
+  reflow?: Reflow;
+  /** Reflow is off for what is in no outpost: it stays where it is. Each outpost has its own setting. */
+  fixed?: boolean;
   /** The same for the cards of the graph. */
   drawn?: boolean;
   /** How far apart the page puts the blueprints: a step of SPREAD in outposts.ts. Without it, the middle one. */

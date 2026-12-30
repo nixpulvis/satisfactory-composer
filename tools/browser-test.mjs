@@ -585,7 +585,7 @@ await Promise.all([
       };
     check("outposts: the slider of the factory keeps them as they are inside", shape(factory) === shape(before) && JSON.stringify(factory) !== JSON.stringify(before));
     const parts = async () => (await page.locator("#reflow .split").innerText()).replace(/\s+/g, " ");
-    check(`outposts: Reflow has two parts: ${await parts()}`, (await parts()) === "Reflow Here All");
+    check(`outposts: Reflow has two parts: ${await parts()}`, (await parts()) === "Reflow Here + Nested");
     await page.click("#arrange");
     await placed(page);
     check("outposts: Reflow keeps them too", shape(await spots()) === shape(before));
@@ -612,6 +612,35 @@ await Promise.all([
     await way.locator("button").first().click();
     const steps = await saved();
     check(`outposts: the factory keeps its step: ${await step()}`, (await step()) === "1" && steps.spread === 1 && steps.outposts[0].spread === 4);
+    // Reflow can be off for an outpost. Then + Nested leaves what is in it, and Here waits.
+    const off = async () => {
+      await page.click("#reflow-name");
+      await page.click("#fixed");
+      await page.keyboard.press("Escape");
+    };
+    await works.locator(".name").dblclick();
+    await off();
+    check(
+      "outposts: Here and the slider wait while Reflow is off",
+      (await page.locator("#arrange").isDisabled()) && (await page.locator("#spread").isDisabled()) && (await saved()).outposts[0].fixed === true,
+    );
+    await page.reload();
+    await page.waitForSelector(".card");
+    check("outposts: a reload keeps that it is off", (await saved()).outposts[0].fixed === true);
+    if (await way.isVisible()) await way.locator("button").first().click();
+    await works.locator(".name").waitFor();
+    check("outposts: only for that one", !(await page.locator("#arrange").isDisabled()) && !(await page.locator("#fixed").isChecked()));
+    const own = shape(await spots());
+    await page.click("#arrange-all");
+    await placed(page);
+    check("outposts: + Nested leaves what is in it", shape(await spots()) === own);
+    await works.locator(".name").dblclick();
+    await off();
+    check("outposts: and on again", !(await page.locator("#arrange").isDisabled()) && !(await page.locator("#spread").isDisabled()) && !(await saved()).outposts[0].fixed);
+    await way.locator("button").first().click();
+    await page.click("#arrange-all");
+    await placed(page);
+    check("outposts: then + Nested changes it", shape(await spots()) !== shape(before) && (await saved()).outposts[0].spread === 4);
     await page.click('#views [value="graph"]');
     await works.locator(".name").click();
     await copyHere(page);
@@ -1398,7 +1427,7 @@ await Promise.all([
     await page.keyboard.press("Escape");
     check("reflow settings: Esc closes them", !(await shows()));
     check("reflow settings: to open them moves nothing", (await places()) === still);
-    // Only Here and All put things in order.
+    // Only Here and + Nested put things in order.
     await page.click("#reflow-name");
     await page.locator("#spread").fill("0");
     check("reflow settings: a change waits for no layout", (await page.locator("#model").getAttribute("aria-busy")) === "false");
@@ -1428,7 +1457,7 @@ await Promise.all([
     check(`reflow settings: each drag is one step for Undo: ${mid}, ${end}, ${(await saved()).spread}`, mid === 0 && end === 4 && (await saved()).spread === 0);
     // The controls stay in one row, however narrow the view is.
     await page.evaluate(() => document.querySelectorAll("#reflow button").forEach((b) => (b.hidden = false)));
-    for (const width of [1280, 700, 600, 390, 360, 320]) {
+    for (const width of [1280, 700, 600, 430, 390, 375, 360, 320]) {
       await page.setViewportSize({ width, height: 800 });
       await page.waitForTimeout(200);
       const row = await page.evaluate(() => {

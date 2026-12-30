@@ -71,6 +71,8 @@ import {
   placesIn,
   shownAs,
   spreadOf,
+  isFixed,
+  someFixed,
   tradeOf,
   type Bundle,
   type Clip,
@@ -546,6 +548,7 @@ async function fromFile(text: string) {
       manual: data.manual,
       ...(data.reflow && { reflow: data.reflow }),
       ...(data.spread !== undefined && { spread: data.spread }),
+      ...(data.fixed && { fixed: true }),
       drawn: data.drawn || places.some((p) => p.node),
       outposts: data.outposts,
     };
@@ -1683,13 +1686,15 @@ function show() {
   // Without outposts, there is nothing more than what is here.
   const parted = withOutposts();
   reflowButton.parts[1].hidden = !parted;
-  reflowButton.parts[0].title =
-    `Put ${open ? "what is in this outpost" : "the plan"} in order.` +
-    (parted ? " Each outpost in it moves as one piece, and stays as it is inside." : "") +
-    (open ? " The rest of the plan stays where it is." : "");
-  reflowButton.parts[1].title = `The same, but also put in order what is in the outposts${open ? " in this one" : ""}, each with its own step of the slider`;
+  reflowButton.parts[0].title = isFixed(plan, open)
+    ? "Reflow is off in its settings"
+    : `Put ${open ? "what is in this outpost" : "the plan"} in order.` +
+      (parted ? " Each outpost in it moves as one piece, and stays as it is inside." : "") +
+      (open ? " The rest of the plan stays where it is." : "");
+  reflowButton.parts[1].title = `Put ${open ? "this outpost" : "the plan"} in order, and also what is in the outposts in it, each with its own settings. Where Reflow is off, all stays`;
   $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
+  $<HTMLInputElement>("fixed").checked = $<HTMLInputElement>("spread").disabled = reflowButton.parts[0].disabled = isFixed(plan, open);
   $("tidy").hidden = cards.length < 2;
   showDetails();
   graph.follow();
@@ -3253,7 +3258,7 @@ function buildChain(p: Place) {
   change(() => {
     const old = idsNow();
     // One blueprint has no order that could get lost.
-    if (old.size < 2) {
+    if (old.size < 2 && !plan.fixed) {
       delete plan.manual;
       delete plan.drawn;
     }
@@ -3415,8 +3420,8 @@ const withOutposts = () => placesIn(plan, open).some((p) => p.in !== open);
 const inOrder = (what: Reflow) => {
   const o = outpostOf(plan, open);
   if (o) o.reflow = what;
-  // Without outposts, the old places do not matter. Thus the page can know the answer from before.
-  else if (what === "all" || !withOutposts()) delete plan.manual;
+  // Where nothing has to stay, the old places do not matter. Thus the page can know the answer from before.
+  else if (!someFixed(plan) && (what === "all" || !withOutposts())) delete plan.manual;
   else plan.reflow = what;
 };
 const reflowNow = (what: Reflow) => {
@@ -3426,7 +3431,7 @@ const reflowNow = (what: Reflow) => {
 // Its name opens the settings, and the parts do it.
 const reflowButton = splitButton("Reflow", null, [
   { name: "Here", label: "Reflow here", run: () => reflowNow("level") },
-  { name: "All", label: "Reflow all", run: () => reflowNow("all") },
+  { name: "+ Nested", label: "Reflow here and in nested outposts", run: () => reflowNow("all") },
 ]);
 reflowButton.main.id = "reflow-name";
 reflowButton.main.ariaLabel = "Reflow settings";
@@ -3437,7 +3442,7 @@ $("reflow").append(reflowButton.whole);
 {
   const input = $<HTMLInputElement>("spread");
   Object.assign(input, { min: SPREAD.least, max: SPREAD.most, step: 1 });
-  // A setting moves nothing. Here and All use it. One drag over some steps is one change to undo.
+  // A setting moves nothing. Here and + Nested use it. One drag over some steps is one change to undo.
   let going = false;
   input.oninput = () => {
     change(() => ((outpostOf(plan, open) ?? plan).spread = +input.value), !going);
@@ -3446,6 +3451,12 @@ $("reflow").append(reflowButton.whole);
   // A drag that ends where it started brings no change event.
   input.onchange = input.onpointerdown = input.onkeydown = () => void (going = false);
 }
+$<HTMLInputElement>("fixed").onchange = (e) =>
+  change(() => {
+    const o = outpostOf(plan, open) ?? plan;
+    if ((e.target as HTMLInputElement).checked) o.fixed = true;
+    else delete o.fixed;
+  });
 function savePlan(withFiles = true) {
   const a = el("a", { href: URL.createObjectURL(new Blob([toFile(withFiles)], { type: "application/json" })), download: `${tabs.name()}.json` });
   a.click();
