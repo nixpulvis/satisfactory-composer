@@ -1,7 +1,7 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-blueprint-viewer/viewer.css";
-import { LAYERS, chainPower, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import { LAYERS, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import {
   MAT,
   Model,
@@ -48,7 +48,7 @@ import {
 } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
 import { openChooser, type Choice, type Facts } from "./chooser";
-import { $, el, follow, openDialog, pullLine, type Child } from "./dom";
+import { $, el, follow, hoverPanel, openDialog, pullLine, splitButton, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
   GATE,
@@ -137,6 +137,7 @@ import {
   type Outpost,
   type Place,
   type Plan,
+  type Reflow,
   type Result,
   type Source,
 } from "./plan";
@@ -543,6 +544,7 @@ async function fromFile(text: string) {
       places,
       links: data.links.filter((l) => has.has(l.from) && has.has(l.to)),
       manual: data.manual,
+      ...(data.reflow && { reflow: data.reflow }),
       ...(data.spread !== undefined && { spread: data.spread }),
       drawn: data.drawn || places.some((p) => p.node),
       outposts: data.outposts,
@@ -1057,14 +1059,11 @@ const mineShapeOf = (s: Source, mark: number, ends: { first: boolean; back: bool
 /** Each opening of a machine has the belt or the pipe that its row needs. */
 const machineShapeOf = (p: Place, s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
   shapeAs([s.key, ...Object.values(marks), first, last, ...(p.turned ?? [])].join(" "), () => machineShape(turnedOf(p, s), marks, first, last, p.turned));
-/** Power goes from machine to machine, and not over poles. It is a setting of the app, and not of a plan. The person's own blueprints stay as they are. */
-const POWER = LIVE + " power";
-let chained = setting(POWER) === "chained";
 function shapeAs(key: string, blueprint: () => Blueprint) {
   let g = shapes.get(key)!;
   if (!g) {
     const m = new Model(document.createElement("div"));
-    const file = chained && !key.startsWith("file:") ? chainPower(blueprint()) : blueprint(),
+    const file = blueprint(),
       own: Parts = new Map();
     drawBlueprint(m, file);
     for (const b of file.buildings) {
@@ -1601,8 +1600,10 @@ function viewFrame() {
 const viewer = createViewer($("view"), { controls: $("controls"), onPress: press, wheel: "always", frame: viewFrame });
 // The graph beside the model has the names. In a small view, they would cover the model.
 $("view").classList.add("bare");
-$("controls").querySelector("[data-a=labels]")!.textContent = "Show labels";
+// The viewer listens there too, and comes first.
+$("controls").addEventListener("click", () => ($("controls").querySelector("[data-a=labels]")!.ariaPressed = String(!$("view").classList.contains("bare"))));
 
+/** See all of it again. Only the page does this, with a hidden button, because that is how the viewer takes it. */
 const resetView = () => $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
 /** What the 3D view shows now. */
 let shown = "",
@@ -1625,7 +1626,7 @@ function showModel() {
     plan.outposts?.map((o) => ({ ...o, node: 0 })),
     result.copies,
     result.flows,
-    [open, inside, part, chosen, many, wire, joining?.place, joining?.port.id, chained, edition],
+    [open, inside, part, chosen, many, wire, joining?.place, joining?.port.id, edition],
   ]);
   if (now === shown && shownTab === tabs.id()) return;
   shown = now;
@@ -1677,8 +1678,16 @@ function show() {
   showWay();
   showUndo();
   $("redo").hidden = !next.length;
-  $("arrange").hidden = $("spread-field").hidden = !!inside || placesIn(plan, open).length < 2;
-  $("arrange").title = open ? "Put the blueprints in this outpost in order. The rest of the factory stays where it is" : "Put all blueprints in order, also those in the outposts";
+  $("reflow").hidden = !!inside || placesIn(plan, open).length < 2;
+  if ($("reflow").hidden) $("reflow-settings").hidePopover();
+  // Without outposts, there is nothing more than what is here.
+  const parted = withOutposts();
+  reflowButton.parts[1].hidden = !parted;
+  reflowButton.parts[0].title =
+    `Put ${open ? "what is in this outpost" : "the plan"} in order.` +
+    (parted ? " Each outpost in it moves as one piece, and stays as it is inside." : "") +
+    (open ? " The rest of the plan stays where it is." : "");
+  reflowButton.parts[1].title = `The same, but also put in order what is in the outposts${open ? " in this one" : ""}, each with its own step of the slider`;
   $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $("tidy").hidden = cards.length < 2;
@@ -3385,7 +3394,6 @@ $("summary").onclick = () => {
   show();
 };
 $("close").onclick = () => pressOn([]);
-$("menu").onclick = () => $("menu").hidePopover();
 $("undo").onclick = () => {
   if (tabs.canUnclose()) return tabs.unclose();
   const last = past.pop();
@@ -3401,39 +3409,43 @@ $("redo").onclick = () => {
   past.push(JSON.stringify(plan));
   change(() => (plan = JSON.parse(last)), false);
 };
-/** Put what is in the open outpost in order, or the whole factory. */
-const inOrder = () => {
+/** If the open level has an outpost with something in it. */
+const withOutposts = () => placesIn(plan, open).some((p) => p.in !== open);
+/** Put what is in the open outpost in order, or the factory. */
+const inOrder = (what: Reflow) => {
   const o = outpostOf(plan, open);
-  if (o) o.reflow = true;
-  else delete plan.manual;
+  if (o) o.reflow = what;
+  // Without outposts, the old places do not matter. Thus the page can know the answer from before.
+  else if (what === "all" || !withOutposts()) delete plan.manual;
+  else plan.reflow = what;
 };
-$("arrange").onclick = () => change(inOrder);
+const reflowNow = (what: Reflow) => {
+  change(() => inOrder(what));
+  whenPlaced(resetView);
+};
+// Its name opens the settings, and the parts do it.
+const reflowButton = splitButton("Reflow", null, [
+  { name: "Here", label: "Reflow here", run: () => reflowNow("level") },
+  { name: "All", label: "Reflow all", run: () => reflowNow("all") },
+]);
+reflowButton.main.id = "reflow-name";
+reflowButton.main.ariaLabel = "Reflow settings";
+hoverPanel(reflowButton.main, $("reflow-settings"));
+reflowButton.parts[0].id = "arrange";
+reflowButton.parts[1].id = "arrange-all";
+$("reflow").append(reflowButton.whole);
 {
   const input = $<HTMLInputElement>("spread");
   Object.assign(input, { min: SPREAD.least, max: SPREAD.most, step: 1 });
-  // One drag over some steps is one change to undo.
+  // A setting moves nothing. Here and All use it. One drag over some steps is one change to undo.
   let going = false;
   input.oninput = () => {
-    change(() => {
-      inOrder();
-      (outpostOf(plan, open) ?? plan).spread = +input.value;
-    }, !going);
+    change(() => ((outpostOf(plan, open) ?? plan).spread = +input.value), !going);
     going = true;
   };
-  input.onchange = () => {
-    going = false;
-    whenPlaced(resetView);
-  };
+  // A drag that ends where it started brings no change event.
+  input.onchange = input.onpointerdown = input.onkeydown = () => void (going = false);
 }
-$("chained").ariaPressed = String(chained);
-$("chained").onclick = () => {
-  chained = !chained;
-  $("chained").ariaPressed = String(chained);
-  keepSetting(POWER, chained ? "chained" : "poles");
-  shapes.clear();
-  show();
-};
-$("clear").onclick = () => change(() => (plan = { places: [], links: [] }));
 function savePlan(withFiles = true) {
   const a = el("a", { href: URL.createObjectURL(new Blob([toFile(withFiles)], { type: "application/json" })), download: `${tabs.name()}.json` });
   a.click();
@@ -3552,10 +3564,11 @@ addEventListener("keydown", (e) => {
   // A question has its own keys.
   if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") {
-    // One press takes one step back: first what is chosen, then the open blueprint or outpost.
+    // One press takes one step back: first an open menu, which closes by itself, then what is chosen, then the open blueprint or outpost.
+    if (document.querySelector(":popover-open")) return;
     if (joining) stopJoining();
     else if (part || !$("details").hidden) pressOn([]);
-    else if ((inside || open) && !e.repeat && !document.querySelector(".chooser, :popover-open")) enter(levelAbove());
+    else if ((inside || open) && !e.repeat && !document.querySelector(".chooser")) enter(levelAbove());
   }
   if ((e.target as Element).closest?.(FIELDS)) return;
   if ((e.key === "Delete" || e.key === "Backspace") && (chosen || many.length || wire)) {
@@ -3565,7 +3578,7 @@ addEventListener("keydown", (e) => {
     else cut(wire!);
   }
   const key = e.key.toLowerCase();
-  // The letters on the buttons of the details. They wait while a list or the menu is open.
+  // The letters on the buttons of the details. They wait while a list is open.
   if (/^[a-z]$/.test(key) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && !document.querySelector(".chooser, :popover-open")) {
     const b = document.querySelector<HTMLButtonElement>(`#details [data-key="${key}"]`);
     // Without this, the letter goes in a field that the button opens.

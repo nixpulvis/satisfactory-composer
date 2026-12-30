@@ -11,11 +11,11 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Say how many nodes you have. If they are not enough, the miners get a higher clock speed, up to the one that you permit.
 - Add extractors (mines, wells and pumps) and outposts, and join them with belts, pipes and resource lines. Move or rotate an outpost, and all that is in it goes with it.
 - Stack the copies of a blueprint in rows, columns and floors. If one belt is not enough for a row, the copies stand in more rows, each with a belt of its own.
-- Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Press Reflow or Arrange to put all in order again.
-- Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own.
+- Your order stays. Nothing else moves when you change a number or add something, unless a blueprint grows and needs the space. Then an outpost in the way moves as one piece. Press Reflow or Arrange to put things in order again.
+- Choose with one slider how the factory stands: compact, with short belts, or each chain in a lane of its own. The slider is in the settings that open from the word Reflow, with the mouse on it or a press. A setting moves nothing by itself: press Here or All to use it.
 - Each outpost in the factory has a color of its own, and the outposts in it have a shade near to that. It is the same in the graph, in the 3D view and in the way back. In the 3D view, the box of each blueprint and machine has the color of its outpost too. Blue is only for blueprints: the box of one that is in no outpost is blue.
 - If things overlap in the 3D view, click again at the same spot to choose the next one there. Then drag to move it.
-- Each outpost has its own step of the slider. While an outpost is open, the slider and Reflow change only what is in it, and the rest of the factory stays where it is. If the outpost then needs more space than there is, all of it goes to the nearest free place. Reflow in the factory puts all in order, each outpost with its own step.
+- Each outpost has its own settings for Reflow. A new one starts with those of the outpost or the plan that it is in. While an outpost is open, Reflow changes only what is in it, and the rest of the plan stays where it is. If the outpost then needs more space than there is, all of it goes to the nearest free place. Here puts in order what is open, and moves each outpost in it as one piece, so an outpost that you arranged by hand stays as it is inside. All shows only if there are such outposts, and puts in order what is in the outposts too, each with its own step.
 - Press Add all that it needs, and the page brings the rest of the line. If a machine that is there already can make an item beside its product, and that needs fewer machines, it makes all of it, and a sink takes the product that is too much. Extractors and sinks do not count as machines for this.
 - Send what is left over to an AWESOME Sink, if the game lets you sink it. A fluid that is left over becomes more of what is made from it, if that goes to a sink.
 - Or send it to a Storage Container, for parts that you build with.
@@ -27,8 +27,8 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Copy and paste with the usual keys, also from one plan to another. A copy keeps the connections between the blueprints that you chose together.
 - Open a blueprint, as you open an outpost, to see its machines, what each one needs and makes, and one copy of it in 3D.
 - Keep several plans in tabs. Click the name of the open tab to rename it. Composer asks before a plan closes, unless it is empty, and Undo brings back one that you just closed.
+- Open, save and share a plan with the buttons at the top left. A saved plan is a file on your computer.
 - Share a plan with a link that has the whole plan in it. No server keeps it. Your own blueprint files can go along, or only their names. Then the link is short, and the other person adds the files. Each file goes to the blueprint with its name.
-- Turn on Chained power in the menu to have the machines pass power on, without poles. It needs the research Upgraded Power Connectors. Your own blueprints stay as they are.
 
 ## Work on it
 
