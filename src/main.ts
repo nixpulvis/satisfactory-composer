@@ -68,6 +68,7 @@ import {
   outpostsIn,
   paste,
   pathTo,
+  EDGE,
   placesIn,
   shownAs,
   spreadOf,
@@ -1341,7 +1342,7 @@ function build(model: Model) {
   for (const o of outpostsIn(plan, open).sort((a, b) => deep(a) - deep(b))) {
     const places = placesIn(plan, o.id);
     if (!places.length) continue;
-    const { min, max } = all(places).expandByScalar(12),
+    const { min, max } = all(places).expandByScalar(EDGE),
       [w, l] = [max.x - min.x, max.z - min.z],
       on = o.id === chosen,
       color = colorOf(plan, o.id),

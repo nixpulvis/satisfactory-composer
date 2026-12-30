@@ -1,15 +1,15 @@
 // Puts the blueprints of a plan at their places on the ground. The person chooses between two ends: each chain in a lane of its own, or the least
 // area with short belts. In the middle, the blueprints stand in columns.
 import { mineOf } from "./mines.ts";
-import { SPREAD, isFixed, pathTo, placesIn, shownAs, spreadOf, type Level } from "./outposts.ts";
+import { EDGE, SPREAD, isFixed, pathTo, placesIn, shownAs, spreadOf, type Level } from "./outposts.ts";
 import { AISLE, AWAY, GAP, GRID, forward, inOrder, type Place, type Plan, type Reflow, type Result, type Source, type Sources } from "./plan.ts";
 import { canStack, portAt, space, stackOf } from "./stack.ts";
 import { span, type Vec2 } from "./router.ts";
 import { strandsOf } from "./strands.ts";
 import { TRIES, long3, tangled, waysOf } from "./ways.ts";
 
-/** The space around an outpost. */
-const APART = [16, 24, 32, 32, 48],
+/** The space around an outpost. The deck of a resource line has room between the edges of two of them, and it is on the grid. */
+const APART = [EDGE + GRID, 24, 32, 32, 48],
   /** Between a blueprint and the next one of its chain, and between two chains. */
   LANES: Record<number, { aisle: number; gap: number }> = { 3: { aisle: 24, gap: 24 }, 4: { aisle: 40, gap: 56 } },
   /**

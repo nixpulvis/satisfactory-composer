@@ -3,11 +3,11 @@
 import { beltParts, cornersOf } from "satisfactory-blueprint-viewer/model";
 import { clashes, isFluid, type Gate, type Port } from "satisfactory-blueprint-viewer/plan";
 import { mineOf } from "./mines.ts";
-import { pathTo, placesIn, shownAs } from "./outposts.ts";
-import { findWay, meets, type Area, type Node, type Other, type Shared, type Vec2, type Vec3 } from "./router.ts";
+import { EDGE, pathTo, placesIn, shownAs } from "./outposts.ts";
+import { findWay, meets, within, type Area, type Node, type Other, type Shared, type Vec2, type Vec3 } from "./router.ts";
 import { hasRoom, oneRow, space, stackOf } from "./stack.ts";
 import { sameEnd, sameStart, strandsOf, type Strand } from "./strands.ts";
-import { goesFirst, toSink, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
+import { goesFirst, toSink, type Joint, type Outpost, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 
 export interface Way {
   /** The parts of the belt that are level. */
@@ -48,6 +48,9 @@ const LEG = 64,
   SPLIT = 8,
   /** How far behind the end of a resource line the next one to the same side ends. */
   BEHIND = 16,
+  /** The price of a metre through what a line has to go around, and of one that a belt on the ground goes on in the outpost that it leaves or comes to. */
+  AROUND = 20,
+  WITHIN = 1,
   /** What it costs to use another lane than the one in the order of the openings, in metres. */
   AWRY = 10,
   /** The same for a lane where one or two belts normally do not go. It is only for a lift that has no room. */
@@ -61,6 +64,17 @@ const LEG = 64,
   MORE = [...BESIDE, OUT + 9, OUT + 13];
 type End = Pick<Gate, "at" | "out">;
 type Ends = { from: End; to: End };
+/** An end of a resource line, with the direction away from its blueprint or its outpost. */
+interface Stop {
+  at: Vec2;
+  out: Vec2;
+}
+/** The two ends of a resource line, and how far it is from one place to the other, around the outposts. */
+interface Span {
+  p: Stop;
+  q: Stop;
+  long: number;
+}
 
 /** Where something with priority goes in before the rest: a Priority Merger, or a pipe that comes in below the others. */
 export interface Join {
@@ -281,6 +295,26 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         [p, q] = [s.piece.ports.find((o) => o.id === l.fromPort), t.piece.ports.find((o) => o.id === l.toPort)];
       return p && q && { from: gatesAt(a, s, p)[l.fromGate], to: gatesAt(b, t, q)[l.toGate] };
     },
+    /** The ground of an outpost, up to its edge. An empty one has none. */
+    grounds = new Map(
+      (plan.outposts ?? []).flatMap((o): [string, Area][] => {
+        const own = placesIn(plan, o.id).map((p) => boxes[plan.places.indexOf(p)]);
+        if (!own.length) return [];
+        const [min, max] = [own.map((b) => b.min), own.map((b) => b.max)].map(
+          (l, i) => [0, 2].map((k) => (i ? Math.max(...l.map((v) => v[k])) + EDGE : Math.min(...l.map((v) => v[k])) - EDGE)) as Vec2,
+        );
+        return [[o.id, { min, max }]];
+      }),
+    ),
+    /** The blueprints, for a belt on the ground. */
+    solids = boxes.map((b): Area => ({ min: [b.min[0], b.min[2]], max: [b.max[0], b.max[2]], low: b.min[1] - 1, high: b.max[1] + 1 })),
+    /** The outposts that have one of two places and not the other, and the others that have none of them. An outpost in one of the others is not in the list. */
+    outpostsBy = (l: Pick<Joint, "from" | "to">) => {
+      const [a, b] = [l.from, l.to].map((id) => pathTo(plan, place.get(id)!.in).map((o) => o.id)),
+        holds = (id?: string) => !id || a.includes(id) || b.includes(id),
+        areas = (is: (o: Outpost) => boolean) => (plan.outposts ?? []).filter(is).flatMap((o) => grounds.get(o.id) ?? []);
+      return { own: areas((o) => a.includes(o.id) !== b.includes(o.id)), others: areas((o) => !holds(o.id) && holds(o.in)) };
+    },
     // The belts that have a way already, and the first metres of all others. They stay apart, except where they use the same opening.
     laid: { link: Strand; from: Vec3; to: Vec3; start?: boolean }[] = [],
     lay = (link: Strand, way: Vec3[], start?: boolean) => way.slice(1).forEach((q, i) => laid.push({ link, from: way[i], to: q, start })),
@@ -320,7 +354,9 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     },
     /** back: the way goes from the end of the connection to its beginning. */
     walk = (l: Strand, from: Vec2, to: Vec2, [ya, yb]: [number, number], before?: Vec2, after?: Vec2, back = false) => {
-      const same = Math.abs(ya - yb) <= 0.3;
+      const same = Math.abs(ya - yb) <= 0.3,
+        // It goes around the outposts that it has nothing to do with, and takes a short way out of its own ones.
+        { own, others: closed } = outpostsBy(l);
       const way = findWay({
         from,
         to,
@@ -328,8 +364,8 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         after,
         // Over or under what is in the way, if it can't go beside it.
         levels: [ya, ...(higher ? [1, 2] : [1]).map((n) => Math.max(ya, yb) + n * (isFluid(l.item) ? ABOVE : 3)), ...(same ? [ya] : [yb])],
-        areas: boxes.map((b) => ({ min: [b.min[0], b.min[2]], max: [b.max[0], b.max[2]], low: b.min[1] - 1, high: b.max[1] + 1 })),
-        price: () => 20,
+        areas: [...solids, ...closed, ...own],
+        price: (a) => (own.includes(a) ? WITHIN : AROUND),
         clear: CLEAR,
         beside: split ? MORE : BESIDE,
         corner: 4,
@@ -481,16 +517,61 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         b = l.map((p) => space(p, sources.get(p.source)!, copies(p)));
       return [0, 2].map((k) => [Math.min(...b.map((q) => q.min[k])), Math.max(...b.map((q) => q.max[k]))]);
     },
-    // The deck starts in front of the side where the first belt comes out. It is on the grid.
-    gate = (id: string, { at, out: [dx, dz] }: End, more: number): Vec2 => {
-      const [x, z] = area(id),
+    onGrid = (v: number) => Math.round((v - 4) / 8) * 8 + 4,
+    /** If a deck can end at a point: not in a blueprint, and not in one of the outposts, or right beside it. */
+    isFree = (p: Vec2, closed: Area[]) => ![...solids, ...closed].some((a) => [0, 1].every((k) => p[k] > a.min[k] - 4 && p[k] < a.max[k] + 4)),
+    /** If a deck that comes to one end has to pass the lifts at another one. */
+    inFront = ({ at, out }: Stop, p: Vec2) => within(at, [at[0] + out[0] * DECK.wide, at[1] + out[1] * DECK.wide], p, p, DECK.wide - 0.1) > 0,
+    apart = (s: Stop, taken: Stop[]) => !taken.some((t) => inFront(s, t.at) || inFront(t, s.at)),
+    /** The lifts need a place that is free, thus the end of a deck moves along its side until there is one. The first test is better than the next one. */
+    slide = (all: Stop[], ...tests: ((s: Stop) => boolean)[]): Stop => {
+      const list = [0, 1, 2, 3, 4, 5, 6]
+        .flatMap((n) => [8 * n, -8 * n])
+        .flatMap((by) => all.map(({ at, out }): Stop => ({ at: [at[0] + (out[0] ? 0 : by), at[1] + (out[1] ? 0 : by)], out })));
+      for (const ok of tests) {
+        const found = list.find(ok);
+        if (found) return found;
+      }
+      return all[0];
+    },
+    // At a blueprint, the deck starts in front of the side where the first belt comes out. It is on the grid, and nearer to the blueprint if an outpost is there.
+    gate = (id: string, { at, out }: End, more: number, closed: Area[], taken: Stop[]): Stop => {
+      const sides = area(id),
         // More of it where belts part.
         room = (split ? ROOM + SPLIT : ROOM) + more,
-        grid = (v: number) => Math.round((v - 4) / 8) * 8 + 4,
-        point = (by: number): Vec2 => [dx ? (dx > 0 ? x[1] + room : x[0] - room) : grid(at[0]) + by, dz ? (dz > 0 ? z[1] + room : z[0] - room) : grid(at[2]) + by],
-        isFree = (p: Vec2) => !boxes.some((b) => [0, 1].every((k) => p[k] > b.min[k * 2] - 4 && p[k] < b.max[k * 2] + 4));
-      // The lifts need a place that is not in a blueprint, thus the deck moves along the side of the first one until there is one.
-      return [0, 1, 2, 3, 4, 5, 6].flatMap((n) => [point(8 * n), point(-8 * n)]).find(isFree) ?? point(0);
+        free = (s: Stop) => isFree(s.at, closed);
+      return slide(
+        (closed.length ? [0, 4, 8, 12, 16].filter((v) => room - v >= 4) : [0]).map((less) => ({
+          at: [0, 1].map((k) => (out[k] ? (out[k] > 0 ? sides[k][1] + room - less : sides[k][0] - room + less) : onGrid(at[k * 2]))) as Vec2,
+          out,
+        })),
+        (s) => free(s) && apart(s, taken),
+        free,
+      );
+    },
+    /** At an outpost, it can start at each of the four edges, straight ahead of one of the openings. The ends of two resource lines are not in one place. */
+    gatesAround = (id: string, points: Vec2[], closed: Area[], taken: Stop[]): Stop[] => {
+      const { min, max } = grounds.get(id)!,
+        all = new Map<string, Stop>();
+      for (const out of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as Vec2[])
+        // prettier-ignore
+        for (const p of points) {
+          const free = (q: Stop) => isFree(q.at, closed),
+            ahead = ({ at }: Stop) => isFree([at[0] + out[0] * DECK.wide, at[1] + out[1] * DECK.wide], closed),
+            s = slide(
+              [{ at: [0, 1].map((k) => (out[k] > 0 ? max[k] : out[k] < 0 ? min[k] : onGrid(p[k]))) as Vec2, out }],
+              (q) => free(q) && ahead(q) && apart(q, taken),
+              (q) => free(q) && apart(q, taken),
+              free,
+            );
+          all.set([s.at, out].join(), s);
+        }
+      return [...all.values()];
     };
   /** A belt that gets another way can also go over two others that are one above the other. */
   let higher = false;
@@ -505,14 +586,15 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     low.push(...rest);
   }
   // The lifts of a resource line stand at its two ends, thus the others do not go there.
-  const gates = asks.map(({ from, to, links }, i) => {
+  const gates: Span[] = [];
+  asks.forEach(({ from, to, links }, i) => {
     // The belts of a line part in front of its end, to all rows. The next line to the same side ends behind them.
     const side = (l: Strand) => ends(l)!.to.out.join(),
       before = asks.slice(0, i).filter((o) => o.to === to && side(o.links[0]) === side(links[0]) && o.links.length > 1);
-    return gatesOf(from, to, links, before.length * BEHIND);
+    gates.push(gatesOf(from, to, links, before.length * BEHIND));
   });
   asks.forEach(({ from, to, links }, i) => {
-    const near = gates.filter((_, k) => k !== i).flat();
+    const near = gates.filter((_, k) => k !== i).flatMap(({ p, q }) => [p.at, q.at]);
     if (!resourceLine(from, to, links, near, gates[i])) low.push(...links);
   });
   // The lifts of a resource line have their place, and the belts on the ground go around them.
@@ -636,25 +718,91 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     return now.length;
   }
 
-  /** The two ends of the deck. A step that is smaller than the deck is not a corner. */
-  /**
-   * Where a resource line starts and ends. At an outpost, it can go on over what is there, up to the blueprint that it is for, or stay at the edge.
-   * The belts and the pipes on it are then as short as possible, from opening to opening.
-   */
-  function gatesOf(from: string, to: string, links: Strand[], more: number): [Vec2, Vec2] {
-    const all = links.map((l) => ({ l, e: ends(l)! })),
-      [first] = all,
-      starts = [...(place.has(from) ? [] : all.map(({ l, e }) => gate(l.from, e.from, 0))), gate(from, first.e.from, 0)],
-      stops = [...(place.has(to) ? [] : all.map(({ l, e }) => gate(l.to, e.to, more))), gate(to, first.e.to, more)],
-      length = (p: Vec2, q: Vec2) => all.reduce((sum, { l, e }) => sum + far([front(l.from, e.from), p]) + far([p, q]) + far([q, front(l.to, e.to)]), 0);
-    const [p, q] = starts
-      .flatMap((p) => stops.map((q): [Vec2, Vec2] => [p, [...q]]))
-      .map((g) => ({ g, v: length(...g) }))
-      .reduce((a, b) => (b.v < a.v - 0.1 ? b : a)).g;
-    for (const k of [0, 1] as const) if (Math.abs(p[k] - q[k]) <= DECK.wide) q[k] = p[k];
-    return [p, q];
+  /** What a deck goes around: the outposts, also the two that it joins, and what is higher than it. It can go over a low blueprint if that is much shorter. */
+  function deckAreas(l: Strand, low: number) {
+    const { own, others: closed } = outpostsBy(l),
+      // The whole deck stays out of an outpost.
+      outposts = [...own, ...closed].map((a): Area => ({ ...a, beside: [DECK.wide / 2, ROOM] })),
+      [high, rest] = [true, false].map((is) => boxes.filter((o) => o.max[1] > low - 2 === is).map((b): Area => ({ min: [b.min[0], b.min[2]], max: [b.max[0], b.max[2]] }))),
+      strict = new Set([...outposts, ...high]);
+    return { areas: [...outposts, ...high, ...rest], price: (a: Area) => (strict.has(a) ? AROUND : 1) };
   }
-  function resourceLine(from: string, to: string, links: Strand[], stands: Vec2[], gate2: [Vec2, Vec2]): ResourceLine | undefined {
+  /** The height of the lowest deck, above all openings. */
+  function deckHeight(links: Strand[]) {
+    const base = Math.max(0, ...links.flatMap((l) => [ends(l)!.from.at[1], ends(l)!.to.at[1]]));
+    return Math.max(DECK.y, Math.ceil((base + 8) / 4) * 4);
+  }
+  /** The middle of a deck between its two ends. */
+  function deckWay(links: Strand[], { at: p, out }: Stop, q: Stop, stands: Vec2[]): Vec2[] {
+    const { wide } = DECK;
+    return findWay({
+      from: p,
+      to: q.at,
+      before: out,
+      after: [-q.out[0], -q.out[1]],
+      ...deckAreas(links[0], deckHeight(links)),
+      clear: wide / 2,
+      beside: [ROOM],
+      corner: 16,
+      others: stands.filter((g) => [p, q.at].every((e) => far([g, e]) > wide)).map(([x, z]) => ({ from: [x, 0, z], to: [x, 0, z], room: wide / 2 + 2, over: 1 })),
+      grid: (v, away) => (away > 0 ? Math.ceil((v - 4) / 8) : Math.floor((v - 4) / 8)) * 8 + 4,
+    }).map(([x, , z]): Vec2 => [x, z]);
+  }
+  /**
+   * Where a resource line starts and ends. At an outpost, that is at one of its edges: the belts go there on the ground, and the line goes on from
+   * there around all outposts. The edges are those with the shortest belts from opening to opening.
+   */
+  function gatesOf(from: string, to: string, links: Strand[], more: number): Span {
+    const all = links.map((l) => ({ l, e: ends(l)! })),
+      [{ l: l0, e: e0 }] = all,
+      { own, others: closed } = outpostsBy(l0),
+      // The ends at outposts so far.
+      taken = gates.flatMap(({ p, q }, i) => [...(place.has(asks[i].from) ? [] : [p]), ...(place.has(asks[i].to) ? [] : [q])]),
+      points = { from: all.map(({ l, e }) => front(l.from, e.from)), to: all.map(({ l, e }) => front(l.to, e.to)) },
+      starts = place.has(from) ? [gate(from, e0.from, 0, [...own, ...closed], taken)] : gatesAround(from, points.from, closed, taken),
+      stops = place.has(to) ? [gate(to, e0.to, more, [...own, ...closed], taken)] : gatesAround(to, points.to, closed, taken),
+      straight = (list: Vec2[], s: Stop) => list.reduce((sum, p) => sum + far([p, s.at]), 0),
+      known = new Map<Stop, number>(),
+      /** How long the belts on the ground are at one end, around the blueprints. */
+      ground = (side: "from" | "to", s: Stop) => {
+        if (!known.has(s))
+          known.set(
+            s,
+            points[side].reduce((sum, from, i) => {
+              const way = findWay({
+                from,
+                to: s.at,
+                before: all[i].e[side].out,
+                levels: [all[i].e[side].at[1]],
+                areas: solids,
+                price: () => AROUND,
+                clear: CLEAR,
+                beside: BESIDE,
+                corner: 4,
+              });
+              return sum + long3(way);
+            }, 0),
+          );
+        return known.get(s)!;
+      };
+    let best: (Span & { v: number }) | undefined;
+    // The straight way is never longer than the real one, thus most of them need no search.
+    for (const { p, q, least } of starts
+      .flatMap((p) => stops.map((q) => ({ p, q, least: straight(points.from, p) + straight(points.to, q) + all.length * far([p.at, q.at]) })))
+      .sort((a, b) => a.least - b.least)) {
+      if (best && least > best.v - 0.1) break;
+      // A step that is smaller than the deck is not a corner. An end at an outpost only moves along its edge.
+      const end: Stop = { ...q, at: [...q.at] };
+      for (const k of [0, 1] as const) if (Math.abs(p.at[k] - q.at[k]) <= DECK.wide && ((place.has(from) && place.has(to)) || !q.out[k])) end.at[k] = p.at[k];
+      const long = far(deckWay(links, p, end, [])),
+        v = ground("from", p) + ground("to", q) + all.length * long;
+      if (!best || v < best.v - 0.1) best = { p, q: end, long, v };
+    }
+    // At a blueprint, the deck starts a little in front of it. An outpost starts at its edge.
+    const { p, q, long } = best!;
+    return { p, q, long: long + [from, to].filter((id) => place.has(id)).length * ROOM };
+  }
+  function resourceLine(from: string, to: string, links: Strand[], stands: Vec2[], { p, q, long: way }: Span): ResourceLine | undefined {
     // What leaves one opening for the same place goes on one belt, and parts behind the deck.
     const lines: Strand[][] = [];
     for (const l of links) {
@@ -668,28 +816,13 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       each = apart ? 2 : 3,
       decks = Math.ceil(lines.length / each),
       // One belt or pipe is in the middle of its deck, and two are at the sides.
-      sides = (deck: number) => DECK.lanes[Math.min(each, lines.length - each * deck) - 1],
-      [p, q] = gate2;
-    // The space between the two places.
+      sides = (deck: number) => DECK.lanes[Math.min(each, lines.length - each * deck) - 1];
+    // The space between two blueprints. From or to an outpost, it is the way from edge to edge.
     const [a, b] = [area(from), area(to)],
-      space2 = [0, 1].reduce((sum, k) => sum + Math.max(0, a[k][0] - b[k][1], b[k][0] - a[k][1]), 0);
-    if (far([p, q]) < LEAST || (space2 < FAR && !links.some((l) => l.way === "resource"))) return;
-    const base = Math.max(0, ...links.flatMap((l) => [ends(l)!.from.at[1], ends(l)!.to.at[1]])),
-      low0 = Math.max(DECK.y, Math.ceil((base + 8) / 4) * 4),
-      // Around the blueprints if that is not much longer. A high one can't be below the deck.
-      area2 = (b: (typeof boxes)[number]): Area => ({ min: [b.min[0], b.min[2]], max: [b.max[0], b.max[2]] }),
-      high = boxes.filter((o) => o.max[1] > low0 - 2).map(area2),
-      path = findWay({
-        from: p,
-        to: q,
-        areas: [...high, ...boxes.filter((o) => o.max[1] <= low0 - 2).map(area2)],
-        price: (o) => (high.includes(o) ? 20 : 1),
-        clear: wide / 2,
-        beside: [ROOM],
-        corner: 16,
-        others: stands.filter((g) => [p, q].every((e) => far([g, e]) > wide)).map(([x, z]) => ({ from: [x, 0, z], to: [x, 0, z], room: wide / 2 + 2, over: 1 })),
-        grid: (v, away) => (away > 0 ? Math.ceil((v - 4) / 8) : Math.floor((v - 4) / 8)) * 8 + 4,
-      }).map(([x, , z]): Vec2 => [x, z]),
+      space2 = place.has(from) && place.has(to) ? [0, 1].reduce((sum, k) => sum + Math.max(0, a[k][0] - b[k][1], b[k][0] - a[k][1]), 0) : way;
+    if (far([p.at, q.at]) < LEAST || (space2 < FAR && !links.some((l) => l.way === "resource"))) return;
+    const low0 = deckHeight(links),
+      path = deckWay(links, p, q, stands),
       long = far(path),
       legs: ResourceLine["legs"] = [];
     path.slice(1).forEach((e, i) => {
@@ -767,7 +900,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       // The lane with the lifts nearest to the ends of the deck. Two lifts side by side are easy to build.
       const choices = free[deck].map((side) => {
           const lane = beside(path, side),
-            [first, last] = [stand(lane[0], lane[1], e.from.at[1]), stand(lane.at(-1)!, lane.at(-2)!, e.to.at[1], every.length > 1 ? e.to.out : undefined)];
+            [first, last] = [stand(lane[0], lane[1], e.from.at[1]), stand(lane.at(-1)!, lane.at(-2)!, e.to.at[1], every.length > 1 ? q.out : undefined)];
           return {
             side,
             lane,
@@ -784,11 +917,11 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       [lane[0], lane[n - 1]] = [toward(lane[0], lane[1], first), toward(lane[n - 1], lane[n - 2], last)];
       const [s, t] = [lane[0], lane[n - 1]],
         up = [e.from.at, ...walk(l, front(l.from, e.from), s, [e.from.at[1], e.from.at[1]], e.from.out)],
-        deckWay = lane.map(([x, z]): Vec3 => [x, top, z]),
+        onDeck = lane.map(([x, z]): Vec3 => [x, top, z]),
         feet: Vec3[] = [up.at(-1)!, [t[0], e.to.at[1], t[1]]],
         // The splitter stands beside the lift, on the side of the blueprint.
         parts = every.length > 1,
-        part: Vec2 = parts ? [t[0] - e.to.out[0] * PART, t[1] - e.to.out[1] * PART] : t,
+        part: Vec2 = parts ? [t[0] - q.out[0] * PART, t[1] - q.out[1] * PART] : t,
         low = feet[1][1];
       if (parts) for (const o of every) lay(o, [feet[1], [part[0], low, part[1]]], true);
       // The next lift of the belt can't stand right beside the one from the deck.
@@ -803,17 +936,17 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
           down: Vec3[] = [
             to.at,
             ...(raised(o)
-              ? [...drop(first, peak, y).reverse(), ...walk(o, peak, part, [y + ABOVE, low], undefined, parts ? to.out : undefined, true)]
-              : walk(o, first, part, [y, low], to.out, parts ? to.out : undefined, true)),
+              ? [...drop(first, peak, y).reverse(), ...walk(o, peak, part, [y + ABOVE, low], undefined, parts ? q.out : undefined, true)]
+              : walk(o, first, part, [y, low], to.out, parts ? q.out : undefined, true)),
             ...(parts ? [feet[1]] : []),
           ].reverse();
-        put(o, wayOf([...up, ...deckWay, ...down], built));
+        put(o, wayOf([...up, ...onDeck, ...down], built));
         if (parts) for (const { x, z, from, to } of wayOf(down).lifts) risers.push({ link: o, from: [x, from, z], to: [x, to, z] });
       };
       for (const o of every) {
-        lay(o, deckWay, true);
+        lay(o, onDeck, true);
         feet.forEach((from, k) => {
-          const to = k ? deckWay.at(-1)! : deckWay[0];
+          const to = k ? onDeck.at(-1)! : onDeck[0];
           lay(o, [from, to], true);
           risers.push({ link: o, from, to, start: true });
         });
