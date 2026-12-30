@@ -1242,13 +1242,13 @@ let balls: { place: string; port: Port; at: THREE.Vector3; r: number }[] = [],
   groups = new Map<string, THREE.Object3D>(),
   areas: { id: string; box: THREE.Box3; parts: THREE.Object3D[] }[] = [];
 const FLOOR = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-  AREA_ON = new THREE.MeshBasicMaterial({ color: 0x3d3327 }),
+  AREA_ON = new THREE.MeshBasicMaterial({ color: 0x3d3327, depthWrite: false }),
   areaLooks = new Map<string, { floor: THREE.Material; edge: THREE.LineBasicMaterial }>(),
   /** How the ground of an outpost looks with its color. */
   areaOf = (color: string) => {
     if (!areaLooks.has(color))
       areaLooks.set(color, {
-        floor: new THREE.MeshBasicMaterial({ color: new THREE.Color(0x26272d).lerp(new THREE.Color(color), 0.35) }),
+        floor: new THREE.MeshBasicMaterial({ color: new THREE.Color(0x26272d).lerp(new THREE.Color(color), 0.35), depthWrite: false }),
         edge: new THREE.LineBasicMaterial({ color }),
       });
     return areaLooks.get(color)!;
@@ -1332,7 +1332,9 @@ function build(model: Model) {
   balls = [];
   groups = new Map();
   areas = [];
-  for (const o of outpostsIn(plan, open)) {
+  // An inner outpost comes after the one around it, thus its floor is on top.
+  const deep = (o: Outpost) => pathTo(plan, o.id).length;
+  for (const o of outpostsIn(plan, open).sort((a, b) => deep(a) - deep(b))) {
     const places = placesIn(plan, o.id);
     if (!places.length) continue;
     const { min, max } = all(places).expandByScalar(12),
@@ -1348,8 +1350,9 @@ function build(model: Model) {
       ].map(([x, z]) => new THREE.Vector3(x, 0.1, z)),
       line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), on ? PICKED : areaOf(color).edge);
     floor.scale.set(w, 1, l);
-    // The floor of an inner outpost is above the one of the outer outpost.
-    floor.position.set(min.x + w / 2, 0.02 * pathTo(plan, o.id).length, min.z + l / 2);
+    // All floors have the same height. Where two of them overlap, the later one covers the other.
+    floor.position.set(min.x + w / 2, 0.02, min.z + l / 2);
+    floor.renderOrder = areas.length + 1;
     model.root.add(floor, line);
     areas.push({ id: o.id, box: new THREE.Box3(new THREE.Vector3(min.x, -1, min.z), new THREE.Vector3(max.x, 0, max.z)), parts: [floor, line] });
     model.label(o.name, [min.x + w / 2, 0, max.z], { sub: "Outpost", color: on ? "#fa9549" : color });
@@ -2028,16 +2031,19 @@ views(innerWidth > 1050 && innerHeight > 650 ? "both" : "graph");
 
 /** What is below the pointer: an opening, or a blueprint and the point on it. */
 function below(ray: THREE.Ray) {
-  const hit = new THREE.Vector3(),
-    ball = balls.filter((b) => ray.distanceToPoint(b.at) < Math.max(b.r, 1.5) * 1.3).sort((a, b) => a.at.distanceTo(ray.origin) - b.at.distanceTo(ray.origin))[0];
+  const ball = balls.filter((b) => ray.distanceToPoint(b.at) < Math.max(b.r, 1.5) * 1.3).sort((a, b) => a.at.distanceTo(ray.origin) - b.at.distanceTo(ray.origin))[0];
   if (ball) return { ball };
-  let best: { place: Place; at: THREE.Vector3 } | undefined;
-  for (const p of placesIn(plan, open)) {
-    const s = space(p, sourceOf(p), result.copies[p.id].copies),
-      at = ray.intersectBox(new THREE.Box3(new THREE.Vector3(...s.min), new THREE.Vector3(...s.max)), hit);
-    if (at && (!best || at.distanceTo(ray.origin) < best.at.distanceTo(ray.origin))) best = { place: p, at: at.clone() };
-  }
-  return best;
+  return placesBelow(ray)[0];
+}
+/** The blueprints below the pointer, with the point on each. The nearest one is the first. */
+function placesBelow(ray: THREE.Ray) {
+  return placesIn(plan, open)
+    .flatMap((place) => {
+      const s = space(place, sourceOf(place), result.copies[place.id].copies),
+        at = ray.intersectBox(new THREE.Box3(new THREE.Vector3(...s.min), new THREE.Vector3(...s.max)), new THREE.Vector3());
+      return at ? [{ place, at, far: at.distanceTo(ray.origin) }] : [];
+    })
+    .sort((a, b) => a.far - b.far);
 }
 /** The belts and the pipes of a line of the graph. */
 const strandsIn = (b: Bundle) => strands.filter((l) => b.links.some((q) => q.id === l.of));
@@ -2058,6 +2064,23 @@ function wayBelow(ray: THREE.Ray) {
     }
   return best?.id;
 }
+/** A blueprint or an outpost, or a connection. */
+type Pressed = { id: string } | { way: string };
+/**
+ * Where the last click in the 3D view was, all that is there, and which one it chose. The next click at the same spot chooses the next one. The
+ * list stays the same, because the view can get another size when the details open.
+ */
+let spot: { x: number; y: number; list: Pressed[]; at: number } | undefined;
+addEventListener(
+  "pointerdown",
+  (e) => {
+    if (spot && Math.hypot(e.clientX - spot.x, e.clientY - spot.y) > 8) spot = undefined;
+  },
+  true,
+);
+$("view").addEventListener("wheel", () => (spot = undefined), { capture: true, passive: true });
+const isPressed = (q: Pressed) => ("way" in q ? wire === q.way : chosen === q.id),
+  isThere = (q: Pressed) => ("way" in q ? bundles.some((b) => b.id === q.way) : !!byId(q.id) || !!outpostOf(plan, q.id));
 function press(e: PointerEvent, ray: THREE.Ray): boolean {
   // The old model can still turn, but what it shows is not the plan.
   if (waiting) return false;
@@ -2091,13 +2114,29 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
     );
     return true;
   }
-  const p = it?.place,
-    line = p ? undefined : wayBelow(ray),
+  const found = placesBelow(ray),
+    line = wayBelow(ray),
     ground = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()),
-    // The innermost outpost on this point of the ground.
-    area = p || line || !ground ? undefined : areas.findLast((a) => a.box.containsPoint(ground.clone().setY(-0.5)));
+    // The outposts on this point of the ground. The one on top is the first.
+    under = ground ? areas.filter((a) => a.box.containsPoint(ground.clone().setY(-0.5))).reverse() : [],
+    // The last click here chose something, and that is still so.
+    again = spot && isPressed(spot.list[spot.at]) ? spot : undefined,
+    /** A click chooses what is on top, and the next one here what is below that. */
+    click = () => {
+      const list = again ? again.list : [...found.map((q) => ({ id: q.place.id })), ...(line ? [{ way: line }] : []), ...under.map(({ id }) => ({ id }))],
+        after = again ? list.map((_, i) => (again.at + 1 + i) % list.length) : list.map((_, i) => i),
+        at = after.find((i) => isThere(list[i]));
+      spot = at === undefined ? undefined : { x: e.clientX, y: e.clientY, list, at };
+      const one = at === undefined ? undefined : list[at];
+      pressOn(one && "id" in one ? [one.id] : [], one && "way" in one ? one.way : undefined);
+    },
+    // A drag moves what the last click here chose, also if something else is on top.
+    held = again && chosen,
+    heldArea = under.find((a) => a.id === held),
+    { place: p, at } = found.find((q) => q.place.id === held) ?? (heldArea ? undefined : found[0]) ?? {},
+    area = heldArea ?? (p || line ? undefined : under.find((a) => a.id === chosen));
   // The first press chooses an outpost, and the next one can move it.
-  if (area && area.id === chosen) {
+  if (area) {
     let [dx, dz] = [0, 0];
     const inside = new Set([...outpostsIn(plan, area.id).map((o) => o.id), area.id]),
       all = placesIn(plan, area.id),
@@ -2113,7 +2152,9 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
         viewer.refresh();
       },
       (_, moved) => {
-        if (!moved || !(dx || dz)) return;
+        if (!moved) return click();
+        spot = undefined;
+        if (!(dx || dz)) return;
         change(() => {
           for (const q of all) ((q.x += dx), (q.z += dz));
           keepPlaces(plan);
@@ -2128,14 +2169,13 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
       e,
       () => {},
       (_, moved) => {
-        if (moved) return;
-        const id = p?.id ?? area?.id;
-        pressOn(id ? [id] : [], line);
+        if (moved) spot = undefined;
+        else click();
       },
     );
     return false;
   }
-  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -it!.at!.y),
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -at!.y),
     to = new THREE.Vector3(),
     was = { x: p.x, z: p.z },
     next = { ...p };
@@ -2143,13 +2183,14 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
     e,
     (q) => {
       if (!viewer.ray(q.clientX, q.clientY).intersectPlane(plane, to)) return;
-      Object.assign(next, { x: was.x + to.x - it!.at!.x, z: was.z + to.z - it!.at!.z });
+      Object.assign(next, { x: was.x + to.x - at!.x, z: was.z + to.z - at!.z });
       snap(next, sourceOf(p));
       groups.get(p.id)!.position.set(next.x, p.y, next.z);
       viewer.refresh();
     },
     (_, moved) => {
-      if (!moved) return pressOn([p.id]);
+      if (!moved) return click();
+      spot = undefined;
       change(() => {
         Object.assign(p, { x: next.x, z: next.z });
         keepPlaces(plan);

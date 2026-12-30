@@ -634,6 +634,57 @@ await Promise.all([
     await page.click("#add-mines");
     check("mines: a button adds them for the raw items", (await saved()).places[1].source === "mine:Desc_OreIron normal MinerMk2" && (await saved()).links.length === 1);
   }),
+  visit(
+    "overlap",
+    "",
+    {
+      before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(
+        JSON.stringify({
+          planner: 1,
+          manual: true,
+          places: [
+            { id: "p1", source: "example:iron-ingot", x: 0, y: 0, z: 0, turn: 0, in: "inner" },
+            { id: "p2", source: "example:iron-ingot", x: 0, y: 0, z: 32, turn: 0, in: "other" },
+          ],
+          links: [],
+          outposts: [
+            { id: "inner", name: "Inner", in: "outer" },
+            { id: "outer", name: "Outer" },
+            { id: "other", name: "Other" },
+          ],
+        }),
+      )}`,
+    },
+    async (page) => {
+      // The ground of the outposts overlaps in the middle of the view. Each click there chooses the next one.
+      const { saved } = toolsOf(page);
+      await page.click("#views [value=model]");
+      await placed(page);
+      await page.click("[data-a=reset]");
+      await page.click("[data-a=top]");
+      await page.waitForTimeout(400);
+      const { x, y, width, height } = await page.locator("#view canvas").boundingBox(),
+        middle = [x + width / 2, y + height / 2],
+        name = () => page.locator("#chosen h2").innerText(),
+        names = [];
+      for (let i = 0; i < 4; i++) {
+        await page.mouse.click(...middle);
+        await page.waitForTimeout(150);
+        names.push(await name());
+      }
+      check(`overlap: clicks choose one after the other: ${names}`, names.join() === "Inner,Other,Outer,Inner");
+      await page.mouse.click(...middle);
+      await page.mouse.click(middle[0] + 40, middle[1]);
+      check("overlap: a click at another spot starts from the top", (await name()) === "Inner");
+      for (let i = 0; i < 2; i++) await page.mouse.click(...middle);
+      await page.mouse.move(...middle);
+      await page.mouse.down();
+      await page.mouse.move(middle[0] + 150, middle[1], { steps: 4 });
+      await page.mouse.up();
+      const [p1, p2] = (await saved()).places;
+      check(`overlap: a drag moves the one that the click chose: ${[p1.x, p1.z, p2.x, p2.z]}`, p1.x === 0 && p1.z === 0 && (p2.x !== 0 || p2.z !== 32));
+    },
+  ),
   visit("model", "", {}, async (page) => {
     const { add, saved, pull } = toolsOf(page),
       graph = await page.locator("#graph").boundingBox();
