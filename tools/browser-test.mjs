@@ -570,6 +570,8 @@ await Promise.all([
         return JSON.stringify(own.map(([x, z, turn]) => [x - own[0][0], z - own[0][1], turn]));
       };
     check("outposts: the slider of the factory keeps them as they are inside", shape(factory) === shape(before) && JSON.stringify(factory) !== JSON.stringify(before));
+    const parts = async () => (await page.locator("#reflow").innerText()).replace(/\s+/g, " ");
+    check(`outposts: Reflow has two parts: ${await parts()}`, (await parts()) === "Reflow Here All");
     await page.click("#arrange");
     await placed(page);
     check("outposts: Reflow keeps them too", shape(await spots()) === shape(before));
@@ -581,7 +583,7 @@ await Promise.all([
     check("outposts: Undo of Reflow all", JSON.stringify(await spots()) === JSON.stringify(factory));
     await works.locator(".name").dblclick();
     check(`outposts: a new one starts with the step of the factory: ${await step()}`, (await step()) === "2");
-    check("outposts: Reflow all shows only with outposts", !(await page.locator("#arrange-all").isVisible()));
+    check(`outposts: without another one in it, Reflow is one button: ${await parts()}`, (await parts()) === "Reflow" && !(await page.locator("#arrange-all").isVisible()));
     await slide("4");
     const wide = await spots();
     check("outposts: the slider in one moves nothing else", only(wide, factory, "o1"));
@@ -1267,7 +1269,7 @@ await Promise.all([
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 11);
     await placed(page);
     check("layout: a reload keeps it", JSON.stringify((await saved()).places) === JSON.stringify(large.places) && (await page.inputValue("#spread")) === "4");
-    await page.evaluate(() => (document.querySelector("#arrange").hidden = false));
+    await page.evaluate(() => (document.querySelector("#reflow").hidden = false));
     // Beside the graph, the 3D view has no space between the layout on the left and the camera on the right.
     await page.click("#views [value=model]");
     const [slider, reflow, top] = await Promise.all(["#spread-field", "#arrange", "[data-a=top]"].map((q) => page.locator(q).boundingBox()));

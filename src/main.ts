@@ -1637,11 +1637,16 @@ function show() {
   );
   showUndo();
   $("redo").hidden = !next.length;
-  $("arrange").hidden = $("spread-field").hidden = !!inside || placesIn(plan, open).length < 2;
-  $("arrange-all").hidden = $("arrange").hidden || !withOutposts();
+  $("reflow").hidden = $("spread-field").hidden = !!inside || placesIn(plan, open).length < 2;
+  // Without outposts there is nothing to choose, and it is one plain button.
+  const parted = withOutposts();
+  $("reflow").classList.toggle("parted", parted);
+  $("arrange").textContent = parted ? "Here" : "Reflow";
+  $("arrange").ariaLabel = parted ? "Reflow here" : null;
+  $("arrange-all").hidden = !parted;
   $("arrange").title =
     `Put ${open ? "what is in this outpost" : "the factory"} in order.` +
-    (withOutposts() ? " Each outpost in it moves as one piece, and stays as it is inside." : "") +
+    (parted ? " Each outpost in it moves as one piece, and stays as it is inside." : "") +
     (open ? " The rest of the factory stays where it is." : "");
   $("arrange-all").title = `The same, but also put in order what is in the outposts${open ? " in this one" : ""}, each with its own step of the slider`;
   $<HTMLButtonElement>("add").disabled = !!inside;
