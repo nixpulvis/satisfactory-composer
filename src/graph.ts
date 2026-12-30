@@ -511,16 +511,20 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   }
 
   // The first press of a double click opens the details, and the cards move. The second one still means the same card.
-  let pressed: { id: string; time: number; x: number; y: number } | undefined;
+  let pressed: { id: string; time: number; x: number; y: number } | undefined,
+    /** The last press opened something, thus the double click that it ends does not mean the background that shows now. */
+    opened = false;
   box.addEventListener(
     "pointerdown",
     (e) => {
       const p = pressed;
       pressed = undefined;
+      opened = false;
       if (!p || e.button || e.timeStamp - p.time > 400 || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8 || !opens(card(p.id))) return;
       e.stopPropagation();
       // The press must not reach what is there now.
       e.preventDefault();
+      opened = true;
       act.open(p.id);
     },
     true,
@@ -556,7 +560,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     );
   });
   const free = (e: Event) => !(e.target as Element).closest(".card, .hit");
-  box.addEventListener("dblclick", (e) => free(e) && act.add(spot(e.clientX, e.clientY)));
+  box.addEventListener("dblclick", (e) => !opened && free(e) && act.add(spot(e.clientX, e.clientY)));
   box.addEventListener("contextmenu", (e) => {
     // The press itself did the work: a right click adds, and a pull chooses.
     if (free(e)) e.preventDefault();

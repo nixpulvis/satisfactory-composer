@@ -3537,6 +3537,11 @@ $("example").onclick = async () => {
     const p: Place = { id: "p1", source: s.key, x: 0, y: 0, z: 0, turn: 0 };
     plan = { places: [snap(p, s)], links: [] };
     fill(plan, sources, p, standardBlueprint);
+    // The example shows what an outpost is: the steel comes from its own part of the factory.
+    const { from } = plan.links.find((l) => l.item === "Desc_SteelPipe")!,
+      steel = addOutpost(plan, undefined);
+    steel.name = "Steel Works";
+    moveInto(plan, [from, ...onlyFor(plan, sources, from).map((q) => q.id)], steel.id);
   });
   whenPlaced(resetView);
 };
