@@ -824,7 +824,7 @@ await Promise.all([
     check("wells: draws one", await drawsModel(page));
     await page.fill("#nodes-pure", "4");
     await page.press("#nodes-pure", "Tab");
-    await page.waitForFunction(() => /840 m³/.test(document.getElementById("chosen").innerText));
+    await page.waitForFunction(() => document.getElementById("goal").placeholder === "840");
     check("wells: the nodes stay in the plan", (await saved()).places[0].source === "mine:Desc_NitrogenGas 0-6-4 FrackingSmasher");
     await page.fill("#nodes-normal", "0.5");
     await page.press("#nodes-normal", "Tab");
