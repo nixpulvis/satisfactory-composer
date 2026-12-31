@@ -364,6 +364,21 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   look("two outside and one inside", { a: [smelter], c: [smelter], b: [smelter, IN], s: [SINK, IN] }, ["a s", "c s", "b s"], undefined, both);
   look("both sides with a merger", { a: [smelter], b: [smelter, IN], m: [MERGER, IN], s: [SINK, IN] }, ["a m", "b m", "m s"], undefined, both);
   look("both sides with a container", { a: [smelter], b: [smelter, IN], c: [STORAGE, IN], s: [SINK, IN] }, ["a c", "b c", "c s"], undefined, both);
+  // The input rate slows the copper smelter, thus the plan is solved twice. What the container sends out counts only once.
+  const COPPER = "Desc_CopperIngot",
+    copper = makersOf(COPPER, all.values())[0].key,
+    at = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
+    p = {
+      outposts: [{ id: IN, name: "Site", rates: { in: { [COPPER]: 15 }, out: { [INGOT]: 50 } } }],
+      places: [at("a", smelter, { in: IN }), at("b", copper), at("c", STORAGE, { in: IN, sends: { [INGOT]: IN, [COPPER]: IN } })],
+      links: [
+        { id: "ac", from: "a", fromPort: "", to: "c", toPort: "", item: INGOT },
+        { id: "bc", from: "b", fromPort: "", to: "c", toPort: "", item: COPPER },
+      ],
+    };
+  giveWork(p, sources);
+  const r = work(p, sources);
+  check(Math.abs(r.flows.ac - 50) < 1e-3 && Math.abs(r.runs.a * makes - 50) < 1e-3, `a container sends out ${r.flows.ac} of the ${r.runs.a * makes} that are made`);
 }
 // The rates of what goes in and out of an outpost.
 {

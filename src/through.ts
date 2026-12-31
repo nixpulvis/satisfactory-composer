@@ -247,7 +247,8 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
         for (const q of by) add(s, q.id, flow);
         if (isStore.has(by.at(-1)!.to)) put(by.at(-1)!.to, by[0].item, flow);
       }
-      for (const { way, gate, rate } of sent) {
+      // Another solution of the same plan starts without them.
+      for (const { way, gate, rate } of sent.splice(0)) {
         for (const q of way) add(s, q.id, rate);
         const end = way.at(-1)!.to;
         if (isStore.has(end)) addSpare(s, end, gate.item, rate);
