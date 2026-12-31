@@ -3831,6 +3831,7 @@ await Promise.all([
     const facts = await add("coal generator", /^Coal\s*15/);
     check(`power: the list says what a generator burns and makes: ${facts}`, facts === "Coal 15/min Coal + 45 m³/min Water → 75 MW");
     check(`power: the card has the power: ${await text(card("Coal Generator: Coal"))}`, /Power 75 MW/.test(await text(card("Coal Generator: Coal"))));
+    check(`power: no minus if nothing needs power: ${await text(page.locator("#way"))}`, / \+75 MW$/.test(await text(page.locator("#way"))));
     check("power: nothing connects to it", (await card("Coal Generator: Coal").locator(".end.out .dot").count()) === 0);
     await openDetails(page);
     await page.fill("#goal", "1500");
@@ -3842,7 +3843,7 @@ await Promise.all([
     await page.getByRole("button", { name: "Add all that it needs" }).click();
     await placed(page);
     check("power: brings the coal and the water", (await saved()).places.length === 3 && (await saved()).links.length === 2);
-    check(`power: the plan shows what it needs and makes: ${await text(page.locator("#way"))}`, /[\d.,]+ of 1,500 MW/.test(await text(page.locator("#way"))));
+    check(`power: the plan shows what it makes minus what it needs: ${await text(page.locator("#way"))}`, /\+1,500 - [\d.,]+ MW/.test(await text(page.locator("#way"))));
     check("power: draws the generators", await drawsModel(page));
     // The blueprints of the example. Their files do not say what they burn.
     await page.click("#new-plan");
