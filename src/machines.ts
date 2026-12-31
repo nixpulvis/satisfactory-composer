@@ -94,7 +94,7 @@ const FLOOR = 1,
 
 /** The openings at one side, with their lines one above the other: fluids at the bottom, and then the belts, with lifts at the machine. */
 function openings({ size, ports }: Machine, items: string[], out: boolean): Opening[] {
-  const { depth: long } = size,
+  const { length: long } = size,
     known = ports.filter((p) => p.out === out),
     all = [true, false].flatMap((pipe) => {
       const mine = items.filter((i) => isFluid(i) === pipe),
@@ -128,7 +128,7 @@ export function machineSource(key: string): Source | undefined {
     turns = new Machine(machine).ports.some((p) => p.out === false && p.way[2] > 0) ? 2 : 0,
     /** The machine at the origin. */
     model = new Machine(machine, { recipe, turns }),
-    { width: wide, depth: long } = model.size,
+    { width: wide, length: long } = model.size,
     sides = [needs, makes].map((l, i) =>
       openings(
         model,

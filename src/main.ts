@@ -4750,7 +4750,7 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
       info("stack-needs", [
         ...(needs.length ? [`A row of ${Math.min(columns, copies)} needs up to ${needs.join(" and ")}.`] : []),
         auto ? "Reflow chooses the gray numbers." : "Empty a field to let Reflow choose all three.",
-        `All ${copies} copies take ${size} m (width × depth × height).`,
+        `All ${copies} copies take ${size} m (width × length × height).`,
         ...(p.most && longest(p) < copies ? [`One belt or pipe is enough for ${longest(p) === 1 ? "one copy" : longest(p) + " copies"}, thus no row is longer.`] : []),
       ]),
       ...(auto
