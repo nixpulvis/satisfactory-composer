@@ -3387,13 +3387,8 @@ await Promise.all([
       ["rip", /^Reinforced Iron Plate/],
     ]) {
       await page.fill(".chooser [type=search]", typed);
-      check(
-        `machines: "${typed}" finds what is close, in the same order`,
-        (await choice(name).count()) > 0 && /These are close/.test(await page.locator(".choices").first().innerText()) && order.startsWith((await parts()).split(",")[0]),
-      );
+      check(`machines: "${typed}" finds what is close, in the same order`, (await choice(name).count()) > 0 && order.startsWith((await parts()).split(",")[0]));
     }
-    await page.fill(".chooser [type=search]", "iron plate");
-    check("machines: what has the text shows without that note", !/These are close/.test(await page.locator(".choices").first().innerText()));
     await page.fill(".chooser [type=search]", "awesome sink");
     check("machines: a tab without results says so", await tab("Blueprints").isDisabled());
     await page.fill(".chooser [type=search]", "");

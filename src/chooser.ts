@@ -132,7 +132,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     fill = () => {
       const text = input.value.trim(),
         every = all(!!text),
-        { found, close } = search(
+        found = search(
           every.flatMap((g) => g.choices),
           text,
         ),
@@ -153,7 +153,6 @@ export function openChooser(title: string, x: number, y: number, all: (searching
           return [heading, ...show(g)];
         }),
       );
-      if (close) list.prepend(el("p", { className: "soft" }, "Nothing has this text. These are close."));
       if (!shown.length) list.append(el("p", { className: "soft" }, text ? "Nothing with this name." : "Nothing here fits."));
       if (!tabs) return;
       rest.replaceChildren(...(text ? [] : groups.filter((g) => !tabbed(g)).flatMap(show)));

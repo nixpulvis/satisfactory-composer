@@ -1,12 +1,5 @@
 // The search of the lists: what a person typed, or if nothing has it, what is closest to it.
 
-export interface Found<T> {
-  /** The best ones first. */
-  found: T[];
-  /** Nothing has the text as the person typed it, so these are only close to it. */
-  close: boolean;
-}
-
 const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 /** If the letters begin one word after the other, with maybe more letters of each: "rip" and "reinfplate" are Reinforced Iron Plate. */
@@ -45,8 +38,8 @@ function distance(typed: string, lines: string[][]) {
   return least <= allowed(typed) ? 1 + least : undefined;
 }
 
-/** What has the text. If nothing has it, what has its words in another order. If nothing has those, short forms and words with a typo. */
-export function search<T extends { name: string; words?: string }>(all: T[], text: string): Found<T> {
+/** What has the text. If nothing has it, what has its words in another order. If nothing has those, short forms and words with a typo. The best ones are first. */
+export function search<T extends { name: string; words?: string }>(all: T[], text: string): T[] {
   const typed = text.toLowerCase().split(/\s+/).filter(Boolean),
     phrase = typed.join(" "),
     best = (rate: (o: T) => number | undefined) =>
@@ -55,21 +48,21 @@ export function search<T extends { name: string; words?: string }>(all: T[], tex
         .filter((r): r is { o: T; rate: number } => r.rate !== undefined)
         .sort((a, b) => a.rate - b.rate)
         .map((r) => r.o);
-  if (!typed.length) return { found: all, close: false };
+  if (!typed.length) return all;
   const texts = new Map(all.map((o) => [o, `${o.name}\n${o.words ?? ""}`.toLowerCase()])),
     exact = best((o) => {
       const name = o.name.toLowerCase();
       if (texts.get(o)!.includes(phrase)) return name.startsWith(phrase) ? 0 : name.includes(phrase) ? 1 : 2;
     });
-  if (exact.length) return { found: exact, close: false };
+  if (exact.length) return exact;
   const mixed = best((o) => {
     const name = o.name.toLowerCase();
     if (typed.every((t) => texts.get(o)!.includes(t))) return typed.every((t) => name.includes(t)) ? 0 : 1;
   });
-  if (mixed.length) return { found: mixed, close: true };
+  if (mixed.length) return mixed;
   const parts = wordsOf(text);
-  if (!parts.length) return { found: [], close: false };
-  const found = best((o) => {
+  if (!parts.length) return [];
+  return best((o) => {
     const name = [wordsOf(o.name)],
       whole = [...name, ...(o.words ?? "").split("\n").map(wordsOf)];
     let sum = 0;
@@ -82,5 +75,4 @@ export function search<T extends { name: string; words?: string }>(all: T[], tex
     }
     return sum;
   });
-  return { found, close: found.length > 0 };
 }
