@@ -2372,11 +2372,14 @@ await Promise.all([
       swipe = async (name, by, wait) => {
         const q = await box(name),
           x = q.x + q.width / 2;
-        await touch("touchStart", x);
-        // No finger is quite still while it holds something.
-        if (wait) await touch("touchMove", x + 4);
-        await page.waitForTimeout(wait);
-        for (let i = 1; i <= 10; i++) await touch("touchMove", x + (by * i) / 10);
+        // The first touch and the first move go out together. On a slow computer, an answer between them can take longer than a hold.
+        const down = touch("touchStart", x);
+        if (wait) {
+          // No finger is quite still while it holds something.
+          await touch("touchMove", x + 4);
+          await page.waitForTimeout(wait);
+        }
+        await Promise.all([down, ...Array.from({ length: 10 }, (_, i) => touch("touchMove", x + (by * (i + 1)) / 10))]);
         await touch("touchEnd");
         await page.waitForTimeout(100);
       };
