@@ -27,9 +27,11 @@ import { pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
 import { asksOf, isJunction, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, takesParts, whyNotSunk, PRIORITY, SMART } from "./sinks.ts";
 import { firstRule, OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
+import { pipesFor } from "./wells.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
+import { LEAST } from "./strands.ts";
 import type { Vec3 } from "./router.ts";
 import { bundlesAt, isOpen, outpostOf, pathTo, shownAs, tradeOf, type Bundle, type Level } from "./outposts.ts";
 
@@ -67,6 +69,8 @@ export interface Place {
   stack?: { rows: number; floors: number; auto?: boolean };
   /** How many copies the fastest belt or pipe can serve, by the id of the opening, where it can't serve all. The page works it out. */
   most?: Record<string, number>;
+  /** Only for a resource well: how many of its extractors share each pipe. The page works it out from the clock speed. */
+  pipes?: number[];
   limit?: number;
   /** The highest clock speed, 1 for 100%. Without it, only a mine goes faster than 100%, and only if its nodes are not enough. */
   clock?: number;
@@ -212,7 +216,7 @@ function mostClock(plan: Plan, p: Place, s: Source) {
 /** What the copies of a place are. */
 export const copyWord = ({ source }: Pick<Place, "source">, n: number) => {
   const mine = mineOf(source),
-    one = mine ? (mine.item === "Desc_Water" ? "pump" : "node") : recipeOf(source) ? "machine" : "";
+    one = mine ? (mine.nodes ? "well" : mine.item === "Desc_Water" ? "pump" : "node") : recipeOf(source) ? "machine" : "";
   return one ? one + (n === 1 ? "" : "s") : n === 1 ? "copy" : "copies";
 };
 export const limitText = (p: Place, output = false) =>
@@ -544,6 +548,14 @@ function solved(real: Plan, past: Past, sources: Sources, flat: Flat): Result {
   // copies stand in more rows, thus only what is too much for one copy is a problem.
   for (const p of real.places.filter((p) => sources.has(p.source))) {
     delete p.most;
+    delete p.pipes;
+    // Each well has as many pipes as it needs, and shares none.
+    const nodes = mineOf(p.source)?.nodes;
+    if (nodes) {
+      p.pipes = pipesFor(nodes, copies[p.id].speed);
+      p.most = { out: 1 };
+      continue;
+    }
     for (const port of of(p.id).piece.ports) {
       const rate = rateAt(plan, p, of(p.id), port, { copies, flows: s.flows });
       if (markFor(rate, port.pipe)) continue;
@@ -918,6 +930,21 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
     }
   }
 }
+/** Leave out what fill brought and nothing needs, because another place has enough left over. old has the places from before, which all stay. */
+export function leaveIdle(plan: Plan, sources: Sources, old: Set<string>) {
+  const none = idle(plan, sources, work(plan, sources)),
+    gone = new Set<string>();
+  for (let more = true; more;) {
+    const next = plan.places.filter((p) => {
+      const out = plan.links.filter((l) => l.from === p.id);
+      return !gone.has(p.id) && !old.has(p.id) && out.length > 0 && out.every((l) => none.has(l.id) || gone.has(l.to));
+    });
+    for (const p of next) gone.add(p.id);
+    more = next.length > 0;
+  }
+  remove(plan, [...gone]);
+  plan.links = plan.links.filter((l) => !none.has(l.id) || (old.has(l.from) && old.has(l.to)));
+}
 /** The machines that a person builds in the factory. The ones at the nodes and the sinks do not count. */
 const built = (plan: Plan, sources: Sources, { load }: Pick<Result, "load">) =>
   plan.places.reduce((sum, p) => sum + (mineOf(p.source) || isSink(sources.get(p.source)) ? 0 : (load[p.id]?.machines ?? 0)), 0);
@@ -1039,6 +1066,17 @@ export function goesFirst(plan: Plan, sources: Sources): Set<string> {
 export function goesAround(plan: Plan, sources: Sources): Set<string> {
   const loop = plan.links.filter((l) => comesAfter(plan, l.to, l.from));
   return new Set(loop.filter((l) => comesBack(plan, sources, l) || plan.links.some((q) => q.to === l.to && q.item === l.item && !loop.includes(q))).map((l) => l.id));
+}
+/**
+ * The connections that carry nothing, because others bring all that is needed. One into a loop is not in the list if all the others come around
+ * that loop: what comes back is there only after something else started it. One to a sink is not in it either, because it takes what is left over.
+ */
+export function idle(plan: Plan, sources: Sources, { flows }: Pick<Result, "flows">): Set<string> {
+  const back = goesAround(plan, sources),
+    runs = (l: Joint) => (flows[l.id] ?? 0) > LEAST;
+  return new Set(
+    plan.links.filter((l) => !runs(l) && !toSink(plan, sources, l) && plan.links.some((q) => q.to === l.to && q.item === l.item && runs(q) && !back.has(q.id))).map((l) => l.id),
+  );
 }
 export function comesAfter(plan: Plan, from: string, id: string, seen = new Set<string>()): boolean {
   if (from === id) return true;

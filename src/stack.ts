@@ -15,6 +15,7 @@ import {
   type Spot,
 } from "satisfactory-blueprint-viewer/plan";
 import { mineOf } from "./mines.ts";
+import { WellStack, pipesFor, sharesOf } from "./wells.ts";
 import type { Vec3 } from "./router.ts";
 import type { Place, Source } from "./plan.ts";
 
@@ -50,6 +51,11 @@ class FrontRow extends Stack {
 }
 /** The copies with the rows and floors of the place, or with more of them if a row would be too long for its belts. */
 export function stackOf(p: Place, s: Source, copies: number) {
+  const nodes = mineOf(s.key)?.nodes;
+  if (nodes) {
+    const pipes = p.pipes ?? pipesFor(nodes, 1);
+    return new WellStack(s.piece, pipes, sharesOf(nodes, pipes), { copies, at: [p.x, p.y, p.z], turns: p.turn, back: !!p.back });
+  }
   const { rows = 1, floors = 1 } = (canStack(s) && p.stack) || {},
     least = Math.ceil(copies / longest(p)),
     size = canHaveRows(s) ? { rows: Math.max(rows, Math.ceil(least / floors)), floors } : { rows: 1, floors: Math.max(floors, least) };

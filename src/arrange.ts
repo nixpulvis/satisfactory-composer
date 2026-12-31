@@ -129,7 +129,17 @@ export function arrange(plan: Plan, sources: Sources, result: Pick<Result, "copi
     spread = spreadOf(plan, id),
     // The search takes a moment, and most changes, such as another name, need no new one.
     all = JSON.stringify([
-      plan.places.map((p) => [p.id, p.source, p.in, copies[p.id]?.copies, p.stack?.auto ? 0 : p.stack, sources.get(p.source)?.piece.min, sources.get(p.source)?.piece.max, p.most]),
+      plan.places.map((p) => [
+        p.id,
+        p.source,
+        p.in,
+        copies[p.id]?.copies,
+        p.stack?.auto ? 0 : p.stack,
+        sources.get(p.source)?.piece.min,
+        sources.get(p.source)?.piece.max,
+        p.most,
+        p.pipes,
+      ]),
       // How much they carry says something only where one belt is not enough.
       plan.links.map((l) => [l.id, l.from, l.fromPort, l.to, l.toPort, l.way, plan.places.some((p) => p.most && (p.id === l.from || p.id === l.to)) && flows[l.id]]),
       plan.outposts?.map((o) => [o.id, o.in, spreadOf(plan, o.id), !!o.fixed]),

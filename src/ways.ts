@@ -9,7 +9,7 @@ import { findWay, meets, within, type Area, type Node, type Other, type Shared, 
 import { MERGER, picksSides } from "./sinks.ts";
 import { hasRoom, oneRow, space, stackOf } from "./stack.ts";
 import { sameEnd, sameStart, strandsOf, type Strand } from "./strands.ts";
-import { goesFirst, toSink, turnOf, type Joint, type Outpost, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
+import { goesFirst, idle, toSink, turnOf, type Joint, type Outpost, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 
 export interface Way {
   /** The parts of the belt that are level. */
@@ -253,7 +253,7 @@ export function chooseEnds(plan: Plan, sources: Sources, result: Result): Ways {
     const links = plan.links.filter((l) => l.from === p.id);
     if (!links.length || !mineOf(p.source)) continue;
     // Only one row can send its items out at the front, because the next row would stand there.
-    const choices = oneRow(p, result.copies[p.id].copies) ? [{}, { back: true }, { front: true }, { back: true, front: true }] : [{}, { back: true }],
+    const choices = !mineOf(p.source)!.nodes && oneRow(p, result.copies[p.id].copies) ? [{}, { back: true }, { front: true }, { back: true, front: true }] : [{}, { back: true }],
       set = ({ back, front }: Pick<Place, "back" | "front">) => Object.assign(p, { back, front });
     let [best, least] = [choices[0], Infinity];
     for (const c of choices) {
@@ -312,7 +312,9 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
   const ways = new Map<string, Way>(),
     resourceLines: ResourceLine[] = [],
     joins: Join[] = [],
-    whole = strandsOf(plan, sources, result),
+    none = idle(plan, sources, result),
+    /** A pipe with nothing in it only stands in the way of the others. */
+    whole = strandsOf(plan, sources, result).filter((l) => !isFluid(l.item) || !none.has(l.of)),
     first = goesFirst(plan, sources),
     /** Several items from one opening to another one are on the same belt all the way. The first one stands for all of them. */
     leads = new Map<Strand, Strand>(),
@@ -493,8 +495,8 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     /** The space between two places, along the direction of the opening at the first one. */
     between = (l: Strand, a: End) => aheadOf(l.from, a, boxOf(l.to)[a.out[0] + a.out[1] > 0 ? "min" : "max"][a.out[0] ? 0 : 2]),
     /**
-     * How far in front of an input its pipe junction stands. If the opening of a belt is right above the pipe, the pipe that comes in from above
-     * would hit that belt. Then the junction is behind the place where the belt turns.
+     * How far in front of an input its pipe junction stands. If another opening is right above the pipe, the pipe that comes in from above would hit
+     * what goes in there. Then the junction is behind the place where that one turns.
      */
     ahead = (l: Strand, e: End) => {
       const { at, out } = e,
@@ -506,7 +508,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       if (!isFluid(l.item) || !special(l)) return usual;
       const under = s.piece.ports.some(
         (port) =>
-          !port.pipe &&
+          port.id !== l.toPort &&
           strands.some((o) => (o.to === p.id && o.toPort === port.id) || (o.from === p.id && o.fromPort === port.id)) &&
           gatesAt(p, s, port).some((g) => g.out.join() === out.join() && Math.abs(g.at[k] - at[k]) < 1.65 && g.at[1] > at[1] && g.at[1] < at[1] + ABOVE + 1.6),
       );
@@ -598,17 +600,26 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       for (const { x, z, from, to } of way.lifts) risers.push({ link: l, from: [x, from, z], to: [x, to, z] });
     };
   // Belts are above the pipes, and what comes down to a pipe keeps away from them.
-  for (const pipe of [false, true]) for (const l of strands) if (isFluid(l.item) === pipe && !headers.has(l.id)) header(l);
+  for (const l of strands) if (!isFluid(l.item) && !headers.has(l.id)) header(l);
+  // Each priority junction has its place before all other pipes, with the room above it. What comes later goes around it.
+  const shares = (l: Strand) => strands.some((o) => o.of === l.of && special(o));
+  for (const l of strands) if (isFluid(l.item) && shares(l) && !headers.has(l.id)) header(l);
+  for (const l of strands) {
+    const e = raised(l) && !headers.has(l.id) && ends(l);
+    if (!e) continue;
+    const [, q] = fronts(l, e),
+      top = summit(l, q, e.to),
+      y = e.to.at[1];
+    lay(l, top === q ? [[q[0], y + ABOVE, q[1]], [q[0], y, q[1]]] : [[top[0], y + ABOVE, top[1]], ...drop(q, top, y)], true); // prettier-ignore
+  }
+  for (const l of strands) if (isFluid(l.item) && !headers.has(l.id)) header(l);
   for (const l of strands) {
     const e = ends(l);
     if (!e) continue;
     const [p, q] = fronts(l, e);
     lay(l, [e.from.at, [p[0], e.from.at[1], p[1]]], true);
-    const top = summit(l, q, e.to);
-    if (headers.has(l.id)) {
-      // Its line has its place already.
-    } else if (!raised(l)) lay(l, [e.to.at, [q[0], e.to.at[1], q[1]]], true);
-    else if (top !== q) lay(l, [[top[0], e.to.at[1] + ABOVE, top[1]], ...drop(q, top, e.to.at[1])], true);
+    // The line along the rows and what comes down to a junction have their places already.
+    if (!headers.has(l.id) && !raised(l)) lay(l, [e.to.at, [q[0], e.to.at[1], q[1]]], true);
     turns.push({ link: l, from: [p[0], e.from.at[1], p[1]], to: [p[0], e.from.at[1], p[1]], room: PART, over: 1.6 });
     // The first place where the belts of an opening can part or come together.
     if (split) {
@@ -757,8 +768,8 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       point = (v: number, more = 0): Vec3 => (k ? [v, y, line + out[1] * more] : [line + out[0] * more, y, v]),
       sides = [...gates.keys()].map(side).sort((a, b) => a - b),
       flat = ([x, , z]: Vec3): Vec2 => [x, z],
-      // A belt that comes in opposite a row would touch a pipe that comes down there.
-      drops = isFluid(first.item) ? [] : strands.filter((o) => o.to === first.to && raised(o)).map((o) => ends(o)!.to.at[s]),
+      // What comes in opposite a row would touch a pipe that comes down there.
+      drops = strands.filter((o) => o.to === first.to && raised(o) && !all.includes(o)).map((o) => ends(o)!.to.at[s]),
       under = (gate: number) => drops.some((v) => Math.abs(v - side(gate)) < 2 * PART),
       down = shared.find(raised),
       /** Where the line goes up beside the row that gets only the rest from it. All other rows are on the same side of that one. */

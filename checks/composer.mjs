@@ -552,7 +552,8 @@ for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
 }
 
 // The row of a mine moves its items to the end that it uses, or to its front. There the output of each merger is, and everything else comes into it.
-for (const item of RAW)
+// Resource wells have a check of their own.
+for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
   for (const back of [false, true])
     for (const [first, front] of [
       [false, false],
@@ -773,6 +774,25 @@ for (const item of RAW)
         looks(plan, all, r, name);
       }
     }
+  // Each fuel that a machine can make brings all of its line, also if only an alternate recipe makes a part of it. A person
+  // finds the wood and the leaves, and has to choose a recipe for Ficsite Ingots.
+  const open = new Set(["Desc_GenericBiomass", "Desc_Wood", "Desc_Leaves", "Desc_Mycelia", "Desc_FicsiteIngot"]);
+  for (const recipe of MACHINES.filter((m) => m.machine.startsWith("Generator")).flatMap((m) => m.recipes)) {
+    const s = get(machineKey(recipe)),
+      end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item: POWER, rate: 1000 } },
+      plan = { places: [end], links: [] };
+    fill(plan, all, end, choose);
+    for (const p of plan.places)
+      for (const [i, v] of Object.entries(all.get(p.source).piece.net))
+        check(v >= 0 || open.has(i) || plan.links.some((l) => l.to === p.id && l.item === i), `${s.name}: nothing brings ${itemName(i)} for ${all.get(p.source).name}`);
+    giveWork(plan, all);
+    const { reached } = work(plan, all);
+    check(near(reached.end, 1), `${s.name}: makes ${reached.end} of its goal`);
+  }
+  check(usualRecipe("Desc_CompactedCoal") === "Recipe_Alternate_EnrichedCoal", `Compacted Coal: ${usualRecipe("Desc_CompactedCoal")}`);
+  check(usualRecipe("Desc_CrystalShard") === "Recipe_SyntheticPowerShard", `Power Shard: ${usualRecipe("Desc_CrystalShard")}`);
+  check(usualRecipe("Desc_Fabric") === "Recipe_Fabric", `Fabric: ${usualRecipe("Desc_Fabric")}`);
+  check(!usualRecipe("Desc_IronScrew").includes("Alternate"), "Screw: an alternate recipe comes first");
 }
 
 // Stacks: each row and each floor gets its items, and the lines of a stack never meet each other or go through its blueprints.

@@ -806,6 +806,39 @@ await Promise.all([
     await page.click("#add-mines");
     check("mines: a button adds them for the raw items", (await saved()).places[1].source === "mine:Desc_OreIron normal MinerMk2" && (await saved()).links.length === 1);
   }),
+  visit("wells", "", { width: 1600, height: 900 }, async (page) => {
+    // A resource well has a number of sub-nodes, and oil can come from one too.
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      chosen = async () => (await page.locator("#chosen").innerText()).replace(/\s+/g, " "),
+      add = async (name) => {
+        await page.click("#add");
+        await page.fill(".chooser [type=search]", name);
+        const row = page.locator(".choices button:visible", { hasText: name }).first(),
+          facts = (await row.innerText()).replace(/\s+/g, " ");
+        await row.click();
+        return facts;
+      };
+    const facts = await add("Nitrogen Gas Resource Well");
+    check(`wells: the list says what is in one: ${facts}`, facts === "Nitrogen Gas Resource Well 150 MW Resource Well Pressurizer, 6 normal nodes → 360 m³/min Nitrogen Gas");
+    await openDetails(page);
+    check("wells: draws one", await drawsModel(page));
+    await page.fill("#nodes-pure", "4");
+    await page.press("#nodes-pure", "Tab");
+    await page.waitForFunction(() => /840 m³/.test(document.getElementById("chosen").innerText));
+    check("wells: the nodes stay in the plan", (await saved()).places[0].source === "mine:Desc_NitrogenGas 0-6-4 FrackingSmasher");
+    await page.fill("#nodes-normal", "0.5");
+    await page.press("#nodes-normal", "Tab");
+    check("wells: half a node is wrong", /whole number/.test(await chosen()));
+    await page.click("#close");
+    await add("Crude Oil Well");
+    await openDetails(page);
+    await page.selectOption("#from", "well");
+    await page.waitForSelector("#nodes-normal");
+    check(`wells: oil from one: ${await chosen()}`, /Crude Oil Resource Well/.test(await chosen()) && !(await page.locator("#node").count()));
+    await page.selectOption("#from", "node");
+    await page.waitForSelector("#node");
+    check("wells: and from a node again", (await saved()).places[1].source === "mine:Desc_LiquidOil normal OilPump");
+  }),
   visit(
     "overlap",
     "",
@@ -1210,6 +1243,36 @@ await Promise.all([
     await page.click("#close");
     check("choose: no button after the numbers of the plan", !(await shows()) && !(await more.isVisible()));
   }),
+  visit("choose all", "", { width: 1400, height: 900 }, async (page) => {
+    await page.click("#example");
+    await placed(page);
+    const on = () => page.locator(".card.on").count(),
+      all = () => page.locator(".card:not(.gate)").count(),
+      marked = () => page.evaluate(() => getSelection().toString()),
+      saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.length),
+      cards = await all(),
+      places = await saved();
+    await page.keyboard.press("Control+a");
+    check(`choose all: Ctrl+A chooses all ${cards} cards`, cards === 9 && (await on()) === cards && (await page.locator("#more").innerText()).includes(`${cards} chosen`));
+    check("choose all: it marks no text and opens no details", !(await marked()) && !(await showsDetails(page)));
+    // In a field, the keys are for the text.
+    await page.keyboard.press("Escape");
+    await page.click("#add");
+    await page.keyboard.type("cpt");
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("x");
+    check("choose all: a field takes the keys itself", (await page.locator(".chooser input").first().inputValue()) === "x" && !(await on()));
+    await page.keyboard.press("Escape");
+    // An open outpost: only what is in it, and not its input and output.
+    await page.locator(".card.outpost .name").dblclick();
+    await page.locator(".card.gate").first().waitFor();
+    const inside = await all();
+    await page.keyboard.press("Control+a");
+    check(`choose all: only the ${inside} in an open outpost`, inside > 1 && inside < cards && (await on()) === inside && !(await page.locator(".card.gate.on").count()));
+    await page.keyboard.press("Delete");
+    await placed(page);
+    check("choose all: Del removes them, and nothing else", !(await all()) && (await saved()) === places - inside);
+  }),
   visit("choose in 3D", "", { width: 1400, height: 900 }, async (page) => {
     await page.click("#example");
     await placed(page);
@@ -1251,6 +1314,13 @@ await Promise.all([
     check("choose on a phone: it fits", await fits(page));
     await more.tap();
     check("choose on a phone: a tap on it opens the details", await showsDetails(page));
+  }),
+  // A press before the page has loaded all of its parts still opens the example.
+  visit("a slow start", "", { width: 1400, height: 900, late: 1500 }, async (page) => {
+    await page.click("#example");
+    await page.locator(".card .name").first().waitFor({ timeout: 20000 });
+    await placed(page);
+    check("a slow start: the example stays", (await page.locator(".card .name").count()) > 1);
   }),
   visit("typing", "", { width: 1400, height: 900 }, async (page) => {
     /** Start with the same numbers, go to the clock, and type a 7 there. */
