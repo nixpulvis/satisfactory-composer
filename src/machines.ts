@@ -2,7 +2,7 @@
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
 import { connectorsOf, kindOf, withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
 import { BELTS, PIPES, RECIPES, isFluid, isGenerator, itemName, pieceOf, recipesOf, type Port } from "satisfactory-blueprint-viewer/plan";
-import { withoutLoneMergers } from "./mines.ts";
+import { RAW, withoutLoneMergers } from "./mines.ts";
 import type { Source } from "./plan";
 import { purposeOf } from "./power.ts";
 
@@ -53,12 +53,26 @@ export function recipesFor(item: string, out: boolean): { recipe: string; altern
     .sort((a, b) => a.by.map((v, i) => v - b.by[i]).find((v) => v) ?? 0)
     .map(({ recipe }) => ({ recipe, alternate: isAlternate(recipe) }));
 }
-/** The recipe that a person expects for an item: the one with its name, or the only one. If there are more, the person has to choose. */
+/** What a factory can make without a person who finds a part of it by hand, such as wood or a Power Slug. */
+const automatic = (() => {
+  const made = new Set(RAW),
+    recipes = MACHINES.flatMap((m) => m.recipes).map((r) => RECIPES[r]);
+  for (let old = 0; old < made.size;) {
+    old = made.size;
+    for (const { in: needs, out } of recipes) if (needs.every(([i]) => made.has(i))) for (const [i] of out) made.add(i);
+  }
+  return made;
+})();
+/**
+ * The recipe that a person expects for an item: the one with its name, or the only one. If there are more, it is the only one that needs nothing found
+ * by hand, or the person has to choose. An alternate one counts only if no other recipe is for the item, such as for Compacted Coal.
+ */
 export function usualRecipe(item: string): string | undefined {
-  const all = recipesFor(item, true)
-    .filter(({ recipe: r, alternate }) => !alternate && RECIPES[r].out[0]?.[0] === item && !RECIPES[r].name.startsWith("Unpackage"))
-    .map(({ recipe }) => recipe);
-  return all.find((r) => RECIPES[r].name === itemName(item)) ?? (all.length === 1 ? all[0] : undefined);
+  const all = recipesFor(item, true).filter(({ recipe: r }) => RECIPES[r].out[0]?.[0] === item && !RECIPES[r].name.startsWith("Unpackage")),
+    base = all.filter((r) => !r.alternate),
+    list = (base.length ? base : all).map(({ recipe }) => recipe),
+    only = (l: string[]) => (l.length === 1 ? l[0] : undefined);
+  return list.find((r) => RECIPES[r].name === itemName(item)) ?? only(list) ?? only(list.filter((r) => RECIPES[r].in.every(([i]) => automatic.has(i))));
 }
 
 /** An opening of the machine that its recipe uses, and the height of its line. */

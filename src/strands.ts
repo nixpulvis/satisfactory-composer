@@ -23,7 +23,7 @@ interface Piece {
   flow: number;
 }
 /** Less than this, for each minute, needs no belt of its own. */
-const LEAST = 0.01;
+export const LEAST = 0.01;
 
 export function strandsOf(plan: Plan, sources: Sources, { copies, flows }: Pick<Result, "copies" | "flows">): Strand[] {
   const place = new Map(plan.places.map((p) => [p.id, p])),

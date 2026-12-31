@@ -86,7 +86,8 @@ import { gatesIn, setRate } from "./gates";
 import { INSIDE, insideOf, type Inside } from "./inside";
 import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } from "./loaders";
 import { mendParts, readPlan } from "./mend";
-import { MINERS, RAW, mineKey, mineName, mineOf, mineShape, mineSource, purities, type Mine } from "./mines";
+import { MINERS, RAW, groundOf, inWells, mineKey, mineName, mineOf, mineShape, mineSource, purities, wellKey, type Mine } from "./mines";
+import { MOST_NODES, wellBlueprint } from "./wells";
 import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
 import { POWER, itemName, madeBy, purposeOf, rateText, tradeIn, unit } from "./power";
@@ -106,6 +107,7 @@ import {
   SINK_NAME,
   STORAGE,
   STORAGE_NAME,
+  UPLOADS,
   isSink,
   isStorage,
   passesOn,
@@ -116,6 +118,7 @@ import {
   storageSource,
   storedAt,
   sunkAt,
+  uploadOf,
 } from "./sinks";
 import { putOnTop, stacked } from "./stacked";
 import { rulesText, sortersOf, type Sorter } from "./mixed";
@@ -156,6 +159,7 @@ import {
   copyWord,
   feedsOthers,
   onlyFor,
+  leaveIdle,
   topSpeed,
   putCard,
   rateAt,
@@ -361,7 +365,7 @@ const sourceFacts = (s: Source): Facts => {
       facts = factsOf(tradeIn(s.piece), mainItem(s), piecePower(s.piece));
     // Without a recipe on its machines, a blueprint has no items. The notes say so.
     if (!facts.needs && !facts.makes) facts.needs = notes.join(" ") || "Makes nothing";
-    if (m) return { ...facts, needs: kindOf(m.machine).name + (m.item === "Desc_Water" ? "" : `, ${m.purity} node`) };
+    if (m) return { ...facts, needs: groundOf(m) };
     return facts;
   },
   recipeFacts = (recipe: string): Facts => {
@@ -373,7 +377,7 @@ const sourceFacts = (s: Source): Facts => {
 const mineOffer = (item: string): Offer => {
     // On a normal node. The details can change that.
     const source = () => mine(mineKey(item))!;
-    return { kind: "mine", name: mineName(item), words: itemName(item), facts: () => sourceFacts(source()), makes: [item], needs: [], source };
+    return { kind: "mine", name: mineName(mineOf(mineKey(item))!), words: itemName(item), facts: () => sourceFacts(source()), makes: [item], needs: [], source };
   },
   recipeOffer = (recipe: string, machineName: string): Offer => ({
     kind: isAlternate(recipe) ? "alternate" : "machine",
@@ -595,8 +599,16 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
     if (!stores && sunk(id) <= 0.001 && plan.links.some((l) => l.to === id && result.full[l.id] > 0.001)) return "Only overflow";
     return sunk(id) > 0.001 ? (stores ? `${number(sunk(id))}/min` : `${number(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
   };
+/** What a container keeps to fill it, of all items with a rate for that. */
+function fillText({ id, fills }: Place): { rate: string; set?: string } | undefined {
+  const some = Object.entries(fills ?? {});
+  if (!some.length) return;
+  const set = some.reduce((sum, [, rate]) => sum + rate, 0),
+    now = some.reduce((sum, [item, rate]) => sum + Math.min(rate, Math.max(0, sunk(id, item) - sentFrom(id, item))), 0);
+  return now > set * 0.9995 ? { rate: `${number(set)}/min` } : { rate: number(now), set: `${number(set)}/min` };
+}
 /** Send what is left of an item to a sink near its blueprint: one that has room, or a new one. */
-function sinkRest(p: Place, item: string, rate = result.spare[p.id]?.[item] ?? 0) {
+function sinkRest(p: Place, item: string | string[], rate = result.spare[p.id]?.[String(item)] ?? 0) {
   let bad: string | undefined;
   change(() => {
     const old = idsNow();
@@ -605,7 +617,7 @@ function sinkRest(p: Place, item: string, rate = result.spare[p.id]?.[item] ?? 0
       to = { id: newId(plan.places), source: sink().key, x: p.x, y: 0, z: p.z, turn: 0, ...(p.in && { in: p.in }) };
       plan.places.push(to);
     }
-    bad = connect(plan, sources, p, to, item);
+    for (const i of [item].flat()) bad ??= connect(plan, sources, p, to, i);
     giveWork(plan, sources);
     settle(old, p, 1);
   });
@@ -660,6 +672,7 @@ async function fromFile(text: string) {
       ...(data.reflow && { reflow: data.reflow }),
       ...(data.spread !== undefined && { spread: data.spread }),
       ...(data.fixed && { fixed: true }),
+      ...(data.upload && { upload: data.upload }),
       drawn: data.drawn || places.some((p) => p.node),
       outposts: data.outposts,
     };
@@ -1294,6 +1307,13 @@ function shapesOf(p: Place, s: Source) {
     stack = stackOf(p, s, copies),
     rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
     mine = mineOf(s.key);
+  if (mine?.nodes) {
+    const { item, nodes } = mine,
+      { pipes, back } = p,
+      size = s.piece.max,
+      shape = shapeAs([s.key, pipes, speed, !!back].join(" "), () => wellBlueprint(s.name, item, nodes, size, { pipes, speed, back }));
+    return () => shape;
+  }
   if (mine) {
     const mark = beltMark(stack.columns * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)),
       back = !!p.back,
@@ -2214,6 +2234,7 @@ function showGraph() {
         title: s.name,
         h: cardHeight(plan, sources, result, c.id),
         count: sinkText(c.id),
+        fill: fillText(c),
         ...(c.points && { set: { count: true, speed: false }, held: heldPoints(c) }),
         warn: problems([c.id]),
         inputs: side(
@@ -2913,11 +2934,44 @@ function mineFields(p: Place, m: Mine): Node[] {
       return select;
     },
     out: Node[] = [];
-  if (purities(m.item).length > 1)
+  if (inWells(m.item) && m.item !== "Desc_NitrogenGas")
+    out.push(
+      field(
+        "From",
+        pickOne("from", [["node", kindOf(mineOf(mineKey(m.item))!.machine).name], ["well", "Resource Well"]], m.nodes ? "well" : "node", (v) => (v === "well" ? wellKey(m.item) : mineKey(m.item))), // prettier-ignore
+      ),
+    );
+  if (m.nodes)
+    for (const [i, purity] of ["Impure", "Normal", "Pure"].entries()) {
+      const others = m.nodes.reduce((sum, n, k) => sum + (k === i ? 0 : n), 0);
+      out.push(
+        field(
+          `${purity} nodes`,
+          numberInput(
+            `nodes-${purity.toLowerCase()}`,
+            m.nodes[i],
+            (v) =>
+              remake(
+                p,
+                wellKey(
+                  m.item,
+                  m.nodes!.map((n, k) => (k === i ? (v ?? 0) : n)),
+                ),
+              ),
+            {
+              min: others ? 0 : 1,
+              max: MOST_NODES,
+              whole: true,
+            },
+          ),
+        ),
+      );
+    }
+  else if (purities(m).length > 1)
     out.push(
       field(
         "Node",
-        pickOne("node", purities(m.item).map((q) => [q, q[0].toUpperCase() + q.slice(1)]), m.purity, (v) => mineKey(m.item, v as Mine["purity"], m.machine)), // prettier-ignore
+        pickOne("node", purities(m).map((q) => [q, q[0].toUpperCase() + q.slice(1)]), m.purity, (v) => mineKey(m.item, v as Mine["purity"], m.machine)), // prettier-ignore
       ),
     );
   if (MINERS.includes(m.machine))
@@ -2989,7 +3043,7 @@ function sizedBy(p: Place): Place | undefined {
     return q !== p && (makesAll(q) || (q.limit && at?.speed > (q.clock ?? 1) * 0.9995)) && ends.some((e) => e.id in result.most && comesAfter(plan, q.id, e.id));
   });
   // If no end is open, an output at the end of the line decides, or a sink or a storage that asks for a rate.
-  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || q.asks || q.points) && comesAfter(plan, p.id, q.id));
+  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || q.asks || q.fills || q.points) && comesAfter(plan, p.id, q.id));
 }
 /** Change what a mine is. All of them have the same opening, thus the connections stay. */
 function remake(p: Place, key: string) {
@@ -3001,6 +3055,7 @@ function free(p: Place) {
   delete p.limit;
   delete p.clock;
   delete p.asks;
+  delete p.fills;
   delete p.points;
   if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: rateOf(sourceOf(p), p.goal.item), auto: true, most: true };
 }
@@ -3025,6 +3080,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       ...(p.limit !== undefined ? [`${number(p.limit)} ${copyWord(p, p.limit)}`] : []),
       ...(p.clock !== undefined ? [percent(p.clock)] : []),
       ...Object.entries(p.asks ?? {}).map(([item, rate]) => rateText(item, rate)),
+      ...Object.entries(p.fills ?? {}).map(([item, rate]) => `${rateText(item, rate)} to fill`),
       ...(p.points ? [`${number(p.points)} points/min`] : []),
     ];
     if (!texts.length) return [];
@@ -3381,9 +3437,21 @@ const missingDetails = (p: Place): Node[] => [
   layoutPart(p),
   placeButtons(p),
 ];
-/** How fast a Dimensional Depot is. From the wiki: 15/min, and twice as much with each of four upgrades. */
-const depotSpeed = (items: string[]): Node =>
-  el("p", { className: "soft" }, `It uploads 15 to 240/min, by your research.${items.length > 1 ? " It has one input, so it works best with one item." : ""}`);
+/** How fast the Dimensional Depots are, by the research of the person. */
+const depotSpeed = (): Node =>
+  el(
+    "div",
+    { className: "fields" },
+    field(
+      "Upload speed of all depots",
+      el(
+        "select",
+        { id: "upload", title: "What you unlocked in the MAM", onchange: (e: Event) => change(() => (plan.upload = +(e.target as HTMLSelectElement).value)) },
+        ...UPLOADS.map((n, i) => el("option", { value: String(n), selected: n === uploadOf(plan) }, `${n}/min` + (i ? "" : " (no upgrade)"))),
+      ),
+      true,
+    ),
+  );
 /** Why a sink does not get the points that the person set. */
 function heldPoints(p: Place): string | undefined {
   const now = pointsAt(p.id),
@@ -3407,7 +3475,8 @@ function sinkInputs(p: Place, items: string[]): Node[] {
           p.asks = v ? { ...rest, [item]: v } : rest;
         },
         {
-          check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
+          check: (v) =>
+            !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v < (p.fills?.[item] ?? 0) ? `${rateText(item, p.fills![item])} of it is to fill.` : undefined,
           props: { placeholder: number(now), title: "How much it asks for. Leave it empty to take only what the others leave over." },
         },
       );
@@ -3418,9 +3487,38 @@ function sinkInputs(p: Place, items: string[]): Node[] {
         return { show: linkJoint(l, false), rate: rateText(item, rate), points: isStorage(p.source) || !rate ? undefined : points(item, rate) };
       });
     fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true), endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)])));
-    if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is possible.`);
+    if (set !== undefined && now < set * 0.9995)
+      showError(
+        input,
+        p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${number(uploadOf(plan))}/min.` : `Only ${rateText(item, now)} is possible.`,
+      );
+    // Where nothing goes on, all that comes in fills it.
+    if (p.fills?.[item] || (passesOn(p.source) && ends.length && (p.sends?.[item] || plan.links.some((l) => l.from === p.id && l.item === item)))) addFill(fields, p, item);
   }
   return [el("h3", {}, "Inputs"), fields];
+}
+/** How much of an item a container keeps to fill up, on top of what goes on. */
+function addFill(fields: Element, p: Place, item: string) {
+  const now = Math.max(0, sunk(p.id, item) - sentFrom(p.id, item)),
+    set = p.fills?.[item],
+    input = numberInput(
+      `fill-${item}`,
+      set,
+      (v) => {
+        const { [item]: _, ...rest } = p.fills ?? {};
+        p.fills = v ? { ...rest, [item]: v } : rest;
+      },
+      {
+        check: (v) =>
+          !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v > (p.asks?.[item] ?? Infinity) ? `Only ${rateText(item, p.asks![item])} comes in.` : undefined,
+        props: {
+          placeholder: number(now),
+          title: "How much stays here to fill it, on top of what goes on. The rates that you set after it come first. Leave it empty to keep only what is left over.",
+        },
+      },
+    );
+  fields.append(field("Fill", withUnit(input, unit(item).trim()), true));
+  if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is left after what goes on.`);
 }
 /** How many points a sink asks for, from all its items. */
 function pointsField(p: Place): Node {
@@ -3500,7 +3598,7 @@ function sinkDetails(p: Place): Node[] {
         ? `${stores ? counted(items.length, "item") : `${number(sunk(p.id))}/min, ${number(result.load[p.id].power)} MW`}`
         : `Drag an output here. It takes what the other connections leave over, or a rate that you set.`,
     ),
-    ...(p.source === DEPOT ? [depotSpeed(items)] : []),
+    ...(p.source === DEPOT ? [depotSpeed()] : []),
     ...(passesOn(p.source) ? [industrialBox(p)] : []),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(passesOn(p.source) && items.length
@@ -3650,7 +3748,7 @@ function toPlace(p: Place, s: Source): Node[] {
       "div",
       { id: "place" },
       ul([
-        [first[0].toUpperCase() + first.slice(1), number(copies) + (m && purities(m.item).length > 1 ? `, ${m.purity}` : "") + (lines ? ` in ${lines}` : "")],
+        [first[0].toUpperCase() + first.slice(1), number(copies) + (m && !m.nodes && purities(m).length > 1 ? `, ${m.purity}` : "") + (lines ? ` in ${lines}` : "")],
         ...(recipe ? ([["Recipe", RECIPES[recipe].name]] as [Child, string][]) : []),
         // The machines of a blueprint can have clock speeds of their own.
         ...(clocks.size > 1
@@ -3848,7 +3946,7 @@ function placeDetails(p: Place): Node[] {
   }
   const why = sizedBy(p),
     // An output and a count decide before all clock speeds.
-    byClock = why && why.limit === undefined && !why.asks && !why.points && !makesAll(why),
+    byClock = why && why.limit === undefined && !why.asks && !why.fills && !why.points && !makesAll(why),
     because = why
       ? [
           ", because ",
@@ -3863,7 +3961,11 @@ function placeDetails(p: Place): Node[] {
                   ? ` asks for ${Object.entries(why.asks)
                       .map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`)
                       .join(" and ")}.`
-                  : ` has a count of ${number(why.limit!)}.`,
+                  : why.fills
+                    ? ` fills with ${Object.entries(why.fills)
+                        .map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`)
+                        .join(" and ")}.`
+                    : ` has a count of ${number(why.limit!)}.`,
         ]
       : ["."],
     slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,
@@ -3953,6 +4055,7 @@ function buildChain(p: Place) {
     fill(plan, sources, p, standardFor(p));
     useBeside(plan, sources, old, sink);
     giveWork(plan, sources);
+    leaveIdle(plan, sources, old);
     settle(old, p, -1);
   });
   whenPlaced(resetView);
@@ -3970,7 +4073,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
       depots = kept(DEPOT),
       sinks = sum((p) => (isSink(sourceOf(p)) && !isStorage(p.source) ? result.copies[p.id].copies : 0)),
       copies = sum((p) => (isSingle(p) ? 0 : result.copies[p.id].copies)),
-      machines = sum((p) => result.load[p.id].machines) - nodes;
+      machines = sum((p) => (mineOf(p.source) ? 0 : result.load[p.id].machines));
     return el(
       "p",
       { className: "soft" },
@@ -4244,7 +4347,10 @@ $<HTMLInputElement>("open").onchange = async (e) => {
   input.value = "";
   if (!(await openShared(file.name.replace(/\.json$/i, ""), await file.text()))) fail(`${file.name} is not a plan of this page.`);
 };
+/** When the plan from the last visit is there. It would replace what a person adds before that. */
+let started: Promise<unknown>;
 $("example").onclick = async () => {
+  await started;
   await loadExample();
   const s = fromExample("motor:2")!;
   change(() => {
@@ -4285,6 +4391,13 @@ addEventListener("keydown", (e) => {
     if (b) e.preventDefault();
     b?.click();
   }
+  // All cards of the open level, but not the text of the page. In an open blueprint, there is only one to choose at a time.
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "a") {
+    e.preventDefault();
+    // A marked text would keep Copy from taking the cards.
+    getSelection()?.removeAllRanges();
+    if (!inside && !document.querySelector(".chooser, :popover-open")) pressOn(cards.filter((c) => c.kind !== "gate").map((c) => c.id));
+  }
   if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
     e.preventDefault();
     $(key === "y" || e.shiftKey ? "redo" : "undo").click();
@@ -4319,7 +4432,7 @@ addEventListener("drop", async (e) => {
 });
 
 change(() => {}, false);
-loadExample().then(
+started = loadExample().then(
   () => tabs.start().then(openLink),
   () => fail("A part of the page did not load. Your plans are still in the browser. Load the page again."),
 );

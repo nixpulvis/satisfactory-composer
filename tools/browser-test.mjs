@@ -813,6 +813,39 @@ await Promise.all([
     await page.click("#add-mines");
     check("mines: a button adds them for the raw items", (await saved()).places[1].source === "mine:Desc_OreIron normal MinerMk2" && (await saved()).links.length === 1);
   }),
+  visit("wells", "", { width: 1600, height: 900 }, async (page) => {
+    // A resource well has a number of sub-nodes, and oil can come from one too.
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      chosen = async () => (await page.locator("#chosen").innerText()).replace(/\s+/g, " "),
+      add = async (name) => {
+        await page.click("#add");
+        await page.fill(".chooser [type=search]", name);
+        const row = page.locator(".choices button:visible", { hasText: name }).first(),
+          facts = (await row.innerText()).replace(/\s+/g, " ");
+        await row.click();
+        return facts;
+      };
+    const facts = await add("Nitrogen Gas Resource Well");
+    check(`wells: the list says what is in one: ${facts}`, facts === "Nitrogen Gas Resource Well 150 MW Resource Well Pressurizer, 6 normal nodes → 360 m³/min Nitrogen Gas");
+    await openDetails(page);
+    check("wells: draws one", await drawsModel(page));
+    await page.fill("#nodes-pure", "4");
+    await page.press("#nodes-pure", "Tab");
+    await page.waitForFunction(() => /840 m³/.test(document.getElementById("chosen").innerText));
+    check("wells: the nodes stay in the plan", (await saved()).places[0].source === "mine:Desc_NitrogenGas 0-6-4 FrackingSmasher");
+    await page.fill("#nodes-normal", "0.5");
+    await page.press("#nodes-normal", "Tab");
+    check("wells: half a node is wrong", /whole number/.test(await chosen()));
+    await page.click("#close");
+    await add("Crude Oil Well");
+    await openDetails(page);
+    await page.selectOption("#from", "well");
+    await page.waitForSelector("#nodes-normal");
+    check(`wells: oil from one: ${await chosen()}`, /Crude Oil Resource Well/.test(await chosen()) && !(await page.locator("#node").count()));
+    await page.selectOption("#from", "node");
+    await page.waitForSelector("#node");
+    check("wells: and from a node again", (await saved()).places[1].source === "mine:Desc_LiquidOil normal OilPump");
+  }),
   visit(
     "overlap",
     "",
@@ -1217,6 +1250,36 @@ await Promise.all([
     await page.click("#close");
     check("choose: no button after the numbers of the plan", !(await shows()) && !(await more.isVisible()));
   }),
+  visit("choose all", "", { width: 1400, height: 900 }, async (page) => {
+    await page.click("#example");
+    await placed(page);
+    const on = () => page.locator(".card.on").count(),
+      all = () => page.locator(".card:not(.gate)").count(),
+      marked = () => page.evaluate(() => getSelection().toString()),
+      saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.length),
+      cards = await all(),
+      places = await saved();
+    await page.keyboard.press("Control+a");
+    check(`choose all: Ctrl+A chooses all ${cards} cards`, cards === 9 && (await on()) === cards && (await page.locator("#more").innerText()).includes(`${cards} chosen`));
+    check("choose all: it marks no text and opens no details", !(await marked()) && !(await showsDetails(page)));
+    // In a field, the keys are for the text.
+    await page.keyboard.press("Escape");
+    await page.click("#add");
+    await page.keyboard.type("cpt");
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("x");
+    check("choose all: a field takes the keys itself", (await page.locator(".chooser input").first().inputValue()) === "x" && !(await on()));
+    await page.keyboard.press("Escape");
+    // An open outpost: only what is in it, and not its input and output.
+    await page.locator(".card.outpost .name").dblclick();
+    await page.locator(".card.gate").first().waitFor();
+    const inside = await all();
+    await page.keyboard.press("Control+a");
+    check(`choose all: only the ${inside} in an open outpost`, inside > 1 && inside < cards && (await on()) === inside && !(await page.locator(".card.gate.on").count()));
+    await page.keyboard.press("Delete");
+    await placed(page);
+    check("choose all: Del removes them, and nothing else", !(await all()) && (await saved()) === places - inside);
+  }),
   visit("choose in 3D", "", { width: 1400, height: 900 }, async (page) => {
     await page.click("#example");
     await placed(page);
@@ -1258,6 +1321,13 @@ await Promise.all([
     check("choose on a phone: it fits", await fits(page));
     await more.tap();
     check("choose on a phone: a tap on it opens the details", await showsDetails(page));
+  }),
+  // A press before the page has loaded all of its parts still opens the example.
+  visit("a slow start", "", { width: 1400, height: 900, late: 1500 }, async (page) => {
+    await page.click("#example");
+    await page.locator(".card .name").first().waitFor({ timeout: 20000 });
+    await placed(page);
+    check("a slow start: the example stays", (await page.locator(".card .name").count()) > 1);
   }),
   visit("typing", "", { width: 1400, height: 900 }, async (page) => {
     /** Start with the same numbers, go to the clock, and type a 7 there. */
@@ -2531,7 +2601,12 @@ await Promise.all([
     for (let i = 1; i <= 6; i++) await touch("touchMove", at(0, cx + 20 + 5 * i, cy + 40), at(1, x, y + 15 * i));
     await turn();
     await page.waitForTimeout(100);
-    const to = await place();
+    // On a slow computer, the last step of the finger comes later.
+    let to = await place();
+    for (let i = 0; i < 20 && Math.abs(to.x - from.x - 50) >= 3; i++) {
+      await page.waitForTimeout(100);
+      to = await place();
+    }
     check(`fingers: a second finger and the wheel do not move the graph while a card moves: ${await look()}`, (await look()).join() === still.join());
     check(`fingers: the card follows its finger: ${to.x - from.x}, ${to.y - from.y}`, Math.abs(to.x - from.x - 50) < 3 && Math.abs(to.y - from.y - 40) < 3);
     await touch("touchEnd");
@@ -2714,13 +2789,16 @@ await Promise.all([
         const [a, b] = await Promise.all(await places());
         return a.x === b.x && a.z === b.z && a.y === b.y;
       };
-    check("storage: a depot on its output", /180\/min/.test(await depot.innerText()) && (await page.locator(".card").count()) === 3);
+    check("storage: a depot on its output", (await page.locator(".card").count()) === 3);
     check("storage: the depot stands on the container", await together());
     await openDetails(page);
     check(
-      "storage: no checkbox, and the depot tells how much it uploads",
-      /15 to 240\/min/.test(await page.locator("#chosen").innerText()) && !(await page.locator("#depot").count()),
+      "storage: a depot uploads 15/min without research, and the rest stays in the container",
+      (await page.inputValue("#upload")) === "15" && /\s15\/min/.test(await depot.innerText()) && /180\/min[^]*\s15\/min/.test(await box.innerText()),
     );
+    await page.selectOption("#upload", "240");
+    await placed(page);
+    check("storage: with all research it is faster", /180\/min/.test(await depot.innerText()) && (await saved()).upload === 240);
     // An industrial container keeps its depot, beside a second connection.
     await page.keyboard.press("Escape");
     await box.locator(".name").click({ button: "right" });
@@ -2741,6 +2819,34 @@ await Promise.all([
     check("storage: an industrial one has a depot on top and another connection", (await on()) && (await saved()).links.length === 3);
     await page.keyboard.press("Escape");
     await large.locator(".name").click({ button: "right" });
+    // A machine without a number gets what is left after this. A rate that is set comes first, and so does the depot then.
+    const fill = async (v) => {
+        await page.fill("#fill-Desc_IronIngot", v);
+        await page.press("#fill-Desc_IronIngot", "Tab");
+        await drawn(page, 50);
+      },
+      foot = () => large.locator(".foot").innerText();
+    await fill("20");
+    check("storage: it fills before a machine without a number", /180\/min\s*20\/min fill/.test(await foot()) && /160/.test(await large.locator(".end.out").innerText()));
+    await page.keyboard.press("Escape");
+    await page.locator(".card", { hasText: "Constructor: Iron Plate" }).locator(".name").click({ button: "right" });
+    await page.fill("#goal", "80");
+    await page.press("#goal", "Tab");
+    await placed(page);
+    await page.keyboard.press("Escape");
+    await large.locator(".name").click({ button: "right" });
+    check("storage: what goes on takes all, thus nothing fills it", /180\/min\s*0 of 20\/min fill/.test(await foot()));
+    check("storage: the field says so", /Only 0\/min is left/.test(await page.locator("#asks").innerText()));
+    await page.keyboard.press("Escape");
+    await depot.locator(".name").click({ button: "right" });
+    await page.selectOption("#upload", "30");
+    await placed(page);
+    check("storage: with less that goes on, it fills", /180\/min\s*20\/min fill/.test(await foot()));
+    await page.keyboard.press("Escape");
+    await large.locator(".name").click({ button: "right" });
+    check("storage: then the field has no error", !(await page.locator("#asks .error").count()));
+    for (let i = 0; i < 3; i++) await page.click("#undo");
+    check("storage: without the rate again", !(await saved()).places.some((p) => p.fills));
     await page.uncheck("#industrial");
     await placed(page);
     check("storage: a usual one has only one output, thus the depot stands beside it", !(await on()));
@@ -2913,6 +3019,35 @@ await Promise.all([
     await page.click("#redo");
     await placed(page);
     check("mixed: a chosen belt loses one of its ends", both === 2 && /^Iron Ingot\s/.test(await text()) && (await saved()).places.length === 2);
+  }),
+  visit("full storage", "", { width: 1600, height: 900 }, async (page) => {
+    const { saved, card } = toolsOf(page),
+      place = (id, source, x, z, more) => ({ id, source, x, y: 0, z, turn: 0, ...more }),
+      link = (id, from, to, item) => ({ id, from, fromPort: "", to, toPort: "", item }),
+      [iron, copper] = ["Desc_IronIngot", "Desc_CopperIngot"],
+      places = [
+        place("m", "machine:Recipe_IngotIron", 0, 0, { goal: { item: iron, rate: 30 } }),
+        place("n", "machine:Recipe_IngotCopper", 0, 40, { goal: { item: copper, rate: 30 } }),
+        place("box", "storage", 40, 16),
+        place("a", "depot", 80, 0),
+        place("b", "depot", 80, 32),
+      ],
+      links = [link("1", "m", "box", iron), link("2", "n", "box", copper), link("3", "box", "a", iron), link("4", "box", "b", copper)];
+    await page
+      .locator("input[type=file]")
+      .first()
+      .setInputFiles({ name: "full.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ composer: 1, manual: true, upload: 240, places, links })) });
+    await page.locator(".card").nth(4).waitFor({ state: "attached" });
+    await card("Storage Container").locator(".name").click({ button: "right" });
+    const warning = page.locator("#chosen .warn");
+    check("full storage: the container says what stops its belt", /full of Iron Ingot and Copper Ingot, that stops the other items/.test(await warning.innerText()));
+    await warning.locator("button").click();
+    await placed(page);
+    const now = await saved(),
+      sinks = now.places.filter((p) => p.source === "sink");
+    check("full storage: one sink takes the rest of both", sinks.length === 1 && now.links.filter((l) => l.to === sinks[0].id && l.from === "box").length === 2);
+    check("full storage: then nothing is wrong", !(await page.locator("#chosen .warn").count()));
+    check("full storage: the sink says that it gets only the overflow", (await card("AWESOME Sink").innerText()).includes("Only overflow"));
   }),
   visit("points", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card } = toolsOf(page),
