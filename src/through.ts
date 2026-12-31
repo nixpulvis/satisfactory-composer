@@ -1,7 +1,7 @@
 // What goes through the containers. The solver knows only machines and ends. Thus it gets a plan where each connection that leaves a container
 // starts at the machines that fill it, and the container only takes what is left over. Then all goes back on the connections of the person.
 import type { Cap, Solution } from "satisfactory-engine/plan";
-import { hasRate, type Gate } from "./gates.ts";
+import { hasRate, timesThrough, type Gate } from "./gates.ts";
 import { isOpen, outOf, shownAs } from "./outposts.ts";
 import { isOverflow, storageFirst, toSink, type Joint, type Place, type Plan, type Source, type Sources } from "./plan.ts";
 import { isJoined, asksOf, DEPOT, passesOn, STORAGE, storageSource, takesParts, uploadOf } from "./sinks.ts";
@@ -43,6 +43,8 @@ export interface Past {
   held: Held[];
   /** Send some of what a place makes out of the outpost of a rate, if a container does that. */
   sendOut(s: Solution, from: string, gate: Gate, rate: number): boolean;
+  /** How many times what a place sends out through a rate goes through it on its way. */
+  timesOut(from: string, gate: Gate): number;
   /** Put the flows back on the connections of the person. */
   fill(s: Solution): void;
 }
@@ -102,7 +104,8 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
     isStore = new Set(stores.map((p) => p.id)),
     outOfStore = plan.links.filter((l) => isStore.has(l.from)),
     sending = stores.filter((p) => p.sends);
-  if (!outOfStore.length && !sending.length) return { plan, sources, hands: [], ownerOf, fills: [], blocked, before, caps: [], held: [], sendOut: () => false, fill: () => {} };
+  if (!outOfStore.length && !sending.length)
+    return { plan, sources, hands: [], ownerOf, fills: [], blocked, before, caps: [], held: [], sendOut: () => false, timesOut: () => 1, fill: () => {} };
   const rests = new Set(outOfStore.filter((l) => toSink(plan, sources, l)).map((l) => l.id)),
     into = (id: string, item: string) => plan.links.filter((l) => l.to === id && l.item === item),
     outFrom = (id: string, item: string) => plan.links.filter((l) => l.from === id && l.item === item),
@@ -209,6 +212,19 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
     },
     add = (s: Solution, id: string, rate: number) => (s.flows[id] = (s.flows[id] ?? 0) + rate),
     addSpare = (s: Solution, id: string, item: string, rate: number) => (s.spare[id] = { ...s.spare[id], [item]: (s.spare[id]?.[item] ?? 0) + rate });
+  /** The ways of what a place sends out through a rate. They share it. times is how often one goes through it, on average. */
+  const waysOut = (from: string, gate: Gate) => {
+    const { item, outpost } = gate,
+      toSinks = outOfStore
+        .filter((l) => rests.has(l.id) && l.item === item && !isStore.has(l.to) && leavesFrom(l, outpost))
+        .flatMap((l) => waysTo(l))
+        .filter((way) => way[0].from === from),
+      ways = toSinks.length ? toSinks : sendersOf(from, item, outpost),
+      // The last step out of a container with nothing connected there is no connection.
+      last = toSinks.length ? 0 : 1,
+      all = sum(ways.flat().map((l) => timesThrough(plan, gate, l)));
+    return { ways, times: ways.length ? Math.max(1, last + all / ways.length) : 1 };
+  };
   /** What the containers got for the rates of the outposts. It goes on to the output, or to the sinks outside. */
   const sent: { way: Joint[]; gate: Gate; rate: number }[] = [];
   return {
@@ -225,15 +241,11 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
     ],
     held,
     sendOut(_, from, gate, rate) {
-      const { item, outpost } = gate,
-        toSinks = outOfStore
-          .filter((l) => rests.has(l.id) && l.item === item && !isStore.has(l.to) && leavesFrom(l, outpost))
-          .flatMap((l) => waysTo(l))
-          .filter((way) => way[0].from === from),
-        ways = toSinks.length ? toSinks : sendersOf(from, item, outpost);
+      const { ways } = waysOut(from, gate);
       for (const way of ways) sent.push({ way, gate, rate: rate / ways.length });
       return ways.length > 0;
     },
+    timesOut: (from, gate) => waysOut(from, gate).times,
     fill(s) {
       // What each container gets that nothing after it needs.
       const rest = new Map<string, number>(),
@@ -247,7 +259,8 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
         for (const q of by) add(s, q.id, flow);
         if (isStore.has(by.at(-1)!.to)) put(by.at(-1)!.to, by[0].item, flow);
       }
-      for (const { way, gate, rate } of sent) {
+      // Another solution of the same plan starts without them.
+      for (const { way, gate, rate } of sent.splice(0)) {
         for (const q of way) add(s, q.id, rate);
         const end = way.at(-1)!.to;
         if (isStore.has(end)) addSpare(s, end, gate.item, rate);

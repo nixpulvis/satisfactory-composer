@@ -27,7 +27,8 @@ import {
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { connect, dropRates, fill, giveWork, makersOf, newId, work } from "../src/plan.ts";
 import { setRate } from "../src/gates.ts";
-import { DEPOT, SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
+import { junctionSource } from "../src/junctions.ts";
+import { DEPOT, MERGER, SINK, SPLITTER, STORAGE, isSink, sinkSource, storageSource } from "../src/sinks.ts";
 import { space } from "../src/stack.ts";
 import { reflow } from "../src/reflow.ts";
 import { check, finish, looks } from "./looks.mjs";
@@ -269,6 +270,116 @@ for (const o of [inner, other, outer, inner])
   mendOutposts(p);
   check(smelter.sends === undefined, "a damaged plan keeps an output to nowhere");
 }
+// A sink or a storage in an outpost gets no more than the input rate, and all of it.
+for (const kind of [SINK, STORAGE, DEPOT]) {
+  const INGOT = "Desc_IronIngot",
+    ROD = "Desc_IronRod",
+    sources = new Map([...all, [SINK, sinkSource()], ...[STORAGE, DEPOT].map((key) => [key, storageSource(key)])]),
+    p = { places: [], links: [], upload: 240 },
+    o = addOutpost(p, undefined),
+    put = (source, more) => {
+      const q = { id: "p" + (p.places.length + 1), source, x: 0, y: 0, z: 0, turn: 0, ...more };
+      p.places.push(q);
+      return q;
+    },
+    smelter = put(makersOf(INGOT, all.values())[0].key),
+    end = put(kind, { in: o.id }),
+    makes = (r) => r.runs[smelter.id] * sources.get(smelter.source).piece.net[INGOT],
+    look = (what, want, made) => {
+      giveWork(p, sources);
+      const r = work(p, sources),
+        now = [end, ...p.places.filter((q) => q !== end && isSink(sources.get(q.source)))].map((q) =>
+          p.links.reduce((sum, l) => sum + (l.to === q.id ? (r.flows[l.id] ?? 0) : 0), 0),
+        ),
+        near = (a, b) => Math.abs(a - b) < 1e-3;
+      check(want.every((v, i) => near(v, now[i])) && near(makes(r), made), `${kind}, ${what}: ${now} of ${makes(r)}, and not ${want} of ${made}`);
+      return r;
+    };
+  connect(p, sources, smelter, end, INGOT);
+  for (const rate of [15, 200]) {
+    setRate(p, o.id, INGOT, false, rate);
+    const r = look(`a rate of ${rate}`, [rate], rate);
+    check(!r.tight.length && !r.problems.some((q) => !q.tight), `${kind}: a rate is a problem: ${r.problems.map((q) => q.text)}`);
+  }
+  // Its own rate comes first, up to the rate of the outpost.
+  end.asks = { [INGOT]: 50 };
+  look("a rate of its own", [50], 50);
+  setRate(p, o.id, INGOT, false, 20);
+  check(work(p, sources).tight[0]?.need > 20, `${kind}: nothing says that the input is too low`);
+  delete end.asks;
+  // As with a rate of its own, a set output is the most that is made. What the sink does not take goes to one outside.
+  smelter.goal = { item: INGOT, rate: 90 };
+  look("a set output", [20], 20);
+  const outside = put(kind);
+  connect(p, sources, smelter, outside, INGOT);
+  look("one more outside", [20, 70], 90);
+  // A machine in the outpost takes its part first.
+  const rods = put(makersOf(ROD, all.values())[0].key, { in: o.id });
+  connect(p, sources, smelter, rods, INGOT);
+  rods.goal = { item: ROD, rate: 5 };
+  look("beside a machine", [15, 70], 90);
+  // Two of them share the rate.
+  p.links = p.links.filter((l) => l.to === end.id);
+  p.places = [smelter, end];
+  delete smelter.goal;
+  connect(p, sources, smelter, put(kind, { id: "twin", in: o.id }), INGOT);
+  look("two share it", [10, 10], 20);
+}
+// The same past containers, mergers and splitters: the sink gets the rate, and nothing makes more than that.
+{
+  const INGOT = "Desc_IronIngot",
+    sources = new Map([...all, [SINK, sinkSource()], [STORAGE, storageSource()], ...[MERGER, SPLITTER].map((key) => [key, junctionSource(key)])]),
+    smelter = makersOf(INGOT, all.values())[0].key,
+    makes = sources.get(smelter).piece.net[INGOT],
+    IN = "o",
+    look = (what, places, links, outposts = [{ id: IN, name: "Site", rates: { in: { [INGOT]: 15 } } }], rate = 15) => {
+      const p = {
+        outposts,
+        places: Object.entries(places).map(([id, [source, level]]) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...(level && { in: level }) })),
+        links: links.map((l) => ({ id: l, from: l.split(" ")[0], fromPort: "", to: l.split(" ")[1], toPort: "", item: INGOT })),
+      };
+      giveWork(p, sources);
+      const r = work(p, sources),
+        made = p.places.reduce((sum, q) => sum + (q.source === smelter ? r.runs[q.id] * makes : 0), 0),
+        got = p.links.reduce((sum, l) => sum + (places[l.to][0] === SINK ? r.flows[l.id] : 0), 0);
+      check(
+        Math.abs(made - rate) < 1e-3 && Math.abs(got - rate) < 1e-3 && !r.problems.some((q) => !q.tight),
+        `${what}: ${made} made and ${got} sunk, and not ${rate}: ${r.problems.map((q) => q.text)}`,
+      );
+    };
+  look("a merger in the outpost", { a: [smelter], b: [smelter], m: [MERGER, IN], s: [SINK, IN] }, ["a m", "b m", "m s"]);
+  look("a merger outside", { a: [smelter], b: [smelter], m: [MERGER], s: [SINK, IN] }, ["a m", "b m", "m s"]);
+  look("a splitter", { a: [smelter], m: [SPLITTER, IN], s: [SINK, IN], t: [SINK, IN] }, ["a m", "m s", "m t"]);
+  look("a container", { a: [smelter], c: [STORAGE, IN], s: [SINK, IN] }, ["a c", "c s"]);
+  look("a container outside", { a: [smelter], c: [STORAGE], s: [SINK, IN] }, ["a c", "c s"]);
+  look("a container for a sink outside", { a: [smelter], c: [STORAGE, IN], s: [SINK] }, ["a c", "c s"]);
+  const nested = [
+    { id: "out", name: "Outer", rates: { in: { [INGOT]: 10 } } },
+    { id: IN, name: "Site", in: "out", rates: { in: { [INGOT]: 15 } } },
+  ];
+  look("an outpost in another one", { a: [smelter], s: [SINK, IN] }, ["a s"], nested, 10);
+  // One in the outpost brings all that it makes, and those outside make only what may come in.
+  const both = 15 + makes;
+  look("a machine on both sides", { a: [smelter], b: [smelter, IN], s: [SINK, IN] }, ["a s", "b s"], undefined, both);
+  look("two outside and one inside", { a: [smelter], c: [smelter], b: [smelter, IN], s: [SINK, IN] }, ["a s", "c s", "b s"], undefined, both);
+  look("both sides with a merger", { a: [smelter], b: [smelter, IN], m: [MERGER, IN], s: [SINK, IN] }, ["a m", "b m", "m s"], undefined, both);
+  look("both sides with a container", { a: [smelter], b: [smelter, IN], c: [STORAGE, IN], s: [SINK, IN] }, ["a c", "b c", "c s"], undefined, both);
+  // The input rate slows the copper smelter, thus the plan is solved twice. What the container sends out counts only once.
+  const COPPER = "Desc_CopperIngot",
+    copper = makersOf(COPPER, all.values())[0].key,
+    at = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
+    p = {
+      outposts: [{ id: IN, name: "Site", rates: { in: { [COPPER]: 15 }, out: { [INGOT]: 50 } } }],
+      places: [at("a", smelter, { in: IN }), at("b", copper), at("c", STORAGE, { in: IN, sends: { [INGOT]: IN, [COPPER]: IN } })],
+      links: [
+        { id: "ac", from: "a", fromPort: "", to: "c", toPort: "", item: INGOT },
+        { id: "bc", from: "b", fromPort: "", to: "c", toPort: "", item: COPPER },
+      ],
+    };
+  giveWork(p, sources);
+  const r = work(p, sources);
+  check(Math.abs(r.flows.ac - 50) < 1e-3 && Math.abs(r.runs.a * makes - 50) < 1e-3, `a container sends out ${r.flows.ac} of the ${r.runs.a * makes} that are made`);
+}
 // The rates of what goes in and out of an outpost.
 {
   const p = { places: [], links: [] },
@@ -474,5 +585,32 @@ for (const o of [inner, other, outer, inner])
   look("two rates", { [PLATE]: 10, [ROD]: 5 }, undefined, 10, 5);
   plates.limit = 0.01;
   look("points, and a limit", undefined, 200, 0.01 * sources.get(plates.source).piece.net[PLATE], 20);
+}
+// A line that leaves an outpost and comes back in counts each time, and a machine for a depot makes only what can leave it.
+{
+  const INGOT = "Desc_IronIngot",
+    sources = new Map([...all, [SINK, sinkSource()], ...[STORAGE, DEPOT].map((key) => [key, storageSource(key)])]),
+    smelter = makersOf(INGOT, all.values())[0].key,
+    IN = "o",
+    look = (what, rates, upload, places, links, flows) => {
+      const p = {
+        upload,
+        outposts: [{ id: IN, name: "Site", rates }],
+        places: Object.entries(places).map(([id, [source, level, more]]) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...(level && { in: level }), ...more })),
+        links: links.map((l) => ({ id: l, from: l.split(" ")[0], fromPort: "", to: l.split(" ")[1], toPort: "", item: INGOT })),
+      };
+      giveWork(p, sources);
+      const r = work(p, sources),
+        now = links.map((l) => r.flows[l]);
+      check(now.every((v, i) => Math.abs(v - flows[i]) < 0.01) && !(r.spare.a[INGOT] > 0.01), `${what}: ${now} and not ${flows}, with ${r.spare.a[INGOT] ?? 0} left over`);
+    };
+  const back = { a: [smelter], b: [STORAGE, IN], c: [STORAGE] };
+  look("in, out and in", { in: { [INGOT]: 40 } }, 120, { ...back, d: [DEPOT, IN] }, ["a b", "b c", "c d"], [20, 20, 20]);
+  look("in, out and in, to a machine", { in: { [INGOT]: 100 } }, 120, { ...back, d: [makersOf("Desc_IronPlate", all.values())[0].key, IN] }, ["a b", "b c", "c d"], [50, 50, 50]);
+  look("out, in and out", { out: { [INGOT]: 20 } }, 120, { a: [smelter, IN], b: [STORAGE], c: [STORAGE, IN], d: [SINK] }, ["a b", "b c", "c d"], [10, 10, 10]);
+  const fills = { a: [smelter], b: [STORAGE, IN], c: [smelter, undefined, { goal: { item: INGOT, rate: 90 } }], d: [STORAGE, undefined, { fills: { [INGOT]: 20 } }], e: [DEPOT] };
+  look("a depot after a rate", { in: { [INGOT]: 15 } }, 240, fills, ["a b", "b e", "c d", "d e"], [15, 15, 90, 90]);
+  // The container takes all that the rate lets in, and keeps what the depot does not upload.
+  look("a depot on two ways", { in: { [INGOT]: 40 } }, 15, { a: [smelter], b: [STORAGE, IN], c: [DEPOT] }, ["a b", "a c", "b c"], [40, 7.5, 7.5]);
 }
 finish("Outposts: Reflow in one moves nothing else.");

@@ -35,7 +35,11 @@ function factory() {
       places: [],
       links: [],
       upload: pick(UPLOADS),
-      ...(site && { outposts: [{ id: "o", name: "Site", ...(maybe(0.4) && { rates: { out: { [INGOT]: pick([20, 50]) } } }) }] }),
+      ...(site && {
+        outposts: [
+          { id: "o", name: "Site", rates: { ...(maybe(0.4) && { out: { [INGOT]: pick([20, 50]) } }), ...(maybe(0.5) && { in: { [pick(items)]: pick([15, 40, 100]) } }) } },
+        ],
+      }),
     },
     put = (source, more) => {
       const q = { id: `p${p.places.length}`, source, x: p.places.length * 100, y: 0, z: 0, turn: 0, ...more, ...(site && maybe(0.5) && { in: "o" }) };
@@ -94,6 +98,19 @@ for (let n = 0; n < COUNT; n++) {
     [r.flows, r.full].every((q) => Object.keys(q).every((id) => p.links.some((l) => l.id === id))),
     "a connection that nobody made",
   );
+  // No more goes in or out of an outpost than its rates permit, and a machine makes nothing that the person did not ask for and nobody can take.
+  for (const o of p.outposts ?? []) {
+    const isIn = (id) => p.places.find((q) => q.id === id).in === o.id,
+      cross = (item, out) => p.links.reduce((all, l) => all + (l.item === item && isIn(out ? l.from : l.to) && !isIn(out ? l.to : l.from) ? (r.flows[l.id] ?? 0) : 0), 0);
+    for (const way of ["in", "out"])
+      for (const [item, rate] of Object.entries(o.rates[way] ?? {})) {
+        const now = cross(item, way === "out");
+        say(now < rate + 0.01, `${now} of ${item} go ${way}, and only ${rate} can`);
+      }
+    for (const q of p.places)
+      if (items.includes(q.source) && q.goal?.auto && !q.sends && !(q.in && o.rates.out?.[q.source]))
+        say(!(r.spare[q.id]?.[q.source] > 0.01), `${q.id} makes ${r.spare[q.id]?.[q.source]} for nothing`);
+  }
   for (const q of p.places) {
     // Both ends of a connection have the same rate. If nothing fills a container, the person does that by hand, and only there.
     const item = items.find((i) => users[i] === q.source);

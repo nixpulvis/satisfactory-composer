@@ -1,6 +1,6 @@
 // The rates that a person sets for what goes in and out of an outpost, as the solver of the library takes them.
 import type { Cap, Link, Stop } from "satisfactory-engine/plan";
-import { outOf, pathTo, placesIn, type Level } from "./outposts.ts";
+import { outOf, pathTo, placesIn, shownAs, type Level } from "./outposts.ts";
 import { stepsOf } from "./through.ts";
 import type { Joint, Place, Plan, Sources } from "./plan.ts";
 
@@ -33,6 +33,11 @@ export function setRate(plan: Plan, outpost: string, item: string, out: boolean,
   if (Object.keys(rates).length) o.rates = rates;
   else delete o.rates;
 }
+/** How many times a connection crosses the edge of the outpost of a rate. Past containers, a line can leave an outpost and come back. */
+export const timesThrough = (plan: Plan, { outpost, item, out }: Pick<Gate, "outpost" | "item" | "out">, l: Joint) => {
+  const isIn = (id: string) => !!shownAs(plan, id, outpost);
+  return l.item === item ? stepsOf(l).filter((q) => (out ? isIn(q.from) && !isIn(q.to) : !isIn(q.from) && isIn(q.to))).length : 0;
+};
 /** If a person set a rate for what a place sends out. */
 export const hasRate = (plan: Plan, p: Place, item: string) => pathTo(plan, p.in).some((o) => o.rates?.out?.[item] !== undefined);
 
@@ -45,17 +50,18 @@ export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => 
     links: Link[] = [],
     caps: Cap[] = [],
     net = (p: Place, item: string) => sources.get(p.source)?.piece.net[item] ?? 0,
-    into = (l: Joint, some: Set<string>) => stepsOf(l).some((q) => some.has(q.to) && !some.has(q.from)),
-    outFrom = (l: Joint, some: Set<string>) => stepsOf(l).some((q) => some.has(q.from) && !some.has(q.to));
-  for (const { id, outpost, item, out, rate } of gatesIn(plan)) {
-    const all = placesIn(plan, outpost as Level),
+    /** What goes through a rate two times is there twice. */
+    idsOf = (g: Gate, some: Joint[]) => some.flatMap((l) => Array<string>(timesThrough(plan, g, l)).fill(l.id));
+  for (const g of gatesIn(plan)) {
+    const { id, outpost, item, out, rate } = g,
+      all = placesIn(plan, outpost as Level),
       own = new Set(all.map((p) => p.id)),
-      crossing = plan.links.filter((l) => l.item === item && (out ? outFrom(l, own) : into(l, own))),
+      crossing = plan.links.filter((l) => timesThrough(plan, g, l)),
       // The ends of the outposts around this one take from it too.
       ends = links.filter((l) => out && l.item === item && own.has(l.from));
     if (!out) {
       const rest = all.filter((p) => net(p, item) < 0 && (isOpen(p, item) || !plan.links.some((l) => l.to === p.id && l.item === item)));
-      if (crossing.length || rest.length) caps.push({ id, rate, links: crossing.map((l) => l.id), rest: rest.map((p) => ({ stop: p.id, item })) });
+      if (crossing.length || rest.length) caps.push({ id, rate, links: idsOf(g, crossing), rest: rest.map((p) => ({ stop: p.id, item })) });
       continue;
     }
     const makers = all.filter((p) => net(p, item) > 0);
@@ -63,7 +69,7 @@ export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => 
     if (ends.length || crossing.some((l) => !toSink(l))) {
       // What is left goes out too, unless a sink in here takes it.
       const rest = makers.filter((p) => !plan.links.some((l) => l.from === p.id && l.item === item && own.has(l.to) && toSink(l)));
-      caps.push({ id, rate, links: [...crossing, ...ends].map((l) => l.id), rest: rest.map((p) => ({ stop: p.id, item })) });
+      caps.push({ id, rate, links: [...idsOf(g, crossing), ...ends.map((l) => l.id)], rest: rest.map((p) => ({ stop: p.id, item })) });
       continue;
     }
     const sent = makers.filter((p) => outOf(plan, p, item).some((o) => o.id === outpost)),
