@@ -948,12 +948,9 @@ await Promise.all([
       `elevator: it has only the inputs of its phase: ${await text()}`,
       (await saved()).links.length === 1 && !/Smart Plating|Automated Wiring/.test((await text()) + (await page.locator("#asks").innerText())),
     );
-    await page.getByRole("button", { name: "Add all that it needs" }).click();
+    await page.getByRole("button", { name: "Add automatically" }).click();
     await placed(page);
-    check(
-      `elevator: all that it needs comes: ${await time()}`,
-      /^\d+:\d+$/.test(await time()) && (await page.getByRole("button", { name: "Add all that it needs" }).count()) === 0,
-    );
+    check(`elevator: all that it needs comes: ${await time()}`, /^\d+:\d+$/.test(await time()) && (await page.getByRole("button", { name: "Add automatically" }).count()) === 0);
     await page.click("#undo");
     await placed(page);
     await page.click("#undo");
@@ -1737,7 +1734,7 @@ await Promise.all([
     await page.waitForFunction(() => JSON.parse(localStorage["satisfactory-composer"]).places.length === 13);
     await placed(page);
     check("stays: a copy stands in nothing else", (await saved()).places.length === 13 && !(await page.locator(".card.warned").count()) && !(await moved(first)));
-    await page.getByRole("button", { name: "Add all that it needs" }).click();
+    await page.getByRole("button", { name: "Add automatically" }).click();
     await placed(page);
     const more = await saved();
     check(`stays: all that it needs finds a place: ${more.places.length} blueprints`, more.places.length > 13 && !(await page.locator(".card.warned").count()));
@@ -3014,7 +3011,7 @@ await Promise.all([
     // The machines come before the heading of the blueprints.
     await page.locator('.choices button:not([data-part="Blueprints"] ~ *)', { hasText: "Aluminum Ingot" }).first().click();
     await openDetails(page);
-    await page.locator("#chosen .primary", { hasText: "Add all" }).click();
+    await page.locator("#chosen .primary", { hasText: "Add automatically" }).click();
     await placed(page);
     const cards = await page.locator(".card").allInnerTexts();
     check(
@@ -3029,7 +3026,7 @@ await Promise.all([
     await page.waitForTimeout(100);
     await page.locator('.choices [data-part="Blueprints"] ~ button').first().click();
     await openDetails(page);
-    await page.locator("#chosen .primary", { hasText: "Add all" }).click();
+    await page.locator("#chosen .primary", { hasText: "Add automatically" }).click();
     await page.waitForTimeout(200);
     await page.locator("#close").click();
     await page.click("#way [aria-current]");
@@ -3805,6 +3802,8 @@ await Promise.all([
           links: items.map((item) => ({ id: `to ${item}`, from: item, to: "sink", item })),
           ...more,
         };
+        // The page must not save the plan before over this one.
+        await placed(page);
         await page.evaluate((p) => (localStorage["satisfactory-composer"] = JSON.stringify(p)), plan);
         await page.reload();
         await placed(page);
@@ -4193,7 +4192,7 @@ await Promise.all([
     await page.waitForFunction(() => document.getElementById("limit").placeholder !== "1");
     check(`power: as many as the output needs: ${await sizeOf(page)}`, (await sizeOf(page)) === "20 at 100%" && /300\/min/.test(await chosen()));
     check("power: the output is in MW", /MW/.test(await text(page.locator("label:has(#goal)"))));
-    await page.getByRole("button", { name: "Add all that it needs" }).click();
+    await page.getByRole("button", { name: "Add automatically" }).click();
     await placed(page);
     check("power: brings the coal and the water", (await saved()).places.length === 3 && (await saved()).links.length === 2);
     check(`power: the plan shows what it makes minus what it needs: ${await text(page.locator("#way"))}`, /\+1,500 - [\d.,]+ MW/.test(await text(page.locator("#way"))));
@@ -4387,7 +4386,7 @@ await Promise.all([
     );
     // All that a machine needs comes from machines and mines.
     await openDetails(page);
-    await page.locator("#chosen .primary", { hasText: "Add all" }).click();
+    await page.locator("#chosen .primary", { hasText: "Add automatically" }).click();
     check("machines: get their ore from a mine", (await saved()).places.at(-1).source.startsWith("mine:Desc_OreIron"));
     // The purity of the node is in the details, thus the list has one mine.
     await card("Smelter: Iron Ingot").locator(".end.in .dot").click();

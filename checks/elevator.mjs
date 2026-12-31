@@ -105,7 +105,7 @@ for (const [i, { needs }] of PHASES.entries()) {
   check(rates(plan, r)[first] < 10 && r.short.length > 0, `a limit is too low for the time: ${JSON.stringify(rates(plan, r))}`);
   same(readPlan(JSON.stringify({ composer: 1, ...plan })).places.find((p) => p.id === "e").minutes, 100, "a saved plan keeps the time");
 }
-// "Add all that it needs" brings the machines for all parts of each phase.
+// "Add automatically" brings the machines for all parts of each phase.
 for (const [i, { needs }] of PHASES.entries()) {
   const all = new Map(sources),
     choose = (item) => {

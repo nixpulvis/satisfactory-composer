@@ -4811,7 +4811,7 @@ const addAll = (p: Place, needed: string[]): Node[] =>
         el(
           "div",
           { className: "files" },
-          button("Add all that it needs", () => buildChain(p), { className: "primary" }),
+          button("Add automatically", () => buildChain(p), { className: "primary", title: "Add all that it needs, down to the extractors" }),
         ),
       ]
     : [];

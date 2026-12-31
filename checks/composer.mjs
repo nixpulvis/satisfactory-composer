@@ -422,7 +422,7 @@ for (const { id, name } of EXAMPLES) {
   check(one(l, "solution:", "180 m³/min of Alumina Solution left over", "get 75/min of the Silica"), `silica: a line with too little says ${JSON.stringify(l)}`);
   l = texts([...line, ["silica", "ingot", "Silica"]]);
   check(!l.length, `silica: a line with a second source says ${JSON.stringify(l)}`);
-  // "Add all that it needs" brings a pump too, and what comes back is still in use.
+  // "Add automatically" brings a pump too, and what comes back is still in use.
   {
     const end = { id: "end", source: from.scrap.key, x: 0, y: 0, z: 0, turn: 0 },
       plan = { places: [end], links: [] };
@@ -454,7 +454,7 @@ for (const { id, name } of EXAMPLES) {
   }
 }
 
-// "Add all that it needs" for aluminum ingots: the refineries make all of the silica if that needs fewer machines, and a sink takes the scrap that is too much.
+// "Add automatically" for aluminum ingots: the refineries make all of the silica if that needs fewer machines, and a sink takes the scrap that is too much.
 for (const [rate, machines, sunk] of [
   [60, 4, 180],
   [240, 13, 0],
