@@ -1,5 +1,5 @@
 // Power plants that need more water than one pipe carries: one straight pipe goes along their rows, and the pipes of the pumps join it.
-import { pieceOf } from "satisfactory-blueprint-viewer/plan";
+import { pieceOf } from "satisfactory-engine/plan";
 import { exampleBlueprint } from "../src/example/index.ts";
 import { fuelled } from "../src/fuels.ts";
 import { machineKey, machineSource } from "../src/machines.ts";

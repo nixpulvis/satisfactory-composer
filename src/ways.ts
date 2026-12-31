@@ -1,7 +1,7 @@
 // The belts and the pipes between the blueprints: on the ground, or on a resource line. A resource line is a deck on legs, for places that are far apart.
 // The connections between the same two places share one, three on each deck.
-import { beltParts, cornersOf } from "satisfactory-blueprint-viewer/model";
-import { clashes, isFluid, type Gate, type Port } from "satisfactory-blueprint-viewer/plan";
+import { beltParts, cornersOf } from "satisfactory-engine/model";
+import { clashes, isFluid, type Gate, type Port } from "satisfactory-engine/plan";
 import { choicesOf } from "./junctions.ts";
 import { mineOf } from "./mines.ts";
 import { EDGE, pathTo, placesIn, shownAs } from "./outposts.ts";

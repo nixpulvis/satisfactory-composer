@@ -1,6 +1,6 @@
 // What a person arranged by hand in an outpost stays. Random factories, with outposts in outposts: Here moves only what is on its level, with each
 // outpost in it as one piece, and so does a blueprint that gets larger. For more of them: COUNT=300 SEED=5 node checks/keep.mjs
-import { pieceOf } from "satisfactory-blueprint-viewer/plan";
+import { pieceOf } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { addOutpost, keepPlaces, outpostOf, outpostsIn, placesIn } from "../src/outposts.ts";

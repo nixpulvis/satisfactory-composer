@@ -1,7 +1,7 @@
 // A Priority Merger of the person. Each of its three inputs has a priority. What it passes on comes from the input with the highest one, and the others
 // bring only what is missing. Inputs with the same priority share, as those of a merger do.
-import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
-import { itemName } from "satisfactory-blueprint-viewer/plan";
+import type { Blueprint } from "satisfactory-engine/blueprint";
+import { itemName } from "satisfactory-engine/plan";
 import { allBeltsAt, beltsAt, junctionSource, sidesOf } from "./junctions.ts";
 import { mainItem, toSink, type Belt, type Joint, type Place, type Plan, type Source, type Sources } from "./plan.ts";
 import { PRIORITY, isMerger, takesParts } from "./sinks.ts";

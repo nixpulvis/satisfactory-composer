@@ -19,7 +19,7 @@
   "dependencies": {
     "@fontsource/barlow": "^5.0.0",
     "@fontsource/barlow-semi-condensed": "^5.0.0",
-    "satisfactory-blueprint-viewer": "git+https://github.com/nixpulvis/satisfactory-blueprint-viewer.git#43af21eddbf260a396c88e78a435f8a4e0e09720",
+    "satisfactory-engine": "git+https://github.com/nixpulvis/satisfactory-engine.git#077192171497a5f6d2285bd520a92eec45488432",
     "three": "^0.188.0"
   },
   "devDependencies": {
@@ -35,6 +35,6 @@
   },
   "allowScripts": {
     "fsevents": false,
-    "github:nixpulvis/satisfactory-blueprint-viewer": false
+    "github:nixpulvis/satisfactory-engine": false
   }
 }

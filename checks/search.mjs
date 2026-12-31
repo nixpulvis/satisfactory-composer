@@ -1,5 +1,5 @@
 // The search of the lists, with all recipes of the game.
-import { RECIPES } from "satisfactory-blueprint-viewer/plan";
+import { RECIPES } from "satisfactory-engine/plan";
 import { MACHINES } from "../src/machines.ts";
 import { search } from "../src/search.ts";
 import { check, finish } from "./looks.mjs";

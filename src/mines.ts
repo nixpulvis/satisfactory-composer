@@ -1,7 +1,7 @@
 // The start of a factory: a miner on a node, an oil well, a water pump or a resource well (wells.ts). The game does not permit these in a blueprint, thus Composer has
 // its own. One copy is one node. The copies stand in a row, and one belt or pipe takes everything to the end of the row.
-import { kindOf, withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
-import { BELTS, MOST_CLOCK, ORES, PIPES, PURITIES, extraction, itemName, pieceOf, type Purity } from "satisfactory-blueprint-viewer/plan";
+import { kindOf, withMark, type Blueprint, type Building } from "satisfactory-engine/blueprint";
+import { BELTS, MOST_CLOCK, ORES, PIPES, PURITIES, extraction, itemName, pieceOf, type Purity } from "satisfactory-engine/plan";
 import type { Source } from "./plan";
 import { PRESSURIZER, USUAL, isNodes, nodesText, outletOf, sizeOfWell, wellBlueprint, type Nodes } from "./wells.ts";
 

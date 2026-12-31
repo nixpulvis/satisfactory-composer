@@ -1,5 +1,5 @@
 // Finds the way of a belt, a pipe or a deck between two points: along x and z, around the blueprints, and beside, over or under the other belts.
-import { cornersOf } from "satisfactory-blueprint-viewer/model";
+import { cornersOf } from "satisfactory-engine/model";
 export type Vec2 = [x: number, z: number];
 export type Vec3 = [x: number, y: number, z: number];
 export interface Area {

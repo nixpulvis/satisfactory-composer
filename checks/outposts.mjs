@@ -1,5 +1,5 @@
 // Reflow in an outpost: only what is in it moves, it does not stand in the way of the others, and each outpost has its own step of the slider.
-import { pieceOf } from "satisfactory-blueprint-viewer/plan";
+import { pieceOf } from "satisfactory-engine/plan";
 import { arrangeIn } from "../src/arrange.ts";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import {

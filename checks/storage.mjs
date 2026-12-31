@@ -1,6 +1,6 @@
 // What comes out of a container: it goes to what needs it, then to what takes the rest, and only then does it stay.
 import { sendOut, tradeOf } from "../src/outposts.ts";
-import { burning } from "satisfactory-blueprint-viewer/plan";
+import { burning } from "satisfactory-engine/plan";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";

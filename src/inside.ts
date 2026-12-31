@@ -1,7 +1,7 @@
 // What is inside a blueprint: its machines, and which of them bring items to which. It is a small plan of its own, thus the graph shows it as
 // it shows an outpost. Belts, splitters and containers only pass items on, so they are part of the connections and not cards.
-import { describeBuilding, type Building } from "satisfactory-blueprint-viewer/blueprint";
-import { RECIPES, isGenerator, isMachine, numbersOf, routesOf } from "satisfactory-blueprint-viewer/plan";
+import { describeBuilding, type Building } from "satisfactory-engine/blueprint";
+import { RECIPES, isGenerator, isMachine, numbersOf, routesOf } from "satisfactory-engine/plan";
 import { layout, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 
 /** The level of the machines. What comes from outside and goes there is not at this level, so the graph shows it as gates. */

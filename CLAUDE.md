@@ -13,7 +13,7 @@ A general tool that replaces Satisfactory Modeler: people compose factories from
 - Texts about items and buildings come from the game or the wiki. Do not write your own.
 - Fluids go at the bottom. Belts come from above, with lifts at the machine. Pipes turn with pipeline junctions, always at 90°.
 - Belts part only on level ground, and two lifts never share a column. Nothing that the page draws stands in something else: `checks/composer.mjs` looks at this with `clashes` from the library.
-- Code that draws or solves belongs in the library, satisfactory-blueprint-viewer, because the guide and the viewer use it too. Here is only what is for this app.
+- Code that draws or solves belongs in the library, satisfactory-engine, because the guide and the viewer use it too. Here is only what is for this app.
 - No AI attribution in commits, pull requests or issues.
 
 ## Test and publish

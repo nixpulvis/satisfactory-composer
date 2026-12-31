@@ -1,6 +1,6 @@
 // What a machine has left over goes in before the water of a pump. The junction for that has its place first, and a pipe with nothing in it is not
 // there at all.
-import { isFluid } from "satisfactory-blueprint-viewer/plan";
+import { isFluid } from "satisfactory-engine/plan";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { SPREAD } from "../src/outposts.ts";

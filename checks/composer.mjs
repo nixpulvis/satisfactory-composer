@@ -2,8 +2,8 @@
 // The app only follows the belts, thus the two must agree.
 import fs from "node:fs";
 import path from "node:path";
-import { markOf } from "satisfactory-blueprint-viewer/blueprint";
-import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
+import { markOf } from "satisfactory-engine/blueprint";
+import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { fuelKey, fuelled, fuelsOf } from "../src/fuels.ts";
 import { POWER } from "../src/power.ts";

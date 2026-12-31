@@ -1,5 +1,5 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
-import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import type { Blueprint } from "satisfactory-engine/blueprint";
 import {
   BELTS,
   MOST_CLOCK,
@@ -18,7 +18,7 @@ import {
   type Piece,
   type Port,
   type Solution,
-} from "satisfactory-blueprint-viewer/plan";
+} from "satisfactory-engine/plan";
 import { gatesIn, hasRate, solverGates, type Gate } from "./gates.ts";
 import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
 import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from "./junctions.ts";

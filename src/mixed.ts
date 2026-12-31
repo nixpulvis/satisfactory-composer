@@ -1,5 +1,5 @@
 // Belts that carry more than one item, because they start at one opening. Where they part, a Smart Splitter sends each item on its way.
-import { isFluid, itemName } from "satisfactory-blueprint-viewer/plan";
+import { isFluid, itemName } from "satisfactory-engine/plan";
 import type { Vec3 } from "./router.ts";
 import { sameStart, type Strand } from "./strands.ts";
 import type { Ways } from "./ways.ts";

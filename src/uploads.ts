@@ -1,5 +1,5 @@
 // The Dimensional Depots: each one uploads only so much in a minute. What is more goes to the others that take what is left over, or it stays where it is.
-import type { Solution } from "satisfactory-blueprint-viewer/plan";
+import type { Solution } from "satisfactory-engine/plan";
 import { hasRate } from "./gates.ts";
 import { isOpen, shownAs } from "./outposts.ts";
 import { toSink, type Joint, type Plan, type Sources } from "./plan.ts";

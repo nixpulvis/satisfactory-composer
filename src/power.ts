@@ -1,6 +1,6 @@
 // The power of generators. A plan counts it as one more output, thus a power plant has a size, a goal and a clock speed as each other blueprint has.
 // No belt carries it, so it has no opening and no connection.
-import { RECIPES, generatorPower, isGenerator, itemName as nameOf, number, rateText as rateOf, unit as unitOf, type Piece, type Recipe } from "satisfactory-blueprint-viewer/plan";
+import { RECIPES, generatorPower, isGenerator, itemName as nameOf, number, rateText as rateOf, unit as unitOf, type Piece, type Recipe } from "satisfactory-engine/plan";
 
 export const POWER = "power";
 export const itemName = (item: string) => (item === POWER ? "Power" : nameOf(item));

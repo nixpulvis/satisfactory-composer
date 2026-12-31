@@ -1,5 +1,5 @@
 // The rates that a person sets for what goes in and out of an outpost, as the solver of the library takes them.
-import type { Cap, Link, Stop } from "satisfactory-blueprint-viewer/plan";
+import type { Cap, Link, Stop } from "satisfactory-engine/plan";
 import { outOf, pathTo, placesIn, type Level } from "./outposts.ts";
 import { stepsOf } from "./through.ts";
 import type { Joint, Place, Plan, Sources } from "./plan.ts";

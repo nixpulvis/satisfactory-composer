@@ -1,6 +1,6 @@
 // The factory as a graph: a card for each blueprint, with its inputs on the left and its outputs on the right.
 // It knows only what it draws. The page says what a drop or a press does.
-import { along } from "satisfactory-blueprint-viewer/model";
+import { along } from "satisfactory-engine/model";
 import { bent, el, follow, isRight, noMenu, pullLine, svg } from "./dom";
 import { CARD } from "./plan";
 import { labelsOf, wideOf, wiresOf } from "./wires";
