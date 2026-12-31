@@ -1283,7 +1283,7 @@ button.open {
   margin-inline-start: 8px;
 }
 .chooser.tabbed {
-  width: min(380px, 100vw - 16px);
+  width: min(420px, 100vw - 16px);
   height: min(560px, 100dvh - 16px);
   max-height: none;
 }
@@ -1355,6 +1355,13 @@ button.open {
 .split button + [aria-pressed="true"] {
   color: var(--dk);
   background: var(--or);
+}
+/* Each tab of the list has the width of its text, so that all fit on a phone. */
+.chooser .halves :is(button, .split) {
+  flex: 1 1 auto;
+}
+.chooser .halves button {
+  padding-inline: 6px;
 }
 .choices {
   overflow-y: auto;
@@ -1822,6 +1829,13 @@ kbd {
   }
   .chooser.tabbed {
     container-type: size;
+  }
+}
+/* A narrow phone */
+@container (max-width: 345px) {
+  .chooser .halves button {
+    padding-inline: 4px;
+    font-size: 13px;
   }
 }
 /* A phone on its side has little space above the results. */

@@ -2691,6 +2691,11 @@ await Promise.all([
     check("phone: the list fills the width, from the bottom", s.x === 0 && s.width === size.width && Math.abs(s.y + s.height - size.height) < 2 && s.y >= 0);
     const low = await page.locator(".chooser :is(button, summary):visible").evaluateAll((l) => l.filter((b) => b.getBoundingClientRect().height < 38).map((b) => b.innerText));
     check(`phone: all of the list is large enough for a finger ${low}`, !low.length);
+    for (const width of [320, size.width]) {
+      await page.setViewportSize({ width, height: size.height });
+      const tight = await page.locator(".chooser .halves button").evaluateAll((l) => l.filter((b) => b.scrollWidth > b.clientWidth).map((b) => b.innerText));
+      check(`phone ${width}: the tabs of the list have space for their names ${tight}`, !tight.length);
+    }
     // On its side, with a keyboard, there is little space.
     await page.setViewportSize({ width: size.width, height: 170 });
     await page.fill(".chooser [type=search]", "iron");
@@ -4162,7 +4167,7 @@ await Promise.all([
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       card = (name) => page.locator(".card", { hasText: name }),
       chosen = () => page.locator("#chosen").innerText();
-    // The list has two tabs. A search looks in both, and says which results are which.
+    // The list has three tabs. A search looks in all, and says which results are which.
     const tab = (name) => page.locator(".halves button", { hasText: name }),
       choice = (text) => page.locator(".choices button:visible", { hasText: text }),
       parts = async () => (await page.locator(".choices .part").allInnerTexts()).map((t) => t.replace(/\s*\d+$/, "")).join();
@@ -4173,7 +4178,6 @@ await Promise.all([
       `machines: a miner says what it stands for: ${await row(/^Iron Ore Mine/)}`,
       (await row(/^Iron Ore Mine/)) === "Iron Ore Mine 15 MW Miner Mk.2, normal node → 120/min Iron Ore",
     );
-    check(`machines: the sink too: ${await row(/^AWESOME/)}`, /30 MW Up to 1,?200\/min .* → points/.test(await row(/^AWESOME/)));
     check("machines: each mine is there once", (await choice(/^Iron Ore Mine/).count()) === 1);
     check("machines: alternate recipes are not between the others", !(await choice(/Alternate|^Stitched Iron Plate/).count()));
     await tab("Alternate").click();
@@ -4186,12 +4190,20 @@ await Promise.all([
     await tab("Machines").click();
     check("machines: the tab opens where it was", (await tab("Alternate").getAttribute("aria-pressed")) === "true");
     await tab("Base").click();
-    check("machines: have a tab of their own", (await choice(/^AWESOME Sink/).count()) === 1 && !(await choice(/^Iron Plate Constructor x4/).count()));
+    check("machines: have a tab of their own", !(await choice(/^AWESOME Sink|^Storage|^Conveyor|^Iron Plate Constructor x4/).count()));
     const titles = await page.locator(".choices h3").allInnerTexts();
     check(
       `machines: stand below the name of their machine, and mines are at the top: ${titles}`,
-      titles[0] === "Extractors" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.slice(-2).join() === "Sinks and storage,Mergers and splitters",
+      titles[0] === "Extractors" && titles[1] === "Smelter" && titles.includes("Constructor") && !titles.some((t) => /Sinks|Mergers/.test(t)),
     );
+    await tab("Logistics").click();
+    const others = await page.locator(".choices h3").allInnerTexts();
+    check(
+      `machines: what has no recipe has a tab: ${others}`,
+      others.join() === "Sinks and storage,Mergers and splitters" && (await choice(/^(AWESOME Sink|Storage Container|Conveyor Merger|Smart Splitter)/).count()) === 4,
+    );
+    check(`machines: the sink has its rate and power: ${await row(/^AWESOME/)}`, /30 MW Up to 1,?200\/min .* → points/.test(await row(/^AWESOME/)));
+    await tab("Base").click();
     const top = await page
       .locator(".choices")
       .first()
@@ -4256,7 +4268,8 @@ await Promise.all([
       check(`machines: "${typed}" finds what is close, in the same order`, (await choice(name).count()) > 0 && order.startsWith((await parts()).split(",")[0]));
     }
     await page.fill(".chooser [type=search]", "awesome sink");
-    check("machines: a tab without results says so", await tab("Blueprints").isDisabled());
+    check("machines: a tab without results says so", (await tab("Blueprints").isDisabled()) && (await tab("Machines").isDisabled()) && (await tab("Logistics").isEnabled()));
+    check(`machines: a search names the tab of the sink: ${await parts()}`, (await parts()) === "Logistics");
     await page.fill(".chooser [type=search]", "");
     await tab("Blueprints").click();
     await page.reload();
