@@ -1,6 +1,7 @@
 // Makes a plan from outside safe to use. A link or a file can be damaged, or somebody changed it by hand, and one bad number must not stop the page.
 import { BELTS } from "satisfactory-engine/plan";
 import type { OwnFile } from "./loaders.ts";
+import { isElevator, neededOf } from "./elevator.ts";
 import { DEPOT, STACK, STORAGE, UPLOADS, passesOn, sunkAt } from "./sinks.ts";
 import { HUES, SPREAD } from "./outposts.ts";
 import { CARD, MOST_COUNT, newId, type Belt, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
@@ -132,6 +133,9 @@ export function readPlan(text: string): Plan & Parts {
   // A plan can be empty, but not all of it bad.
   if (data.places.length && !parts.places.length) throw new Error("not a plan");
   splitStacks(parts);
+  // A Space Elevator has only what its phase needs.
+  const elevators = new Map(parts.places.filter((p) => isElevator(p.source)).map((p) => [p.id, p.source]));
+  parts.links = parts.links.filter((l) => !elevators.has(l.to) || neededOf(elevators.get(l.to)!, l.item) > 0);
   // Older plans have one step for all.
   for (const o of parts.outposts) o.spread ??= isNumber(data.spread) ? data.spread : SPREAD.usual;
   return {

@@ -1,10 +1,10 @@
 // The Space Elevator: what it takes in each phase, how long that takes, and the belts to its inputs.
 import { PHASES } from "satisfactory-engine/plan";
-import { elevatorKey, elevatorSource, itemsFor, phaseFor, phaseText, timeText } from "../src/elevator.ts";
+import { elevatorKey, elevatorSource, phaseFor, phaseText, timeText } from "../src/elevator.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";
-import { connect, giveWork, isOverflow, work } from "../src/plan.ts";
+import { connect, giveWork, isOverflow, setPhase, work } from "../src/plan.ts";
 import { MERGER, SINK, STORAGE, sinkSource, sinksIt, storageSource } from "../src/sinks.ts";
 import { check, finish, looks, tidy } from "./looks.mjs";
 
@@ -54,21 +54,22 @@ for (const [i, { needs }] of PHASES.entries()) {
   let r = now();
   same([rates(plan, r)[PLATING], r.flows[plan.links.at(-1).id], isOverflow(plan, sources, plan.links.at(-1))], [10, 0, true], "a sink beside it");
   plan.links.pop();
-  // In another phase, the connections stay, but nothing goes there. The machines stay as they are.
-  const links = structuredClone(plan.links),
-    runs = r.runs[FRAMEWORK],
+  // In another phase, the connections and the rates of parts that it does not need go away. The machines stay as they are.
+  const runs = r.runs[FRAMEWORK],
+    old = structuredClone(plan),
     e = plan.places.find((p) => p.id === "e");
-  e.source = elevatorKey(1);
+  e.asks = { [PLATING]: 5, [FRAMEWORK]: 5 };
+  setPhase(plan, e, 1);
   r = now();
-  same([rates(plan, r)[PLATING], rates(plan, r)[FRAMEWORK], r.runs[FRAMEWORK]], [10, 0, runs], "a part that Phase 1 does not need");
-  check(
-    r.problems.some((q) => q.place === "e" && q.text === "Phase 1 of the Space Elevator doesn't need Versatile Framework. The belt stops."),
-    `the problem of that: ${r.problems.map((q) => q.text)}`,
-  );
-  same(itemsFor(plan, e), [PLATING, FRAMEWORK], "its items");
-  e.source = elevatorKey(2);
-  r = now();
-  same([plan.links, rates(plan, r)[FRAMEWORK]], [links, 5], "back in the first phase");
+  same([plan.links.map((l) => l.item), rates(plan, r), r.runs[FRAMEWORK]], [[PLATING], { [PLATING]: 5 }, runs], "a part that Phase 1 does not need");
+  same([e.source, e.asks], [elevatorKey(1), { [PLATING]: 5 }], "its rates");
+  setPhase(plan, e, 5);
+  same([plan.links, e.asks], [[], undefined], "a phase that needs none of them");
+  // A damaged file can still have them.
+  old.places.find((p) => p.id === "e").source = elevatorKey(1);
+  same(readPlan(JSON.stringify({ composer: 1, ...old })).links.map((l) => l.item), [PLATING], "a saved plan with a part that the phase does not need"); // prettier-ignore
+  setPhase(plan, e, 2);
+  join(plan, PLATING, "e", PLATING);
   // A rate of the person makes the machine larger, as at a container.
   delete plan.places[0].goal;
   e.asks = { [PLATING]: 20 };
@@ -86,5 +87,7 @@ for (const [i, { needs }] of PHASES.entries()) {
   same(new Set(plan.links.filter((l) => l.to === "e").map((l) => l.toPort)).size, 1, "one belt has one input");
   same(rates(plan, r), { [PLATING]: 10, [FRAMEWORK]: 5 }, "what comes on one belt");
   check(r.problems.some((q) => q.place === "e" && /Give each item a belt of its own/.test(q.text)), "one belt with two parts has a warning"); // prettier-ignore
+  setPhase(plan, plan.places.at(-1), 3);
+  same(plan.links.filter((l) => l.to === "e").map((l) => l.item), [FRAMEWORK], "what stays of that belt in Phase 3"); // prettier-ignore
 }
 finish("The Space Elevator takes the parts of its phase, each at an input of its own");

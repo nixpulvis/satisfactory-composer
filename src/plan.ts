@@ -44,10 +44,10 @@ import {
   PRIORITY,
   SMART,
 } from "./sinks.ts";
-import { firstRule, OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
+import { disconnect, firstRule, OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
 import { pipesFor } from "./wells.ts";
 import { limitDepots } from "./uploads.ts";
-import { isElevator, isStopped, itemsFor, whyNotInPhase } from "./elevator.ts";
+import { elevatorKey, isElevator, itemsOf, neededOf } from "./elevator.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
@@ -275,19 +275,7 @@ export const rateOf = ({ piece }: Source, item: string): number => tradeIn(piece
 
 /** For the solver, power is an item as each other. */
 const pieceIn = ({ piece }: Source): Piece => (piece.production > 0 ? { ...piece, net: tradeIn(piece) } : piece);
-export function work(plan: Plan, sources: Sources): Result {
-  const stopped = plan.links.filter((l) => isStopped(plan, l));
-  if (!stopped.length) return workOf(plan, sources);
-  const r = workOf({ ...plan, links: plan.links.filter((l) => !stopped.includes(l)) }, sources);
-  for (const { id } of stopped) r.flows[id] = r.full[id] = 0;
-  for (const p of plan.places) {
-    const items = [...new Set(stopped.filter((l) => l.to === p.id).map((l) => l.item))];
-    if (items.length) r.problems.push({ place: p.id, text: `${items.map((i) => whyNotInPhase(p.source, i)).join(" ")} The belt stops.` });
-  }
-  return r;
-}
-/** The same without the connections that stand still. */
-function workOf(real: Plan, sources: Sources): Result {
+export function work(real: Plan, sources: Sources): Result {
   const flat = pastJunctions(real, sources),
     first = pastStorage(flat.plan, sources);
   // What a container asks for is all that comes to it. Thus the part that it keeps is known only after the others have theirs.
@@ -895,6 +883,17 @@ export function inputPort(plan: Plan, place: Place, s: Source, item: string, bel
   const same = isElevator(place.source) && plan.links.find((l) => l.to === place.id && l.from === belt.from && l.fromPort === belt.fromPort)?.toPort,
     id = same || (place.source === PRIORITY && inputFor(plan, place, belt, wish));
   return id ? s.piece.ports.find((q) => q.id === id) : portFor(plan, place, s, item, false);
+}
+/** Choose the phase of a Space Elevator. The connections and the rates of parts that this phase does not need go away. */
+export function setPhase(plan: Plan, p: Place, phase: number) {
+  p.source = elevatorKey(phase);
+  disconnect(
+    plan,
+    plan.links.filter((l) => l.to === p.id && !neededOf(p.source, l.item)),
+  );
+  const asks = Object.entries(p.asks ?? {}).filter(([item]) => neededOf(p.source, item));
+  if (asks.length) p.asks = Object.fromEntries(asks);
+  else delete p.asks;
 }
 /** Join each connection again whose opening is not there any more, because the blueprint has a new version. It goes to the opening for its item. */
 export function mendLinks(plan: Plan, sources: Sources) {
@@ -1522,7 +1521,7 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
   if (isSink(sources.get(p.source))) {
     const waiting = waitingAt(plan, p).length,
       has = storedAt(plan, p).length + waiting;
-    if (isElevator(p.source)) return rowsHeight(itemsFor(plan, p).length, 0);
+    if (isElevator(p.source)) return rowsHeight(itemsOf(p.source).length, 0);
     if (p.source === SMART) return rowsHeight(has + 1, 3);
     if (p.source === PRIORITY) return rowsHeight(3, Math.max(1, has));
     return passesOn(p.source) ? rowsHeight(has + 1, Math.max(1, has)) : rowsHeight(sunkAt(plan, id).length + waiting + 1, 0);

@@ -90,7 +90,7 @@ import { mixable, withShare } from "./mix";
 import { mendParts, readPlan } from "./mend";
 import { MINERS, RAW, groundOf, inWells, mineKey, mineName, mineOf, mineShape, mineSource, purities, wellKey, type Mine } from "./mines";
 import { MOST_NODES, wellBlueprint } from "./wells";
-import { ELEVATOR_NAME, elevatorKey, elevatorSource, isElevator, isStopped, itemsFor, neededOf, phaseFor, phaseName, phaseNumber, phaseOf, phaseText, timeText } from "./elevator";
+import { ELEVATOR_NAME, elevatorKey, elevatorSource, isElevator, itemsOf, neededOf, phaseFor, phaseName, phaseNumber, phaseOf, phaseText, timeText } from "./elevator";
 import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
 import { POWER, itemName, madeBy, purposeOf, rateText, tradeIn, unit } from "./power";
@@ -199,6 +199,7 @@ import {
   type Reflow,
   type Result,
   type Source,
+  setPhase,
 } from "./plan";
 
 /** A field with its unit in it. */
@@ -653,7 +654,7 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
   sentFrom = (id: string, item: string) => plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item ? (result.flows[l.id] ?? 0) : 0), result.spare[id]?.[item] ?? 0),
   /** The items of a sink, a depot or a container. */
   /** What a sink or a storage has, and then what it has only a rate for. */
-  itemsAt = (p: Place) => (isElevator(p.source) ? itemsFor(plan, p) : [...(passesOn(p.source) ? storedAt(plan, p) : sunkAt(plan, p.id)), ...waitingAt(plan, p)]),
+  itemsAt = (p: Place) => (isElevator(p.source) ? itemsOf(p.source) : [...(passesOn(p.source) ? storedAt(plan, p) : sunkAt(plan, p.id)), ...waitingAt(plan, p)]),
   /** What a Space Elevator gets of each item of its phase in a minute. */
   partsAt = (p: Place) => Object.fromEntries(phaseOf(p.source).needs.map(([item]) => [item, sunk(p.id, item)])),
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
@@ -2504,7 +2505,6 @@ function showGraph() {
                 .map((q) => {
                   // It has a row for each item of its phase, also before that comes.
                   if (isElevator(c.source) && !q.joined) return { ...q, rate: "" };
-                  if (isStopped(plan, { to: c.id, item: q.item })) return q;
                   if (handed(c.id, q.item) > 0.001) return { ...q, rate: "By hand" };
                   const rate = c.asks?.[q.item],
                     full = rate !== undefined && sunk(c.id, q.item) > rate * 0.9995;
@@ -3965,7 +3965,14 @@ const phaseFields = (p: Place): Node =>
       "Phase",
       el(
         "select",
-        { id: "phase", onchange: (e: Event) => change(() => (p.source = storage(elevatorKey(+(e.target as HTMLSelectElement).value)).key)) },
+        {
+          id: "phase",
+          onchange: (e: Event) => {
+            const phase = +(e.target as HTMLSelectElement).value;
+            storage(elevatorKey(phase));
+            change(() => setPhase(plan, p, phase));
+          },
+        },
         ...PHASES.map((_, i) => el("option", { value: String(i + 1), selected: i + 1 === phaseNumber(p.source) }, phaseName(i + 1).replace("Phase ", ""))),
       ),
       true,
@@ -3977,11 +3984,6 @@ function sinkInputs(p: Place, items: string[]): Node[] {
   if (!items.length) return [];
   const fields = el("div", { className: "fields", id: "asks" });
   for (const item of items) {
-    if (isStopped(plan, { to: p.id, item })) {
-      const those = plan.links.filter((l) => l.to === p.id && l.item === item);
-      fields.append(el("div", { className: "items all" }, pair(itemName(item), "Not for this phase"), ...those.map((l) => linkJoint(l, false))));
-      continue;
-    }
     const hand = handed(p.id, item) > 0.001,
       now = hand ? handed(p.id, item) : sunk(p.id, item),
       set = p.asks?.[item],

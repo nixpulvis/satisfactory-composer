@@ -917,9 +917,13 @@ await Promise.all([
     check("elevator: all three are connected", (await saved()).links.length === 3 && (await drawsModel(page)));
     await page.selectOption("#phase", "3");
     await placed(page);
-    check("elevator: what a phase does not need stays connected", (await saved()).links.length === 3 && /Not for this phase/.test(await page.locator("#asks").innerText()));
-    await page.selectOption("#phase", "2");
+    check(
+      `elevator: it has only the inputs of its phase: ${await text()}`,
+      (await saved()).links.length === 1 && !/Smart Plating|Automated Wiring/.test((await text()) + (await page.locator("#asks").innerText())),
+    );
+    await page.click("#undo");
     await placed(page);
+    check("elevator: Undo brings the others back", (await saved()).links.length === 3);
     await page.click("#way [aria-current]");
     check("elevator: the plan has it too", /Phase 2: Construction Dock\s+8 h 20 min/.test(await page.locator("#phases").innerText()));
   }),
