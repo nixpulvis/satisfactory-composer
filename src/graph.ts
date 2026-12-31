@@ -295,8 +295,11 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   let paths = new Map<string, [number, number][]>(),
     /** What the paths are for. */
     drawn = "";
-  /** A chosen connection is on. The others of a chosen card are in or out. Between two chosen cards, they are out. */
-  const markOf = ({ id, from, to }: Wire) => (chosenWires.includes(id) ? "on" : chosen.includes(from) ? "out" : chosen.includes(to) ? "in" : "");
+  /** A chosen connection is on, and so is one between two chosen cards. The others of a chosen card are in or out. */
+  const markOf = ({ id, from, to }: Wire) => {
+    const [out, into] = [chosen.includes(from), chosen.includes(to)];
+    return chosenWires.includes(id) || (out && into) ? "on" : out ? "out" : into ? "in" : "";
+  };
   function drawWires() {
     wires.replaceChildren();
     layer.querySelectorAll(".flow").forEach((e) => e.remove());

@@ -1276,16 +1276,16 @@ await Promise.all([
     const wireColors = () =>
         page.evaluate(() => {
           const on = new Set([...document.querySelectorAll(".card.on")].map((c) => c.dataset.id)),
-            colors = { out: "rgb(242, 72, 75)", in: "rgb(79, 214, 90)", none: "rgb(141, 145, 158)" },
+            colors = { both: "rgb(250, 149, 73)", out: "rgb(242, 72, 75)", in: "rgb(79, 214, 90)", none: "rgb(141, 145, 158)" },
             all = [...document.querySelectorAll(".wires .hit")].map((hit) => {
               const [from, to] = hit.dataset.wire.split(" "),
-                want = on.has(from) ? "out" : on.has(to) ? "in" : "none";
+                want = on.has(from) && on.has(to) ? "both" : on.has(from) ? "out" : on.has(to) ? "in" : "none";
               return { want, right: getComputedStyle(hit.previousElementSibling).stroke === colors[want] };
             });
-          return { wrong: all.filter((w) => !w.right).length, kinds: ["in", "out", "none"].map((k) => all.filter((w) => w.want === k).length) };
+          return { wrong: all.filter((w) => !w.right).length, kinds: ["in", "out", "none", "both"].map((k) => all.filter((w) => w.want === k).length) };
         }),
       one = await wireColors();
-    check(`choose: its inputs are green, its outputs red, the others gray: ${JSON.stringify(one)}`, !one.wrong && one.kinds.every((n) => n));
+    check(`choose: its inputs are green, its outputs red, the others gray: ${JSON.stringify(one)}`, !one.wrong && one.kinds.slice(0, 3).every((n) => n) && !one.kinds[3]);
     const at = await more.boundingBox(),
       panes = await page.locator(".panes").boundingBox();
     check("choose: the button is in the top right corner", panes.x + panes.width - at.x - at.width < 12 && at.y - panes.y < 12);
@@ -1310,6 +1310,10 @@ await Promise.all([
     check("choose: a drag right after a click opens nothing", (await card("Rotor Assembler").count()) === 1 && !(await shows()) && (await more.isVisible()));
     await more.click();
     check("choose: the button opens the details", (await shows()) && !(await more.isVisible()));
+    await click("Stator Assembler");
+    await click("Motor Assembler", { modifiers: ["Shift"] });
+    const two = await wireColors();
+    check(`choose: between two chosen ones it is orange: ${JSON.stringify(two)}`, !two.wrong && two.kinds[3] === 1);
     await click("Stator Assembler");
     check("choose: open details show the next one", (await shows()) && /Stator Assembler/.test(await page.locator("#chosen h2").innerText()));
     await page.click("#close");
