@@ -216,6 +216,7 @@ import {
   type Result,
   type Source,
   setPhase,
+  giveTime,
 } from "./plan";
 
 /** A field with its unit in it. */
@@ -1449,8 +1450,8 @@ const standardMachine = (item: string) => {
   const recipe = usualRecipe(item);
   return RAW.includes(item) ? mine(mineKey(item)) : recipe ? machine(machineKey(recipe)) : undefined;
 };
-/** What to add for all that a place needs: machines for a machine, and blueprints for a blueprint. */
-const standardFor = (p: Place) => (recipeOf(p.source) ? standardMachine : standardBlueprint);
+/** What to add for all that a place needs: machines for a machine and a Space Elevator, and blueprints for a blueprint. */
+const standardFor = (p: Place) => (recipeOf(p.source) || isElevator(p.source) ? standardMachine : standardBlueprint);
 
 // ---- The 3D view ----
 /** The mark of a belt or a pipe for a rate, with the fastest belt of the plan. */
@@ -4328,6 +4329,7 @@ const elevatorDetails = (p: Place): Node[] => [
   ...warnings(result.problems.filter((q) => q.place === p.id)),
   phaseFields(p),
   ...sinkInputs(p, itemsAt(p)),
+  ...addAll(p, itemsAt(p)),
   layoutPart(p),
   placeButtons(p),
 ];
@@ -4769,14 +4771,7 @@ function placeDetails(p: Place): Node[] {
     ...amounts,
     ...(needed.length ? [el("h3", {}, "Inputs"), el("ul", { className: "items" }, ...needed.map((i) => itemRow(p, i, false, rateNow(i))))] : []),
   ];
-  if (needed.some((i) => !plan.links.some((l) => l.to === p.id && l.item === i) && standardFor(p)(i)))
-    parts.push(
-      el(
-        "div",
-        { className: "files" },
-        button("Add all that it needs", () => buildChain(p), { className: "primary" }),
-      ),
-    );
+  parts.push(...addAll(p, needed));
   parts.push(layoutPart(p, copies > 1 && canStack(s) ? stackFields(p, s, copies) : []));
   parts.push(placeButtons(p));
   if (feeders)
@@ -4809,6 +4804,17 @@ function addMines() {
       if (!old.has(q.id) && plan.manual) settle(new Set([...idsNow()].filter((id) => id !== q.id)), byId(plan.links.find((l) => l.from === q.id)!.to), -1);
   });
 }
+/** The button that brings all that a place needs, while something of it is missing. */
+const addAll = (p: Place, needed: string[]): Node[] =>
+  needed.some((i) => !plan.links.some((l) => l.to === p.id && l.item === i) && standardFor(p)(i))
+    ? [
+        el(
+          "div",
+          { className: "files" },
+          button("Add all that it needs", () => buildChain(p), { className: "primary" }),
+        ),
+      ]
+    : [];
 function buildChain(p: Place) {
   change(() => {
     const old = idsNow();
@@ -4820,6 +4826,7 @@ function buildChain(p: Place) {
     fill(plan, sources, p, standardFor(p));
     useBeside(plan, sources, old, sink);
     giveWork(plan, sources);
+    if (isElevator(p.source)) giveTime(plan, sources, p);
     leaveIdle(plan, sources, old);
     settle(old, p, -1);
   });

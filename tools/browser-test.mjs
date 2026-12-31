@@ -948,6 +948,14 @@ await Promise.all([
       `elevator: it has only the inputs of its phase: ${await text()}`,
       (await saved()).links.length === 1 && !/Smart Plating|Automated Wiring/.test((await text()) + (await page.locator("#asks").innerText())),
     );
+    await page.getByRole("button", { name: "Add all that it needs" }).click();
+    await placed(page);
+    check(
+      `elevator: all that it needs comes: ${await time()}`,
+      /^\d+:\d+$/.test(await time()) && (await page.getByRole("button", { name: "Add all that it needs" }).count()) === 0,
+    );
+    await page.click("#undo");
+    await placed(page);
     await page.click("#undo");
     await placed(page);
     check("elevator: Undo brings the others back", (await saved()).links.length === 3);

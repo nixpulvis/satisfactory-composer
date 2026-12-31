@@ -48,7 +48,7 @@ import {
 import { disconnect, firstRule, OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
 import { pipesFor } from "./wells.ts";
 import { limitDepots } from "./uploads.ts";
-import { elevatorKey, isElevator, itemsOf, neededOf } from "./elevator.ts";
+import { elevatorKey, isElevator, itemsOf, neededOf, phaseOf, wholeMinutes } from "./elevator.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
@@ -1173,8 +1173,9 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
     const p = todo.shift()!;
     if (done.has(p.id)) continue;
     done.add(p.id);
-    for (const [item, v] of Object.entries(sources.get(p.source)!.piece.net)) {
-      if (v >= 0 || plan.links.some((l) => l.to === p.id && l.item === item)) continue;
+    const { net } = sources.get(p.source)!.piece;
+    for (const item of isElevator(p.source) ? itemsOf(p.source) : Object.keys(net).filter((i) => net[i] < 0)) {
+      if (plan.links.some((l) => l.to === p.id && l.item === item)) continue;
       // One that comes after this place gives something back, such as water. That is less than what goes in, thus another source comes first, and the
       // connection for what comes back follows below. Without another source, the page says how much is missing.
       const makers = plan.places.filter((q) => q.id !== p.id && (sources.get(q.source)?.piece.net[item] ?? 0) > 0),
@@ -1201,6 +1202,19 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
       if (to) connect(plan, sources, p, to, item);
     }
   }
+}
+/**
+ * After fill, for a Space Elevator without a time. It takes what is left over, thus it gets nothing of a part that is also in another part of its phase.
+ * Then it gets the time that its other parts take.
+ */
+export function giveTime(plan: Plan, sources: Sources, p: Place) {
+  if (p.minutes) return;
+  const { flows } = work(plan, sources),
+    times = phaseOf(p.source)
+      .needs.filter(([item]) => isJoined(plan, p, item))
+      .map(([item, count]) => count / plan.links.reduce((sum, l) => sum + (l.to === p.id && l.item === item ? (flows[l.id] ?? 0) : 0), 0)),
+    some = times.filter((t) => t < Infinity);
+  if (some.length && some.length < times.length) p.minutes = wholeMinutes(Math.max(...some));
 }
 /** Leave out what fill brought and nothing needs, because another place has enough left over. old has the places from before, which all stay. */
 export function leaveIdle(plan: Plan, sources: Sources, old: Set<string>) {

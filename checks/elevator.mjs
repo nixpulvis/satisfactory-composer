@@ -3,8 +3,9 @@ import { PHASES } from "satisfactory-engine/plan";
 import { elevatorKey, elevatorSource, phaseFor, phaseText, timeText } from "../src/elevator.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
+import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { readPlan } from "../src/mend.ts";
-import { connect, giveWork, isOverflow, setPhase, work } from "../src/plan.ts";
+import { connect, giveWork, fill, giveTime, isOverflow, leaveIdle, setPhase, useBeside, work } from "../src/plan.ts";
 import { MERGER, SINK, STORAGE, sinkSource, sinksIt, storageSource } from "../src/sinks.ts";
 import { check, finish, looks, tidy } from "./looks.mjs";
 
@@ -103,6 +104,33 @@ for (const [i, { needs }] of PHASES.entries()) {
   r = now();
   check(rates(plan, r)[first] < 10 && r.short.length > 0, `a limit is too low for the time: ${JSON.stringify(rates(plan, r))}`);
   same(readPlan(JSON.stringify({ composer: 1, ...plan })).places.find((p) => p.id === "e").minutes, 100, "a saved plan keeps the time");
+}
+// "Add all that it needs" brings the machines for all parts of each phase.
+for (const [i, { needs }] of PHASES.entries()) {
+  const all = new Map(sources),
+    choose = (item) => {
+      const s = RAW.includes(item) ? mineSource(mineKey(item)) : usualRecipe(item) && machineSource(machineKey(usualRecipe(item)));
+      if (s && !all.has(s.key)) all.set(s.key, s);
+      return s && all.get(s.key);
+    },
+    e = place("e", elevatorKey(i + 1)),
+    plan = { places: [e], links: [] };
+  fill(plan, all, e, choose);
+  useBeside(plan, all, new Set(["e"]), () => all.get(SINK));
+  giveWork(plan, all);
+  giveTime(plan, all, e);
+  leaveIdle(plan, all, new Set(["e"]));
+  giveWork(plan, all);
+  const r = work(plan, all),
+    come = rates(plan, r);
+  check(needs.every(([item]) => come[item] > 0), `all for Phase ${i + 1}: ${JSON.stringify(come)}`); // prettier-ignore
+  // Only in Phase 5 is a part in another one: Nuclear Pasta is in the Ballistic Warp Drive.
+  check(!!e.minutes === (i === 4), `all for Phase ${i + 1} sets the time ${e.minutes}`);
+  // The page never chooses how to make Ficsite Ingots.
+  check(
+    Object.values(r.needs).every((some) => Object.keys(some).every((item) => item === "Desc_FicsiteIngot" || some[item] < 1e-6)),
+    `all for Phase ${i + 1} leaves out ${JSON.stringify(r.needs)}`,
+  );
 }
 // Several parts on one belt go into one input, and the page says that one of them can stop the others.
 {
