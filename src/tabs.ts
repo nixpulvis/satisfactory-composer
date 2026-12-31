@@ -1,5 +1,5 @@
 // The tabs with the plans, and where the browser keeps them. It knows nothing about what is in a plan.
-import { el, openDialog } from "./dom";
+import { el, follow, openDialog } from "./dom";
 
 interface Tab<Visit> {
   id: string;
@@ -33,6 +33,10 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
     /** The plan that the person closed, if they did nothing else after that. Undo brings it back. */
     gone: { t: Tab<Visit>; at: number; text: string | null; fresh?: Tab<Visit> } | undefined,
     renaming = false,
+    /** The person has a tab in the hand. Until they let go, the elements stay as they are. */
+    moving = false,
+    /** The last press moved a tab, thus it does not open or close it. */
+    moved = false,
     /** The browser did not keep the plan, and the person knows it. */
     told = false;
 
@@ -213,12 +217,13 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
       const x = el("button", { type: "button", className: "icon close" });
       x.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8"/></svg>';
       n = el("div", { className: "tab" }, el("button", { type: "button", className: "plan-name" }), x);
+      n.onpointerdown = (e) => drag(e, t.id);
       nodes.set(t.id, n);
     }
     return n;
   }
   function show() {
-    if (renaming) return;
+    if (renaming || moving) return;
     const list = [...tabs.map(nodeOf), more];
     // The elements stay, so that a press that also ends a rename still finds its button.
     if (list.length !== box.children.length || list.some((n, i) => n !== box.children[i])) box.replaceChildren(...list);
@@ -229,12 +234,151 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
       name.textContent = t.name;
       name.title = on ? "Rename" : "";
       name.ariaCurrent = on ? "true" : null;
-      name.onclick = () => (t === now ? rename(t) : choose(t));
-      x.onclick = () => close(t);
+      name.onclick = (e) => {
+        // A press of a key has no detail.
+        if (moved && e.detail) return;
+        if (t === now) rename(t);
+        else choose(t);
+      };
+      x.onclick = (e) => {
+        if (!moved || !e.detail) close(t);
+      };
       x.title = x.ariaLabel = "Close " + t.name;
     }
     if (now) nodes.get(now.id)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
+  /** The tabs go on for a moment after a finger that scrolled them. */
+  let glide = 0;
+  /**
+   * Move a tab with the mouse or a finger. If there are more tabs than fit, a finger that moves at once scrolls them, and one that holds a tab for
+   * a moment moves it. The browser can't do that scroll: Safari decides at the first move of the finger, however small, if it scrolls, and a finger
+   * that holds a tab is never quite still.
+   */
+  function drag(e: PointerEvent, id: string) {
+    if (moving) return;
+    cancelAnimationFrame(glide);
+    moved = false;
+    // In the field of a rename, a drag chooses text.
+    if (e.button || (e.target as Element).closest("input")) return;
+    const mouse = e.pointerType === "mouse",
+      /** The finger can also scroll. */
+      scrolls = !mouse && box.scrollWidth > box.clientWidth,
+      node = nodes.get(id)!,
+      startScroll = box.scrollLeft;
+    let hold = 0,
+      swiping = false,
+      /** How fast the finger goes, in pixels for each millisecond, and when it moved last. */
+      speed = 0,
+      last = e.timeStamp,
+      frame = 0,
+      x = e.clientX,
+      /** Where each tab was at the start, from the start of the list, and the one in the hand. */
+      spots: { id: string; n: HTMLElement; left: number; width: number }[] = [],
+      from = 0,
+      to = 0,
+      start = 0;
+    const lift = () => {
+        if (renaming || tabs.length < 2 || !node.isConnected) return;
+        moving = true;
+        spots = tabs.map((t) => {
+          const n = nodeOf(t),
+            { left, width } = n.getBoundingClientRect();
+          return { id: t.id, n, left: left + box.scrollLeft, width };
+        });
+        from = to = spots.findIndex((s) => s.n === node);
+        start = e.clientX + box.scrollLeft;
+        box.classList.add("moving");
+        node.classList.add("held");
+      },
+      place = () => {
+        const { left, width } = spots[from],
+          last = spots.at(-1)!,
+          by = Math.max(spots[0].left - left, Math.min(last.left + last.width - left - width, x + box.scrollLeft - start));
+        to = from;
+        spots.forEach((s, i) => {
+          const middle = s.left + s.width / 2,
+            // The others make place as soon as the tab covers half of them.
+            step = i < from && left + by < middle ? 1 : i > from && left + by + width > middle ? -1 : 0;
+          to -= step;
+          s.n.style.transform = `translateX(${i === from ? by : step * width}px)`;
+        });
+      },
+      /** At an end of the list, the tabs that don't show come. */
+      scroll = () => {
+        const EDGE = 40,
+          left = box.getBoundingClientRect().left + EDGE - x,
+          right = x - more.getBoundingClientRect().left + EDGE,
+          before = box.scrollLeft;
+        if (left > 0) box.scrollLeft -= Math.ceil(Math.min(left, EDGE) / 4);
+        else if (right > 0) box.scrollLeft += Math.ceil(Math.min(right, EDGE) / 4);
+        if (box.scrollLeft !== before) place();
+        frame = requestAnimationFrame(scroll);
+      };
+    if (scrolls) hold = window.setTimeout(lift, 400);
+    follow(
+      e,
+      (q) => {
+        if (scrolls && !moving) {
+          // A finger that holds a tab moves a little.
+          if (!swiping && Math.hypot(q.clientX - e.clientX, q.clientY - e.clientY) < 10) return;
+          clearTimeout(hold);
+          swiping = moved = true;
+          speed = (x - q.clientX) / Math.max(1, q.timeStamp - last);
+          last = q.timeStamp;
+          x = q.clientX;
+          box.scrollLeft = startScroll + e.clientX - x;
+          return;
+        }
+        if (!moving && !moved) lift();
+        if (!moving) return;
+        moved = true;
+        x = q.clientX;
+        place();
+        frame ||= requestAnimationFrame(scroll);
+      },
+      (q, _, stopped) => {
+        clearTimeout(hold);
+        // A finger that stopped before it let go throws nothing.
+        if (swiping && !stopped && q.timeStamp - last < 50) {
+          let at = box.scrollLeft,
+            then = performance.now();
+          const go = (now: number) => {
+            const time = Math.max(0, now - then);
+            then = now;
+            box.scrollLeft = at += speed * time;
+            speed *= Math.exp(-time / 325);
+            // It also ends at an end of the list.
+            if (Math.abs(speed) > 0.02 && Math.abs(box.scrollLeft - at) < 1) glide = requestAnimationFrame(go);
+          };
+          glide = requestAnimationFrame(go);
+        }
+        if (!moving) return;
+        cancelAnimationFrame(frame);
+        moving = false;
+        box.classList.remove("moving");
+        node.classList.remove("held");
+        for (const s of spots) s.n.style.transform = "";
+        const at = box.scrollLeft,
+          focused = node.contains(document.activeElement) && (document.activeElement as HTMLElement),
+          t = tabs.find((t) => t.id === id);
+        if (t && to !== from && !stopped) {
+          // Another window can change the list in the meantime, thus the place is in front of a tab, and not a number.
+          const next = spots.filter((_, i) => i !== from)[to]?.id;
+          tabs = tabs.filter((q) => q !== t);
+          const i = tabs.findIndex((q) => q.id === next);
+          tabs.splice(i < 0 ? tabs.length : i, 0, t);
+          saveList();
+        } else show();
+        // The tab stays below the pointer, also if the open one is not in sight.
+        box.scrollLeft = at;
+        if (focused) focused.focus({ preventScroll: true });
+      },
+    );
+  }
+  // If the text of the page is selected, the browser would drag that text instead of the tab.
+  box.addEventListener("dragstart", (e) => e.preventDefault());
+  // A long press opens no menu.
+  box.addEventListener("contextmenu", (e) => moving && e.preventDefault());
   function rename(t: Tab<Visit>) {
     if (renaming) return;
     const name = nodeOf(t).querySelector<HTMLElement>(".plan-name")!,

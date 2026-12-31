@@ -2301,6 +2301,92 @@ await Promise.all([
       check("tabs: undo brings back the only plan", (await names()) === "Plan 1" && (await list()).tabs.length === 1);
     },
   ),
+  visit("move tabs", "", { width: 600, height: 800, hasTouch: true }, async (page) => {
+    const names = () => page.locator(".tab .plan-name").allInnerTexts().then(String),
+      open = () => page.locator(".tab [aria-current]").innerText(),
+      box = (name) => page.locator(".tab .plan-name", { hasText: name }).boundingBox(),
+      grab = async (name) => {
+        const q = await box(name);
+        await page.mouse.move(q.x + 10, q.y + 20);
+        await page.mouse.down();
+        return q;
+      };
+    for (let i = 0; i < 2; i++) await page.click("#new-plan");
+    const first = await box("Plan 1");
+    await grab("Plan 3");
+    await page.mouse.move(first.x + 12, first.y + 20, { steps: 5 });
+    check("move tabs: the list changes only when the person lets go", (await names()) === "Plan 1,Plan 2,Plan 3");
+    await page.mouse.up();
+    check("move tabs: a tab goes to the start, and no rename opens", (await names()) === "Plan 3,Plan 1,Plan 2" && !(await page.locator(".tab input").count()));
+    await grab("Plan 1");
+    await page.mouse.move(590, 300, { steps: 5 });
+    await page.mouse.up();
+    check("move tabs: a tab that is not open goes to the end and does not open", (await names()) === "Plan 3,Plan 2,Plan 1" && (await open()) === "Plan 3");
+    const q = await grab("Plan 2");
+    await page.mouse.move(q.x + 20, q.y + 20, { steps: 3 });
+    await page.mouse.up();
+    check("move tabs: a short way changes nothing", (await names()) === "Plan 3,Plan 2,Plan 1" && (await open()) === "Plan 3");
+    // By the ×, and with the text of the page selected, which the browser would drag itself.
+    const cross = async (name, x) => {
+      const q = await page.locator(`[aria-label="Close ${name}"]`).boundingBox();
+      await page.mouse.move(q.x + 15, q.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(x, q.y + 20, { steps: 5 });
+      await page.mouse.up();
+    };
+    await cross("Plan 1", first.x);
+    check("move tabs: the × moves a tab too, and does not close it", (await names()) === "Plan 1,Plan 3,Plan 2");
+    await page.evaluate(() => getSelection().selectAllChildren(document.body));
+    await grab("Plan 1");
+    await page.mouse.move(590, 20, { steps: 5 });
+    await page.mouse.up();
+    check("move tabs: also while text of the page is selected", (await names()) === "Plan 3,Plan 2,Plan 1");
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await page.reload();
+    check("move tabs: a reload keeps the order", (await names()) === "Plan 3,Plan 2,Plan 1" && (await open()) === "Plan 3");
+    await page.click(".tab [aria-current]");
+    check("move tabs: a press still renames", (await page.locator(".tab input").count()) === 1);
+    await page.keyboard.press("Escape");
+
+    // If all tabs fit, a finger moves one at once.
+    const client = await page.context().newCDPSession(page),
+      touch = (type, x) => client.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: 20 }] }),
+      swipe = async (name, by, wait) => {
+        const q = await box(name),
+          x = q.x + q.width / 2;
+        await touch("touchStart", x);
+        // No finger is quite still while it holds something.
+        if (wait) await touch("touchMove", x + 4);
+        await page.waitForTimeout(wait);
+        for (let i = 1; i <= 10; i++) await touch("touchMove", x + (by * i) / 10);
+        await touch("touchEnd");
+        await page.waitForTimeout(100);
+      };
+    await swipe("Plan 3", 120, 0);
+    check(`move tabs: a finger moves a tab at once if all fit: ${await names()}`, (await names()) === "Plan 2,Plan 3,Plan 1");
+    await swipe("Plan 2", 120, 0);
+
+    // More tabs than the window has room for.
+    for (let i = 0; i < 5; i++) await page.click("#new-plan");
+    const left = () => page.evaluate(() => document.querySelector("#plans").scrollLeft);
+    await grab("Plan 8");
+    await page.mouse.move(first.x + 2, 20, { steps: 5 });
+    await page.waitForFunction(() => !document.querySelector("#plans").scrollLeft);
+    await page.mouse.up();
+    check("move tabs: the list scrolls at its end", (await names()).startsWith("Plan 8,Plan 3,Plan 2"));
+
+    // A finger scrolls, and after a hold it moves the tab.
+    const before = await names();
+    await swipe("Plan 2", -150, 0);
+    check(`move tabs: a finger scrolls the tabs: ${await left()}`, (await names()) === before && (await left()) > 50);
+    // The list goes on for a moment after the finger, until the next touch. This one brings it back to the start.
+    await touch("touchStart", 200);
+    for (let x = 200; x <= 580; x += 20) await touch("touchMove", x);
+    await touch("touchEnd");
+    await page.waitForFunction(() => !document.querySelector("#plans").scrollLeft);
+    await swipe("Plan 3", 100, 600);
+    check(`move tabs: a finger moves a tab after a hold: ${await names()}`, (await names()).startsWith("Plan 8,Plan 2,Plan 3") && !(await left()));
+  }),
   ...[390, 1400].map((width) =>
     visit(`top bar ${width}`, "", { width, height: 800 }, async (page) => {
       const at = await page.evaluate(() =>
@@ -2660,7 +2746,7 @@ await Promise.all([
               touch = getComputedStyle(e).touchAction;
             let part = e;
             while (part && !scrolls(part)) part = part.parentElement;
-            return part ? touch !== "pan-x pan-y" || !part.onclick : touch !== "none";
+            return part && part.id !== "plans" ? touch !== "pan-x pan-y" || !part.onclick : touch !== "none";
           })
           .map((e) => e.id || e.className || e.tagName),
       );

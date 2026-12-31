@@ -4,12 +4,13 @@
 }
 /* Fingers never zoom the page: the views have their own zoom. The zoom of a browser on a computer still works.
    In Safari only `none` stops a double tap, so only the parts that scroll have more. A new one must be in this list too.
+   The tabs scroll by a script, see tabs.ts.
    They stop it with an empty onclick: Safari does not zoom where a press can do something, if touch-action is not the default. */
 * {
   touch-action: none;
 }
-:is(.plans, .details, .choices, .sure, .sure ul, .tools, [popover]),
-:is(.plans, .details, .choices, .sure, .sure ul, .tools, [popover]) * {
+:is(.details, .choices, .sure, .sure ul, .tools, [popover]),
+:is(.details, .choices, .sure, .sure ul, .tools, [popover]) * {
   touch-action: pan-x pan-y;
 }
 /* A press on the part itself does nothing, so it does not light up. */
@@ -166,9 +167,33 @@ select {
   min-height: 34px;
   margin-inline: 4px;
 }
+/* The person moves a tab, and the others make place. */
+.tab button {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.moving .tab:not(.held) {
+  transition: transform 0.15s;
+}
+.moving,
+.moving button {
+  cursor: grabbing;
+}
+.tab.held {
+  z-index: 1;
+  background: #34363f;
+  box-shadow: 0 0 12px #000;
+}
+.tab.held:has([aria-current]) {
+  box-shadow:
+    inset 0 -2px var(--or),
+    0 0 12px #000;
+}
 /* Many tabs scroll, and the button for a new one stays in sight. */
 .plans #new-plan {
   position: sticky;
+  z-index: 2;
   right: 0;
   background: var(--deep);
 }
