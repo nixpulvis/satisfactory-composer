@@ -1372,20 +1372,46 @@ function pairsOf(links: { from: string; to: string }[]): Map<string, string> {
       other.set(from, to).set(to, from);
   return other;
 }
+/**
+ * The cards of a level by name, thus the same factory looks the same, whatever the person added first. What the cards are connected to decides between
+ * those with the same name.
+ */
+function byName(plan: Plan, sources: Sources, level: Level): (Place | Outpost)[] {
+  const cards = cardsAt(plan, level),
+    links = bundlesAt(plan, level),
+    rankIn = (keys: Map<string, string>, compare?: (a: string, b: string) => number) => {
+      const all = [...new Set(keys.values())].sort(compare);
+      return new Map([...keys].map(([id, key]) => [id, all.indexOf(key)]));
+    },
+    text = (n = -1) => String(n + 1).padStart(6, "0");
+  let rank = rankIn(new Map(cards.map((c) => [c.id, "source" in c ? sources.get(c.source)!.name : c.name])), (a, b) => a.localeCompare(b, "en", { numeric: true }));
+  // Each time, it looks one connection further, until that tells no more cards apart.
+  for (let known = 0, now = new Set(rank.values()).size; now > known && now < cards.length;) {
+    const ends = (id: string, at: "from" | "to", other: "from" | "to") => links.filter((l) => l[at] === id).map((l) => text(rank.get(l[other])) + l.item).sort(); // prettier-ignore
+    rank = rankIn(new Map(cards.map(({ id }) => [id, [text(rank.get(id)), ...ends(id, "from", "to"), "", ...ends(id, "to", "from")].join(" ")])));
+    known = now;
+    now = new Set(rank.values()).size;
+  }
+  return cards.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+}
 /** Put all cards of a level in columns, all that needs nothing in the first one on the left. */
 export function layout(plan: Plan, sources: Sources, result: Result, level: Level) {
   const back = goesAround(plan, sources),
-    // What comes back arrives over the top, thus what brings the rest of it is above the others.
+    // What comes back goes over the top, thus the card that it leaves and the one that brings the rest of it are above the others.
     beside = (id: string) =>
+      plan.links.some((l) => back.has(l.id) && shownAs(plan, l.from, level) === id && shownAs(plan, l.to, level) !== id) ||
       plan.links.some((l) => !back.has(l.id) && shownAs(plan, l.from, level) === id && plan.links.some((q) => back.has(q.id) && q.to === l.to && q.item === l.item)),
-    cards = cardsAt(plan, level).sort((a, b) => +beside(b.id) - +beside(a.id));
-  const ahead = forward(plan, sources)(level),
+    cards = byName(plan, sources, level).sort((a, b) => +beside(b.id) - +beside(a.id)),
+    turn = new Map(cards.map((c, i) => [c.id, i])),
+    // The Input and the Output of an open outpost are no cards.
+    at = (id: string) => turn.get(id) ?? -1;
+  const ahead = forward(plan, sources)(level).sort((a, b) => at(a.from) - at(b.from) || at(a.to) - at(b.to)),
     pairs = pairsOf(bundlesAt(plan, level)),
     goesOn = (id: string) => ahead.some((l) => l.from === id && l.to !== pairs.get(id)),
     // The one that brings something to the rest of the factory is above, and stands for both.
     first = (id: string) => {
       const other = pairs.get(id);
-      return other === undefined || goesOn(id) > goesOn(other) || (goesOn(id) === goesOn(other) && id < other) ? id : other;
+      return other === undefined || goesOn(id) > goesOn(other) || (goesOn(id) === goesOn(other) && turn.get(id)! < turn.get(other)!) ? id : other;
     },
     height = (id: string) => cardHeight(plan, sources, result, id),
     /** A mine, or another card that needs nothing. */

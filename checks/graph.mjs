@@ -88,7 +88,8 @@ for (const gap of [CARD.gap, 110])
   check(path.length === 4, `the line off a card on another one has ${path.length - 2} corners`);
 }
 
-// After Arrange, also with loops and in very large lines, no line hides another one. Where they are straight out of a card, a short piece can be shared.
+// After Arrange, also with loops and in very large lines, no line hides another one. Where they are straight out of a card, a short piece can be shared:
+// at one input, that is the space for four lines side by side.
 {
   let loops = 0;
   const parts = (path) => path.slice(1).map((q, i) => [0, 1].map((k) => [Math.min(q[k], path[i][k]), Math.max(q[k], path[i][k])])),
@@ -113,7 +114,7 @@ for (const gap of [CARD.gap, 110])
         const joined = r.out === o.out || r.into === o.into;
         if (joined && r.idle === o.idle) continue;
         const most = Math.max(...paths.get(r.id).flatMap((p) => paths.get(o.id).map((q) => shared(p, q))));
-        check(most <= (joined ? 60 : 40), `${name}: ${r.id} and ${o.id} lie on each other for ${Math.round(most)}`);
+        check(most <= (joined ? 70 : 40), `${name}: ${r.id} and ${o.id} lie on each other for ${Math.round(most)}`);
       }
     });
   }
