@@ -221,11 +221,11 @@ export function work(real: Plan, sources: Sources): Result {
   // What a container asks for is all that comes to it. Thus the part that it keeps is known only after the others have theirs.
   const slow = new Map<string, Goal>(),
     solveIt = () => {
-      const r = solved(real, first, sources, slow);
+      const r = solved(real, first, slow);
       if (!first.held.length) return r;
       // What fills another container can bring a user its items on another way. A container keeps nothing for that.
-      const bare = first.fills.length ? solved(real, first, sources, slow, false).flows : r.flows;
-      return solved(real, pastStorage(real, sources, r.flows, bare), sources, slow);
+      const bare = first.fills.length ? solved(real, first, slow, false).flows : r.flows;
+      return solved(real, pastStorage(real, sources, r.flows, bare), slow);
     };
   let r = solveIt();
   // A machine that only a depot takes from makes no more than that uploads, if the person set no output.
@@ -236,11 +236,17 @@ export function work(real: Plan, sources: Sources): Result {
   }
   if (slow.size) r = solveIt();
   for (const id of first.fills) (delete r.flows[id], delete r.full[id]);
+  // What the person puts in a container comes from outside the plan.
+  for (const { id, place, item } of first.hands) {
+    if (r.runs[id] > 1e-6) r.needs[place] = { ...r.needs[place], [item]: r.runs[id] };
+    for (const all of [r.runs, r.copies, r.load, r.spare, r.needs, r.reached]) delete all[id];
+  }
   return r;
 }
 /** Solve a plan where the containers are only at the ends, and put what goes through them back. */
-function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal>, filling = true): Result & { over: ReturnType<typeof limitDepots> } {
+function solved(real: Plan, past: Past, slow: Map<string, Goal>, filling = true): Result & { over: ReturnType<typeof limitDepots> } {
   let { plan } = past;
+  const sources = past.sources;
   const places = plan.places.filter((p) => sources.has(p.source)),
     gates = gatesIn(plan),
     /** If a connection goes out of the outpost of a rate. */

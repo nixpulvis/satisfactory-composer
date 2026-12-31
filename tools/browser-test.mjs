@@ -2864,6 +2864,11 @@ await Promise.all([
     await placed(page);
     const link = (await saved()).links.at(-1);
     check("storage: its output opens a list of what needs parts", link.item === "Desc_IronIngot" && (await saved()).places.at(-1).id === link.to);
+    const byHand = page.locator(".card", { hasText: "30/min by hand" });
+    check(
+      "storage: a container that nothing fills says that it is filled by hand",
+      (await byHand.count()) === 1 && /By hand/.test(await byHand.locator(".end:not(.out)").first().innerText()) && /30\/min/.test(await byHand.locator(".end.out").innerText()),
+    );
     for (let i = 0; i < 2; i++) await page.click("#undo");
     await placed(page);
     check("storage: two steps back", (await page.locator(".card").count()) === 2);

@@ -87,6 +87,13 @@ for (let n = 0; n < COUNT; n++) {
     "a connection that nobody made",
   );
   for (const q of p.places) {
+    // Both ends of a connection have the same rate. If nothing fills a container, the person does that by hand, and only there.
+    const item = items.find((i) => users[i] === q.source);
+    if (item && p.links.some((l) => l.to === q.id)) {
+      say(Math.abs(sum("to", q.id) + sources.get(q.source).piece.net[item] * r.runs[q.id]) < 0.01, `${q.id} uses something else than what comes in`);
+      say(!(r.needs[q.id][item] > 0.01), `${q.id} needs more from outside`);
+    }
+    if (q.source === STORAGE) for (const i of items) say(!(r.needs[q.id]?.[i] > 0.01) || !isFed(q.id, i), `${q.id} is filled by hand, too`);
     if (q.source === DEPOT) say(sum("to", q.id) < p.upload + 1e-3, `${q.id} takes too much`);
     if (items.includes(q.source)) {
       const made = 30 * r.runs[q.id];

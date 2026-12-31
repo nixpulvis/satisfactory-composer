@@ -589,6 +589,9 @@ function runLater() {
 }
 /** What a sink gets in a minute: of one item, or of all. */
 const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + (l.to === id && (!item || l.item === item) ? (result.flows[l.id] ?? 0) : 0), 0),
+  /** What the person has to put in a container by hand in a minute, because nothing brings it: of one item, or of all. */
+  handed = (id: string, item?: string) =>
+    isStorage(byId(id).source) ? Object.entries(result.needs[id] ?? {}).reduce((sum, [i, rate]) => sum + (!item || i === item ? rate : 0), 0) : 0,
   /** What a container sends on in a minute, also out of its outpost. */
   sentFrom = (id: string, item: string) => plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item ? (result.flows[l.id] ?? 0) : 0), result.spare[id]?.[item] ?? 0),
   /** The items of a sink, a depot or a container. */
@@ -597,6 +600,8 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
   sinkText = (id: string) => {
     const stores = isStorage(byId(id).source);
     if (!stores && sunk(id) <= 0.001 && plan.links.some((l) => l.to === id && result.full[l.id] > 0.001)) return "Only overflow";
+    const hand = handed(id);
+    if (hand > 0.001) return (sunk(id) > 0.001 ? `${number(sunk(id))}/min, ` : "") + `${number(hand)}/min by hand`;
     return sunk(id) > 0.001 ? (stores ? `${number(sunk(id))}/min` : `${number(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
   };
 /** What a container keeps to fill it, of all items with a rate for that. */
@@ -2250,6 +2255,7 @@ function showGraph() {
           itemsAt(c).map((item) => [item, sunk(c.id, item)]),
         )
           .map((q) => {
+            if (handed(c.id, q.item) > 0.001) return { ...q, rate: "By hand" };
             const rate = c.asks?.[q.item],
               full = rate !== undefined && sunk(c.id, q.item) > rate * 0.9995;
             return rate === undefined ? q : { ...q, set: full || rateText(q.item, rate), ...(!full && { rate: number(sunk(c.id, q.item)), held: `Only ${q.rate} is possible.` }) };
@@ -3478,7 +3484,8 @@ function sinkInputs(p: Place, items: string[]): Node[] {
   if (!items.length) return [];
   const fields = el("div", { className: "fields", id: "asks" });
   for (const item of items) {
-    const now = sunk(p.id, item),
+    const hand = handed(p.id, item) > 0.001,
+      now = hand ? handed(p.id, item) : sunk(p.id, item),
       set = p.asks?.[item],
       input = numberInput(
         `ask-${item}`,
@@ -3500,7 +3507,11 @@ function sinkInputs(p: Place, items: string[]): Node[] {
         const rate = result.flows[l.id] ?? 0;
         return { show: linkJoint(l, false), rate: rateText(item, rate), points: isStorage(p.source) || !rate || (single && links.length === 1) ? undefined : points(item, rate) };
       });
-    fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true), endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)])));
+    fields.append(
+      field(itemName(item), withUnit(input, unit(item).trim()), true),
+      ...(hand ? [el("p", { className: "soft" }, "Nothing brings it here, so put it in by hand.")] : []),
+      endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)])),
+    );
     if (set !== undefined && now < set * 0.9995)
       showError(
         input,

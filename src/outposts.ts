@@ -142,6 +142,8 @@ export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Leve
         if (l.to === p.id && !inside.has(l.from)) add(all.in, l.item, result.flows[l.id]);
         if (l.from === p.id && !inside.has(l.to)) add(all.out, l.item, result.flows[l.id]);
       }
+      // What the person puts in a container by hand.
+      for (const [item, rate] of Object.entries(result.needs[p.id] ?? {})) if (rate > 0) add(all.in, item, rate);
       for (const item of Object.keys(p.sends ?? {}))
         if (typeof some !== "string" || outOf(plan, p, item).some((o) => o.id === some)) add(all.out, item, result.spare[p.id]?.[item]);
     }
@@ -178,7 +180,9 @@ export function endsFor(plan: Plan, sources: Sources, result: Result, id: string
   if (p) return [p];
   // A container is only an end if the person sends the item out of it.
   const sends = (q: Place) => !!q.sends?.[item] || plan.links.some((l) => l.from === q.id && l.item === item && !shownAs(plan, l.to, id)),
-    all = placesIn(plan, id).filter((q) => (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0 || (out && isStorage(q.source) && sends(q))),
+    all = placesIn(plan, id).filter(
+      (q) => (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0 || (isStorage(q.source) && (out ? sends(q) : (result.needs[q.id]?.[item] ?? 0) > 0)),
+    ),
     free = all.filter((q) => (out && outOf(plan, q, item).some((o) => o.id === id)) || !plan.links.some((l) => l.item === item && (out ? l.from : l.to) === q.id)),
     rest = all.filter((q) => (result[out ? "spare" : "needs"][q.id]?.[item] ?? 0) > 0);
   if (free.length || rest.length) return free.length ? free : rest;
