@@ -3626,11 +3626,8 @@ await Promise.all([
       };
     await load({ asks: { Desc_IronIngot: 20, Desc_CopperIngot: 25 } });
     const all = await rows();
-    check(
-      `constraints: a sink has all its items: ${all}`,
-      all.length === 4 && /^Iron Ingot 20\/min$/.test(all[1]) && /^Wire [\d.]+\/min$/.test(all[2]) && /^Copper Ingot 25\/min$/.test(all[3]),
-    );
-    check(`constraints: only the rates that are set are green: ${await looks()}`, (await looks()).join() === "set,soft,set");
+    check(`constraints: a sink has the rates that are set, with their items: ${all}`, all.length === 3 && all[1] === "Iron Ingot 20/min" && all[2] === "Copper Ingot 25/min");
+    check(`constraints: they are green: ${await looks()}`, (await looks()).join() === "set,set");
     const total = await page.locator("#total").innerText();
     check("constraints: the plan lists all that goes to sinks", /To AWESOME Sinks[^]*Iron Ingot\s+20\/min[^]*Wire\s[^]*Copper Ingot\s+25\/min/.test(total));
     await page.getByLabel("Clear AWESOME Sink").click();

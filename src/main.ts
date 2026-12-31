@@ -3355,20 +3355,18 @@ function free(p: Place) {
 }
 /** Why a rate of an outpost is too low. */
 const heldRate = ({ item, now, need }: Result["tight"][number]) => (need === undefined ? `Only ${rateText(item, now)} is possible.` : `${rateText(item, need)} is needed.`);
-/** Each item of a sink or a storage with several, if the person set the rate of one. An item without a rate has the one that comes to it. */
+/** The rates that the person set at a sink or a storage with several items, each with its item. */
 function ratesAt(p: Place): { item: string; text: string; className: string }[] {
   const items = isSink(sourceOf(p)) ? itemsAt(p) : [];
-  if (items.length < 2 || ![...Object.keys(p.asks ?? {}), ...Object.keys(p.fills ?? {})].length) return [];
-  return items.map((item) => {
+  if (items.length < 2) return [];
+  return items.flatMap((item) => {
     const now = sunk(p.id, item) || handed(p.id, item),
       set = p.asks?.[item],
-      fill = p.fills?.[item],
+      fill = p.fills?.[item];
+    if (!set && !fill) return [];
+    const texts = [...(set ? [rateText(item, set)] : []), ...(fill ? [`${rateText(item, fill)} to fill`] : [])],
       low = (set ?? 0) * 0.9995 > now || (fill ?? 0) * 0.9995 > now - sentFrom(p.id, item);
-    return {
-      item,
-      text: rateText(item, set ?? now) + (fill ? `, ${rateText(item, fill)} to fill` : ""),
-      className: low ? "held" : set || fill ? "set" : "soft",
-    };
+    return [{ item, text: texts.join(", "), className: low ? "held" : "set" }];
   });
 }
 /** The outputs, the counts and the clock speeds that the person set, and the rates of some outposts. */
