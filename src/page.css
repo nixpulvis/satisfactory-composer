@@ -724,9 +724,9 @@ button.icon {
 .pull path {
   stroke: var(--or);
 }
-/* What comes into a chosen card. Blue is for blueprints, and the other hues are for outposts. */
+/* What comes into a chosen card. Not blue, because that is for blueprints. */
 .wires .in {
-  stroke: #2fd6c0;
+  stroke: #4fd65a;
 }
 .wires .hit {
   stroke: transparent;
