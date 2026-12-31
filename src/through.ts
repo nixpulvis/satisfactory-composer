@@ -46,10 +46,12 @@ export interface Past {
   /** Put the flows back on the connections of the person. */
   fill(s: Solution): void;
 }
-/** One item in a minute, from the person. It has no size, no power and no openings. */
+/** How many of an item one copy of what the person puts in counts as. It is so many that this counts as no machine where the solver takes the fewest. */
+export const HANDFUL = 10000;
+/** An item from the person. It has no size, no power and no openings. */
 function handSource(item: string): Source {
   const s = storageSource(STORAGE);
-  return { ...s, key: `hand ${item}`, name: "By hand", piece: { ...s.piece, net: { [item]: 1 }, ports: [] } };
+  return { ...s, key: `hand ${item}`, name: "By hand", piece: { ...s.piece, net: { [item]: HANDFUL }, ports: [] } };
 }
 const sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
 

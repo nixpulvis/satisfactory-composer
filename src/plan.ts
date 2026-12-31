@@ -21,7 +21,7 @@ import {
 } from "satisfactory-blueprint-viewer/plan";
 import { gatesIn, hasRate, solverGates, type Gate } from "./gates.ts";
 import { recipeOf } from "./machines.ts";
-import { pastStorage, type Held, type Past } from "./through.ts";
+import { HANDFUL, pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
 import { pipesFor } from "./wells.ts";
 import { DEPOT_NAME, asksOf, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, uploadOf, whyNotSunk } from "./sinks.ts";
@@ -238,7 +238,8 @@ export function work(real: Plan, sources: Sources): Result {
   for (const id of first.fills) (delete r.flows[id], delete r.full[id]);
   // What the person puts in a container comes from outside the plan.
   for (const { id, place, item } of first.hands) {
-    if (r.runs[id] > 1e-6) r.needs[place] = { ...r.needs[place], [item]: r.runs[id] };
+    const rate = r.runs[id] * HANDFUL;
+    if (rate > 1e-6) r.needs[place] = { ...r.needs[place], [item]: rate };
     for (const all of [r.runs, r.copies, r.load, r.spare, r.needs, r.reached]) delete all[id];
   }
   return r;

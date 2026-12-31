@@ -135,6 +135,11 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
   byHand("by hand, in a circle", plan({ c, d, u }, ["c > d", "d > c", "d > u"]), [60, 0, 60], { c: 60, d: 0 });
   byHand("a machine comes before the hand", plan({ m: { of: INGOT }, c, u }, ["c > u", "m > u"]), [0, 60], { c: 0 });
   byHand("by hand, for one of two users", plan({ m: { of: INGOT }, c, u, v: plates(20) }, ["c > u", "c > v", "m > v"]), [60, 0, 30], { c: 60 });
+  // What comes by hand is no machine: the plan takes the same way as if nothing were connected there.
+  const BASIC = machineKey("Recipe_Alternate_IronIngot_Basic");
+  sources.set(BASIC, machineSource(BASIC));
+  const ore = plan({ c, a: { of: BASIC }, b: { of: INGOT }, u: plates(40) }, ["c > a of Desc_OreIron", "c > a of Desc_Stone", "c > b of Desc_OreIron", "a > u", "b > u"]);
+  check(Math.abs(work(ore, sources).runs.a - 1.2) < 1e-3, "by hand, the plan takes the fewest machines");
   byHand("a depot asks for nothing by hand", plan({ c, d: { of: DEPOT } }, ["c > d"]), [0], { c: 0 });
   byHand("a rate by hand", plan({ c, d: { of: DEPOT, asks: { [INGOT]: 45 } } }, ["c > d"]), [45], { c: 45 });
   // An outpost with a rate lets no more in.
