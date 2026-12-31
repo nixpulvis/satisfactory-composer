@@ -47,6 +47,7 @@ import {
 import { firstRule, OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
 import { pipesFor } from "./wells.ts";
 import { limitDepots } from "./uploads.ts";
+import { isElevator, isStopped, itemsFor, whyNotInPhase } from "./elevator.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
@@ -274,7 +275,19 @@ export const rateOf = ({ piece }: Source, item: string): number => tradeIn(piece
 
 /** For the solver, power is an item as each other. */
 const pieceIn = ({ piece }: Source): Piece => (piece.production > 0 ? { ...piece, net: tradeIn(piece) } : piece);
-export function work(real: Plan, sources: Sources): Result {
+export function work(plan: Plan, sources: Sources): Result {
+  const stopped = plan.links.filter((l) => isStopped(plan, l));
+  if (!stopped.length) return workOf(plan, sources);
+  const r = workOf({ ...plan, links: plan.links.filter((l) => !stopped.includes(l)) }, sources);
+  for (const { id } of stopped) r.flows[id] = r.full[id] = 0;
+  for (const p of plan.places) {
+    const items = [...new Set(stopped.filter((l) => l.to === p.id).map((l) => l.item))];
+    if (items.length) r.problems.push({ place: p.id, text: `${items.map((i) => whyNotInPhase(p.source, i)).join(" ")} The belt stops.` });
+  }
+  return r;
+}
+/** The same without the connections that stand still. */
+function workOf(real: Plan, sources: Sources): Result {
   const flat = pastJunctions(real, sources),
     first = pastStorage(flat.plan, sources);
   // What a container asks for is all that comes to it. Thus the part that it keeps is known only after the others have theirs.
@@ -740,6 +753,13 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
   for (const p of plan.places.filter((p) => isStorage(p.source))) {
     const into = [...new Set(plan.links.filter((l) => l.to === p.id && carries(l)).map((l) => l.item))];
     if (into.length < 2) continue;
+    if (isElevator(p.source)) {
+      // It has an input for each part, thus only those that come on one belt are in the way of each other.
+      const ports = plan.links.filter((l) => l.to === p.id && carries(l)).map((l) => [l.toPort, l.item]);
+      if (ports.some(([port, item]) => ports.some(([q, other]) => q === port && other !== item)))
+        problems.push({ place: p.id, text: `When the ${of(p.id).name} has enough of one item, that item stops the others on its belt. Give each item a belt of its own.` });
+      continue;
+    }
     if (!passesOn(p.source)) {
       problems.push({ place: p.id, text: `When the ${of(p.id).name} is full of one item, that item stops the others on its belt. Give each item a depot of its own.` });
       continue;
@@ -871,7 +891,9 @@ export function portFor(plan: Plan, place: Place, s: Source, item: string, out: 
 }
 /** The input for an item that comes on this belt. At a Priority Merger, each belt has an input of its own: the one in wish, if that is free. */
 export function inputPort(plan: Plan, place: Place, s: Source, item: string, belt: Pick<Joint, "from" | "fromPort" | "to">, wish?: string): Port | undefined {
-  const id = place.source === PRIORITY && inputFor(plan, place, belt, wish);
+  // All that is on one belt goes into one input of a Space Elevator.
+  const same = isElevator(place.source) && plan.links.find((l) => l.to === place.id && l.from === belt.from && l.fromPort === belt.fromPort)?.toPort,
+    id = same || (place.source === PRIORITY && inputFor(plan, place, belt, wish));
   return id ? s.piece.ports.find((q) => q.id === id) : portFor(plan, place, s, item, false);
 }
 /** Join each connection again whose opening is not there any more, because the blueprint has a new version. It goes to the opening for its item. */
@@ -1500,6 +1522,7 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
   if (isSink(sources.get(p.source))) {
     const waiting = waitingAt(plan, p).length,
       has = storedAt(plan, p).length + waiting;
+    if (isElevator(p.source)) return rowsHeight(itemsFor(plan, p).length, 0);
     if (p.source === SMART) return rowsHeight(has + 1, 3);
     if (p.source === PRIORITY) return rowsHeight(3, Math.max(1, has));
     return passesOn(p.source) ? rowsHeight(has + 1, Math.max(1, has)) : rowsHeight(sunkAt(plan, id).length + waiting + 1, 0);

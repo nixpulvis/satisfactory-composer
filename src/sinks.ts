@@ -3,6 +3,7 @@
 import type { Blueprint, Building } from "satisfactory-engine/blueprint";
 import { BELTS, RECIPES, isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-engine/plan";
 import { maxBelt, mostOn } from "./belts.ts";
+import { isElevator, neededOf, whyNotInPhase } from "./elevator.ts";
 import type { Place, Plan, Source } from "./plan";
 
 export const SINK = "sink";
@@ -54,8 +55,9 @@ export const GENERAL: Record<string, string> = { any: "Any item", undefined: "An
 export const isGeneral = (rule?: string) => !!rule && Object.hasOwn(GENERAL, rule);
 /** One where the page chooses the opening of each belt. At a Smart Splitter and a Priority Merger, the person does. */
 export const picksSides = (key?: string) => key === MERGER || key === SPLITTER;
+/** A Space Elevator is one too: it keeps what comes, and stops an item that it has enough of. */
 const STORAGES = [STORAGE, INDUSTRIAL, DEPOT, STACK, INDUSTRIAL_STACK, BELOW, INDUSTRIAL_BELOW, ONTOP];
-export const isStorage = (key?: string) => STORAGES.includes(key ?? "");
+export const isStorage = (key?: string) => STORAGES.includes(key ?? "") || isElevator(key);
 /** It takes any part and gives no points for it: a storage, a merger or a splitter. */
 export const takesParts = (key?: string) => isStorage(key) || isJunction(key);
 /** A container brings on what comes to it, and so do a merger and a splitter. From a depot, nothing comes back. */
@@ -176,7 +178,7 @@ export function stackPart(key: typeof BELOW | typeof INDUSTRIAL_BELOW | typeof O
   };
 }
 /** If this sink or this storage takes an item. */
-export const sinksIt = (s: Source, item: string) => isSink(s) && (takesParts(s.key) ? !isFluid(item) : sinkPoints(item) > 0);
+export const sinksIt = (s: Source, item: string) => isSink(s) && (isElevator(s.key) ? neededOf(s.key, item) > 0 : takesParts(s.key) ? !isFluid(item) : sinkPoints(item) > 0);
 
 /** The items that come to a sink, each one once. */
 export const sunkAt = (plan: Plan, id: string) => [...new Set(plan.links.filter((l) => l.to === id).map((l) => l.item))];
@@ -215,6 +217,7 @@ export function asksOf(plan: Plan, p: Place): Record<string, number> | undefined
 }
 /** What the person can do with an item that a sink does not take. */
 export function whyNotSunk(item: string, s?: Source): string {
+  if (s && isElevator(s.key)) return whyNotInPhase(s.key, item);
   if (takesParts(s?.key)) return `A ${s!.name} takes no fluids.`;
   if (!isFluid(item)) return `An ${SINK_NAME} doesn't take ${itemName(item)}.`;
   const packed = Object.values(RECIPES).find((r) => r.machine === "Packager" && r.in.some(([i]) => i === item) && sinkPoints(r.out[0][0]));

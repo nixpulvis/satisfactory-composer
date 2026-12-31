@@ -29,6 +29,7 @@ import {
   BELTS,
   MOST_CLOCK,
   RECIPES,
+  PHASES,
   SINK_POWER,
   hasPlan,
   isFluid,
@@ -89,6 +90,7 @@ import { mixable, withShare } from "./mix";
 import { mendParts, readPlan } from "./mend";
 import { MINERS, RAW, groundOf, inWells, mineKey, mineName, mineOf, mineShape, mineSource, purities, wellKey, type Mine } from "./mines";
 import { MOST_NODES, wellBlueprint } from "./wells";
+import { ELEVATOR_NAME, elevatorKey, elevatorSource, isElevator, isStopped, itemsFor, neededOf, phaseFor, phaseName, phaseNumber, phaseOf, phaseText, timeText } from "./elevator";
 import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
 import { POWER, itemName, madeBy, purposeOf, rateText, tradeIn, unit } from "./power";
@@ -342,9 +344,9 @@ const OFFER_TEXT: Record<string, string> = {
   [SPLITTER]: "One belt, three outputs",
   [SMART]: "One belt, an item for each output",
 };
-/** The same for each kind of storage, and for the mergers and the splitters. */
+/** The same for each kind of storage, for the mergers and the splitters, and for the Space Elevator. */
 function storage(key = STORAGE) {
-  if (!sources.has(key)) sources.set(key, isJunction(key) ? junctionSource(key) : storageSource(key));
+  if (!sources.has(key)) sources.set(key, (isJunction(key) ? junctionSource : isElevator(key) ? elevatorSource : storageSource)(key));
   return sources.get(key)!;
 }
 const stackParts = new Map(([BELOW, INDUSTRIAL_BELOW, ONTOP] as const).map((key) => [key, stackPart(key)]));
@@ -431,6 +433,17 @@ const mineOffer = (item: string): Offer => {
       facts: () => ({ needs: OFFER_TEXT[key] }),
       source: () => storage(key),
     })),
+  /** A Space Elevator at the first phase that needs an item, or at Phase 1. The details can change that. */
+  elevatorOffer = (item?: string): Offer => {
+    const key = elevatorKey((item && phaseFor(item)) || 1);
+    return {
+      kind: "elevator",
+      name: ELEVATOR_NAME,
+      words: PHASES.flatMap((q) => [q.name, ...q.needs.map(([i]) => itemName(i))]).join("\n"),
+      facts: () => ({ needs: item ? `${number(neededOf(key, item))} for ${phaseName(phaseNumber(key))}` : "The Project Parts of a phase" }),
+      source: () => storage(key),
+    };
+  },
   exampleOffer = (g: { id: string; name: string; alt?: unknown }): Offer => {
     const source = () => fromExample(g.id)!;
     return { kind: g.alt ? "exampleAlternate" : "example", name: g.name, words: "", facts: () => sourceFacts(source()), source };
@@ -449,6 +462,7 @@ const allOffers = (search: boolean): Offer[] => [
   sinkOffer(`Up to ${perMinute(mostOn(false, maxBelt(plan)), false)} leftover parts`, "points for coupons"),
   ...storageOffers("Leftover parts, or a rate that you set"),
   ...junctionOffers(),
+  elevatorOffer(),
   ...ownSources().map(offerOf),
   ...(example?.EXAMPLES ?? [])
     .filter((g) => search || (g.full && !g.alt))
@@ -639,10 +653,13 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
   sentFrom = (id: string, item: string) => plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item ? (result.flows[l.id] ?? 0) : 0), result.spare[id]?.[item] ?? 0),
   /** The items of a sink, a depot or a container. */
   /** What a sink or a storage has, and then what it has only a rate for. */
-  itemsAt = (p: Place) => [...(passesOn(p.source) ? storedAt(plan, p) : sunkAt(plan, p.id)), ...waitingAt(plan, p)],
+  itemsAt = (p: Place) => (isElevator(p.source) ? itemsFor(plan, p) : [...(passesOn(p.source) ? storedAt(plan, p) : sunkAt(plan, p.id)), ...waitingAt(plan, p)]),
+  /** What a Space Elevator gets of each item of its phase in a minute. */
+  partsAt = (p: Place) => Object.fromEntries(phaseOf(p.source).needs.map(([item]) => [item, sunk(p.id, item)])),
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
   sinkText = (id: string) => {
     if (isJunction(byId(id).source)) return sunk(id) > 0.001 ? `${number(sunk(id))}/min` : "Empty";
+    if (isElevator(byId(id).source)) return `Phase ${phaseNumber(byId(id).source)}: ${phaseText(byId(id).source, partsAt(byId(id)))}`;
     const stores = isStorage(byId(id).source);
     if (!stores && sunk(id) <= 0.001 && plan.links.some((l) => l.to === id && result.full[l.id] > 0.001)) return "Only overflow";
     const hand = handed(id);
@@ -1224,6 +1241,7 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         // It can stand between what makes the item and what needs it.
         if (!out && !isFluid(e.item)) storageOffers("Any parts", [STORAGE]).forEach(add);
         if (!isFluid(e.item)) junctionOffers().forEach(add);
+        if (out && phaseFor(e.item)) add(elevatorOffer(e.item));
         const self = shownAs(plan, e.id, open) ?? e.id;
         for (const card of cards) {
           if (
@@ -1515,6 +1533,10 @@ function shapesOf(p: Place, s: Source) {
           }),
         ),
       );
+    return () => shape;
+  }
+  if (isElevator(s.key)) {
+    const shape = shapeOf(p, s, new Map(s.piece.ports.map((port) => [port.end[0], markOn(rateAt(plan, p, s, port, result), false)])));
     return () => shape;
   }
   if (s.key === SINK || takesParts(s.key)) {
@@ -2480,6 +2502,9 @@ function showGraph() {
                 itemsAt(c).map((item) => [item, sunk(c.id, item)]),
               )
                 .map((q) => {
+                  // It has a row for each item of its phase, also before that comes.
+                  if (isElevator(c.source) && !q.joined) return { ...q, rate: "" };
+                  if (isStopped(plan, { to: c.id, item: q.item })) return q;
                   if (handed(c.id, q.item) > 0.001) return { ...q, rate: "By hand" };
                   const rate = c.asks?.[q.item],
                     full = rate !== undefined && sunk(c.id, q.item) > rate * 0.9995;
@@ -2487,7 +2512,7 @@ function showGraph() {
                     ? q
                     : { ...q, set: full || rateText(q.item, rate), ...(!full && { rate: number(sunk(c.id, q.item)), held: `Only ${q.rate} is possible.` }) };
                 })
-                .concat({ ...ANY, joined: !!plan.belts?.some((l) => l.to === c.id && !plan.links.some((q) => q.from === l.from && q.to === l.to)) }),
+                .concat(isElevator(c.source) ? [] : { ...ANY, joined: !!plan.belts?.some((l) => l.to === c.id && !plan.links.some((q) => q.from === l.from && q.to === l.to)) }),
         outputs: !passesOn(c.source)
           ? []
           : c.source === SMART
@@ -3643,6 +3668,7 @@ function details(): Node[] {
   if (chosen && byId(chosen).source === SMART) return smartDetails(byId(chosen));
   if (chosen && byId(chosen).source === PRIORITY) return priorityDetails(byId(chosen));
   if (chosen && isJunction(byId(chosen).source)) return junctionDetails(byId(chosen));
+  if (chosen && isElevator(byId(chosen).source)) return elevatorDetails(byId(chosen));
   if (chosen) return (isSink(sourceOf(byId(chosen))) ? sinkDetails : placeDetails)(byId(chosen));
   return wires.length ? wayDetails() : many.length ? severalDetails() : [];
 }
@@ -3924,11 +3950,38 @@ function heldPoints(p: Place): string | undefined {
     ? `The rates that are set give ${number(own)} points/min.`
     : `Only ${number(now)} points/min is possible.`;
 }
+/** How many of an item the phase of a Space Elevator needs, and how long they take. */
+function neededRow(p: Place, item: string): Node {
+  const count = neededOf(p.source, item),
+    rate = sunk(p.id, item);
+  return pair(`${number(count)} needed`, rate > 0 ? timeText(count / rate) : "");
+}
+/** The phase of a Space Elevator, and how long it takes with what comes in. */
+const phaseFields = (p: Place): Node =>
+  el(
+    "div",
+    { className: "fields" },
+    field(
+      "Phase",
+      el(
+        "select",
+        { id: "phase", onchange: (e: Event) => change(() => (p.source = storage(elevatorKey(+(e.target as HTMLSelectElement).value)).key)) },
+        ...PHASES.map((_, i) => el("option", { value: String(i + 1), selected: i + 1 === phaseNumber(p.source) }, phaseName(i + 1).replace("Phase ", ""))),
+      ),
+      true,
+    ),
+    el("div", { className: "items all", id: "phase-time" }, pair("Time to complete", phaseText(p.source, partsAt(p)))),
+  );
 /** What comes to a sink or a storage: how much of each item it asks for, and from where. */
 function sinkInputs(p: Place, items: string[]): Node[] {
   if (!items.length) return [];
   const fields = el("div", { className: "fields", id: "asks" });
   for (const item of items) {
+    if (isStopped(plan, { to: p.id, item })) {
+      const those = plan.links.filter((l) => l.to === p.id && l.item === item);
+      fields.append(el("div", { className: "items all" }, pair(itemName(item), "Not for this phase"), ...those.map((l) => linkJoint(l, false))));
+      continue;
+    }
     const hand = handed(p.id, item) > 0.001,
       now = hand ? handed(p.id, item) : sunk(p.id, item),
       set = p.asks?.[item],
@@ -3955,7 +4008,7 @@ function sinkInputs(p: Place, items: string[]): Node[] {
     fields.append(
       field(itemName(item), withUnit(input, unit(item).trim()), true),
       ...(hand ? [el("p", { className: "soft" }, "Nothing brings it here, so put it in by hand.")] : []),
-      endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)])),
+      endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)]), ...(isElevator(p.source) ? [neededRow(p, item)] : [])),
     );
     if (set !== undefined && now < set * 0.9995)
       showError(
@@ -4004,7 +4057,7 @@ function pointsField(p: Place): Node {
 /** What goes to the storage in some places, and to which kind. A part that only goes to a container is not in the Dimensional Depot. */
 function storageList(places: Place[]): Node[] {
   const rows = places
-    .filter((p) => isStorage(p.source))
+    .filter((p) => isStorage(p.source) && !isElevator(p.source))
     .flatMap((p) => sunkAt(plan, p.id).map((item) => ({ p, item, rate: Math.max(0, sunk(p.id, item) - sentFrom(p.id, item)) })))
     // What a container sends on does not stay there.
     .filter(({ p, item, rate }) => rate > 1e-3 || !(sentFrom(p.id, item) > 0));
@@ -4029,6 +4082,28 @@ function storageList(places: Place[]): Node[] {
             ),
           ),
           el("span", {}, rateText(item, rate)),
+        ),
+      ),
+    ),
+  ];
+}
+/** The phases of the Space Elevators in some places, and how long they take. */
+function phaseList(places: Place[]): Node[] {
+  const some = places.filter((p) => isElevator(p.source));
+  if (!some.length) return [];
+  return [
+    el("h3", {}, ELEVATOR_NAME),
+    el(
+      "ul",
+      { id: "phases" },
+      ...some.map((p) =>
+        el(
+          "li",
+          {},
+          pair(
+            button(phaseName(phaseNumber(p.source)), () => goTo(p.id)),
+            phaseText(p.source, partsAt(p)),
+          ),
         ),
       ),
     ),
@@ -4176,6 +4251,15 @@ function junctionDetails(p: Place): Node[] {
     placeButtons(p),
   ];
 }
+/** What a Space Elevator needs for its phase, and from where that comes. */
+const elevatorDetails = (p: Place): Node[] => [
+  el("h2", {}, ELEVATOR_NAME),
+  ...warnings(result.problems.filter((q) => q.place === p.id)),
+  phaseFields(p),
+  ...sinkInputs(p, itemsAt(p)),
+  layoutPart(p),
+  placeButtons(p),
+];
 /** What a sink takes, and from where. */
 function sinkDetails(p: Place): Node[] {
   const s = sourceOf(p),
@@ -4677,6 +4761,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
       containers = kept(STORAGE),
       industrial = kept(INDUSTRIAL),
       depots = kept(DEPOT),
+      elevators = sum((p) => +isElevator(p.source)),
       mergers = kept(MERGER),
       priority = kept(PRIORITY),
       splitters = kept(SPLITTER),
@@ -4694,6 +4779,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(containers ? [counted(containers, STORAGE_NAME)] : []),
         ...(industrial ? [counted(industrial, INDUSTRIAL_NAME)] : []),
         ...(depots ? [counted(depots, DEPOT_NAME)] : []),
+        ...(elevators ? [counted(elevators, ELEVATOR_NAME)] : []),
         ...(mergers ? [counted(mergers, storage(MERGER).name)] : []),
         ...(priority ? [counted(priority, storage(PRIORITY).name)] : []),
         ...(splitters ? [counted(splitters, storage(SPLITTER).name)] : []),
@@ -4709,7 +4795,7 @@ function tradeLists(t: ReturnType<typeof tradeOf>, places: Place[], amounts: Nod
     const some = [...m].filter(([, v]) => v > 1e-6);
     return some.length ? [el("h3", {}, title), ul(rates(Object.fromEntries(some)))] : [];
   };
-  return [...list("Outputs", t.out), ...amounts, ...storageList(places), ...list("Inputs", t.in)];
+  return [...list("Outputs", t.out), ...amounts, ...storageList(places), ...phaseList(places), ...list("Inputs", t.in)];
 }
 /** What the person has to build, and how many: the blueprints, and the machines that are in none. */
 function toBuild(places: Place[]): Node[] {

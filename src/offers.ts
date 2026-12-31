@@ -14,6 +14,7 @@ const EXAMPLE = "Example: the blueprint guide",
     alternate: { part: ALTERNATES, title: ALTERNATES },
     // All that has no recipe.
     sink: { part: LOGISTICS, title: "Sinks and storage" },
+    elevator: { part: LOGISTICS, title: "Project Assembly" },
     own: { part: BLUEPRINTS, title: "Your blueprints" },
     example: { part: BLUEPRINTS, title: EXAMPLE },
     exampleAlternate: { part: BLUEPRINTS, title: EXAMPLE + ", with alternate recipes" },
