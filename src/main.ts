@@ -125,6 +125,7 @@ import {
   stackPart,
   storageSource,
   storedAt,
+  waitingAt,
   sunkAt,
   takesParts,
   uploadOf,
@@ -160,6 +161,7 @@ import {
   rateOf,
   connect,
   fill,
+  dropRates,
   giveWork,
   itemAt,
   knownItems,
@@ -522,6 +524,7 @@ const byId = (id: string) => plan.places.find((p) => p.id === id)!,
 function change(f: () => void, undo = true) {
   const before = JSON.stringify(plan),
     old = plan,
+    oldLinks = plan.links.map((l) => ({ ...l })),
     levels = pathTo(plan, open).map((o) => o.id),
     was = inside ?? open,
     [sizes, heights] = undo && result ? [spacesOf(plan, sources, result.copies), heightsOf(plan, sources, result)] : [],
@@ -536,6 +539,7 @@ function change(f: () => void, undo = true) {
   }
   sortSmart(plan, sources);
   putOnTop(plan);
+  if (plan === old) dropRates(plan, oldLinks);
   giveWork(plan, sources);
   giveHues(plan);
   if (undo && JSON.stringify(plan) !== before) {
@@ -634,7 +638,8 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
   /** What a container sends on in a minute, also out of its outpost. */
   sentFrom = (id: string, item: string) => plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item ? (result.flows[l.id] ?? 0) : 0), result.spare[id]?.[item] ?? 0),
   /** The items of a sink, a depot or a container. */
-  itemsAt = (p: Place) => (passesOn(p.source) ? storedAt(plan, p) : sunkAt(plan, p.id)),
+  /** What a sink or a storage has, and then what it has only a rate for. */
+  itemsAt = (p: Place) => [...(passesOn(p.source) ? storedAt(plan, p) : sunkAt(plan, p.id)), ...waitingAt(plan, p)],
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
   sinkText = (id: string) => {
     if (isJunction(byId(id).source)) return sunk(id) > 0.001 ? `${number(sunk(id))}/min` : "Empty";
@@ -3845,8 +3850,11 @@ function heldPoints(p: Place): string | undefined {
   const now = pointsAt(p.id),
     own = Object.entries(p.asks ?? {}).reduce((sum, [i, rate]) => sum + rate * sinkPoints(i), 0);
   if (!p.points || Math.abs(now - p.points) < p.points * 0.0005) return;
+  const items = sunkAt(plan, p.id);
   // Then no item is there that can bring more or less.
-  return own > p.points || sunkAt(plan, p.id).every((i) => p.asks?.[i]) ? `The rates that are set give ${number(own)} points/min.` : `Only ${number(now)} points/min is possible.`;
+  return items.length && (own > p.points || items.every((i) => p.asks?.[i]))
+    ? `The rates that are set give ${number(own)} points/min.`
+    : `Only ${number(now)} points/min is possible.`;
 }
 /** What comes to a sink or a storage: how much of each item it asks for, and from where. */
 function sinkInputs(p: Place, items: string[]): Node[] {
@@ -4122,7 +4130,7 @@ function sinkDetails(p: Place): Node[] {
     ...(passesOn(p.source) && items.length
       ? [el("h3", {}, "Outputs"), el("ul", { className: "items", id: "sent" }, ...items.map((item) => itemRow(p, item, true, sentFrom(p.id, item))))]
       : []),
-    ...(stores || !items.length ? [] : [pointsField(p)]),
+    ...(stores || !(items.length || p.points) ? [] : [pointsField(p)]),
     ...sinkInputs(p, items),
     layoutPart(p),
     placeButtons(p),

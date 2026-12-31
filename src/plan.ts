@@ -35,7 +35,9 @@ import {
   passesOn,
   sinkWithRoom,
   sinksIt,
+  isJoined,
   storedAt,
+  waitingAt,
   sunkAt,
   takesParts,
   uploadOf,
@@ -675,6 +677,7 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
   }
   for (const p of plan.places)
     for (const [item, rate] of Object.entries(p.fills ?? {})) {
+      if (!isJoined(plan, p, item)) continue;
       const flow = (id: "from" | "to") => plan.links.reduce((sum, l) => sum + (l[id] === p.id && l.item === item ? (s.flows[l.id] ?? 0) : 0), 0),
         comes = flow("to"),
         stays = comes - flow("from") - (s.spare[p.id]?.[item] ?? 0),
@@ -937,19 +940,21 @@ export const feedsOthers = (plan: Plan, sources: Sources, id: string) => {
   const s = sources.get(plan.places.find((p) => p.id === id)!.source);
   return !(s && mainItem(s) === POWER) && plan.links.some((l) => l.from === id && !comesBack(plan, sources, l) && !toSink(plan, sources, l));
 };
-/** Each blueprint that feeds nothing has work of its own: as much as the limits permit, until the person says how much it should make. */
-export function giveWork(plan: Plan, sources: Sources) {
-  // A sink or a storage asks only for what is connected to it.
+/** A rate of a sink or a storage goes away with its connection. One that had none yet, such as that of a copy, stays. before has the old connections. */
+export function dropRates(plan: Plan, before: Joint[]) {
+  const old = { links: before };
   for (const p of plan.places) {
-    if (p.points && !plan.links.some((l) => l.to === p.id)) delete p.points;
+    if (p.points && before.some((l) => l.to === p.id) && !plan.links.some((l) => l.to === p.id)) delete p.points;
     for (const key of ["asks", "fills"] as const) {
-      // What nothing brings to a container, the person puts in by hand. That can have a rate too.
-      const byHand = key === "asks" && passesOn(p.source),
-        some = Object.entries(p[key] ?? {}).filter(([i]) => plan.links.some((l) => l.item === i && (l.to === p.id || (byHand && l.from === p.id))));
+      const byHand = key === "asks",
+        some = Object.entries(p[key] ?? {}).filter(([i]) => isJoined(plan, p, i, byHand) || !isJoined(old, p, i, byHand));
       if (some.length) p[key] = Object.fromEntries(some);
       else delete p[key];
     }
   }
+}
+/** Each blueprint that feeds nothing has work of its own: as much as the limits permit, until the person says how much it should make. */
+export function giveWork(plan: Plan, sources: Sources) {
   mendMixes(plan, sources);
   const old = new Map(plan.places.map((p) => [p.id, p.goal])),
     /** The page keeps the item, if the blueprint still makes it. A number in a plan from before stays only where the factory would change without it. */
@@ -1462,10 +1467,11 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
   }
   // The last row is for any other item.
   if (isSink(sources.get(p.source))) {
-    const has = storedAt(plan, p).length;
+    const waiting = waitingAt(plan, p).length,
+      has = storedAt(plan, p).length + waiting;
     if (p.source === SMART) return rowsHeight(has + 1, 3);
     if (p.source === PRIORITY) return rowsHeight(3, Math.max(1, has));
-    return passesOn(p.source) ? rowsHeight(has + 1, Math.max(1, has)) : rowsHeight(sunkAt(plan, id).length + 1, 0);
+    return passesOn(p.source) ? rowsHeight(has + 1, Math.max(1, has)) : rowsHeight(sunkAt(plan, id).length + waiting + 1, 0);
   }
   const { piece, missing } = sources.get(p.source)!;
   if (missing) return rowsHeight(knownItems(piece, false).length, knownItems(piece, true).length);
