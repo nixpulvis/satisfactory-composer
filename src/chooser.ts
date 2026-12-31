@@ -1,5 +1,6 @@
 // The list that opens where a person lets go of a connection: the blueprints and the machines that fit there.
 import { el, splitButton, svg } from "./dom";
+import { search } from "./search";
 
 /** What a row says about its choice, in as few words as possible. */
 export interface Facts {
@@ -40,21 +41,26 @@ export interface Tabs {
   opened(part: string): void;
   /** What shows above the list of a part. */
   head: { part: string; element: HTMLElement };
+  /** The list stands on this button, as one shape with it. A second press on it closes the list. */
+  button?: HTMLElement;
 }
 
 let shut: (() => void) | undefined;
+export const closeChooser = () => shut?.();
 /**
  * Open the list at a point of the window. On a phone, it comes up from the bottom of the window.
- * find gives the groups for what the person typed. With tabs, a group whose part has no tab stays below the list.
+ * all gives the groups with all their choices, and the list searches in them. It hears if there is a search. With tabs, a group whose part has no tab stays below the list.
  */
-export function openChooser(title: string, x: number, y: number, find: (text: string) => Group[], closed: () => void = () => {}, tabs?: Tabs) {
+export function openChooser(title: string, x: number, y: number, all: (searching: boolean) => Group[], closed: () => void = () => {}, tabs?: Tabs) {
   shut?.();
   const back = document.activeElement as HTMLElement | null,
-    input = el("input", { type: "search", placeholder: "Name or item", ariaLabel: "Find a blueprint or a machine", autocomplete: "off" }),
+    // Safari offers the contacts of the person in a field with the word "name" in its texts or its id, whatever autocomplete says.
+    input = el("input", { type: "search", placeholder: "Machine, blueprint or item", ariaLabel: "Find a machine or a blueprint", autocomplete: "off" }),
     // Without an onclick, a double tap zooms the page on an iPhone. See touch-action in page.css.
     list = el("div", { className: "choices", onclick: () => {} }),
     rest = el("div", { className: "choices rest", onclick: () => {} }),
     head = tabs?.head.element,
+    foot = tabs?.button,
     home = head?.parentElement,
     known = (tabs?.list ?? []).flatMap((t) => t.parts.map((p) => p.part)),
     go = (part: string) => {
@@ -96,7 +102,7 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
     }),
     box = el(
       "div",
-      { className: tabs ? "chooser tabbed" : "chooser", role: "dialog", ariaLabel: title },
+      { className: "chooser" + (tabs ? " tabbed" : "") + (foot ? " joined" : ""), role: "dialog", ariaLabel: title },
       el("h2", {}, title),
       el("button", { type: "button", className: "icon shut", ariaLabel: "Close", onclick: () => close() }, cross()),
       input,
@@ -111,11 +117,12 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
       visualViewport?.removeEventListener("resize", put);
       visualViewport?.removeEventListener("scroll", put);
       if (head) home!.append(head);
+      foot?.removeAttribute("aria-expanded");
       box.remove();
       if (back?.isConnected) back.focus({ preventScroll: true });
       closed();
     },
-    outside = (e: Event) => box.contains(e.target as Node) || close(),
+    outside = (e: Event) => box.contains(e.target as Node) || foot?.contains(e.target as Node) || close(),
     button = (c: Choice) => {
       const { power, needs, makes } = c.facts?.() ?? {},
         name = el("span", { className: "line" }, el("b", {}, c.name), ...(power ? [el("small", {}, power)] : [])),
@@ -128,8 +135,15 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
       return [...(g.title ? [el("h3", {}, g.title)] : []), ...choices];
     },
     fill = () => {
-      const text = input.value.trim().toLowerCase(),
-        groups = find(text).filter((g) => g.choices.length),
+      const text = input.value.trim(),
+        every = all(!!text),
+        found = search(
+          every.flatMap((g) => g.choices),
+          text,
+        ),
+        place = new Map(found.map((c, i) => [c, i])),
+        // The groups keep their order. In each of them, the best ones are first.
+        groups = every.map((g) => ({ ...g, choices: g.choices.filter((c) => place.has(c)).sort((a, b) => place.get(a)! - place.get(b)!) })).filter((g) => g.choices.length),
         tabbed = (g: Group) => known.includes(g.part!),
         /** The order of the tabs, and then what has no tab. */
         rank = (g: Group) => (tabbed(g) ? known.indexOf(g.part!) : known.length),
@@ -154,10 +168,13 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
     },
     // The list keeps its place in the window when its size changes. On a phone, it stays above the keyboard.
     put = () => {
+      const base = foot?.getBoundingClientRect();
+      if (base) box.style.setProperty("--above", base.top - 7 + "px");
       const { width, height } = box.getBoundingClientRect(),
         seen = visualViewport;
-      box.style.left = Math.max(8, Math.min(innerWidth - width - 8, x)) + "px";
-      box.style.top = Math.max(8, Math.min(innerHeight - height - 8, y - 20)) + "px";
+      box.style.left = (base?.left ?? Math.max(8, Math.min(innerWidth - width - 8, x))) + "px";
+      // It covers the line at the top of its button.
+      box.style.top = (base ? base.top + 1 - height : Math.max(8, Math.min(innerHeight - height - 8, y - 20))) + "px";
       if (!seen) return;
       box.style.setProperty("--room", seen.height + "px");
       box.style.setProperty("--under", Math.max(0, innerHeight - seen.offsetTop - seen.height) + "px");
@@ -179,6 +196,7 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
   document.body.append(box);
   put();
   shut = close;
+  if (foot) foot.ariaExpanded = "true";
   addEventListener("pointerdown", outside, true);
   visualViewport?.addEventListener("resize", put);
   visualViewport?.addEventListener("scroll", put);

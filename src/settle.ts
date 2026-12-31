@@ -22,7 +22,7 @@ function share(rate: number, belts: Joint[], most: (l: Joint) => number, turn: T
 }
 /**
  * The flows of one item through some nodes. starts are the belts that come from others, with what they bring, and ends the belts that leave, with the most
- * that they take. inside are the belts between the nodes. Nothing if this can't be: then an end does not get what comes in for it.
+ * that they take. free has the ends that take what is left over, each with the most that it can: they need nothing. inside are the belts between the nodes. Nothing if this can't be: then an end does not get what comes in for it.
  */
 export function settle(
   nodes: string[],
@@ -30,10 +30,11 @@ export function settle(
   rates: Record<string, number>,
   takes: Turn,
   gives: Turn,
+  free: Record<string, number> = {},
 ): Record<string, number> | undefined {
   const flow: Record<string, number> = { ...rates },
     /** What a belt between two nodes can carry. It gets less where the next node is full. */
-    most = new Map([...inside.map((l) => [l.id, Infinity] as const), ...ends.map((l) => [l.id, rates[l.id]] as const)]),
+    most = new Map([...inside.map((l) => [l.id, Infinity] as const), ...ends.map((l) => [l.id, free[l.id] ?? rates[l.id]] as const)]),
     limit = (l: Joint) => most.get(l.id)!,
     into = new Map(nodes.map((n) => [n, { fresh: starts.filter((l) => l.to === n), own: inside.filter((l) => l.to === n) }])),
     out = new Map(nodes.map((n) => [n, [...inside, ...ends].filter((l) => l.from === n)])),
@@ -52,7 +53,7 @@ export function settle(
         }
     }
     const full = nodes.filter((n) => comes(n) > sum(out.get(n)!, (l) => flow[l.id]) + LEAST);
-    if (!full.length) return ends.every((l) => rates[l.id] === Infinity || flow[l.id] > rates[l.id] - 1e-3) ? flow : undefined;
+    if (!full.length) return ends.every((l) => l.id in free || flow[l.id] > rates[l.id] - 1e-3) ? flow : undefined;
     for (const n of full) {
       const { fresh, own } = into.get(n)!,
         room = sum(out.get(n)!, limit) - sum(fresh, (l) => flow[l.id]);

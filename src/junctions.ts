@@ -4,7 +4,7 @@ import type { Blueprint, Building } from "satisfactory-blueprint-viewer/blueprin
 import { BELTS, itemName, number, pieceOf } from "satisfactory-blueprint-viewer/plan";
 import { isOverflow, toSink, type Belt, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";
-import { MERGER, PRIORITY, SMART, SPLITTER, isJunction, isMerger, picksSides, storedAt } from "./sinks.ts";
+import { DEPOT, MERGER, PRIORITY, SMART, SPLITTER, isJunction, isMerger, picksSides, storedAt, uploadOf } from "./sinks.ts";
 import { LEVELS, levelAt } from "./priority.ts";
 import { settle } from "./settle.ts";
 import { sideOf } from "./smart.ts";
@@ -180,7 +180,9 @@ export function pastJunctions(plan: Plan, sources: Sources): Flat {
           inside: own.filter((l) => on(l.from) && on(l.to)),
         },
         free = parts.ends.filter(takesAll),
-        found = settle(nodes, parts, { ...all, ...Object.fromEntries(free.map((l) => [l.id, Infinity])) }, takes, gives);
+        /** A depot takes no more than it uploads. */
+        most = Object.fromEntries(free.map((l) => [l.id, plan.places.find((p) => p.id === l.to)!.source === DEPOT ? uploadOf(plan) : Infinity])),
+        found = settle(nodes, parts, all, takes, gives, most);
       if (found) return void Object.assign(all, Object.fromEntries([...parts.inside, ...parts.ends].map((l) => [l.id, found[l.id]])));
       if (free.length) for (const n of nodes) flat.short.add(`${n} ${item}`);
       const even = free.length && settle(nodes, parts, all, takes, gives);

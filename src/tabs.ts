@@ -238,7 +238,8 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
   function rename(t: Tab<Visit>) {
     if (renaming) return;
     const name = nodeOf(t).querySelector<HTMLElement>(".plan-name")!,
-      input = el("input", { value: t.name, maxLength: 60, ariaLabel: "Name of the plan" }),
+      // Without the word "name", see chooser.ts.
+      input = el("input", { value: t.name, maxLength: 60, ariaLabel: "Title of the plan", autocomplete: "off" }),
       done = (ok: boolean, focus: boolean) => {
         if (!renaming) return;
         renaming = false;

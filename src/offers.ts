@@ -33,16 +33,15 @@ export interface Offer {
   source(): Source;
 }
 
-/** The groups of a list, with the offers that have this text. */
-export function groupsOf<O extends Offer>(offers: O[], text: string, run: (offer: O) => void): Group[] {
-  const found = offers.filter((o) => `${o.name}\n${o.words}`.toLowerCase().includes(text));
+/** The groups of a list. */
+export function groupsOf<O extends Offer>(offers: O[], run: (offer: O) => void): Group[] {
   return Object.entries(KINDS).flatMap(([kind, { part, title }]) => {
-    const all = found.filter((o) => o.kind === kind),
+    const all = offers.filter((o) => o.kind === kind),
       titleOf = (o: O) => o.title ?? title;
     return [...new Set(all.map(titleOf))].map((title) => ({
       part,
       title,
-      choices: all.filter((o) => titleOf(o) === title).map((o) => ({ name: o.name, facts: () => o.facts(), run: () => run(o) })),
+      choices: all.filter((o) => titleOf(o) === title).map((o) => ({ name: o.name, words: o.words, facts: () => o.facts(), run: () => run(o) })),
     }));
   });
 }

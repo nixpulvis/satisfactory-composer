@@ -275,6 +275,24 @@ carries(
   check(out() === 90, `a rate for the output: ${out()}`);
 }
 
+// What fills a container, and the upload speed of a depot, are the same behind mergers and splitters.
+{
+  const one = mine("normal", "MinerMk1", { limit: 1, clock: 1 }),
+    p = plan({ a: one, b: one, m: { of: MERGER }, k: { of: STORAGE, fills: { [ORE]: 20 } }, t: { of: SPLITTER }, x: smelter(makes(30)), y: smelter(makes(30)) }, [
+      "a > m",
+      "b > m",
+      "m > k",
+      "k > t",
+      "t > x",
+      "t > y",
+    ]),
+    { flows } = work(p, sources),
+    [a, b, m, k, x, y] = p.links.map((l) => Math.round(flows[l.id] * 100) / 100);
+  check(a + b === 80 && m === 80 && k === 60 && x === 30 && y === 30, `a container that fills behind a merger: ${[a, b, m, k, x, y]}`);
+  const q = plan({ a: one, t: { of: SPLITTER }, d: { of: DEPOT }, s: { of: SINK } }, ["a > t", "t > d", "t > s"]);
+  carries("a depot behind a splitter", q, [60, 15, 45]);
+}
+
 // A second end for what Any Undefined sends on shares it, and takes nothing away. In the screens of the user, that was Iron Ore beside Caterium Ore.
 {
   const start = (more = {}) => {
