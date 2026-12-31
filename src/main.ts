@@ -3477,7 +3477,10 @@ function addFill(fields: Element, p: Place, item: string) {
       {
         check: (v) =>
           !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v > (p.asks?.[item] ?? Infinity) ? `Only ${rateText(item, p.asks![item])} comes in.` : undefined,
-        props: { placeholder: number(now), title: "How much stays here to fill it, on top of what goes on, which comes first. Leave it empty to keep only what is left over." },
+        props: {
+          placeholder: number(now),
+          title: "How much stays here to fill it, on top of what goes on. The rates that you set after it come first. Leave it empty to keep only what is left over.",
+        },
       },
     );
   fields.append(field("Fill", withUnit(input, unit(item).trim()), true));

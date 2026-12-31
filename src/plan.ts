@@ -300,15 +300,25 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
     /** Who gets an item that a place has left over. */
     usersOf = (p: Place, item: string) =>
       s.spare[p.id][item] > 0.01 && !leaves(p, item) ? plan.links.filter((l) => l.from === p.id && l.item === item && !toSink(plan, sources, l)).map((l) => l.to) : [],
-    /** What fills a container. Nobody can stop its output, thus this comes after all others. */
+    /** What fills a container. Nobody can stop its output, thus this comes after all rates that the person set. */
     fillers = new Set(asks.filter((q) => past.fills.includes(q.place)).map((q) => q.id)),
     /** The depots at the output of a container that fills. They come before that, and get only what is there, thus they are never a problem. */
     depots = new Set(asks.filter((q) => past.before.has(`${q.place} ${q.item}`)).map((q) => q.id)),
-    s = solve(
-      all.map((q) => (fillers.has(q.id) || depots.has(q.id) ? { ...q, goal: undefined } : q)),
-      links,
-      caps,
-    ),
+    /** The ends without a number of the person. They grow with what is there, thus they come after what fills a container. */
+    free = new Set(places.filter((p) => p.goal?.most && p.limit === undefined && !slow.has(p.id)).map((p) => p.id)),
+    ranked = filling && fillers.size > 0 && free.size > 0,
+    /** Solve without the ends that come later. Those in filled get what they have there. */
+    start = (later: Set<string>, filled = new Map<string, number>()) =>
+      solve(
+        all.map((q) => {
+          const run = filled.get(q.id) ?? 0;
+          if (run > 1e-6) return { ...q, goal: { item: q.id, rate: q.piece.net[q.id] * run } };
+          return fillers.has(q.id) || depots.has(q.id) || later.has(q.id) ? { ...q, goal: undefined } : q;
+        }),
+        links,
+        caps,
+      ),
+    s = start(ranked ? free : new Set()),
     // Where a set output also goes to a sink, or out of an outpost, it makes all of that output, after the ends of the plan have what they get without that.
     toSinks = places.filter(
       (p) =>
@@ -343,12 +353,27 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
   };
   const fillNow = (some: string[]) => some.length && again(new Map(some.map((id) => [id, id])), new Map(), new Map(some.map((id) => [id, 1]))),
     ownerOf = (id: string) => past.ownerOf(asks.find((q) => q.id === id)!.place);
-  fillNow([...depots]);
-  // Of several containers in a row, the last one fills first, because the others bring that on.
-  for (let rest = [...fillers].filter((id) => filling && !past.blocked.has(asks.find((q) => q.id === id)!.place)); rest.length;) {
-    const last = rest.filter((a) => !rest.some((b) => comesAfter(real, ownerOf(a), ownerOf(b)) && !comesAfter(real, ownerOf(b), ownerOf(a))));
-    fillNow(last);
-    rest = rest.filter((id) => !last.includes(id));
+  /** Fill the containers after some of the depots. */
+  const fillAll = (first: string[]) => {
+    fillNow(first);
+    // Of several containers in a row, the last one fills first, because the others bring that on.
+    for (let rest = [...fillers].filter((id) => filling && !past.blocked.has(asks.find((q) => q.id === id)!.place)); rest.length;) {
+      const last = rest.filter((a) => !rest.some((b) => comesAfter(real, ownerOf(a), ownerOf(b)) && !comesAfter(real, ownerOf(b), ownerOf(a))));
+      fillNow(last);
+      rest = rest.filter((id) => !last.includes(id));
+    }
+  };
+  // A depot comes before what fills its container, but only if the ends without a number leave it that. Otherwise the container fills first, too.
+  for (let first = [...depots]; ;) {
+    fillAll(first);
+    if (!ranked) break;
+    const had = new Map(first.map((id) => [id, s.runs[id]]));
+    Object.assign(s, start(new Set(), new Map([...fillers].map((id) => [id, s.runs[id]]))));
+    fillNow([...depots]);
+    const stay = first.filter((id) => s.runs[id] > had.get(id)! - 1e-6);
+    if (stay.length === first.length) break;
+    first = stay;
+    Object.assign(s, start(free));
   }
   for (const id of fillers) s.reached[id] = s.runs[id];
   for (const id of depots) s.reached[id] = 1;
@@ -450,7 +475,7 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
             )}`,
       ),
       ...gates.map((g) => `${outpostName(g)} ${g.out ? "sends out" : "takes in"} only ${number(g.rate)}${unit(g.item)} of ${itemName(g.item)}`),
-      ...stores.map((h) => `${of(h.place).name} takes in only ${number(h.rate)}${unit(h.item)} of ${itemName(h.item)}`),
+      ...stores.map((h) => `${h.place === own?.id ? "it" : of(h.place).name} takes in only ${number(h.rate)}${unit(h.item)} of ${itemName(h.item)}`),
     ],
     tight = gates.flatMap((g): Result["tight"] => {
       const need = Math.max(...low.map((q) => q.needs.get(g.id) ?? 0)),
@@ -571,7 +596,7 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
         most = p.asks?.[item],
         end = asks.find((q) => q.item === item && q.place !== p.id && past.ownerOf(q.place) === p.id),
         it = end && low.find((q) => q.id === end.id),
-        why = it ? reasons(it) : [];
+        why = it ? reasons(it, p) : [];
       if (stays > rate * 0.999) continue;
       problems.push({
         place: p.id,

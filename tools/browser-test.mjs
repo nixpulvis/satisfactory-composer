@@ -2741,7 +2741,7 @@ await Promise.all([
     check("storage: an industrial one has a depot on top and another connection", (await on()) && (await saved()).links.length === 3);
     await page.keyboard.press("Escape");
     await large.locator(".name").click({ button: "right" });
-    // What goes on comes first, and what fills it is only what is left.
+    // A machine without a number gets what is left after this. A rate that is set comes first, and so does the depot then.
     const fill = async (v) => {
         await page.fill("#fill-Desc_IronIngot", v);
         await page.press("#fill-Desc_IronIngot", "Tab");
@@ -2749,13 +2749,16 @@ await Promise.all([
       },
       foot = () => large.locator(".foot").innerText();
     await fill("20");
-    check("storage: what goes on takes all, thus nothing fills it", /180\/min\s*0 of 20\/min fill/.test(await foot()) && /180/.test(await large.locator(".end.out").innerText()));
-    check("storage: the field says so", /Only 0\/min is left/.test(await page.locator("#asks").innerText()));
+    check("storage: it fills before a machine without a number", /180\/min\s*20\/min fill/.test(await foot()) && /160/.test(await large.locator(".end.out").innerText()));
     await page.keyboard.press("Escape");
     await page.locator(".card", { hasText: "Constructor: Iron Plate" }).locator(".name").click({ button: "right" });
     await page.fill("#goal", "80");
     await page.press("#goal", "Tab");
     await placed(page);
+    await page.keyboard.press("Escape");
+    await large.locator(".name").click({ button: "right" });
+    check("storage: what goes on takes all, thus nothing fills it", /180\/min\s*0 of 20\/min fill/.test(await foot()));
+    check("storage: the field says so", /Only 0\/min is left/.test(await page.locator("#asks").innerText()));
     await page.keyboard.press("Escape");
     await depot.locator(".name").click({ button: "right" });
     await page.selectOption("#upload", "30");

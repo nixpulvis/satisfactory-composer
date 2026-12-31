@@ -84,12 +84,12 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
   );
   r = work(plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 60 } }), u: plates(36) }, lines), sources);
   check(
-    r.problems.some((q) => q.text.endsWith("fills with only 6 of 15/min of Iron Ingot, because it takes in only 60/min.")),
+    r.problems.some((q) => q.text.endsWith("fills with only 6 of 15/min of Iron Ingot, because it takes in only 60/min of Iron Ingot.")),
     `why it fills with less: ${r.problems.map((q) => q.text)}`,
   );
   // Another way to the user makes room to fill a container. That takes nothing from the user, and the container with a rate says what it lacks.
   const ways = { a: { of: INGOT, limit: 3.5 }, b: { of: INGOT }, c: { of: STORAGE, asks: { [INGOT]: 100 } }, u: { of: PLATE } };
-  r = carries("filling past an input", plan({ ...ways, d: { of: STORAGE, fills: { [INGOT]: 20 } } }, ["a > c", "a > d", "c > u", "d > u", "b > u"]), [85, 20, 85, 0, 20]);
+  r = carries("filling past an input", plan({ ...ways, d: { of: STORAGE, fills: { [INGOT]: 20 } } }, ["a > c", "a > d", "c > u", "d > u", "b > u"]), [85, 20, 85, 0, 15]);
   check(
     r.problems.some((q) => q.place === "c" && q.text === "Storage Container gets only 85 of 100/min of Iron Ingot."),
     `an input gets less: ${r.problems.map((q) => q.text)}`,
@@ -100,9 +100,13 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
   carries("filling, with a rate for all", plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 100 } }), u: plates(40) }, lines), [100, 60]);
   r = carries("filling, with a rate that is too low", plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 60 } }), u: plates(40) }, lines), [60, 60]);
   check(r.problems.filter((q) => !q.tight).length === 1 && r.problems.some((q) => q.place === "c"), `filling, with a rate that is too low: ${r.problems.map((q) => q.text)}`);
-  // The output comes first, also to one that has no number.
+  // The rates that the person set after it come first. One that has no number gets what is left.
   carries("filling, with too few machines", plan({ m: { of: INGOT, limit: 2.2 }, c: box(), u: plates(40) }, lines), [66, 60]);
-  carries("filling, and what goes on takes all", plan({ m: { of: INGOT, limit: 6 }, c: box(), u: { of: PLATE } }, lines), [180, 180]);
+  carries("filling, and what goes on would take all", plan({ m: { of: INGOT, limit: 6 }, c: box(), u: { of: PLATE } }, lines), [180, 165]);
+  const open = { d: { of: DEPOT }, u: { of: PLATE } };
+  r = carries("filling before one without a number", plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 100 } }), ...open }, ["m > c", "c > d", "c > u"]), [100, 0, 85]);
+  check(!r.problems.length, `filling before one without a number: ${r.problems.map((q) => q.text)}`);
+  carries("filling with less than a depot takes", plan({ m: { of: INGOT, limit: 0.5 }, c: box(), ...open }, ["m > c", "c > d", "c > u"]), [15, 0, 0]);
   carries("filling, and what goes on has no number", plan({ m: { of: INGOT }, c: box(), u: { of: PLATE } }, lines), [45, 30]);
   carries("filling beside another user", plan({ m: { of: INGOT, limit: 2 }, c: box(), u: plates(20), v: plates(18) }, [...lines, "m > v"]), [33, 30, 27]);
   carries("filling, and a depot with a rate", plan({ m: { of: INGOT, limit: 1 }, c: box(), d: { of: DEPOT, asks: { [INGOT]: 25 } } }, ["m > c", "c > d"]), [30, 25]);

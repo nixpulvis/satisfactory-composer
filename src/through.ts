@@ -54,8 +54,6 @@ function withFills(plan: Plan, sources: Sources): { plan: Plan; owner: Map<strin
       const { fills, ...rest } = p,
         { asks: _, sends: __, ...bare } = rest;
       for (const [item, rate] of Object.entries(fills)) {
-        // With a rate for all that comes in, what does not go on stays here already.
-        if (p.asks?.[item]) continue;
         const id = `fill ${p.id} ${item}`,
           depots = plan.links.filter((l) => l.from === p.id && l.item === item && toSink(plan, sources, l)).map((l) => plan.places.find((q) => q.id === l.to)!);
         if (depots.some((q) => q.source !== DEPOT) || (isOpen(plan, p, item) && !hasRate(plan, p, item))) blocked.add(id);

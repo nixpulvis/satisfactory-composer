@@ -1,5 +1,5 @@
 // Random factories with containers that fill, depots, sinks and outposts with rates: nothing comes from nowhere or gets lost, no depot takes more than it
-// uploads, and what fills a container takes nothing from who uses the items. For more of them: COUNT=10000 SEED=2 node checks/filling.mjs
+// uploads, and what fills a container takes nothing from the rates that are set. For more of them: COUNT=10000 SEED=2 node checks/filling.mjs
 import { sendOut } from "../src/outposts.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { connect, giveWork, work } from "../src/plan.ts";
@@ -23,6 +23,9 @@ function random() {
 const pick = (list) => list[Math.floor(random() * list.length)],
   maybe = (part) => random() < part,
   many = (n) => Math.floor(random() * n);
+
+/** If the person set nothing at the end of a line. */
+const isFree = (q) => q.goal?.most && q.limit === undefined;
 
 function factory() {
   const items = maybe(0.4) ? [INGOT, COPPER] : [INGOT],
@@ -110,15 +113,23 @@ for (let n = 0; n < COUNT; n++) {
     }
   }
   if (!p.places.some((q) => q.fills)) continue;
+  // A machine without a number gets only what the containers leave that it takes from.
+  for (const q of p.places)
+    for (const [item, rate] of Object.entries(q.fills ?? {})) {
+      if (!isFed(q.id, item) || sum("to", q.id, item) - out(q, item) > rate - 0.1) continue;
+      if (r.problems.some((o) => o.place === q.id && o.text.includes("can't fill"))) continue;
+      const free = p.links.find((l) => l.from === q.id && l.item === item && r.flows[l.id] > 0.1 && isFree(p.places.find((u) => u.id === l.to)));
+      say(!free, `${free?.to} takes what should fill ${q.id}`);
+    }
   const plain = JSON.parse(text);
   for (const q of plain.places) delete q.fills;
   giveWork(plain, sources);
   const before = work(plain, sources);
   // Where there is too little for the set rates of the containers, those can share it in another way.
   if (before.problems.length && p.places.some((q) => q.asks)) continue;
-  // Machines that have no number can share the same amount in another way.
+  // The set rates come first.
   for (const item of items) {
-    const total = (runs) => p.places.reduce((all, q) => all + (q.source === users[item] ? runs[q.id] : 0), 0);
+    const total = (runs) => p.places.reduce((all, q) => all + (q.source === users[item] && !isFree(q) ? runs[q.id] : 0), 0);
     say(total(r.runs) > total(before.runs) - 1e-3, `what fills a container takes from those that use ${item}: ${total(before.runs)} to ${total(r.runs)}`);
   }
 }
