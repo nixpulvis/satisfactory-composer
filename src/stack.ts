@@ -89,11 +89,11 @@ export const marksIn = (s: Source, stack: Stack, copy: number, rate: (port: Port
   );
 /** The marks that the belts and the pipes between the lanes and the machines need. All copies have the same. */
 export function innerMarks(s: Source, itemAt: (port: Port) => string | undefined, speed: number): Map<string, number> {
-  const flows = s.factory.analysis.ratesWith(itemAt),
+  const flows = s.factory.analysis.flowsWith(itemAt),
     lanes = new Set(lanesIn(s).flatMap(({ lines }) => [...lines]));
   return new Map(
     s.factory.buildings.flatMap((b) =>
-      flows.get(b.id) && speed > 0 && !lanes.has(b.id) ? [[b.id, beltMark(Math.abs(flows.get(b.id)!) * speed, b.type.startsWith("Pipeline"))] as const] : [],
+      flows.get(b.id)?.perMinute && speed > 0 && !lanes.has(b.id) ? [[b.id, beltMark(Math.abs(flows.get(b.id)!.perMinute) * speed, b.type.startsWith("Pipeline"))] as const] : [],
     ),
   );
 }

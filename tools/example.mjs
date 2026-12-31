@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { readBlueprint, usualPaint } from "satisfactory-engine/blueprint";
+import { usualPaint } from "satisfactory-engine/blueprint";
 import { Factory } from "satisfactory-engine/factory";
 
 const GUIDE_DIR = path.resolve(process.argv[2] ?? "../satisfactory-guide"),
@@ -42,7 +42,7 @@ const PLANTS = [
   { id: "fuel-generator", name: "Fuel Generator", gens: 1, of: GEN.fuel },
 ].map((g) => {
   const file = fs.readFileSync(path.join(GUIDE_DIR, "blueprints/general", g.name + ".sbp")),
-    b = readBlueprint(g.name, new Uint8Array(file).buffer),
+    b = Factory.read(g.name, new Uint8Array(file).buffer),
     round = (v) => (typeof v === "number" ? +v.toFixed(4) : Array.isArray(v) ? v.map(round) : v),
     // The ids of a file are different each time that somebody saves it.
     ids = new Map(b.buildings.map((q, i) => [q.id, `${g.id} ${i}`]));

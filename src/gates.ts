@@ -1,10 +1,15 @@
 // The rates that a person sets for what goes in and out of an outpost, as the solver of the library takes them.
-import type { Cap, Link, Stop } from "satisfactory-engine/plan";
-import { outOf, pathTo, placesIn, shownAs, type Level } from "./outposts.ts";
-import { HANDFUL, stepsOf } from "./through.ts";
-import { ownSign, type Sign } from "./signs.ts";
+import type { NodeOptions } from "satisfactory-engine/factory";
+import type { Cap, Link, Piece } from "satisfactory-engine/plan";
+import { outOf, pathTo, placesIn, type Level } from "./outposts.ts";
+import { stepsOf } from "./through.ts";
 import type { Joint, Place, Plan, Sources } from "./plan.ts";
 
+/** Something in the plan for the solver: what one copy of it does, and what the person asks of it. */
+export interface PlanNode extends NodeOptions {
+  id: string;
+  piece: Pick<Piece, "net"> & Partial<Pick<Piece, "ports">>;
+}
 /** A rate of a person. */
 export interface Gate {
   id: string;
@@ -57,8 +62,8 @@ export const hasMost = (plan: Plan, p: Place, item: string) => pathTo(plan, p.in
  * What the rates mean for the solver. An output where nothing is connected outside is an end of its own, which needs all of its rate. Each other
  * rate is the most that its connections carry together.
  */
-export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => boolean, isOpen: (p: Place, item: string) => boolean, runs: (p: Place) => boolean) {
-  const stops: Stop[] = [],
+export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => boolean, isOpen: (p: Place, item: string) => boolean) {
+  const stops: PlanNode[] = [],
     links: Link[] = [],
     caps: Cap[] = [],
     /** For a rate that goes through at least: sinks can take what the machines there do not need. Each is a stop of its own, with its connections. */
@@ -85,9 +90,8 @@ export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => 
       // The ends of the outposts around this one take from it too.
       ends = links.filter((l) => out && l.item === item && own.has(l.from));
     if (!out) {
-      const rest = all.filter((p) => net(p, item) < 0 && runs(p) && (isOpen(p, item) || !plan.links.some((l) => l.to === p.id && l.item === item)));
-      if (crossing.length || rest.length)
-        caps.push({ id, rate: most, least, links: [...idsOf(g, crossing), ...(least ? takersFor(g, crossing) : [])], rest: rest.map((p) => ({ stop: p.id, item })) });
+      const rest = all.filter((p) => net(p, item) < 0 && (isOpen(p, item) || !plan.links.some((l) => l.to === p.id && l.item === item)));
+      if (crossing.length || rest.length) caps.push({ id, rate, links: crossing.map((l) => l.id), rest: rest.map((p) => ({ node: p.id, item })) });
       continue;
     }
     // Without one that runs, because of a standby, nothing goes out, and that is no problem.
@@ -96,13 +100,7 @@ export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => 
     if (sign === "<" || ends.length || crossing.some((l) => !toSink(l))) {
       // What is left goes out too, unless a sink in here takes it.
       const rest = makers.filter((p) => !plan.links.some((l) => l.from === p.id && l.item === item && own.has(l.to) && toSink(l)));
-      caps.push({
-        id,
-        rate: most,
-        least,
-        links: [...idsOf(g, crossing), ...ends.map((l) => l.id), ...(least ? takersFor(g, crossing) : [])],
-        rest: rest.map((p) => ({ stop: p.id, item })),
-      });
+      caps.push({ id, rate, links: [...crossing, ...ends].map((l) => l.id), rest: rest.map((p) => ({ node: p.id, item })) });
       continue;
     }
     const sent = makers.filter((p) => outOf(plan, p, item).some((o) => o.id === outpost)),

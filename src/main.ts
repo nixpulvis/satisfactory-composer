@@ -1,7 +1,7 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-engine/viewer.css";
-import { LAYERS, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added } from "satisfactory-engine/blueprint";
+import { LAYERS, fromDrop, fromInput, kindOf, markOf, type Added } from "satisfactory-engine/blueprint";
 import type { Factory } from "satisfactory-engine/factory";
 import {
   MATERIALS,
@@ -36,8 +36,6 @@ import {
   isFluid,
   isGenerator,
   linkTo,
-  minutesFor,
-  perMinute,
   piecePower,
   pieceShards,
   planIn,
@@ -550,7 +548,7 @@ const allOffers = (search: boolean): Offer[] => [
   ...RAW.map(mineOffer),
   // Add has a heading for each machine.
   ...MACHINES.flatMap(({ name, recipes }) => recipes.map((r) => ({ ...recipeOffer(r, name), title: name }))),
-  sinkOffer(`Up to ${perMinute(mostOn(false, maxBelt(plan)), false)} leftover parts`, "points for coupons"),
+  sinkOffer(`Up to ${number(BELTS.at(-1)!)}/min leftover parts`, "points for coupons"),
   ...storageOffers("Leftover parts, or a rate that you set"),
   ...junctionOffers(),
   elevatorOffer(),
@@ -1650,7 +1648,7 @@ function shapeAs(key: string, make: () => Factory) {
     const m = new Model(document.createElement("div"));
     const factory = make(),
       own: Parts = new Map();
-    drawBlueprint(m, factory.toBlueprint());
+    factory.draw(m);
     for (const b of factory.buildings) {
       const path = b.path ?? (b.top && [[0, 0, 0] as Vec3, b.top]);
       if (path && /^(Conveyor|Pipeline)/.test(b.type)) addPart(own, lineKey(b.type.startsWith("Pipeline"), markOf(b)), lengthOf(path));

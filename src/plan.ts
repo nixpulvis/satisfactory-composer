@@ -1,21 +1,7 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
 import { Network, type Factory } from "satisfactory-engine/factory";
-import {
-  MOST_CLOCK,
-  copiesOf,
-  isFluid,
-  markFor,
-  number,
-  piecePower,
-  sinkPoints,
-  type Goal,
-  type Piece,
-  type Port,
-  type Solution,
-  type Stop,
-} from "satisfactory-engine/plan";
-import { isEnough, maxBelt, mostOn } from "./belts.ts";
-import { asksOut, gatesIn, hasMost, hasRate, solverGates, timesThrough, type Gate } from "./gates.ts";
+import { BELTS, MOST_CLOCK, PIPES, copiesOf, isFluid, markFor, number, piecePower, sinkPoints, type Goal, type Piece, type Port, type Solution } from "satisfactory-engine/plan";
+import { gatesIn, hasRate, solverGates, type Gate, type PlanNode } from "./gates.ts";
 import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
 import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from "./junctions.ts";
 import { recipeOf } from "./machines.ts";
@@ -502,7 +488,7 @@ function solved(
     all = [...stops, ...extra.stops, ...asks.map(({ id, item, rate }) => ({ id, piece: { net: { [item]: -rate, [id]: rate } }, goal: { item: id, rate } }))],
     network = new Network({ nodes: all.map(({ id, piece }) => ({ id, ...piece })), links }),
     /** The goals and the limits for the network. Each step below solves with others. */
-    asked = (some: Omit<Stop, "piece">[]) => ({ stops: Object.fromEntries(some.map((q) => [q.id, q])), caps, mixes, last }),
+    asked = (some: Omit<PlanNode, "piece">[]) => ({ nodes: Object.fromEntries(some.map((q) => [q.id, q])), caps, mixes, last }),
     /** Who gets an item that a place has left over. */
     usersOf = (p: Place, item: string) =>
       s.spare[p.id][item] > 0.01 && !leaves(p, item) ? plan.links.filter((l) => l.from === p.id && l.item === item && !toSink(plan, sources, l)).map((l) => l.to) : [],
@@ -610,7 +596,7 @@ function solved(
   if (sunk.size) againInTurn(new Map([...sunk, ...set]), new Map(over.map((p) => [p.id, s.runs[p.id]])));
   const through = (id: string) => {
       const cap = extra.caps.find((c) => c.id === id);
-      return cap ? Math.min(cap.rate, s.through(cap)) : (s.reached[id] ?? 0) * gates.find((g) => g.id === id)!.rate;
+      return cap ? Math.min(cap.rate, s.throughCap(cap)) : (s.reached[id] ?? 0) * gates.find((g) => g.id === id)!.rate;
     },
     now = new Map(gates.map((g) => [g.id, through(g.id)]));
   /** How much of what comes to a sink with a rate of its own is over that. */

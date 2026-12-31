@@ -1575,7 +1575,7 @@ await Promise.all([
       original = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
       factory = Factory.read(name, original),
       machines = factory.buildings.filter((b) => b.type === "AssemblerMk1"),
-      { sbp } = factory.withSettings(new Map(machines.map((b) => [b.id, { somersloops: 2 }]))).toFiles({ original });
+      { sbp } = factory.withSettings(new Map(machines.map((b) => [b.id, { somersloops: 2 }]))).write({ original });
     await page.setInputFiles("#file", { name: name + ".sbp", mimeType: "", buffer: Buffer.from(sbp) });
     await page.locator(".choices button", { hasText: name }).first().click();
     await placed(page);
