@@ -25,7 +25,7 @@ import {
   tradeOf,
 } from "../src/outposts.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
-import { connect, fill, giveWork, makersOf, newId, work } from "../src/plan.ts";
+import { connect, dropRates, fill, giveWork, makersOf, newId, work } from "../src/plan.ts";
 import { setRate } from "../src/gates.ts";
 import { DEPOT, SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { space } from "../src/stack.ts";
@@ -419,9 +419,27 @@ for (const o of [inner, other, outer, inner])
   const few = work(p, sources);
   check(few.problems.some((q) => q.place === box.id && q.short) && few.short.some((q) => q.id === box.id), "nothing says that a storage gets too little");
   delete smelter.limit;
-  p.links = p.links.filter((l) => l.item !== ROD);
+  // A copy without its connections keeps the rates, which count for nothing until something is connected.
+  box.fills = { [INGOT]: 5 };
+  const before = work(p, sources),
+    [twin] = paste(p, copyOf(p, [box.id]), undefined, newId);
+  dropRates(p, p.links);
   giveWork(p, sources);
-  check(Object.keys(box.asks).join() === INGOT, "a storage asks for what is not connected");
+  const now = work(p, sources);
+  check(JSON.stringify([twin.asks, twin.fills]) === JSON.stringify([box.asks, box.fills]), "a copy of a storage loses its rates");
+  check(
+    p.places.every((q) => q === twin || near(now.runs[q.id], before.runs[q.id])) && !now.problems.some((q) => q.place === twin.id && !q.tight),
+    "a copy of a storage changes the numbers before something is connected",
+  );
+  connect(p, sources, smelter, twin, INGOT);
+  giveWork(p, sources);
+  check(near(got(work(p, sources), twin, INGOT), 20), "the rate of a copy does not count with a connection");
+  // A rate goes away with its connection.
+  const old = p.links;
+  p.links = p.links.filter((l) => l.item !== ROD && l.to !== twin.id);
+  dropRates(p, old);
+  check(Object.keys(box.asks).join() === INGOT, "a storage asks for what is not connected any more");
+  check(Object.keys(twin.asks).join() === ROD && !twin.fills, "a copy keeps the wrong rates");
 }
 // A sink asks for a rate of an item, for points, or for both.
 {

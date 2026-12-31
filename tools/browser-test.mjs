@@ -3606,6 +3606,18 @@ await Promise.all([
         /Iron Plate\s+20\/min/.test(await sink.innerText()) &&
         !/The rates that are set/.test(await page.locator("#chosen").innerText()),
     );
+    // A copy without its connection keeps what the person set, also after a reload.
+    await set("#points", "300");
+    await page.keyboard.press("Escape");
+    await sink.locator(".name").click();
+    await copyHere(page);
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+    await placed(page);
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+    const sinks = (await saved()).places.filter((p) => p.source === "sink");
+    check(`points: a copy keeps the points and the rates: ${JSON.stringify(sinks)}`, sinks.length === 2 && sinks.every((p) => p.points === 300 && p.asks?.Desc_IronPlate === 20));
+    check("points: a copy shows them", /0 of 20\/min/.test(await sink.last().innerText()));
   }),
   visit("any item", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card, clear, shut } = toolsOf(page),
