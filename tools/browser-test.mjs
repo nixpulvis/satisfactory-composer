@@ -1048,7 +1048,6 @@ await Promise.all([
       await half(page, "Build");
       const texts = (await page.locator("#changes li").allTextContents()).join(" / ");
       check(`ends: says which input comes in at the other end: ${texts}`, /Wire in[^/]*other end/.test(texts) && !/Steel Pipe in[^/]*other end/.test(texts));
-      if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
     },
   ),
   // A long row: the belts near its opening are faster than those of the file, and the details say which ones.
@@ -1837,6 +1836,39 @@ await Promise.all([
     await put("#goal", "");
     await put("#clock", "");
     check(`impossible: and back: ${await rate()}`, (await rate()).startsWith("|10|"));
+  }),
+  visit("reflow one", "", { width: 1400, height: 900 }, async (page) => {
+    const { saved } = toolsOf(page),
+      shows = () => page.locator("#reflow").isVisible(),
+      values = () => page.locator(".stack input").evaluateAll((l) => l.map((i) => i.value || i.placeholder).join());
+    await page.click("#add");
+    await page
+      .locator(".choices button:visible", { hasText: /^Iron Ingot/ })
+      .first()
+      .click();
+    await placed(page);
+    check("reflow one: not for a single copy", !(await shows()));
+    await openDetails(page);
+    await page.fill("#limit", "20");
+    await page.press("#limit", "Tab");
+    await placed(page);
+    check("reflow one: for many copies of one blueprint", await shows());
+    const all = [];
+    for (const v of ["4", "2", "1", "0"]) {
+      await setSpread(page, v);
+      await placed(page);
+      all.push(await values());
+    }
+    check(`reflow one: each step has its own rows: ${all.join(" / ")}`, all[0] === "1,20,1" && all.slice(1).every((v) => v !== all[0]) && /,[2-9]$/.test(all[3]));
+    await page.click("#undo");
+    await placed(page);
+    check("reflow one: Undo", (await values()) === all[2]);
+    await page.fill("#rows", "1");
+    await page.press("#rows", "Tab");
+    await placed(page);
+    await page.click("#arrange");
+    await placed(page);
+    check("reflow one: the rows of the person stay", (await saved()).places[0].stack.rows === 1 && !(await saved()).places[0].stack.auto);
   }),
   visit("layout", "", {}, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
