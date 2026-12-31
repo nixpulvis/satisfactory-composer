@@ -3817,9 +3817,9 @@ function priorityDetails(p: Place): Node[] {
     el("h2", {}, sourceOf(p).name),
     el("p", { className: "soft" }, sinkText(p.id)),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
-    el("h3", {}, "Priority"),
-    el("div", { className: "fields" }, ...inputs),
     ...(items.length ? [el("h3", {}, "Outputs"), el("ul", { className: "items", id: "sent" }, ...items.map((item) => itemRow(p, item, true, sentFrom(p.id, item))))] : []),
+    el("h3", {}, "Inputs"),
+    el("div", { className: "fields" }, ...inputs),
     layoutPart(p),
     placeButtons(p),
   ];
