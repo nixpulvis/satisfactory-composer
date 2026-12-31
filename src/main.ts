@@ -2155,7 +2155,7 @@ function resourceLineShape(model: Model, s: ResourceLine, on: boolean) {
           : box(g, { size: [w, h, long], at: [x0 + side, y, mid], material: m, edges: true });
     for (let d = 0; d < s.decks; d++) {
       part(1, s.y + d * DECK.up, 0, DECK.wide, MATERIALS.slab);
-      for (const side of [0.5 - half, half - 0.5]) part(0.6, s.y + d * DECK.up + 1.2, side, 0.6, on ? MATERIALS.light : MATERIALS.orange);
+      for (const side of [0.5 - half, half - 0.5]) part(0.6, s.y + d * DECK.up + 1.2, side, 0.6, on ? MATERIALS.light : MATERIALS.primary);
     }
   });
   for (const {
@@ -2163,8 +2163,8 @@ function resourceLineShape(model: Model, s: ResourceLine, on: boolean) {
     along,
   } of s.legs) {
     for (const side of [1 - half, half - 1])
-      box(g, { size: [1, top, 1], at: [x + (along === "z" ? side : 0), top / 2, z + (along === "x" ? side : 0)], material: MATERIALS.slate, edges: true });
-    box(g, { size: [along === "z" ? DECK.wide : 1.2, 0.8, along === "x" ? DECK.wide : 1.2], at: [x, s.y - 0.9, z], material: MATERIALS.slate, edges: true });
+      box(g, { size: [1, top, 1], at: [x + (along === "z" ? side : 0), top / 2, z + (along === "x" ? side : 0)], material: MATERIALS.secondary, edges: true });
+    box(g, { size: [along === "z" ? DECK.wide : 1.2, 0.8, along === "x" ? DECK.wide : 1.2], at: [x, s.y - 0.9, z], material: MATERIALS.secondary, edges: true });
   }
   // The hypertube in the middle of the top deck, with its supports, and the power line at one side.
   const y = top + DECK.tube,
@@ -2178,7 +2178,7 @@ function resourceLineShape(model: Model, s: ResourceLine, on: boolean) {
       box(g, {
         size: along === "x" ? size : [size[2], size[1], size[0]],
         at: [x + (along === "z" ? side : 0), height, z + (along === "x" ? side : 0)],
-        material: MATERIALS.slate,
+        material: MATERIALS.secondary,
         edges: true,
       });
     for (const side of [0.5 - half, half - 0.5]) beam([0.6, DECK.tube - 1.7, 0.6], [side, top + 0.5 + (DECK.tube - 1.7) / 2]);
