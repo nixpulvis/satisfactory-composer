@@ -167,7 +167,7 @@ select {
   margin-inline: 4px;
 }
 /* The person moves a tab, and the others make place. */
-.tab .plan-name {
+.tab button {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
@@ -176,7 +176,7 @@ select {
   transition: transform 0.15s;
 }
 .moving,
-.moving .plan-name {
+.moving button {
   cursor: grabbing;
 }
 .tab.held {

@@ -2294,6 +2294,22 @@ await Promise.all([
     await page.mouse.move(q.x + 20, q.y + 20, { steps: 3 });
     await page.mouse.up();
     check("move tabs: a short way changes nothing", (await names()) === "Plan 3,Plan 2,Plan 1" && (await open()) === "Plan 3");
+    // By the ×, and with the text of the page selected, which the browser would drag itself.
+    const cross = async (name, x) => {
+      const q = await page.locator(`[aria-label="Close ${name}"]`).boundingBox();
+      await page.mouse.move(q.x + 15, q.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(x, q.y + 20, { steps: 5 });
+      await page.mouse.up();
+    };
+    await cross("Plan 1", first.x);
+    check("move tabs: the × moves a tab too, and does not close it", (await names()) === "Plan 1,Plan 3,Plan 2");
+    await page.evaluate(() => getSelection().selectAllChildren(document.body));
+    await grab("Plan 1");
+    await page.mouse.move(590, 20, { steps: 5 });
+    await page.mouse.up();
+    check("move tabs: also while text of the page is selected", (await names()) === "Plan 3,Plan 2,Plan 1");
+    await page.evaluate(() => getSelection().removeAllRanges());
     await page.reload();
     check("move tabs: a reload keeps the order", (await names()) === "Plan 3,Plan 2,Plan 1" && (await open()) === "Plan 3");
     await page.click(".tab [aria-current]");

@@ -35,7 +35,7 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
     renaming = false,
     /** The person has a tab in the hand. Until they let go, the elements stay as they are. */
     moving = false,
-    /** The last press moved a tab, thus it does not open it. */
+    /** The last press moved a tab, thus it does not open or close it. */
     moved = false,
     /** The browser did not keep the plan, and the person knows it. */
     told = false;
@@ -240,7 +240,9 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
         if (t === now) rename(t);
         else choose(t);
       };
-      x.onclick = () => close(t);
+      x.onclick = (e) => {
+        if (!moved || !e.detail) close(t);
+      };
       x.title = x.ariaLabel = "Close " + t.name;
     }
     if (now) nodes.get(now.id)?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -249,7 +251,8 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
   function drag(e: PointerEvent, id: string) {
     if (moving) return;
     moved = false;
-    if (e.button || !(e.target as Element).closest(".plan-name")) return;
+    // In the field of a rename, a drag chooses text.
+    if (e.button || (e.target as Element).closest("input")) return;
     const mouse = e.pointerType === "mouse",
       node = nodes.get(id)!;
     let hold = 0,
@@ -318,7 +321,7 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
         node.classList.remove("held");
         for (const s of spots) s.n.style.transform = "";
         const at = box.scrollLeft,
-          focused = node.contains(document.activeElement),
+          focused = node.contains(document.activeElement) && (document.activeElement as HTMLElement),
           t = tabs.find((t) => t.id === id);
         if (t && to !== from && !stopped) {
           // Another window can change the list in the meantime, thus the place is in front of a tab, and not a number.
@@ -330,10 +333,12 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
         } else show();
         // The tab stays below the pointer, also if the open one is not in sight.
         box.scrollLeft = at;
-        if (focused) node.querySelector<HTMLElement>(".plan-name")?.focus({ preventScroll: true });
+        if (focused) focused.focus({ preventScroll: true });
       },
     );
   }
+  // If the text of the page is selected, the browser would drag that text instead of the tab.
+  box.addEventListener("dragstart", (e) => e.preventDefault());
   // The finger that has a tab does not scroll, and a long press opens no menu.
   box.addEventListener("touchmove", (e) => moving && e.preventDefault(), { passive: false });
   box.addEventListener("contextmenu", (e) => moving && e.preventDefault());
