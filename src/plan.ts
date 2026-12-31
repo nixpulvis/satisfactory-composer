@@ -53,7 +53,7 @@ import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
 import { LEAST } from "./strands.ts";
 import type { Vec3 } from "./router.ts";
-import { bundlesAt, isOpen, outpostOf, pathTo, shownAs, tradeOf, type Bundle, type Level } from "./outposts.ts";
+import { bundlesAt, isOpen, outpostOf, pathTo, shownAs, tradeOf, type Level } from "./outposts.ts";
 
 /** A blueprint that a person can use in a plan. */
 export interface Source {
@@ -1480,22 +1480,6 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
   return rowsHeight(v.length - out, out);
 }
 export const cardsAt = (plan: Plan, level: Level) => [...plan.places, ...(plan.outposts ?? [])].filter((q) => q.in === level);
-/** The inputs or outputs of a card in the order of what is at their other ends. Thus the connections cross less. */
-export function rowsOf(plan: Plan, bundles: Bundle[], id: string, out: boolean, items: string[]): string[] {
-  const middle = (id: string) => (plan.places.find((p) => p.id === id) ?? outpostOf(plan, id))?.node,
-    [from, to] = out ? (["from", "to"] as const) : (["to", "from"] as const),
-    here = middle(id),
-    at = new Map(
-      items.map((item) => {
-        const there = bundles.filter((b) => b[from] === id && b.item === item).flatMap((b) => ((n) => (n ? [n] : []))(middle(b[to])));
-        if (!here || !there.length) return [item, Infinity];
-        // What goes back goes around the cards, over the top. A card in the same column is above or below.
-        if (there.every((n) => (out ? here[0] - n[0] : n[0] - here[0]) >= CARD.w)) return [item, -1e6];
-        return [item, there.reduce((sum, n) => sum + n[1], 0) / there.length];
-      }),
-    );
-  return [...items].sort((a, b) => (at.get(a) === at.get(b) ? 0 : at.get(a)! - at.get(b)!));
-}
 /** The cards that bring each other what they make, and need the same from another one. They are side by side in one column, thus their loop is easy to see. */
 function pairsOf(links: { from: string; to: string }[]): Map<string, string> {
   const has = (from: string, to: string) => links.some((l) => l.from === from && l.to === to),

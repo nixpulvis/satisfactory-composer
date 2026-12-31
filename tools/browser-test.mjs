@@ -855,6 +855,39 @@ await Promise.all([
     check("wells: and from a node again", (await saved()).places[1].source === "mine:Desc_LiquidOil normal OilPump");
   }),
   visit(
+    "rows",
+    "",
+    {
+      before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(
+        JSON.stringify({
+          composer: 1,
+          outposts: [
+            { id: "o1", name: "Parts", node: [0, 0], drawn: true },
+            { id: "o2", name: "Frames", node: [390, 0], drawn: true },
+          ],
+          places: [
+            ["p1", "IronPlate", "o1"],
+            ["p2", "Screw", "o1"],
+            ["p3", "IronRod", "o1"],
+            ["p4", "ModularFrame", "o2", { item: "Desc_ModularFrame", rate: 5 }],
+            ["p5", "IronPlateReinforced", "o2"],
+          ].map(([id, recipe, outpost, goal], i) => ({ id, source: "machine:Recipe_" + recipe, in: outpost, x: 40 * i, y: 0, z: 0, turn: 0, node: [390 * (i % 3), 0], goal })),
+          links: [
+            ["p1", "p5", "IronPlate"],
+            ["p2", "p5", "IronScrew"],
+            ["p3", "p4", "IronRod"],
+            ["p5", "p4", "IronPlateReinforced"],
+          ].map(([from, to, item], i) => ({ id: "l" + i, from, to, item: "Desc_" + item })),
+        }),
+      )}`,
+    },
+    async (page) => {
+      const names = (title, side) => page.locator(".card", { hasText: title }).locator(`.end.${side} span`).allInnerTexts(),
+        [out, into] = [await names("Parts", "out"), await names("Frames", "in")];
+      check(`rows: two outposts have what goes between them in the same order: ${out} to ${into}`, out.length === 3 && out.join() === into.filter((n) => out.includes(n)).join());
+    },
+  ),
+  visit(
     "mix",
     "",
     {
