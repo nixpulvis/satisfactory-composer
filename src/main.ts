@@ -129,7 +129,7 @@ import {
   uploadOf,
 } from "./sinks";
 import { beltsAt, junctionSource } from "./junctions";
-import { INPUTS, LEVELS, inputOf, portOfInput, setPriority, withPriorities } from "./priority";
+import { INPUTS, LEVELS, inputOf, portOfInput, putFirst, setPriority, withPriorities } from "./priority";
 import { OUTPUTS, firstRule, itemsThrough, outputFor, portOf, ruleName, setRule, sideOf, sendAll, sortSmart, whyClosed, disconnect, withRules } from "./smart";
 import { putOnTop, stacked } from "./stacked";
 import { rulesText, sortersOf, type Sorter } from "./mixed";
@@ -3169,7 +3169,7 @@ function keyed(text: string, key: string, onclick: () => void, props: Record<str
 /** The names of the keys that are not a letter. */
 const KEYS: Record<string, string> = { Del: "Delete Backspace", "⌘C": "Meta+C", "Ctrl+C": "Control+C" };
 const warnings = (l: Result["problems"]) =>
-  l.map(({ place, text, sink: item, rate, tight }) => {
+  l.map(({ place, text, sink: item, rate, tight, first }) => {
     const w = el("p", { className: "warn" }, text);
     if (place && item)
       w.append(
@@ -3180,6 +3180,11 @@ const warnings = (l: Result["problems"]) =>
       w.append(
         " ",
         button("Make room", () => change(() => makeRoom(plan, sources, result.copies))),
+      );
+    if (place && first)
+      w.append(
+        " ",
+        button(byId(place).source === PRIORITY ? "Let it in first" : "Use a Priority Merger", () => change(() => void (storage(PRIORITY) && putFirst(plan, byId(place), first)))),
       );
     return w;
   });
@@ -3657,6 +3662,14 @@ function itemEnds(p: Place, i: string, out: boolean) {
   return { ends, connect, rest: rest ? [rest] : [] };
 }
 /** An item of a blueprint, with the blueprints at the other end. One connection is on the line of the item, and more of them are below it. */
+/** Which of several connections goes in first, where the page joins them with a Priority Merger or a priority junction. */
+function firstNote(p: Place, i: string): Node[] {
+  const own = plan.links.filter((l) => l.to === p.id && l.item === i),
+    meet = joins.find((j) => own.some((l) => j.first.includes(l.id)) && own.some((l) => j.rest.includes(l.id)));
+  if (!meet) return [];
+  const names = [...new Set(own.filter((l) => meet.first.includes(l.id)).map((l) => nameOf(l.from)))];
+  return [el("p", { className: "soft" }, `A ${meet.pipe ? "priority junction" : "Priority Merger"} joins them, and what comes from ${names.join(" and ")} goes in first.`)];
+}
 function itemRow(p: Place, i: string, out: boolean, rate: number) {
   const { ends, connect, rest } = itemEnds(p, i, out),
     row = (left: Child[], right: string) => el("div", { className: "pair" }, el("span", { className: "goes" }, ...left), el("span", {}, right));
@@ -3665,6 +3678,7 @@ function itemRow(p: Place, i: string, out: boolean, rate: number) {
     {},
     row([el("span", {}, itemName(i)), ...(ends.length === 1 ? [ends[0].show] : ends.length ? [] : [connect])], rateText(i, rate)),
     ...(ends.length > 1 ? ends.map((e) => row([e.show], rateText(i, e.rate))) : []),
+    ...(out ? [] : firstNote(p, i)),
     // An output can go to as many others as the person wants.
     ...(out && ends.length ? [connect] : []),
     ...rest,

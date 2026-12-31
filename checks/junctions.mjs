@@ -6,7 +6,7 @@ import { connect, giveWork, makeRoom, work } from "../src/plan.ts";
 import { tradeOf } from "../src/outposts.ts";
 import { askOf, keyOf, reflow } from "../src/reflow.ts";
 import { sortersOf } from "../src/mixed.ts";
-import { INPUTS, portOfInput, setPriority, withPriorities } from "../src/priority.ts";
+import { INPUTS, portOfInput, putFirst, setPriority, withPriorities } from "../src/priority.ts";
 import { disconnect, portOf, sendAll, setRule, withBelt, withRules } from "../src/smart.ts";
 import { DEPOT, MERGER, PRIORITY, SINK, SMART, SPLITTER, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { putOnTop, stacked } from "../src/stacked.ts";
@@ -452,7 +452,21 @@ carries(
     check(Math.abs(runs.r - 2) < 1e-6, `old silica first: ${runs.r} refineries`);
   }
   lies("old silica first", p);
-  carries("old silica in a merger", silica(MERGER), [240, 360, 100, 200, 300]);
+  // In a merger, or with the same priority, new silica can fill the belt. One press puts the old one first.
+  const alone = /^Refinery: Alumina Solution has Silica left over\..*Priority/i;
+  for (const [text, p] of [
+    ["a merger", silica(MERGER)],
+    ["the same priority", silica(PRIORITY, 0, 0)],
+    ["both high", silica(PRIORITY, 2, 2)],
+  ]) {
+    // prettier-ignore
+    const { problems } = carries(`old silica in ${text}`, p, [240, 360, 100, 200, 300], "Refinery: Alumina Solution has Silica left over"),
+      { first } = problems.find((q) => alone.test(q.text)) ?? {};
+    check(first?.join() === p.links.find((l) => l.from === "r" && l.to === "m").id, `old silica in ${text}: ${first}`);
+    putFirst(p, at(p, "m"), first ?? []);
+    carries(`old silica put first in ${text}`, p, [240, 360, 100, 200, 300]);
+    check(at(p, "m").source === PRIORITY && new Set(p.links.filter((l) => l.to === "m").map((l) => l.toPort)).size === 2, `the inputs after ${text}`);
+  }
   // Where new silica comes first, the old one stays, and the refineries stop.
   carries("new silica first", silica(PRIORITY, 0, 2), [240, 360, 0, 300, 300], "give it a higher priority in the Priority Merger");
   const signs = withPriorities(s.blueprint, { left: 2, right: 1 }).buildings.find((b) => b.priorities).priorities;

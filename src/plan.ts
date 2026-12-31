@@ -20,7 +20,7 @@ import {
   type Solution,
 } from "satisfactory-blueprint-viewer/plan";
 import { gatesIn, hasRate, solverGates, type Gate } from "./gates.ts";
-import { INPUTS, inputFor, lowInputs, portOfInput, type Priorities } from "./priority.ts";
+import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
 import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from "./junctions.ts";
 import { recipeOf } from "./machines.ts";
 import { pastStorage, type Held, type Past } from "./through.ts";
@@ -199,8 +199,11 @@ export interface Result extends Solution {
   machines: number;
   /** The machines of each place, with the power that they need, and the power that its generators make. */
   load: Record<string, { power: number; makes: number; machines: number }>;
-  /** sink is an item that can go to a sink, and then the problem is gone. rate is how much of it, if it is not what is left over at the place. */
-  problems: { place?: string; text: string; sink?: string | string[]; rate?: number; tight?: boolean; short?: boolean }[];
+  /**
+   * sink is an item that can go to a sink, and then the problem is gone. rate is how much of it, if it is not what is left over at the place.
+   * first has the connections that should go in before the others at this merger.
+   */
+  problems: { place?: string; text: string; sink?: string | string[]; rate?: number; tight?: boolean; short?: boolean; first?: string[] }[];
   /** The goals that limits hold back: what is possible in a minute, and the places whose limits are too low, with the copies that they need and the speed that would do with the copies that they have. */
   short: Short[];
   /** What each connection carries when the storage is full: what a container or a depot no longer takes goes to the sink beside it. */
@@ -698,6 +701,7 @@ function solved(real: Plan, past: Past, sources: Sources, flat: Flat, slow: Map<
   }
   problems.push(...smartProblems(plan, sources, s.flows, flat.short, (id) => of(id).name));
   problems.push(...splitterProblems(plan, sources, s.flows, flat.short, (id) => of(id).name));
+  problems.push(...mergerProblems(plan, sources, s.flows));
   // Storage takes an item only until it is full. Then that item stands on the belt, and what is behind it can't go on.
   const carries = (l: Joint) => (s.flows[l.id] ?? 0) > 0.01,
     nameList = (items: string[]) => listed(items.map(itemName));

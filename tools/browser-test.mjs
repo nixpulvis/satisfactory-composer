@@ -7,6 +7,7 @@ import path from "node:path";
 import { readBlueprint, writeBlueprint } from "satisfactory-blueprint-viewer/blueprint";
 import { linkTo, withSettings } from "satisfactory-blueprint-viewer/plan";
 import { folder, launch, open } from "./browser.mjs";
+import { machineKey, usualRecipe } from "../src/machines.ts";
 
 const ROOT = path.resolve(import.meta.dirname, ".."),
   files = folder(path.join(ROOT, "dist")),
@@ -2950,6 +2951,44 @@ await Promise.all([
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 5);
     check("priority: a reload keeps it", JSON.stringify(await state()) === was);
+  }),
+  // Silica that is left over beside Alumina Solution, together with new silica: in a merger it can wait, and without one the page puts it first.
+  ...[true, false].map((merged) => {
+    const at = (id, source, more = {}) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
+      made = (item) => machineKey(usualRecipe(item)),
+      silica = (from, to) => [from, to, "Desc_Silica"],
+      plan = {
+        composer: 1,
+        places: [
+          at("solution", made("Desc_AluminaSolution")),
+          at("scrap", made("Desc_AluminumScrap")),
+          at("silica", made("Desc_Silica")),
+          at("ingot", made("Desc_AluminumIngot"), { goal: { item: "Desc_AluminumIngot", rate: 240 } }),
+          ...(merged ? [at("merger", "merger")] : []),
+        ],
+        links: [
+          ["solution", "scrap", "Desc_AluminaSolution"],
+          ["scrap", "ingot", "Desc_AluminumScrap"],
+          ...(merged ? [silica("solution", "merger"), silica("silica", "merger"), silica("merger", "ingot")] : [silica("solution", "ingot"), silica("silica", "ingot")]),
+        ].map(([from, to, item], i) => ({ id: "l" + i, from, to, fromPort: "", toPort: "", item })),
+      };
+    return visit("priority", "", { width: 1600, height: 900, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(plan))}` }, async (page) => {
+      const { saved } = toolsOf(page),
+        details = () => page.locator("#chosen").innerText();
+      await placed(page);
+      await page
+        .locator(".card", { hasText: merged ? "Conveyor Merger" : "Foundry" })
+        .locator(".name")
+        .click({ button: "right" });
+      if (!merged) return check("priority: the page says what goes in first", /A Priority Merger joins them, and what comes from Refinery: Alumina Solution goes in first/.test(await details())); // prettier-ignore
+      check("priority: a merger where something left over can wait", /Refinery: Alumina Solution has Silica left over/.test(await details()));
+      await page.locator("#chosen").getByRole("button", { name: "Use a Priority Merger" }).click();
+      await placed(page);
+      const { places, links } = await saved(),
+        { source, priorities } = places.find((p) => p.id === "merger");
+      check("priority: one press puts it first", source === "priority merger" && Object.values(priorities).join() === "2" && links.length === 5);
+      check("priority: then nothing waits", /High/.test(await page.locator(".card", { hasText: "Priority Merger" }).innerText()) && !/left over/.test(await details()));
+    });
   }),
   // The splitters and containers first, and what comes there later.
   visit("empty", "", { width: 1600, height: 900 }, async (page) => {
