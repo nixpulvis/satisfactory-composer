@@ -1,6 +1,6 @@
 // A splitter or a merger that a person puts between others. In a plan it is a container that keeps nothing: what comes in goes on, and what can't go
 // on stays where it comes from. A merger has three inputs and one output, and a splitter has one input and three outputs.
-import type { Building } from "satisfactory-engine/blueprint";
+import type { BuildingData } from "satisfactory-engine/blueprint";
 import { Factory } from "satisfactory-engine/factory";
 import { BELTS, itemName, number } from "satisfactory-engine/plan";
 import { isOverflow, toSink, type Belt, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
@@ -30,9 +30,9 @@ const NAMES: Record<string, string> = { [MERGER]: "Conveyor Merger", [SPLITTER]:
 /** The building in the middle of a foundation, with a belt from each opening to the edge. */
 export function junctionSource(key: string): Source {
   const merges = isMerger(key),
-    buildings: Building[] = [],
-    add = (type: string, position: Building["position"], more: Partial<Building> = {}) => {
-      const b: Building = { id: String(buildings.length), type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more };
+    buildings: BuildingData[] = [],
+    add = (type: string, position: BuildingData["position"], more: Partial<BuildingData> = {}) => {
+      const b: BuildingData = { id: String(buildings.length), type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more };
       buildings.push(b);
       return b;
     },

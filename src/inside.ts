@@ -1,14 +1,15 @@
 // What is inside a blueprint: its machines, and which of them bring items to which. It is a small plan of its own, thus the graph shows it as
 // it shows an outpost. Belts, splitters and containers only pass items on, so they are part of the connections and not cards.
-import type { Building } from "satisfactory-engine/blueprint";
-import { RECIPES, isGenerator, isMachine } from "satisfactory-engine/plan";
+import type { BuildingData } from "satisfactory-engine/blueprint";
+import { Machine } from "satisfactory-engine/factory";
+import { RECIPES } from "satisfactory-engine/plan";
 import { layout, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 
 /** The level of the machines. What comes from outside and goes there is not at this level, so the graph shows it as gates. */
 export const INSIDE = "inside";
 const [FROM, TO] = ["outside in", "outside out"];
 export interface Part {
-  building: Building;
+  building: BuildingData;
   /** What it is, and what it makes. */
   name: string;
   /** Its clock speed, with the time that it waits. Nothing for a sink, or for a machine without a recipe. */
@@ -41,14 +42,14 @@ function look({ factory }: Source): Inside {
   for (const b of buildings) {
     const work = piece.works.get(b.id),
       sink = b.type === "ResourceSink";
-    if (!sink && !isMachine(b.type) && !isGenerator(b.type)) continue;
+    if (!sink && !(b instanceof Machine)) continue;
     const { name, recipe } = analysis.describe(b),
       net: Part["net"] = {};
     for (const [item, v] of work?.out ?? []) net[item] = v;
     for (const [item, v] of work?.in ?? []) net[item] = (net[item] ?? 0) - v;
     // One belt can bring more than one item to a sink. Then only their sum is known.
     if (sink) for (const { out, items, perMinute = 0 } of branches.get(b.id) ?? []) if (!out) for (const item of items) net[item] = -(items.length > 1 ? 0 : perMinute);
-    const made = recipe?.name ?? (b.recipeClass && RECIPES[b.recipeClass]?.name);
+    const made = recipe?.name ?? (b.recipe && RECIPES[b.recipe]?.name);
     parts.set(b.id, {
       building: b,
       name: made ? `${name}: ${made}` : name,

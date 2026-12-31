@@ -1,7 +1,7 @@
 // A resource well: a pressurizer in the middle, and an extractor on each of its sub-nodes. All extractors have the clock speed of the pressurizer,
 // which has all of the power. The places of the sub-nodes are different for each well of the game, thus here they stand in a row. A large well
 // makes more than one pipe can carry, and has more pipes then.
-import { withMark, type Building } from "satisfactory-engine/blueprint";
+import { withMark, type BuildingData } from "satisfactory-engine/blueprint";
 import { Factory } from "satisfactory-engine/factory";
 import { PIPES, PRESSURIZE, PURITIES, Stack, extraction, markFor, type Gate, type Purity } from "satisfactory-engine/plan";
 import type { Vec3 } from "./router.ts";
@@ -65,13 +65,13 @@ export function wellFactory(
   [W, , L]: Vec3,
   { pipes, speed = 0, back = false }: { pipes?: number[]; speed?: number; back?: boolean } = {},
 ): Factory {
-  const buildings: Building[] = [],
-    add = (type: string, position: Vec3, more: Partial<Building> = {}) => {
-      const b: Building = { id: type + " " + buildings.length, type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more };
+  const buildings: BuildingData[] = [],
+    add = (type: string, position: Vec3, more: Partial<BuildingData> = {}) => {
+      const b: BuildingData = { id: type + " " + buildings.length, type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more };
       buildings.push(b);
       return b;
     },
-    join = (a: Building, end: string, b: Building, other: string) => {
+    join = (a: BuildingData, end: string, b: BuildingData, other: string) => {
       (a.ends ??= []).push({ name: end, pipe: true, to: [b.id, other] });
       (b.ends ??= []).push({ name: other, pipe: true, to: [a.id, end] });
     },
@@ -85,7 +85,7 @@ export function wellFactory(
       }),
     [START, END] = ["PipelineConnection0", "PipelineConnection1"];
   for (let x = 4; x < W; x += 8) for (let z = 4; z < L; z += 8) add("Foundation_8x1_01", [x, 0.5, z]);
-  const well = add(PRESSURIZER, [W / 2, 1, MIDDLE], { recipeClass: PRESSURIZE });
+  const well = add(PRESSURIZER, [W / 2, 1, MIDDLE], { recipe: PRESSURIZE });
   add("PowerLine", [0, 0, 0], { wire: [add("PowerPoleMk1", [W / 2 + 11, 1, 3]).id, well.id] });
   const all = purities(nodes),
     rates = ratesIn(nodes),
@@ -98,11 +98,11 @@ export function wellFactory(
     first += count;
     if (back) own.reverse();
     let sum = 0,
-      last: Building | undefined;
+      last: BuildingData | undefined;
     for (const [k, n] of own.entries()) {
       const at = (q: number) => W / 2 + (q - (all.length - 1) / 2) * STEP,
         x = at(n),
-        extractor = add(EXTRACTOR, [x, 1, ROW], { recipeClass: extraction(EXTRACTOR, item, all[n]) }),
+        extractor = add(EXTRACTOR, [x, 1, ROW], { recipe: extraction(EXTRACTOR, item, all[n]) }),
         out = pipe([x, ROW + 2], [x, z - 1], rates[n]),
         joint = add("PipelineJunction_Cross", [x, Y, z]);
       sum += rates[n];

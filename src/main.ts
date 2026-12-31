@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import "satisfactory-engine/viewer.css";
 import { LAYERS, fromDrop, fromInput, kindOf, markOf, type Added } from "satisfactory-engine/blueprint";
-import type { Factory } from "satisfactory-engine/factory";
+import { Building, Machine, type Factory } from "satisfactory-engine/factory";
 import {
   MATERIALS,
   Model,
@@ -17,10 +17,8 @@ import {
   merge,
   repeat,
   pipeMaterial,
-  pipelineJunction,
   beltJoint,
   portsAt,
-  powerPole,
   turned,
   wire as powerLine,
   type PortLine,
@@ -43,7 +41,6 @@ import {
   powerOf,
   ratesOf,
   sinkPoints,
-  somersloopsOf,
   type Port,
 } from "satisfactory-engine/plan";
 import { createBackground } from "./background";
@@ -2065,13 +2062,13 @@ function build(model: Model) {
   };
   for (const { at, item, links, merges } of splits) {
     if (links.filter((id) => shown.has(id)).length < 2 || sorters.some((q) => sameSpot(q.at, at))) continue;
-    if (isFluid(item)) pipelineJunction(model.root, { at });
+    if (isFluid(item)) new Building("PipelineJunction_Cross", { at }).draw(model);
     else drawSplitter(at, links, merges);
   }
   for (const j of joins) {
     const to = strands.find((l) => l.id === j.first[0])!;
     if (!groups.has(to.to)) continue;
-    if (j.pipe) pipelineJunction(model.root, { at: j.at });
+    if (j.pipe) new Building("PipelineJunction_Cross", { at: j.at }).draw(model);
     else drawSplitter(j.at, [...j.first, ...j.rest], true, (links) => ({ priority: links.some((id) => j.first.includes(id)) ? 2 : 0 }));
     model.label(j.pipe ? "Priority junction" : "Priority Merger", [j.at[0], j.at[1] + 2, j.at[2]]);
   }
@@ -2097,7 +2094,7 @@ function build(model: Model) {
       if (!own.every((l) => groups.has(l.from) && groups.has(l.to))) return [];
       return [
         drawResourceLine(
-          model.root,
+          model,
           s,
           own.some((l) => chosenLinks.has(l.of)),
         ),
@@ -2117,14 +2114,14 @@ function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number, now =
 }
 /** The resource lines of the last model. Most changes leave them as they are. */
 let drawnLines = new Map<string, THREE.Object3D>();
-function drawResourceLine(root: THREE.Object3D, s: ResourceLine, on: boolean) {
+function drawResourceLine(model: Model, s: ResourceLine, on: boolean) {
   const { path, decks, y, legs } = s,
     key = JSON.stringify([path, decks, y, legs, on]),
-    g = drawnLines.get(key) ?? resourceLineShape(s, on);
-  root.add(g);
+    g = drawnLines.get(key) ?? resourceLineShape(model, s, on);
+  model.root.add(g);
   return [key, g] as const;
 }
-function resourceLineShape(s: ResourceLine, on: boolean) {
+function resourceLineShape(model: Model, s: ResourceLine, on: boolean) {
   const g = new THREE.Group(),
     top = s.y + (s.decks - 1) * DECK.up,
     half = DECK.wide / 2;
@@ -2171,9 +2168,13 @@ function resourceLineShape(s: ResourceLine, on: boolean) {
     for (const side of [0.5 - half, half - 0.5]) beam([0.6, DECK.tube - 1.7, 0.6], [side, top + 0.5 + (DECK.tube - 1.7) / 2]);
     beam([0.6, 0.4, DECK.wide], [0, y - 1.2]);
   }
-  for (const at of poles) powerPole(g, { at, height: 6 });
+  const tops = poles.map((at) => {
+    const pole = new Building("PowerPoleMk1", { at });
+    pole.draw(model, { group: g });
+    return pole.tip;
+  });
   hypertube(g, { points: [], path: tubeAlong(s.path, y) });
-  poles.slice(1).forEach(([x, h, z], i) => powerLine(g, { from: [poles[i][0], poles[i][1] + 6, poles[i][2]], to: [x, h + 6, z] }));
+  tops.slice(1).forEach((to, i) => powerLine(g, { from: tops[i], to }));
   // Also the many rings of the tube are one part then, because each part that three.js draws takes time.
   merge(g);
   return g;
@@ -4800,7 +4801,7 @@ function inMachines(places: Place[]): [Child, string][] {
     const { copies, speed } = result.copies[p.id],
       { piece, factory } = sourceOf(p);
     shards += pieceShards(piece, speed) * copies;
-    sloops += factory.buildings.reduce((sum, b) => sum + somersloopsOf(b), 0) * copies;
+    sloops += factory.buildings.reduce((sum, b) => sum + (b instanceof Machine ? b.somersloops : 0), 0) * copies;
   }
   return [...(shards ? [["Power Shards", number(shards)] as [Child, string]] : []), ...(sloops ? [["Somersloops", number(sloops)] as [Child, string]] : [])];
 }

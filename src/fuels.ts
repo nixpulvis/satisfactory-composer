@@ -1,6 +1,6 @@
 // The fuel of the generators in a blueprint. The game does not save it, thus the plan says what they burn. Each choice is a source of its own:
 // its key is the one of the blueprint with the fuel after it. Without a fuel in the key, it is the first one of the generator, such as coal.
-import type { Building } from "satisfactory-engine/blueprint";
+import type { BuildingData } from "satisfactory-engine/blueprint";
 import type { Factory } from "satisfactory-engine/factory";
 import { RECIPES, burning, isGenerator } from "satisfactory-engine/plan";
 
@@ -10,7 +10,7 @@ const MARK = "|";
 export const baseOf = (key: string) => key.split(MARK)[0];
 export const fuelIn = (key: string): string | undefined => key.split(MARK)[1];
 /** A generator whose file does not say what it burns. */
-const isOpen = (b: Building) => isGenerator(b.type) && !b.recipeClass;
+const isOpen = (b: BuildingData) => isGenerator(b.type) && !b.recipe;
 const burns = (generator: string) =>
   Object.keys(RECIPES)
     .filter((r) => RECIPES[r].machine === generator && r.startsWith("Burn "))
@@ -26,7 +26,7 @@ export function fuelled(factory: Factory, fuel?: string): Factory {
     buildings: factory.buildings.map((b) => {
       if (!isOpen(b)) return b;
       const all = burns(b.type);
-      return { ...b, recipeClass: burning(b.type, fuel && all.includes(fuel) ? fuel : all[0]) };
+      return { ...b, recipe: burning(b.type, fuel && all.includes(fuel) ? fuel : all[0]) };
     }),
   });
 }

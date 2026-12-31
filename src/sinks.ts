@@ -1,6 +1,6 @@
 // AWESOME Sinks, and the storage, which works the same way in a plan. The app has one of its own, and a blueprint of the person can have one too. A sink gets only what the other connections leave
 // over, thus it changes no other number.
-import type { Building } from "satisfactory-engine/blueprint";
+import type { BuildingData } from "satisfactory-engine/blueprint";
 import { Factory } from "satisfactory-engine/factory";
 import { BELTS, RECIPES, isFluid, itemName, sinkPoints } from "satisfactory-engine/plan";
 import type { Place, Plan, Source } from "./plan";
@@ -67,9 +67,9 @@ export const isSink = (s?: Source) => !!s && !Object.keys(s.piece.net).length &&
 
 /** A sink on its foundations. Its input is at the side where the items of a factory come from. */
 export function sinkSource(): Source {
-  const TURNED: Building["rotation"] = [0, Math.SQRT1_2, 0, Math.SQRT1_2],
-    buildings: Building[] = [],
-    add = (type: string, position: Building["position"], more: Partial<Building> = {}) =>
+  const TURNED: BuildingData["rotation"] = [0, Math.SQRT1_2, 0, Math.SQRT1_2],
+    buildings: BuildingData[] = [],
+    add = (type: string, position: BuildingData["position"], more: Partial<BuildingData> = {}) =>
       buildings.push({ id: String(buildings.length), type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more });
   add("ResourceSink", [9, 1, 6], { rotation: TURNED, ends: [{ name: "Input0", pipe: false, to: ["1", "ConveyorAny1"] }] });
   add("ConveyorBeltMk" + BELTS.length, [0, 2, 6], {
@@ -94,13 +94,13 @@ export function sinkSource(): Source {
  * On a container, one lift brings the uploader what comes out of the container, and on an industrial one, what comes out of its upper output.
  */
 export function storageSource(key = STORAGE): Source {
-  const TURNED: Building["rotation"] = [0, Math.SQRT1_2, 0, Math.SQRT1_2],
-    BACK: Building["rotation"] = [0, -Math.SQRT1_2, 0, Math.SQRT1_2],
+  const TURNED: BuildingData["rotation"] = [0, Math.SQRT1_2, 0, Math.SQRT1_2],
+    BACK: BuildingData["rotation"] = [0, -Math.SQRT1_2, 0, Math.SQRT1_2],
     MARK = BELTS.length,
     industrial = key === INDUSTRIAL || key === INDUSTRIAL_STACK,
     withDepot = key === STACK || key === INDUSTRIAL_STACK,
-    buildings: Building[] = [],
-    add = (type: string, position: Building["position"], more: Partial<Building> = {}) =>
+    buildings: BuildingData[] = [],
+    add = (type: string, position: BuildingData["position"], more: Partial<BuildingData> = {}) =>
       buildings.push({ id: String(buildings.length), type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more }),
     /** The openings of the container, each with the height of its belt. */
     outputs = industrial ? ["Output2", "Output3"] : ["Output1"],
@@ -111,7 +111,7 @@ export function storageSource(key = STORAGE): Source {
       ...inputs.map((name, i) => ({ name, pipe: false, to: [String(1 + i), "ConveyorAny1"] as [string, string] })),
       ...outputs.map((name, i) => ({ name, pipe: false, to: [String(1 + inputs.length + i), "ConveyorAny0"] as [string, string] })),
     ],
-    belt = (x: number, y: number, ends: Building["ends"]) =>
+    belt = (x: number, y: number, ends: BuildingData["ends"]) =>
       add("ConveyorBeltMk" + MARK, [x, y, 4], {
         path: [
           [0, 0, 0],
@@ -157,10 +157,10 @@ export function storageSource(key = STORAGE): Source {
 export function stackPart(key: typeof BELOW | typeof INDUSTRIAL_BELOW | typeof ONTOP): Source {
   const { factory, piece } = storageSource(key === INDUSTRIAL_BELOW ? INDUSTRIAL_STACK : STACK),
     { name, piece: own } = storageSource(key === BELOW ? STORAGE : key === ONTOP ? DEPOT : INDUSTRIAL),
-    isTop = (b: Building) => b.type === "CentralStorage",
+    isTop = (b: BuildingData) => b.type === "CentralStorage",
     buildings = factory.buildings
       .filter((b) => isTop(b) === (key === ONTOP))
-      .map((b) => (isTop(b) ? { ...b, position: [b.position[0], 0, b.position[2]] as Building["position"] } : b));
+      .map((b) => (isTop(b) ? { ...b, position: [b.position[0], 0, b.position[2]] as BuildingData["position"] } : b));
   return {
     key,
     name,

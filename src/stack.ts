@@ -1,5 +1,5 @@
 // The copies of a place, as a stack of the library. A place without rows and floors is one row on the ground.
-import { markOf, type Building } from "satisfactory-engine/blueprint";
+import { markOf, type BuildingData } from "satisfactory-engine/blueprint";
 import type { Factory } from "satisfactory-engine/factory";
 import { BELTS, Stack, canHaveRows as fitsRows, clashes, markFor, type Gate, type Lane, type Port, type Spot } from "satisfactory-engine/plan";
 import { mineOf } from "./mines.ts";
@@ -79,7 +79,7 @@ export function lanesIn({ factory, piece, missing }: Source): Lane[] {
 /** The blueprint as this place needs it, with the lanes of its turned inputs the other way round. */
 export const turnedOf = (p: Place, s: Source): Factory => (p.turned ? s.factory.withTurnedLanes(lanesIn(s).filter(({ port }) => p.turned!.includes(port.id))) : s.factory);
 /** The mark of a belt, a lift or a pipe in the file that a person builds the blueprint from. */
-export const builtMark = (s: Source, b: Building) => s.built ?? markOf(b);
+export const builtMark = (s: Source, b: BuildingData) => s.built ?? markOf(b);
 /** The marks that the lanes need in one copy, by the id of the belt, lift or pipe. rate is what one copy takes or gives at an opening. */
 export const marksIn = (s: Source, stack: Stack, copy: number, rate: (port: Port) => number) =>
   new Map(
