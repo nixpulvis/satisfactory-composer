@@ -24,7 +24,7 @@ import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Prioriti
 import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from "./junctions.ts";
 import { recipeOf } from "./machines.ts";
 import { mendMixes, mixesOf } from "./mix.ts";
-import { HANDFUL, pastStorage, type Held, type Past } from "./through.ts";
+import { HANDFUL, pastStorage, stepsOf, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
 import {
   DEPOT_NAME,
@@ -287,7 +287,7 @@ export function work(plan: Plan, sources: Sources): Result {
     if (!p.goal?.auto || !own.length) continue;
     const { item } = p.goal,
       rate = rateOf(sources.get(p.source)!, item) * r.runs[p.id] - own.reduce((sum, q) => sum + q.rate, 0);
-    if (rate > 1e-6) slow.set(p.id, { item, rate });
+    slow.set(p.id, { item, rate: Math.max(0, rate) });
   }
   if (slow.size) r = solveIt();
   for (const id of first.fills) (delete r.flows[id], delete r.full[id]);
@@ -498,40 +498,30 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
     if (!sinks.length && out > 1e-6) s.spare[l.from][l.item] = (s.spare[l.from][l.item] ?? 0) + out;
     for (const q of sinks) if (out > 1e-6) s.runs[q.to] ||= 1;
   }
-  // The solver gives all sinks the same. Those outside an outpost get no more than its rate, and those in it get the rest.
-  for (const g of gates.filter((g) => g.out)) {
-    const crossing = plan.links.filter((l) => leavesFrom(g, l)),
-      total = (some: Joint[]) => some.reduce((sum, l) => sum + (s.flows[l.id] ?? 0), 0),
-      sinks = crossing.filter((l) => toSink(plan, sources, l)),
-      all = total(sinks),
-      over = all - Math.max(0, g.rate - (total(crossing) - all));
-    if (!(over > 1e-6)) continue;
-    for (const l of sinks) {
-      const own = storageFirst(
-          plan,
-          restsBeside(plan, sources, l).filter((q) => !leavesFrom(g, q)),
-        ),
-        part = ((s.flows[l.id] ?? 0) * over) / all;
-      if (!own.length || !part) continue;
-      s.flows[l.id] -= part;
-      for (const q of own) s.flows[q.id] = (s.flows[q.id] ?? 0) + part / own.length;
-    }
-  }
-  // The same for what comes in: the sinks there get no more than the rate, beside what the machines there take.
+  // The solver gives all sinks the same. Those past the edge of an outpost get no more than its rate, beside what the machines there take. The rest goes
+  // to the sinks at this side of it, or it is left over.
   const kept: ReturnType<typeof limitDepots> = [];
-  for (const g of gates.filter((g) => !g.out)) {
-    const enters = (l: Joint) => l.item === g.item && !shownAs(plan, l.from, g.outpost) && !!shownAs(plan, l.to, g.outpost),
-      crossing = plan.links.filter(enters),
+  for (const g of gates) {
+    const crosses = (l: Joint) =>
+        l.item === g.item &&
+        stepsOf(l).some((q) => {
+          const [from, to] = g.out ? [q.from, q.to] : [q.to, q.from];
+          return !!shownAs(plan, from, g.outpost) && !shownAs(plan, to, g.outpost);
+        }),
+      crossing = plan.links.filter(crosses),
       total = (some: Joint[]) => some.reduce((sum, l) => sum + (s.flows[l.id] ?? 0), 0),
       sinks = crossing.filter((l) => toSink(plan, sources, l)),
-      all = total(sinks),
-      over = all - Math.max(0, g.rate - (total(crossing) - all));
+      over = total(crossing) - Math.max(g.rate, total(crossing) - total(sinks)),
+      // The machines that make less for this already keep what they have.
+      others = sinks.filter((l) => !slow.has(l.from)),
+      from = total(others) > over ? others : sinks,
+      all = total(from);
     if (!(over > 1e-6)) continue;
-    for (const l of sinks) {
+    for (const l of from) {
       const part = ((s.flows[l.id] ?? 0) * over) / all,
         others = storageFirst(
           plan,
-          restsBeside(plan, sources, l).filter((q) => !enters(q)),
+          restsBeside(plan, sources, l).filter((q) => !crosses(q)),
         );
       if (!part) continue;
       s.flows[l.id] -= part;
