@@ -4236,7 +4236,8 @@ await Promise.all([
     const others = await page.locator(".choices h3").allInnerTexts();
     check(
       `machines: what has no recipe has a tab: ${others}`,
-      others.join() === "Sinks and storage,Mergers and splitters,Project Assembly" && (await choice(/^(AWESOME Sink|Storage Container|Conveyor Merger|Smart Splitter)/).count()) === 4,
+      others.join() === "Sinks and storage,Mergers and splitters,Project Assembly" &&
+        (await choice(/^(AWESOME Sink|Storage Container|Conveyor Merger|Smart Splitter)/).count()) === 4,
     );
     check(`machines: the sink has its rate and power: ${await row(/^AWESOME/)}`, /30 MW Up to 1,?200\/min .* → points/.test(await row(/^AWESOME/)));
     await tab("Base").click();
