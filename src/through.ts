@@ -4,7 +4,7 @@ import type { Cap, Solution } from "satisfactory-engine/plan";
 import { hasRate, type Gate } from "./gates.ts";
 import { isOpen, outOf, shownAs } from "./outposts.ts";
 import { isOverflow, storageFirst, toSink, type Joint, type Place, type Plan, type Source, type Sources } from "./plan.ts";
-import { asksOf, DEPOT, passesOn, STORAGE, storageSource, takesParts, uploadOf } from "./sinks.ts";
+import { isJoined, asksOf, DEPOT, passesOn, STORAGE, storageSource, takesParts, uploadOf } from "./sinks.ts";
 
 /** A connection past one container or more. */
 export interface Via extends Joint {
@@ -67,7 +67,8 @@ function withFills(plan: Plan, sources: Sources): { plan: Plan; owner: Map<strin
     ends: Place[] = [],
     places = plan.places.map((p) => {
       if (!p.fills || !passesOn(p.source)) return p;
-      const { fills, ...rest } = p,
+      const { fills: all, ...rest } = p,
+        fills = Object.fromEntries(Object.entries(all).filter(([item]) => isJoined(plan, p, item))),
         { asks: _, sends: __, ...bare } = rest;
       for (const [item, rate] of Object.entries(fills)) {
         const id = `fill ${p.id} ${item}`,
@@ -134,7 +135,7 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
     // A rate of a container that nothing fills is what the person puts in.
     handRates = stores.flatMap((p) =>
       Object.keys((passesOn(p.source) && p.asks) || {})
-        .filter((item) => !into(p.id, item).length)
+        .filter((item) => !into(p.id, item).length && outFrom(p.id, item).length)
         .map((item) => ({ from: p.id, item })),
     ),
     handIn = handRates.map(({ from, item }): Joint => ({ id: `into ${from} ${item}`, from: `hand ${from} ${item}`, fromPort: "", to: from, toPort: "", item })),

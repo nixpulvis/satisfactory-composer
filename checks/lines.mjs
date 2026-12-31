@@ -4,7 +4,8 @@ import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { bundlesAt } from "../src/outposts.ts";
-import { CARD, cardHeight, connect, fill, layout, makersOf, rowsOf, work } from "../src/plan.ts";
+import { CARD, cardHeight, connect, fill, layout, makersOf, work } from "../src/plan.ts";
+import { orderRows } from "../src/rows.ts";
 import { wideOf } from "../src/wires.ts";
 
 const blueprints = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }])),
@@ -17,23 +18,26 @@ for (const i of RAW) blueprints.set(mineKey(i), mineSource(mineKey(i)));
 
 /** What the graph shows for a plan: the cards and the connections. */
 function graphOf(plan, sources, r) {
-  const bundles = bundlesAt(plan, undefined),
-    boxes = plan.places.map((p) => ({ x: p.node[0], y: p.node[1], w: CARD.w, h: cardHeight(plan, sources, r, p.id) })),
-    side = (id, i, out) => {
-      const p = plan.places.findIndex((q) => q.id === id),
-          { net } = sources.get(plan.places[p].source).piece,
-          row = rowsOf(plan, bundles, id, out, Object.keys(net).filter((k) => net[k] > 0 === out)).indexOf(i); // prettier-ignore
-      return [boxes[p].x + (out ? CARD.w : 0), boxes[p].y + CARD.head + CARD.row * (row + 0.5)];
-    },
-    runs = plan.links.map((l) => ({
-      id: `${itemName(l.item)} ${l.from} to ${l.to}`,
-      out: `${l.from} ${l.item}`,
-      into: `${l.to} ${l.item}`,
-      from: side(l.from, l.item, true),
-      to: side(l.to, l.item, false),
-      wide: plan.links.some((q) => q !== l && q.item === l.item && (q.from === l.from || q.to === l.to)) ? wideOf("112.5") : undefined,
-      idle: r.flows[l.id] < 0.001,
-    }));
+  const boxes = plan.places.map((p) => ({ x: p.node[0], y: p.node[1], w: CARD.w, h: cardHeight(plan, sources, r, p.id) })),
+    cards = plan.places.map((p, i) => {
+      const { net } = sources.get(p.source).piece,
+        rows = (out) => Object.keys(net).filter((k) => net[k] > 0 === out).map((item) => ({ item, name: itemName(item) })); // prettier-ignore
+      return { id: p.id, x: boxes[i].x, y: boxes[i].y, inputs: rows(false), outputs: rows(true) };
+    }),
+    side = (id, item, out) => {
+      const c = cards.find((q) => q.id === id);
+      return [c.x + (out ? CARD.w : 0), c.y + CARD.head + CARD.row * ((out ? c.outputs : c.inputs).findIndex((q) => q.item === item) + 0.5)];
+    };
+  orderRows(cards, bundlesAt(plan, undefined));
+  const runs = plan.links.map((l) => ({
+    id: `${itemName(l.item)} ${l.from} to ${l.to}`,
+    out: `${l.from} ${l.item}`,
+    into: `${l.to} ${l.item}`,
+    from: side(l.from, l.item, true),
+    to: side(l.to, l.item, false),
+    wide: plan.links.some((q) => q !== l && q.item === l.item && (q.from === l.from || q.to === l.to)) ? wideOf("112.5") : undefined,
+    idle: r.flows[l.id] < 0.001,
+  }));
   return { runs, boxes, places: plan.places.map((p) => p.id), links: plan.links };
 }
 

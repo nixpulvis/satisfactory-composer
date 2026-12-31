@@ -855,6 +855,39 @@ await Promise.all([
     check("wells: and from a node again", (await saved()).places[1].source === "mine:Desc_LiquidOil normal OilPump");
   }),
   visit(
+    "rows",
+    "",
+    {
+      before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(
+        JSON.stringify({
+          composer: 1,
+          outposts: [
+            { id: "o1", name: "Parts", node: [0, 0], drawn: true },
+            { id: "o2", name: "Frames", node: [390, 0], drawn: true },
+          ],
+          places: [
+            ["p1", "IronPlate", "o1"],
+            ["p2", "Screw", "o1"],
+            ["p3", "IronRod", "o1"],
+            ["p4", "ModularFrame", "o2", { item: "Desc_ModularFrame", rate: 5 }],
+            ["p5", "IronPlateReinforced", "o2"],
+          ].map(([id, recipe, outpost, goal], i) => ({ id, source: "machine:Recipe_" + recipe, in: outpost, x: 40 * i, y: 0, z: 0, turn: 0, node: [390 * (i % 3), 0], goal })),
+          links: [
+            ["p1", "p5", "IronPlate"],
+            ["p2", "p5", "IronScrew"],
+            ["p3", "p4", "IronRod"],
+            ["p5", "p4", "IronPlateReinforced"],
+          ].map(([from, to, item], i) => ({ id: "l" + i, from, to, item: "Desc_" + item })),
+        }),
+      )}`,
+    },
+    async (page) => {
+      const names = (title, side) => page.locator(".card", { hasText: title }).locator(`.end.${side} span`).allInnerTexts(),
+        [out, into] = [await names("Parts", "out"), await names("Frames", "in")];
+      check(`rows: two outposts have what goes between them in the same order: ${out} to ${into}`, out.length === 3 && out.join() === into.filter((n) => out.includes(n)).join());
+    },
+  ),
+  visit(
     "mix",
     "",
     {
@@ -1272,6 +1305,20 @@ await Promise.all([
     check("choose: no button while nothing is chosen", !(await more.isVisible()));
     await click("Rotor Assembler");
     check(`choose: a click opens no details, and the button has the name: ${await text()}`, !(await shows()) && /^Rotor Assembler.* Details$/.test(await text()));
+    // The connections of the chosen cards have a color for in and one for out, and the others stay gray.
+    const wireColors = () =>
+        page.evaluate(() => {
+          const on = new Set([...document.querySelectorAll(".card.on")].map((c) => c.dataset.id)),
+            colors = { both: "rgb(250, 149, 73)", out: "rgb(242, 72, 75)", in: "rgb(79, 214, 90)", none: "rgb(141, 145, 158)" },
+            all = [...document.querySelectorAll(".wires .hit")].map((hit) => {
+              const [from, to] = hit.dataset.wire.split(" "),
+                want = on.has(from) && on.has(to) ? "both" : on.has(from) ? "out" : on.has(to) ? "in" : "none";
+              return { want, right: getComputedStyle(hit.previousElementSibling).stroke === colors[want] };
+            });
+          return { wrong: all.filter((w) => !w.right).length, kinds: ["in", "out", "none", "both"].map((k) => all.filter((w) => w.want === k).length) };
+        }),
+      one = await wireColors();
+    check(`choose: its inputs are green, its outputs red, the others gray: ${JSON.stringify(one)}`, !one.wrong && one.kinds.slice(0, 3).every((n) => n) && !one.kinds[3]);
     const at = await more.boundingBox(),
       panes = await page.locator(".panes").boundingBox();
     check("choose: the button is in the top right corner", panes.x + panes.width - at.x - at.width < 12 && at.y - panes.y < 12);
@@ -1296,6 +1343,10 @@ await Promise.all([
     check("choose: a drag right after a click opens nothing", (await card("Rotor Assembler").count()) === 1 && !(await shows()) && (await more.isVisible()));
     await more.click();
     check("choose: the button opens the details", (await shows()) && !(await more.isVisible()));
+    await click("Stator Assembler");
+    await click("Motor Assembler", { modifiers: ["Shift"] });
+    const two = await wireColors();
+    check(`choose: between two chosen ones it is orange: ${JSON.stringify(two)}`, !two.wrong && two.kinds[3] === 1);
     await click("Stator Assembler");
     check("choose: open details show the next one", (await shows()) && /Stator Assembler/.test(await page.locator("#chosen h2").innerText()));
     await page.click("#close");
@@ -2354,11 +2405,14 @@ await Promise.all([
       swipe = async (name, by, wait) => {
         const q = await box(name),
           x = q.x + q.width / 2;
-        await touch("touchStart", x);
-        // No finger is quite still while it holds something.
-        if (wait) await touch("touchMove", x + 4);
-        await page.waitForTimeout(wait);
-        for (let i = 1; i <= 10; i++) await touch("touchMove", x + (by * i) / 10);
+        // The first touch and the first move go out together. On a slow computer, an answer between them can take longer than a hold.
+        const down = touch("touchStart", x);
+        if (wait) {
+          // No finger is quite still while it holds something.
+          await touch("touchMove", x + 4);
+          await page.waitForTimeout(wait);
+        }
+        await Promise.all([down, ...Array.from({ length: 10 }, (_, i) => touch("touchMove", x + (by * (i + 1)) / 10))]);
         await touch("touchEnd");
         await page.waitForTimeout(100);
       };
@@ -3606,6 +3660,18 @@ await Promise.all([
         /Iron Plate\s+20\/min/.test(await sink.innerText()) &&
         !/The rates that are set/.test(await page.locator("#chosen").innerText()),
     );
+    // A copy without its connection keeps what the person set, also after a reload.
+    await set("#points", "300");
+    await page.keyboard.press("Escape");
+    await sink.locator(".name").click();
+    await copyHere(page);
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+    await placed(page);
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+    const sinks = (await saved()).places.filter((p) => p.source === "sink");
+    check(`points: a copy keeps the points and the rates: ${JSON.stringify(sinks)}`, sinks.length === 2 && sinks.every((p) => p.points === 300 && p.asks?.Desc_IronPlate === 20));
+    check("points: a copy shows them", /0 of 20\/min/.test(await sink.last().innerText()));
   }),
   visit("constraints of a sink", "", { width: 1600, height: 900 }, async (page) => {
     const { saved } = toolsOf(page),
