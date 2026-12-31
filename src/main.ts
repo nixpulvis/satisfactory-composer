@@ -1155,7 +1155,7 @@ function askAny(at: [number, number], node?: [number, number]) {
           title: "",
           choices: [
             {
-              name: "New outpost",
+              name: "Outpost",
               facts: () => ({ needs: "A group with a name, for a part of the plan" }),
               run() {
                 change(() => {

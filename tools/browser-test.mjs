@@ -3351,7 +3351,7 @@ await Promise.all([
       files.y < first.y && /Iron Ingot → 80\/min Iron Plate/.test(await row(/^Iron Plate Constructor x4/)),
     );
     check("machines: do not show beside the blueprints", (await choice(/^Iron Plate Constructor x4/).count()) === 1 && !(await choice(/^AWESOME Sink/).count()));
-    check("machines: an outpost can be added from each tab", (await choice(/^New outpost/).count()) === 1);
+    check("machines: an outpost can be added from each tab", (await choice(/^Outpost/).count()) === 1);
     await page.fill(".chooser [type=search]", "iron plate");
     // The arrow keys bring no choice below a heading.
     const seen = () =>
