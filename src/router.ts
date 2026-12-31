@@ -383,8 +383,7 @@ function search(
       }
       return keep(cornersOf(way.reverse()));
     }
-    // Two lifts at one point are never better than one.
-    if (d < 4 || s === begin) for (let k = 0; k < L; k++) if (k !== h) reach((n * L + k) * 5 + 4, lift(n, h, k), i, j);
+    for (let k = 0; k < L; k++) if (k !== h) reach((n * L + k) * 5 + 4, lift(n, h, k), i, j);
     for (let e = 0; e < 4; e++) {
       const [x, z] = [i + DIRS[e][0], j + DIRS[e][1]];
       if ((d < 4 && e === (d + 2) % 4) || x < 0 || z < 0 || x >= W || z >= zs.length) continue;

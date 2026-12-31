@@ -40,8 +40,6 @@ export interface ResourceLine {
 
 /** How many belts get another way at most, if some are in the way of each other. */
 export const TRIES = 16;
-/** With more faults than this, a few belts that go another way make no difference that a person can see. */
-const HOPELESS = 200;
 /** How many layouts, or changes of one, the page looks at if there are many belts: this many belts in all, but never fewer of them than the second number. */
 export const LOOKS = 100,
   FEWEST = 6;
@@ -304,7 +302,7 @@ export function chooseEnds(plan: Plan, sources: Sources, result: Result): Ways {
   // Alone, each of these inputs is better there. One that is in the way of others goes back to the usual end.
   const turned = plan.places.flatMap((p) => (p.turned ?? []).map((id) => [p, id] as const));
   let ways = waysOf(plan, sources, result);
-  if (!turned.length || !tangled(plan, sources, result, ways) || ways.tight > HOPELESS) return ways;
+  if (!turned.length || !tangled(plan, sources, result, ways)) return ways;
   const quick = () => waysOf(plan, sources, result, 0),
     first = quick(),
     all = knotsOf(plan, sources, result, first),
@@ -1013,7 +1011,6 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     let now = faults(),
       tried = new Set<Strand>(),
       n = 0;
-    if (now.length > HOPELESS) return now.length;
     for (; n < tries && now.length; n++) {
       const next = near().find((l) => !tried.has(l));
       if (!next) break;
