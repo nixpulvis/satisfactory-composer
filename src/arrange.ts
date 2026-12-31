@@ -569,7 +569,9 @@ function packed({ parts, links }: Task, { flush, metre, front }: { flush: boolea
       for (const [id, s] of spots) (seen.delete(id), (v += metre * belts(id, s, seen, box.x0, Infinity)));
       return v;
     };
-  if (n < 2) return [];
+  if (!n) return [];
+  // One alone has nothing to stand near. Only how its copies stand can save space.
+  if (n === 1) return [withMines(links, parts, new Map([[all[0].id, { x: 0, z: 0, shape: all[0].shapes[0] }]]))];
   const list: { v: number; spots: Spots }[] = [];
   for (let i = Math.max(2, Math.min(24, Math.round(700 / n ** 1.8))); i > 0; i--) {
     let spots: Spots = new Map();
