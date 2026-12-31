@@ -47,7 +47,7 @@ import {
   type Port,
 } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
-import { openChooser, type Choice, type Facts } from "./chooser";
+import { closeChooser, openChooser, type Choice, type Facts } from "./chooser";
 import { $, el, follow, hoverPanel, isRight, MAC, openDialog, pullLine, selectFields, splitButton, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
@@ -1139,7 +1139,7 @@ const copiedText = (text: string) => {
 const ADD_TAB = KEY + " add";
 let addTab = [MACHINERY, ALTERNATES, BLUEPRINTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
 /** Ask what to add where the person pressed, or with no place for its card. */
-function askAny(at: [number, number], node?: [number, number]) {
+function askAny(at: [number, number], node?: [number, number], button?: HTMLElement) {
   // Nobody can add something to a blueprint.
   if (inside) enter(open);
   openChooser(
@@ -1183,13 +1183,12 @@ function askAny(at: [number, number], node?: [number, number]) {
       open: addTab,
       opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
       head: { part: BLUEPRINTS, element: $("load") },
+      button,
     },
   );
 }
 function addFromList() {
-  const { left, top } = $("add").getBoundingClientRect();
-  // The list stands above the button, thus a double-click on the button adds nothing.
-  askAny([left, top - 548]);
+  askAny([0, 0], undefined, $("add"));
 }
 function removePlace(id: string, feeders: boolean) {
   change(() => remove(plan, [id, ...(feeders ? onlyFor(plan, sources, id).map((p) => p.id) : [])]));
@@ -4071,7 +4070,12 @@ for (const id of ["file", "folder"])
     addFiles(fromInput(input.files!));
     input.value = "";
   };
-$("add").onclick = $("first").onclick = addFromList;
+$("first").onclick = addFromList;
+$("add").onclick = (e) => {
+  if (!$("add").ariaExpanded) addFromList();
+  // The second press of a double-click does not close the list again.
+  else if (e.detail < 2) closeChooser();
+};
 $("error").onclick = () => fail();
 $("close").onclick = closeDetails;
 $("more").onclick = () => {

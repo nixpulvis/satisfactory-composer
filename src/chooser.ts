@@ -41,9 +41,12 @@ export interface Tabs {
   opened(part: string): void;
   /** What shows above the list of a part. */
   head: { part: string; element: HTMLElement };
+  /** The list stands on this button, as one shape with it. A second press on it closes the list. */
+  button?: HTMLElement;
 }
 
 let shut: (() => void) | undefined;
+export const closeChooser = () => shut?.();
 /**
  * Open the list at a point of the window. On a phone, it comes up from the bottom of the window.
  * all gives the groups with all their choices, and the list searches in them. It hears if there is a search. With tabs, a group whose part has no tab stays below the list.
@@ -57,6 +60,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     list = el("div", { className: "choices", onclick: () => {} }),
     rest = el("div", { className: "choices rest", onclick: () => {} }),
     head = tabs?.head.element,
+    foot = tabs?.button,
     home = head?.parentElement,
     known = (tabs?.list ?? []).flatMap((t) => t.parts.map((p) => p.part)),
     go = (part: string) => {
@@ -98,7 +102,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     }),
     box = el(
       "div",
-      { className: tabs ? "chooser tabbed" : "chooser", role: "dialog", ariaLabel: title },
+      { className: "chooser" + (tabs ? " tabbed" : "") + (foot ? " joined" : ""), role: "dialog", ariaLabel: title },
       el("h2", {}, title),
       el("button", { type: "button", className: "icon shut", ariaLabel: "Close", onclick: () => close() }, cross()),
       input,
@@ -113,11 +117,12 @@ export function openChooser(title: string, x: number, y: number, all: (searching
       visualViewport?.removeEventListener("resize", put);
       visualViewport?.removeEventListener("scroll", put);
       if (head) home!.append(head);
+      foot?.removeAttribute("aria-expanded");
       box.remove();
       if (back?.isConnected) back.focus({ preventScroll: true });
       closed();
     },
-    outside = (e: Event) => box.contains(e.target as Node) || close(),
+    outside = (e: Event) => box.contains(e.target as Node) || foot?.contains(e.target as Node) || close(),
     button = (c: Choice) => {
       const { power, needs, makes } = c.facts?.() ?? {},
         name = el("span", { className: "line" }, el("b", {}, c.name), ...(power ? [el("small", {}, power)] : [])),
@@ -163,10 +168,13 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     },
     // The list keeps its place in the window when its size changes. On a phone, it stays above the keyboard.
     put = () => {
+      const base = foot?.getBoundingClientRect();
+      if (base) box.style.setProperty("--above", base.top - 7 + "px");
       const { width, height } = box.getBoundingClientRect(),
         seen = visualViewport;
-      box.style.left = Math.max(8, Math.min(innerWidth - width - 8, x)) + "px";
-      box.style.top = Math.max(8, Math.min(innerHeight - height - 8, y - 20)) + "px";
+      box.style.left = (base?.left ?? Math.max(8, Math.min(innerWidth - width - 8, x))) + "px";
+      // It covers the line at the top of its button.
+      box.style.top = (base ? base.top + 1 - height : Math.max(8, Math.min(innerHeight - height - 8, y - 20))) + "px";
       if (!seen) return;
       box.style.setProperty("--room", seen.height + "px");
       box.style.setProperty("--under", Math.max(0, innerHeight - seen.offsetTop - seen.height) + "px");
@@ -188,6 +196,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
   document.body.append(box);
   put();
   shut = close;
+  if (foot) foot.ariaExpanded = "true";
   addEventListener("pointerdown", outside, true);
   visualViewport?.addEventListener("resize", put);
   visualViewport?.addEventListener("scroll", put);

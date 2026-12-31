@@ -3351,6 +3351,15 @@ await Promise.all([
       files.y < first.y && /Iron Ingot → 80\/min Iron Plate/.test(await row(/^Iron Plate Constructor x4/)),
     );
     check("machines: do not show beside the blueprints", (await choice(/^Iron Plate Constructor x4/).count()) === 1 && !(await choice(/^AWESOME Sink/).count()));
+    const [whole, foot] = [await page.locator(".chooser").boundingBox(), await page.locator("#add").boundingBox()];
+    check(
+      `machines: the list stands on its button: ${[whole.x - foot.x, foot.y - whole.y - whole.height]}`,
+      whole.x === foot.x && Math.abs(foot.y + 1 - whole.y - whole.height) < 0.1,
+    );
+    await page.click("#add");
+    check("machines: a second press on the button closes it", !(await page.locator(".chooser").count()));
+    await page.dblclick("#add");
+    check("machines: a double-click leaves it open", (await page.locator(".chooser").count()) === 1);
     check("machines: an outpost can be added from each tab", (await choice(/^Outpost/).count()) === 1);
     await page.fill(".chooser [type=search]", "iron plate");
     // The arrow keys bring no choice below a heading.

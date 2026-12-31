@@ -1216,6 +1216,23 @@ button.open {
   height: min(560px, 100dvh - 16px);
   max-height: none;
 }
+/* The list and the button that opened it have one outline. */
+.chooser.joined {
+  max-height: var(--above);
+  border-end-start-radius: 0;
+}
+@media (min-width: 700.1px) and ((min-height: 500.1px) or (not (pointer: coarse))) {
+  #add[aria-expanded="true"] {
+    position: relative;
+    z-index: 11;
+    color: inherit;
+    background: light-dark(#fff, #202126);
+    border-color: var(--line);
+    border-top-width: 0;
+    padding-top: 1px;
+    border-radius: 0 0 6px 6px;
+  }
+}
 .chooser .shut {
   display: none;
 }
