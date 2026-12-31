@@ -1272,11 +1272,11 @@ await Promise.all([
     check("choose: no button while nothing is chosen", !(await more.isVisible()));
     await click("Rotor Assembler");
     check(`choose: a click opens no details, and the button has the name: ${await text()}`, !(await shows()) && /^Rotor Assembler.* Details$/.test(await text()));
-    // The connections of the chosen cards have the colors of the squares, and the others stay gray.
+    // The connections of the chosen cards have a color for in and one for out, and the others stay gray.
     const wireColors = () =>
         page.evaluate(() => {
           const on = new Set([...document.querySelectorAll(".card.on")].map((c) => c.dataset.id)),
-            colors = { out: "rgb(250, 149, 73)", in: "rgb(111, 177, 255)", none: "rgb(141, 145, 158)" },
+            colors = { out: "rgb(250, 149, 73)", in: "rgb(47, 214, 192)", none: "rgb(141, 145, 158)" },
             all = [...document.querySelectorAll(".wires .hit")].map((hit) => {
               const [from, to] = hit.dataset.wire.split(" "),
                 want = on.has(from) ? "out" : on.has(to) ? "in" : "none";
@@ -1285,7 +1285,7 @@ await Promise.all([
           return { wrong: all.filter((w) => !w.right).length, kinds: ["in", "out", "none"].map((k) => all.filter((w) => w.want === k).length) };
         }),
       one = await wireColors();
-    check(`choose: its inputs are blue, its outputs orange, the others gray: ${JSON.stringify(one)}`, !one.wrong && one.kinds.every((n) => n));
+    check(`choose: its inputs are teal, its outputs orange, the others gray: ${JSON.stringify(one)}`, !one.wrong && one.kinds.every((n) => n));
     const at = await more.boundingBox(),
       panes = await page.locator(".panes").boundingBox();
     check("choose: the button is in the top right corner", panes.x + panes.width - at.x - at.width < 12 && at.y - panes.y < 12);

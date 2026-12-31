@@ -295,7 +295,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   let paths = new Map<string, [number, number][]>(),
     /** What the paths are for. */
     drawn = "";
-  /** A chosen connection is on. The others of a chosen card have the color of its input or its output. Between two chosen cards, that is the output. */
+  /** A chosen connection is on. The others of a chosen card are in or out. Between two chosen cards, they are out. */
   const markOf = ({ id, from, to }: Wire) => (chosenWires.includes(id) ? "on" : chosen.includes(from) ? "out" : chosen.includes(to) ? "in" : "");
   function drawWires() {
     wires.replaceChildren();
