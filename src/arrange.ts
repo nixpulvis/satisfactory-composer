@@ -6,7 +6,7 @@ import { AISLE, AWAY, GAP, GRID, forward, inOrder, type Place, type Plan, type R
 import { canStack, portAt, space, stackOf } from "./stack.ts";
 import { span, type Vec2 } from "./router.ts";
 import { strandsOf } from "./strands.ts";
-import { TRIES, long3, tangled, waysOf } from "./ways.ts";
+import { FEWEST, LOOKS, TRIES, long3, tangled, waysOf } from "./ways.ts";
 
 /** The space around an outpost. The deck of a resource line has room between the edges of two of them, and it is on the grid. */
 const APART = [EDGE + GRID, 24, 32, 32, 48],
@@ -25,9 +25,6 @@ const APART = [EDGE + GRID, 24, 32, 32, 48],
   TANGLE = 1e9,
   /** The free space in front of an opening. If the belts have no room, the wider one. */
   FRONTS = [8, 16],
-  /** How many belts the search for the least area can lay, if connections have more than one, and the fewest layouts that it looks at. */
-  LOOKS = 100,
-  FEWEST = 6,
   /** For how many of them the belts that are in the way of each other get another way. */
   MENDED = 3;
 

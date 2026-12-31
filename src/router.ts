@@ -127,8 +127,7 @@ const isOn = (o: Solid, x: number, z: number, y: number) => Math.abs(y - o.low) 
 
 interface Near {
   areas: Area[];
-  /** Their numbers in the list. */
-  others: number[];
+  others: Solid[];
 }
 export function findWay(ask: Ask): Vec3[] {
   // Most areas are not in the way. Only those that the way hits take part.
@@ -141,8 +140,13 @@ export function findWay(ask: Ask): Vec3[] {
   }
 }
 
+/** The ways that the search found, by all that it knew. A layout tries many plans that are almost the same, and most belts have the same way in them. */
+const searched = new Map<string, Vec3[]>(),
+  /** Each way has a key of some kilobytes. */
+  REMEMBERS = 3000;
+
 function search(
-  { from, to, before, after, price, clear, beside, corner, others = [], shared = [], nodes = [], apart = MEETS, levels = [0], grid = (v) => v }: Ask,
+  { from, to, before, after, price, clear, beside, corner, others = [], shared = [], nodes: every = [], apart = MEETS, levels = [0], grid = (v) => v }: Ask,
   areas: Area[],
 ): Vec3[] {
   // The way can end at the height where it starts. That is one level and not two, because a change between the two would hide a turn.
@@ -168,11 +172,33 @@ function search(
     size = W * zs.length * L,
     lowest = Math.min(...levels),
     // This runs many thousand times for each layout, thus all that follows works with numbers, and makes no lists on the way.
-    [near2, shared2] = [others, shared].map((l) => l.map(solidOf)),
+    shared2 = shared.map(solidOf),
+    // The way stays between the first and the last line of the grid. What is not near to that can't be in the way.
+    near2 = others
+      .map(solidOf)
+      .filter(({ x0, x1, z0, z1, room }) => ((by) => x1 > xs[0] - by && x0 < xs.at(-1)! + by && z1 > zs[0] - by && z0 < zs.at(-1)! + by)(Math.max(room, BESIDE))),
+    nodes = every.filter(({ at: [x, , z] }) => x > xs[0] - WIDE && x < xs.at(-1)! + WIDE && z > zs[0] - WIDE && z < zs.at(-1)! + WIDE),
+    key = [
+      [...from, ...to, first, last, clear, corner, apart, round],
+      xs,
+      zs,
+      levels,
+      areas.flatMap((a) => [...a.min, ...a.max, a.low, a.high, price(a)]),
+      near2.flatMap((o) => [o.x0, o.x1, o.z0, o.z1, o.low, o.high, o.room, o.over]),
+      shared.flatMap((o) => [...o.from, ...o.to, o.room, o.over, o.begins, o.free]),
+      nodes.flatMap((n) => [...n.at, n.merges]),
+    ].join("|"),
+    old = searched.get(key);
+  // Who gets a way can change it.
+  const copy = (way: Vec3[]) => way.map((p): Vec3 => [...p]);
+  if (old) return copy(old);
+  const keep = (way: Vec3[]) => {
+      if (searched.size >= REMEMBERS) searched.delete(searched.keys().next().value!);
+      searched.set(key, way);
+      return copy(way);
+    },
     // Only the lifts among the others count where a splitter goes.
     risers = near2.filter((o) => o.rises),
-    /** Those that come too near to a belt at each of the heights. */
-    nearAt = levels.map((y) => near2.map((o) => nears(y, y, o))),
     sharedAt = levels.map((y) => shared2.filter((o) => nears(y, y, o))),
     free = new Set(shared2.filter((_, i) => shared[i].free)),
     /** The least price of a metre, for what is left to the goal. */
@@ -185,9 +211,26 @@ function search(
         at = (min: number, max: number, room: number) => v > min - room && v < max + room;
       return (lines[k][i] ??= {
         areas: areas.filter((a) => at(a.min[k], a.max[k], clear)),
-        others: near2.flatMap((o, n) => (at(k ? o.z0 : o.x0, k ? o.z1 : o.x1, Math.max(o.room, BESIDE) - 0.01) ? [n] : [])),
+        others: near2.filter((o) => at(k ? o.z0 : o.x0, k ? o.z1 : o.x1, Math.max(o.room, BESIDE) - 0.01)),
       });
     },
+    /** Those near to a line that come too near to a belt at one of the heights. */
+    levelOf = [0, 1].map((k) => {
+      const all: Solid[][] = [];
+      return (i: number, h: number) => (all[i * L + h] ??= lineOf(k as 0 | 1, i).others.filter((o) => nears(levels[h], levels[h], o)));
+    }),
+    /** The splitters and the shared belts that are in the way of a lift at a point of the grid. */
+    besides: { nodes: Node[]; shared: Solid[] }[] = [],
+    besideOf = (n: number) => {
+      const [x, z] = [xs[n % W], zs[Math.floor(n / W)]];
+      return (besides[n] ??= {
+        nodes: nodes.filter(({ at: q }) => Math.abs(q[0] - x) < BESIDE - 0.01 && Math.abs(q[2] - z) < BESIDE - 0.01),
+        shared: shared2.filter((o) => isBy(o, x, z, o.room - 0.01)),
+      });
+    },
+    /** Those that a lift at a point of the grid is in, or near to. */
+    around: Solid[][] = [],
+    aroundOf = (n: number) => (around[n] ??= lineOf(0, n % W).others.filter((o) => isBy(o, xs[n % W], zs[Math.floor(n / W)], Math.max(o.room, BESIDE)))),
     prices = new Float64Array(size * 2),
     /** The price of the part from a point of the grid to the next one along x or z. The first one has the smaller number. */
     step = (a: number, alongZ: boolean, h: number) => {
@@ -198,15 +241,10 @@ function search(
         [i, j] = [a % W, Math.floor(a / W)],
         [x0, z0] = [xs[i], zs[j]],
         [x1, z1] = alongZ ? [x0, zs[j + 1]] : [xs[i + 1], z0],
-        line = alongZ ? lineOf(0, i) : lineOf(1, j),
-        tooNear = nearAt[h];
+        line = alongZ ? lineOf(0, i) : lineOf(1, j);
       let v = (x1 - x0 + (z1 - z0)) * (1 + HIGH * (y - lowest));
       for (const o of line.areas) if (y > (o.low ?? -Infinity) && y < (o.high ?? Infinity)) v += price(o) * span(x0, z0, x1, z1, o.min[0], o.min[1], o.max[0], o.max[1], clear);
-      for (const n of line.others) {
-        if (!tooNear[n]) continue;
-        const o = near2[n];
-        v += apart * span(x0, z0, x1, z1, o.x0, o.z0, o.x1, o.z1, o.room - 0.01);
-      }
+      for (const o of alongZ ? levelOf[0](i, h) : levelOf[1](j, h)) v += apart * span(x0, z0, x1, z1, o.x0, o.z0, o.x1, o.z1, o.room - 0.01);
       // The part where it leaves them is short.
       let most = 0,
         is = false;
@@ -238,7 +276,9 @@ function search(
       };
     }),
     /** What a splitter costs where the way leaves a belt, or a merger where it comes to one. It needs room. */
-    crowded = (n: number, h: number, merges: boolean) => {
+    crowds: number[] = [],
+    crowded = (n: number, h: number, merges: boolean) => (crowds[(n * L + h) * 2 + +merges] ??= crowdAt(n, h, merges)),
+    crowdAt = (n: number, h: number, merges: boolean) => {
       const [x, z, y] = [xs[n % W], zs[Math.floor(n / W)], levels[h]];
       let v = 0;
       for (const { at: q, merges: is } of nodes) {
@@ -250,11 +290,12 @@ function search(
     },
     /** What it costs to leave a belt that it shares, or to come to one. It never comes back to a belt that it left, or leaves one that has the same end. */
     parts = (a: number, b: number, h: number) => {
-      const [beginsA, beginsB, endsA, endsB] = [begins(a, h), begins(b, h), ends(a, h), ends(b, h)];
-      return {
-        strays: (!beginsA && beginsB) || (endsA && !endsB) ? apart * 4 : 0,
-        room: (beginsA && !beginsB ? crowded(a, h, false) : 0) + (!endsA && endsB ? crowded(b, h, true) : 0),
-      };
+      const [leaves, comes] = [begins(a, h), ends(b, h)],
+        [on, off] = [begins(b, h), ends(a, h)];
+      let v = (!leaves && on) || (off && !comes) ? apart * 4 : 0;
+      if (leaves && !on) v += crowded(a, h, false);
+      if (!off && comes) v += crowded(b, h, true);
+      return v;
     },
     // NaN is what has no price yet.
     lifts = new Float64Array(size * L).fill(NaN),
@@ -268,16 +309,16 @@ function search(
         line = lineOf(0, i);
       let v = LIFT + (high - low),
         tight = false;
-      for (const o of shared2) if (nears(low, high, o) && isBy(o, x, z, o.room - 0.01)) v += apart * 4;
-      for (const m of line.others) {
-        const o = near2[m];
-        if (!isBy(o, x, z, Math.max(o.room, BESIDE)) || !nears(low, high, o)) continue;
+      const near = besideOf(n);
+      for (const o of near.shared) if (nears(low, high, o)) v += apart * 4;
+      for (const o of aroundOf(n)) {
+        if (!nears(low, high, o)) continue;
         if (isBy(o, x, z, o.room)) v += apart * 4;
         // A splitter fits beside it too, if there is enough room.
         else if (isBy(o, x, z, BESIDE - 0.01)) tight = true;
       }
       if (tight) v += LIFT;
-      for (const { at: q } of nodes) if (q[1] > low - 1 && q[1] < high + 1 && Math.abs(q[0] - x) < BESIDE - 0.01 && Math.abs(q[2] - z) < BESIDE - 0.01) v += apart * 4;
+      for (const { at: q } of near.nodes) if (q[1] > low - 1 && q[1] < high + 1) v += apart * 4;
       for (const o of line.areas) if (high > (o.low ?? -Infinity) && low < (o.high ?? Infinity) && z > o.min[1] - clear && z < o.max[1] + clear) v += price(o) * 4;
       lifts[key] = v;
       return v;
@@ -340,9 +381,10 @@ function search(
         const m = Math.floor(t / 5 / L);
         way.push([xs[m % W], levels[Math.floor(t / 5) % L], zs[Math.floor(m / W)]]);
       }
-      return cornersOf(way.reverse());
+      return keep(cornersOf(way.reverse()));
     }
-    for (let k = 0; k < L; k++) if (k !== h) reach((n * L + k) * 5 + 4, lift(n, h, k), i, j);
+    // Two lifts at one point are never better than one.
+    if (d < 4 || s === begin) for (let k = 0; k < L; k++) if (k !== h) reach((n * L + k) * 5 + 4, lift(n, h, k), i, j);
     for (let e = 0; e < 4; e++) {
       const [x, z] = [i + DIRS[e][0], j + DIRS[e][1]];
       if ((d < 4 && e === (d + 2) % 4) || x < 0 || z < 0 || x >= W || z >= zs.length) continue;
@@ -351,10 +393,7 @@ function search(
       if (arrives && e === (last + 2) % 4) continue;
       const t = (m * L + h) * 5 + e;
       let price = step(Math.min(n, m), e % 2 === 1, h);
-      if (shared2.length) {
-        const { strays, room } = parts(n, m, h);
-        price = price + strays + room;
-      }
+      if (shared2.length) price += parts(n, m, h);
       reach(t, price + ((d < 4 && d !== e ? 1 : 0) + (arrives && e !== last ? 1 : 0)) * corner, x, z);
     }
   }
