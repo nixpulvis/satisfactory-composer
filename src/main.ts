@@ -4,7 +4,7 @@ import "satisfactory-engine/viewer.css";
 import { LAYERS, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added } from "satisfactory-engine/blueprint";
 import type { Factory } from "satisfactory-engine/factory";
 import {
-  MAT,
+  MATERIALS,
   Model,
   beltLine,
   beltMaterial,
@@ -1922,7 +1922,7 @@ function buildInside(model: Model, { p, s, parts, speed }: NonNullable<ReturnTyp
   ground(model.root, edge(min[0]), edge(max[0]), edge(min[2]), edge(max[2]));
   repeat(model.root, g, [[0, up, 0]]);
   if (result.copies[p.id].copies) model.flow(model.root, belts.map((path) => path.map(raised))); // prettier-ignore
-  if (slab) box(model.root, { size: [max[0] - min[0], slab, max[2] - min[2]], at: [(min[0] + max[0]) / 2, slab / 2, (min[2] + max[2]) / 2], material: MAT.slab });
+  if (slab) box(model.root, { size: [max[0] - min[0], slab, max[2] - min[2]], at: [(min[0] + max[0]) / 2, slab / 2, (min[2] + max[2]) / 2], material: MATERIALS.slab });
   for (const [id, { building, name, speed: own }] of parts) {
     const { shape } = kindOf(building.type),
       [w, h, l] = "h" in shape && "w" in shape && "l" in shape ? [shape.w, shape.h, shape.l] : [8, 8, 8],
@@ -2020,7 +2020,7 @@ function build(model: Model) {
         box(g, {
           size: [w * stack.columns, slab, l * stack.rows],
           at: [(low[0] + high[0]) / 2, low[1] + i * stack.floorHeight + slab / 2, (low[2] + high[2]) / 2],
-          material: MAT.slab,
+          material: MATERIALS.slab,
         });
     // The box has the color of the outpost that it is in. Outside of them, a blueprint is blue, as in the graph.
     if (p.id === chosen || many.includes(p.id)) f.material = PICKED;
@@ -2143,8 +2143,8 @@ function resourceLineShape(s: ResourceLine, on: boolean) {
           ? box(g, { size: [long, h, w], at: [mid, y, z0 + side], material: m, edges: true })
           : box(g, { size: [w, h, long], at: [x0 + side, y, mid], material: m, edges: true });
     for (let d = 0; d < s.decks; d++) {
-      part(1, s.y + d * DECK.up, 0, DECK.wide, MAT.slab);
-      for (const side of [0.5 - half, half - 0.5]) part(0.6, s.y + d * DECK.up + 1.2, side, 0.6, on ? MAT.light : MAT.orange);
+      part(1, s.y + d * DECK.up, 0, DECK.wide, MATERIALS.slab);
+      for (const side of [0.5 - half, half - 0.5]) part(0.6, s.y + d * DECK.up + 1.2, side, 0.6, on ? MATERIALS.light : MATERIALS.orange);
     }
   });
   for (const {
@@ -2152,8 +2152,8 @@ function resourceLineShape(s: ResourceLine, on: boolean) {
     along,
   } of s.legs) {
     for (const side of [1 - half, half - 1])
-      box(g, { size: [1, top, 1], at: [x + (along === "z" ? side : 0), top / 2, z + (along === "x" ? side : 0)], material: MAT.slate, edges: true });
-    box(g, { size: [along === "z" ? DECK.wide : 1.2, 0.8, along === "x" ? DECK.wide : 1.2], at: [x, s.y - 0.9, z], material: MAT.slate, edges: true });
+      box(g, { size: [1, top, 1], at: [x + (along === "z" ? side : 0), top / 2, z + (along === "x" ? side : 0)], material: MATERIALS.slate, edges: true });
+    box(g, { size: [along === "z" ? DECK.wide : 1.2, 0.8, along === "x" ? DECK.wide : 1.2], at: [x, s.y - 0.9, z], material: MATERIALS.slate, edges: true });
   }
   // The hypertube in the middle of the top deck, with its supports, and the power line at one side.
   const y = top + DECK.tube,
@@ -2167,7 +2167,7 @@ function resourceLineShape(s: ResourceLine, on: boolean) {
       box(g, {
         size: along === "x" ? size : [size[2], size[1], size[0]],
         at: [x + (along === "z" ? side : 0), height, z + (along === "x" ? side : 0)],
-        material: MAT.slate,
+        material: MATERIALS.slate,
         edges: true,
       });
     for (const side of [0.5 - half, half - 0.5]) beam([0.6, DECK.tube - 1.7, 0.6], [side, top + 0.5 + (DECK.tube - 1.7) / 2]);
