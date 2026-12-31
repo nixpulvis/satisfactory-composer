@@ -4,14 +4,16 @@ import type { Source } from "./plan";
 
 export const MACHINERY = "Machines",
   ALTERNATES = "Machines, with alternate recipes",
+  LOGISTICS = "Logistics",
   BLUEPRINTS = "Blueprints";
 const EXAMPLE = "Example: the blueprint guide",
   /** All lists have this order, and these headings. The part is the tab in Add. */
   KINDS = {
     mine: { part: MACHINERY, title: "Extractors" },
     machine: { part: MACHINERY, title: MACHINERY },
-    sink: { part: MACHINERY, title: "Sinks and storage" },
     alternate: { part: ALTERNATES, title: ALTERNATES },
+    // All that has no recipe.
+    sink: { part: LOGISTICS, title: "Sinks and storage" },
     own: { part: BLUEPRINTS, title: "Your blueprints" },
     example: { part: BLUEPRINTS, title: EXAMPLE },
     exampleAlternate: { part: BLUEPRINTS, title: EXAMPLE + ", with alternate recipes" },

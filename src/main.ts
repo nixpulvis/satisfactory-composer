@@ -92,7 +92,7 @@ import { MOST_NODES, wellBlueprint } from "./wells";
 import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
 import { POWER, itemName, madeBy, purposeOf, rateText, tradeIn, unit } from "./power";
-import { ALTERNATES, BLUEPRINTS, MACHINERY, groupsOf, type Offer } from "./offers";
+import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, groupsOf, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import {
   BELOW,
@@ -1320,7 +1320,7 @@ const copiedText = (text: string) => {
 };
 /** The tab of the list that was open last. The browser remembers it. */
 const ADD_TAB = KEY + " add";
-let addTab = [MACHINERY, ALTERNATES, BLUEPRINTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
+let addTab = [MACHINERY, ALTERNATES, LOGISTICS, BLUEPRINTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
 /** Ask what to add where the person pressed, or with no place for its card. */
 function askAny(at: [number, number], node?: [number, number], button?: HTMLElement) {
   // Nobody can add something to a blueprint.
@@ -1361,6 +1361,7 @@ function askAny(at: [number, number], node?: [number, number], button?: HTMLElem
             { part: ALTERNATES, name: "Alternate" },
           ],
         },
+        { title: LOGISTICS, parts: [{ part: LOGISTICS, name: LOGISTICS }] },
         { title: BLUEPRINTS, parts: [{ part: BLUEPRINTS, name: BLUEPRINTS }] },
       ],
       open: addTab,
