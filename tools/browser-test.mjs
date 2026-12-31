@@ -33,9 +33,10 @@ const drawsModel = async (page) => {
   }
   return false;
 };
+// The keys for copy, paste, undo and choose all use ControlOrMeta, which is Cmd on a Mac. There, Ctrl+V pastes nothing and Ctrl+A goes to the start of a field.
 const browser = await launch();
 const only = process.argv.slice(2);
-/** Each page draws 3D without a graphics card. If too many are open at the same time, one of them can wait so long that its test gives up. */
+/** Without a graphics card, each page draws 3D with the processor. If too many are open at the same time, one of them can wait so long that its test gives up. */
 const MOST = Math.max(2, os.availableParallelism());
 let free = MOST;
 const waiting = [];
@@ -52,9 +53,15 @@ const visit = async (what, address, options, f) => {
   }
 };
 const visitNow = async (what, address, options, f) => {
-  const s = await open(browser, files, { address: "http://site.test/" + address, ...options });
-  // Only a page that hangs needs this long. The usual 30 seconds can be too few on a slow computer.
-  s.page.setDefaultTimeout(90000);
+  let s;
+  try {
+    // Only a page that hangs needs this long. The usual 30 seconds can be too few on a slow computer.
+    s = await open(browser, files, { address: "http://site.test/" + address, timeout: 90000, ...options });
+  } catch (e) {
+    // The other visits go on.
+    check(`${what}: the page loads: ${String(e).split("\n")[0]}`, false);
+    return;
+  }
   try {
     await f(s.page);
   } catch (e) {
@@ -329,9 +336,9 @@ await Promise.all([
         return (await places()) === n;
       };
     await page.keyboard.press("c");
-    await page.keyboard.press("Control+c");
+    await page.keyboard.press("ControlOrMeta+c");
     check("paste: a copy adds nothing", (await count()) === 11 && /Copied/.test(await text("#hint")));
-    await page.keyboard.press("Control+v");
+    await page.keyboard.press("ControlOrMeta+v");
     check("paste: Ctrl+V adds the copy", (await reach(12)) && (await count()) === 12 && /Rotor Assembler/.test(await text("#chosen h2")));
     await page.click("#undo");
     // Two that are connected, with the button, into another plan.
@@ -341,11 +348,11 @@ await Promise.all([
     check("paste: the button adds nothing", (await count()) === 11);
     await page.click("#new-plan");
     await page.waitForFunction(() => !document.querySelector(".card"));
-    await page.keyboard.press("Control+v");
+    await page.keyboard.press("ControlOrMeta+v");
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
     await placed(page);
     check("paste: two go to another plan with their connection", (await page.locator(".hit").count()) === 1 && (await drawsModel(page)));
-    await page.keyboard.press("Control+v");
+    await page.keyboard.press("ControlOrMeta+v");
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 4);
     await placed(page);
     check("paste: the next ones stand in nothing else", !(await page.locator(".card.warned").count()) && (await page.locator(".hit").count()) === 2);
@@ -357,7 +364,7 @@ await Promise.all([
     // In a field, the keys are for the text.
     await page.click("#add");
     await noContacts(page, "add", ".chooser [type=search]");
-    await page.keyboard.press("Control+v");
+    await page.keyboard.press("ControlOrMeta+v");
     check("paste: a field takes the text itself", (await page.locator(".card").count()) === 4 && /composer/.test(await page.locator(".chooser input").first().inputValue()));
     await page.keyboard.press("Escape");
     await closePlan(page);
@@ -488,8 +495,8 @@ await Promise.all([
     await page.locator(".hit").first().dispatchEvent("pointerdown", { button: 0 });
     await page.keyboard.press("Delete");
     check("graph: the Delete key removes a connection", (await saved()).links.length === 1);
-    await page.keyboard.press("Control+z");
-    await page.keyboard.press("Control+y");
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.keyboard.press("ControlOrMeta+y");
     check("graph: undo and redo with the keyboard", (await saved()).links.length === 1);
     const old = (await saved()).places[0].node;
     await pull(card("Iron Plate Constructor x4").locator(".name"), plates.x + 40, plates.y + 60);
@@ -531,7 +538,7 @@ await Promise.all([
     await page.locator("#total [type=checkbox]").first().check();
     await page.keyboard.press("p");
     check("graph: the keys work after a check mark", !(await page.isVisible("#total [type=checkbox]")));
-    await page.keyboard.press("Control+z");
+    await page.keyboard.press("ControlOrMeta+z");
     await page.click("#close");
   }),
   visit("outposts", "", {}, async (page) => {
@@ -1342,14 +1349,14 @@ await Promise.all([
       saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.length),
       cards = await all(),
       places = await saved();
-    await page.keyboard.press("Control+a");
+    await page.keyboard.press("ControlOrMeta+a");
     check(`choose all: Ctrl+A chooses all ${cards} cards`, cards === 9 && (await on()) === cards && (await page.locator("#more").innerText()).includes(`${cards} chosen`));
     check("choose all: it marks no text and opens no details", !(await marked()) && !(await showsDetails(page)));
     // In a field, the keys are for the text.
     await page.keyboard.press("Escape");
     await page.click("#add");
     await page.keyboard.type("cpt");
-    await page.keyboard.press("Control+a");
+    await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type("x");
     check("choose all: a field takes the keys itself", (await page.locator(".chooser input").first().inputValue()) === "x" && !(await on()));
     await page.keyboard.press("Escape");
@@ -1357,7 +1364,7 @@ await Promise.all([
     await page.locator(".card.outpost .name").dblclick();
     await page.locator(".card.gate").first().waitFor();
     const inside = await all();
-    await page.keyboard.press("Control+a");
+    await page.keyboard.press("ControlOrMeta+a");
     check(`choose all: only the ${inside} in an open outpost`, inside > 1 && inside < cards && (await on()) === inside && !(await page.locator(".card.gate.on").count()));
     await page.keyboard.press("Delete");
     await placed(page);
@@ -2185,7 +2192,7 @@ await Promise.all([
           );
       await cross.click();
       check("tabs: asks before a plan closes", /Close Motors\?/.test(await page.locator(".sure").innerText()));
-      await page.keyboard.press("Control+z");
+      await page.keyboard.press("ControlOrMeta+z");
       await page.keyboard.press("Enter");
       check(
         "tabs: Enter is Cancel, and no key goes to the plan behind the question",
@@ -2257,7 +2264,7 @@ await Promise.all([
       await cards(9);
       await closePlan(page);
       check("tabs: a new Plan 1 comes after the old one", (await names()) === "Plan 1" && (await page.locator("#empty").isVisible()));
-      await page.keyboard.press("Control+z");
+      await page.keyboard.press("ControlOrMeta+z");
       await cards(9);
       check("tabs: undo brings back the only plan", (await names()) === "Plan 1" && (await list()).tabs.length === 1);
     },
@@ -2918,7 +2925,7 @@ await Promise.all([
     await placed(page);
     check("smart: what does not take the new item is not connected any more", (await state()).out.length === 2);
     await page.keyboard.press("Escape");
-    await page.keyboard.press("Control+z");
+    await page.keyboard.press("ControlOrMeta+z");
     await placed(page);
     check("smart: undo", (await state()).rules.left === "Desc_OreIron" && (await state()).out.length === 3);
     // From one card to the other: the output that the person lets go on, or starts at.
@@ -3105,7 +3112,7 @@ await Promise.all([
       check("empty: a card that the details connect comes after it", b.x >= a.x + a.width);
     }
     await page.keyboard.press("Escape");
-    await page.keyboard.press("Control+z");
+    await page.keyboard.press("ControlOrMeta+z");
     await placed(page);
     const state = await saved();
     check("empty: two lines that carry nothing yet", state.belts.length === 2 && !state.links.length && (await page.locator(".hit").count()) === 2);
@@ -4158,7 +4165,7 @@ await Promise.all([
       await card(FRAME).locator(".name").click({ button: "right" });
       await page.keyboard.press("Delete");
       await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
-      await page.keyboard.press("Control+z");
+      await page.keyboard.press("ControlOrMeta+z");
       await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
       check("share: Undo brings back what needs its file, with its connection", core(await saved()) === core(mine));
       await page.evaluate((hash) => (location.hash = hash), new URL(small).hash);

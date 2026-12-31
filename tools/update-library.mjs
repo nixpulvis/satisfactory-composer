@@ -21,4 +21,9 @@ for (const f of ["package.json", "package-lock.json"]) {
     text = fs.readFileSync(file, "utf8");
   fs.writeFileSync(file, text.replaceAll(`github:nixpulvis/${NAME}#`, `git+${REPO}#`).replaceAll(`git+ssh://git@github.com/nixpulvis/${NAME}.git#`, `git+${REPO}#`));
 }
+// npm never checks the integrity of a package from git, and it warns at each install when package-lock.json has one. The hash of the commit already fixes the version.
+const lockFile = path.join(ROOT, "package-lock.json"),
+  lock = JSON.parse(fs.readFileSync(lockFile, "utf8"));
+delete lock.packages[`node_modules/${NAME}`].integrity;
+fs.writeFileSync(lockFile, JSON.stringify(lock, null, 2) + "\n");
 console.log(`The app uses the library at ${commit.slice(0, 7)}. Now run npm test.`);

@@ -607,6 +607,14 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     },
     true,
   );
+  // A press on anything else between two presses on a card means that they are no double click.
+  addEventListener(
+    "pointerdown",
+    (e) => {
+      if (pressed && !nodes.get(pressed.id)?.contains(e.target as Node)) pressed = undefined;
+    },
+    true,
+  );
 
   // The background: one pointer moves the view, two change its size. While a card is held, the view stays still.
   box.addEventListener("pointerdown", (e) => {

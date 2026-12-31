@@ -32,5 +32,9 @@
   },
   "prettier": {
     "printWidth": 180
+  },
+  "allowScripts": {
+    "fsevents": false,
+    "github:nixpulvis/satisfactory-blueprint-viewer": false
   }
 }
