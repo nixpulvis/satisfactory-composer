@@ -1,13 +1,11 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
 import type { Blueprint } from "satisfactory-engine/blueprint";
 import {
-  BELTS,
   MOST_CLOCK,
-  PIPES,
   copiesOf,
   isFluid,
-  markFor,
   mostSpeed,
+  numbersOf,
   number,
   piecePower,
   shortfalls,
@@ -19,6 +17,7 @@ import {
   type Port,
   type Solution,
 } from "satisfactory-engine/plan";
+import { isEnough, maxBelt, mostOn } from "./belts.ts";
 import { gatesIn, hasRate, solverGates, type Gate } from "./gates.ts";
 import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
 import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from "./junctions.ts";
@@ -88,7 +87,7 @@ export interface Place {
    * page, which a new layout can change.
    */
   stack?: { rows: number; floors: number; auto?: boolean };
-  /** How many copies the fastest belt or pipe can serve, by the id of the opening, where it can't serve all. The page works it out. */
+  /** How many copies the fastest belt or pipe that the person has can serve, by the id of the opening, where it can't serve all. The page works it out. */
   most?: Record<string, number>;
   /** Only for a resource well: how many of its extractors share each pipe. The page works it out from the clock speed. */
   pipes?: number[];
@@ -182,6 +181,8 @@ export interface Plan {
   upload?: number;
   /** Only in the solver: the sinks have what the input rates of the outposts bring as rates of their own (withBroughtIn in sinks.ts). */
   asked?: boolean;
+  /** The mark of the fastest belt that the person has unlocked, from 1. Without it, that is the fastest one of the game. */
+  belt?: number;
 }
 export type Sources = Map<string, Source>;
 
@@ -230,20 +231,34 @@ export interface Short {
   by: { id: string; copies: number; speed: number; rate?: number }[];
 }
 
-const speeds = new WeakMap<Blueprint, number>();
-/** The highest clock speed of a source, before one of its machines, belts or pipes is at its end. A mine is one machine. */
-export function topSpeed({ key, blueprint }: Source): number {
-  if (mineOf(key)) return MOST_CLOCK;
-  if (!speeds.has(blueprint)) speeds.set(blueprint, Math.floor(mostSpeed(blueprint) * 1e4 + 1e-6) / 1e4);
+const speeds = new WeakMap<Blueprint, { speed: number; belt: number }>();
+/** The highest clock speed of a blueprint with the fastest belts of the game, and the most that one of its belts carries at the speed of the file. */
+function limitsOf(blueprint: Blueprint) {
+  if (!speeds.has(blueprint)) {
+    const belts = new Set(blueprint.buildings.filter((b) => b.type.startsWith("Conveyor")).map((b) => b.id)),
+      flows = [...numbersOf(blueprint).flows].filter(([id]) => belts.has(id)).map(([, f]) => Math.abs(f.perMinute));
+    speeds.set(blueprint, { speed: mostSpeed(blueprint), belt: Math.max(0, ...flows) });
+  }
   return speeds.get(blueprint)!;
 }
-/** How fast a place can go. Only a mine is overclocked without a word of the person, and only if its nodes are not enough for an output that is set. */
+/** The highest clock speed of a source, before one of its machines, belts or pipes is at its end. A mine is one machine. max is the fastest belt. */
+export function topSpeed({ key, blueprint, piece }: Source, max?: number): number {
+  const mine = mineOf(key),
+    { speed, belt } = mine ? { speed: MOST_CLOCK, belt: isFluid(mine.item) ? 0 : Math.max(0, ...Object.values(piece.net)) } : limitsOf(blueprint),
+    // At the usual speed, what is too much for a belt is a problem that the page shows.
+    top = belt > 0 ? Math.min(speed, Math.max(1, mostOn(false, max) / belt)) : speed;
+  return Math.floor(top * 1e4 + 1e-6) / 1e4;
+}
+/**
+ * How fast a place can go. Only a mine is overclocked without a word of the person, and only if its nodes are not enough for an output that is set.
+ * That is no faster than its belt. A clock speed that the person set stays, and the page says if it is too much for the belts.
+ */
 function mostClock(plan: Plan, p: Place, s: Source) {
   const needed = () =>
       plan.places.some(
         (q) => ((q.goal && !q.goal.most) || Object.keys(s.piece.net).some((i) => hasRate(plan, q, i)) || asksOf(plan, q) || q.points) && comesAfter(plan, p.id, q.id),
       ),
-    clock = p.clock ?? (mineOf(p.source) && p.limit !== undefined && needed() ? MOST_CLOCK : 1);
+    clock = p.clock ?? (mineOf(p.source) && p.limit !== undefined && needed() ? topSpeed(s, maxBelt(plan)) : 1);
   return clock > 1 ? Math.min(clock, topSpeed(s)) : clock;
 }
 
@@ -779,6 +794,9 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
   }
   // All connections at one opening share its belt, and so do the copies. It gets the mark that it needs. If the fastest one is not enough, the
   // copies stand in more rows, thus only what is too much for one copy is a problem.
+  const max = maxBelt(real),
+    tooSlow = (pipe: boolean) =>
+      pipe || max === maxBelt({}) ? `No ${pipe ? "pipe" : "belt"} is fast enough for that.` : `The max belt is Mk.${max}, which carries only ${number(mostOn(false, max))}/min.`;
   for (const p of real.places.filter((p) => sources.has(p.source))) {
     delete p.most;
     delete p.pipes;
@@ -791,9 +809,9 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
     }
     for (const port of of(p.id).piece.ports) {
       const rate = rateAt(plan, p, of(p.id), port, { copies, flows: s.flows });
-      if (markFor(rate, port.pipe)) continue;
+      if (isEnough(rate, port.pipe, max)) continue;
       const each = rate / copies[p.id].copies,
-        most = Math.floor((port.pipe ? PIPES : BELTS).at(-1)! / each + 1e-6);
+        most = Math.floor(mostOn(port.pipe, max) / each + 1e-6);
       p.most = { ...(p.most ?? {}), [port.id]: most };
       if (most) continue;
       // Several items can share the belt.
@@ -802,9 +820,22 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
         names = items.map(itemName);
       problems.push({
         place: p.id,
-        text: `${number(each)}${unit(items[0])} of ${listed(names)} go ${port.out ? "out of" : "into"} one ${of(p.id).name}. No ${port.pipe ? "pipe" : "belt"} is fast enough for that.`,
+        text: `${number(each)}${unit(items[0])} of ${listed(names)} go ${port.out ? "out of" : "into"} one ${of(p.id).name}. ${tooSlow(port.pipe)}`,
       });
     }
+    // With slower belts than those of the game, one between the machines of a blueprint can be too slow too.
+    if (
+      max === maxBelt({}) ||
+      !copies[p.id].copies ||
+      of(p.id).missing ||
+      mineOf(p.source) ||
+      recipeOf(p.source) ||
+      takesParts(p.source) ||
+      Object.values(p.most ?? {}).includes(0)
+    )
+      continue;
+    const inner = limitsOf(of(p.id).blueprint).belt * copies[p.id].speed;
+    if (!isEnough(inner, false, max)) problems.push({ place: p.id, text: `A belt in ${of(p.id).name} needs to carry ${number(inner)}/min. ${tooSlow(false)}` });
   }
   for (const [a, b] of overlaps(boxesOf(plan, sources, copies)))
     // The size of one without its file is only a guess.
