@@ -1935,7 +1935,7 @@ function showWay() {
             onclick: () => (left ? enter(id) : showNumbers()),
           },
           el("b", {}, name),
-          el("span", { title: madeIn(places) ? "The power that it needs, of the power that its generators make" : "" }, powerText(places)),
+          el("span", { title: madeIn(places) ? "The power that its generators make, minus the power that it needs" : "" }, powerText(places)),
           ...(n && !i ? [el("i", { title: `${n} thing${n === 1 ? "" : "s"} to look at` }, String(n))] : []),
         );
       if (className === "outpost") b.style.setProperty("--tone", colorOf(plan, id!));
@@ -2051,8 +2051,12 @@ function countText(places: Place[]) {
   return [...(blueprints || !machines ? [counted(blueprints, "blueprint")] : []), ...(machines ? [counted(machines, "machine")] : [])].join(", ");
 }
 const madeIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].makes, 0),
-  /** The power that some places need, and how much their generators make. */
-  powerText = (places: Place[]) => number(powerIn(places)) + (madeIn(places) ? ` of ${number(madeIn(places))}` : "") + " MW",
+  /** The power that some places need. With generators, what those make comes first: "+2,000 - 265.8 MW". */
+  powerText = (places: Place[]) => {
+    const [made, needed] = [madeIn(places), powerIn(places)];
+    if (!made) return `${number(needed)} MW`;
+    return `+${number(made)}${needed ? ` - ${number(needed)}` : ""} MW`;
+  },
   powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].power, 0),
   counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
   /** One that is not in a blueprint: a machine, a miner, a pump or a sink. */
