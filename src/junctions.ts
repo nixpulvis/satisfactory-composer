@@ -1,7 +1,7 @@
 // A splitter or a merger that a person puts between others. In a plan it is a container that keeps nothing: what comes in goes on, and what can't go
 // on stays where it comes from. A merger has three inputs and one output, and a splitter has one input and three outputs.
-import type { Blueprint, Building } from "satisfactory-blueprint-viewer/blueprint";
-import { BELTS, itemName, number, pieceOf } from "satisfactory-blueprint-viewer/plan";
+import type { Blueprint, Building } from "satisfactory-engine/blueprint";
+import { BELTS, itemName, number, pieceOf } from "satisfactory-engine/plan";
 import { isOverflow, toSink, type Belt, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";
 import { DEPOT, MERGER, PRIORITY, SMART, SPLITTER, isJunction, isMerger, picksSides, storedAt, uploadOf } from "./sinks.ts";

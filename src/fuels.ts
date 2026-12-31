@@ -1,7 +1,7 @@
 // The fuel of the generators in a blueprint. The game does not save it, thus the plan says what they burn. Each choice is a source of its own:
 // its key is the one of the blueprint with the fuel after it. Without a fuel in the key, it is the first one of the generator, such as coal.
-import type { Blueprint, Building } from "satisfactory-blueprint-viewer/blueprint";
-import { RECIPES, burning, isGenerator } from "satisfactory-blueprint-viewer/plan";
+import type { Blueprint, Building } from "satisfactory-engine/blueprint";
+import { RECIPES, burning, isGenerator } from "satisfactory-engine/plan";
 
 /** No file of the game has this in its name. */
 const MARK = "|";

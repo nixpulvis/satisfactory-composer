@@ -1,5 +1,5 @@
 // The blueprints of the example. tools/example.mjs makes them from the blueprint guide. The app treats them like files of the game.
-import type { Blueprint, Building } from "satisfactory-blueprint-viewer/blueprint";
+import type { Blueprint, Building } from "satisfactory-engine/blueprint";
 import raw from "./blueprints.json" with { type: "json" };
 
 export interface Example {

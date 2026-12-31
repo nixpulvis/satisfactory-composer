@@ -1,19 +1,6 @@
 // The copies of a place, as a stack of the library. A place without rows and floors is one row on the ground.
-import { markOf, withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
-import {
-  BELTS,
-  Stack,
-  canHaveRows as fitsRows,
-  clashes,
-  flowsOf,
-  lanesOf,
-  markFor,
-  turnLanes,
-  type Gate,
-  type Lane,
-  type Port,
-  type Spot,
-} from "satisfactory-blueprint-viewer/plan";
+import { markOf, withMark, type Blueprint, type Building } from "satisfactory-engine/blueprint";
+import { BELTS, Stack, canHaveRows as fitsRows, clashes, flowsOf, lanesOf, markFor, turnLanes, type Gate, type Lane, type Port, type Spot } from "satisfactory-engine/plan";
 import { mineOf } from "./mines.ts";
 import { WellStack, pipesFor, sharesOf } from "./wells.ts";
 import type { Vec3 } from "./router.ts";

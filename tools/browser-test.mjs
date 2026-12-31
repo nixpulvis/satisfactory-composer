@@ -4,8 +4,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readBlueprint, writeBlueprint } from "satisfactory-blueprint-viewer/blueprint";
-import { linkTo, withSettings } from "satisfactory-blueprint-viewer/plan";
+import { readBlueprint, writeBlueprint } from "satisfactory-engine/blueprint";
+import { linkTo, withSettings } from "satisfactory-engine/plan";
 import { folder, launch, open } from "./browser.mjs";
 import { machineKey, usualRecipe } from "../src/machines.ts";
 
@@ -1239,7 +1239,7 @@ await Promise.all([
       original = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
       blueprint = readBlueprint(name, original),
       machines = blueprint.buildings.filter((b) => b.type === "AssemblerMk1"),
-      { sbp } = writeBlueprint(withSettings(blueprint, new Map(machines.map((b) => [b.id, { sloops: 2 }]))), original);
+      { sbp } = writeBlueprint(withSettings(blueprint, new Map(machines.map((b) => [b.id, { somersloops: 2 }]))), original);
     await page.setInputFiles("#file", { name: name + ".sbp", mimeType: "", buffer: Buffer.from(sbp) });
     await page.locator(".choices button", { hasText: name }).first().click();
     await placed(page);

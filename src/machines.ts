@@ -1,7 +1,7 @@
 // Single machines, to think a production line through before there is a blueprint for it. Each one stands on its own foundations. Its belts and
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
-import { connectorsOf, kindOf, withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
-import { BELTS, PIPES, RECIPES, isFluid, isGenerator, itemName, pieceOf, recipesOf, type Port } from "satisfactory-blueprint-viewer/plan";
+import { connectorsOf, kindOf, withMark, type Blueprint, type Building } from "satisfactory-engine/blueprint";
+import { BELTS, PIPES, RECIPES, isFluid, isGenerator, itemName, pieceOf, recipesOf, type Port } from "satisfactory-engine/plan";
 import { RAW, withoutLoneMergers } from "./mines.ts";
 import type { Source } from "./plan";
 import { purposeOf } from "./power.ts";

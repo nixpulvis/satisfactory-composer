@@ -8,8 +8,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { readBlueprint, usualPaint } from "satisfactory-blueprint-viewer/blueprint";
-import { pieceOf } from "satisfactory-blueprint-viewer/plan";
+import { readBlueprint, usualPaint } from "satisfactory-engine/blueprint";
+import { pieceOf } from "satisfactory-engine/plan";
 
 const GUIDE_DIR = path.resolve(process.argv[2] ?? "../satisfactory-guide"),
   load = (f) => import(pathToFileURL(path.join(GUIDE_DIR, f)).href),

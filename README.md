@@ -82,16 +82,16 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/example`                                         | The example blueprints                                                                                              |
 | `checks`, `tools/check.mjs`, `tools/browser-test.mjs` | The tests                                                                                                           |
 
-## The viewer library
+## The library
 
-Reading blueprints, drawing them, the recipes and the solver come from [satisfactory-blueprint-viewer](https://github.com/nixpulvis/satisfactory-blueprint-viewer). `package.json` names the exact commit that the app uses. To move to the newest one, or to one that you choose:
+Reading blueprints, drawing them, the recipes and the solver come from [satisfactory-engine](https://github.com/nixpulvis/satisfactory-engine). `package.json` names the exact commit that the app uses. To move to the newest one, or to one that you choose:
 
 ```sh
 npm run update-library
 npm run update-library -- <full commit hash>
 ```
 
-To change both at the same time, run `npm link ../satisfactory-blueprint-viewer` here, and `npm run build` in the library after each change.
+To change both at the same time, run `npm link ../satisfactory-engine` here, and `npm run build` in the library after each change.
 
 ## The example
 

@@ -1,5 +1,5 @@
 // The ways that blueprint files come into the page. Each one is a loader, and the page does the same with what any of them brings.
-import { BlueprintError, readBlueprint, type Added, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import { BlueprintError, readBlueprint, type Added, type Blueprint } from "satisfactory-engine/blueprint";
 
 /** A blueprint file as text, as a plan has it. */
 export interface OwnFile {

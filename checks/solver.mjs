@@ -1,6 +1,6 @@
 // Random factories with random outputs, counts and clock speeds. What the app works out must keep to the rules that a person sees:
 // a number that is set is never passed, one of them is used in full, and each other one says why it is not.
-import { RECIPES, isFluid } from "satisfactory-blueprint-viewer/plan";
+import { RECIPES, isFluid } from "satisfactory-engine/plan";
 import { machineKey, machineSource, recipesFor, usualRecipe } from "../src/machines.ts";
 import { comesAfter, connect, fill, giveWork, outputRun, work } from "../src/plan.ts";
 import { STORAGE, sinksIt, storageSource } from "../src/sinks.ts";

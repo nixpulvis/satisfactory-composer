@@ -1,8 +1,8 @@
 // A resource well: a pressurizer in the middle, and an extractor on each of its sub-nodes. All extractors have the clock speed of the pressurizer,
 // which has all of the power. The places of the sub-nodes are different for each well of the game, thus here they stand in a row. A large well
 // makes more than one pipe can carry, and has more pipes then.
-import { withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
-import { PIPES, PRESSURIZE, PURITIES, Stack, extraction, markFor, type Gate, type Purity } from "satisfactory-blueprint-viewer/plan";
+import { withMark, type Blueprint, type Building } from "satisfactory-engine/blueprint";
+import { PIPES, PRESSURIZE, PURITIES, Stack, extraction, markFor, type Gate, type Purity } from "satisfactory-engine/plan";
 import type { Vec3 } from "./router.ts";
 
 export const PRESSURIZER = "FrackingSmasher";

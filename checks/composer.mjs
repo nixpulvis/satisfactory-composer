@@ -2,8 +2,8 @@
 // The app only follows the belts, thus the two must agree.
 import fs from "node:fs";
 import path from "node:path";
-import { markOf } from "satisfactory-blueprint-viewer/blueprint";
-import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
+import { markOf } from "satisfactory-engine/blueprint";
+import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, pieceOf, sinkPoints } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { fuelKey, fuelled, fuelsOf } from "../src/fuels.ts";
 import { POWER } from "../src/power.ts";
@@ -38,7 +38,7 @@ for (const g of GUIDE.blueprints) {
     .map((v) => -v)
     .sort((x, y) => x - y);
   check(needs.length === g.needs.length && needs.every((v, k) => near(v, g.needs[k])), `${name}: needs ${needs}, and the guide says ${g.needs}`);
-  check(g.power ? near(p.makes, g.power) : Object.values(p.net).some((v) => near(v, g.makes)), `${name}: does not make ${g.power ? `${g.power} MW` : g.makes}`);
+  check(g.power ? near(p.production, g.power) : Object.values(p.net).some((v) => near(v, g.makes)), `${name}: does not make ${g.power ? `${g.power} MW` : g.makes}`);
   // Each item has a port.
   for (const [q, v] of Object.entries(p.net))
     check(
@@ -690,7 +690,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
     fuels = fuelsOf(file),
     turbo = pieceOf(fuelled(file, "Desc_LiquidTurboFuel"));
   check(fuels[0] === "Desc_LiquidFuel" && fuels.length === 5, `fuels: ${fuels}`);
-  check(near(turbo.net.Desc_LiquidTurboFuel, -7.5) && near(turbo.makes, 250), "a fuel generator with turbofuel");
+  check(near(turbo.net.Desc_LiquidTurboFuel, -7.5) && near(turbo.production, 250), "a fuel generator with turbofuel");
   check(fuelKey("a", file, fuels[0]) === "a" && fuelKey("a", file, fuels[1]) !== "a" && !fuelsOf(exampleBlueprint("iron-ingot")).length, "the keys of the fuels");
 }
 

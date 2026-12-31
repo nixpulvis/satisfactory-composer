@@ -1,6 +1,6 @@
 // A blueprint that a plan has only by its name. It keeps its place, its card and its connections until the person adds the file.
-import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
-import { isFluid, pieceOf, type Port } from "satisfactory-blueprint-viewer/plan";
+import type { Blueprint } from "satisfactory-engine/blueprint";
+import { isFluid, pieceOf, type Port } from "satisfactory-engine/plan";
 import type { Plan, Source } from "./plan.ts";
 import type { Vec3 } from "./router.ts";
 

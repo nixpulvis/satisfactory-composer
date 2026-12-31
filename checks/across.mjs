@@ -1,6 +1,6 @@
 // A resource line to or from an outpost ends at the edge that is best for the blueprint that it is for. It never goes past that one to the far edge,
 // with a belt all the way back. The outpost is on each side of the others, and turned each way.
-import { pieceOf } from "satisfactory-blueprint-viewer/plan";
+import { pieceOf } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { addOutpost, keepPlaces, moveInto, placesIn } from "../src/outposts.ts";

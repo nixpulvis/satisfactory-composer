@@ -1,5 +1,5 @@
 // Large aluminum lines: the water that the scrap gives back goes in before the water of the pumps, and both need more than one pipe.
-import { pieceOf } from "satisfactory-blueprint-viewer/plan";
+import { pieceOf } from "satisfactory-engine/plan";
 import { exampleBlueprint } from "../src/example/index.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";

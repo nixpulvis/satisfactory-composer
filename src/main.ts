@@ -1,7 +1,7 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
-import "satisfactory-blueprint-viewer/viewer.css";
-import { LAYERS, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added, type Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import "satisfactory-engine/viewer.css";
+import { LAYERS, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added, type Blueprint } from "satisfactory-engine/blueprint";
 import {
   MAT,
   Model,
@@ -24,7 +24,7 @@ import {
   wire as powerLine,
   type PortLine,
   type Vec3,
-} from "satisfactory-blueprint-viewer/model";
+} from "satisfactory-engine/model";
 import {
   BELTS,
   MOST_CLOCK,
@@ -43,9 +43,9 @@ import {
   powerOf,
   ratesOf,
   sinkPoints,
-  sloopsOf,
+  somersloopsOf,
   type Port,
-} from "satisfactory-blueprint-viewer/plan";
+} from "satisfactory-engine/plan";
 import { createBackground } from "./background";
 import { closeChooser, openChooser, type Choice, type Facts } from "./chooser";
 import { $, el, follow, hoverPanel, isRight, MAC, openDialog, pullLine, selectFields, splitButton, type Child } from "./dom";
@@ -389,7 +389,11 @@ const sourceFacts = (s: Source): Facts => {
   },
   recipeFacts = (recipe: string): Facts => {
     const { in: needs, out } = ratesOf(RECIPES[recipe]);
-    return factsOf(tradeIn({ net: Object.fromEntries([...needs.map(([i, v]) => [i, -v]), ...out]), makes: madeBy(RECIPES[recipe]) }), purposeOf(recipe), powerOf(RECIPES[recipe]));
+    return factsOf(
+      tradeIn({ net: Object.fromEntries([...needs.map(([i, v]) => [i, -v]), ...out]), production: madeBy(RECIPES[recipe]) }),
+      purposeOf(recipe),
+      powerOf(RECIPES[recipe]),
+    );
   },
   sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${SINK_POWER} MW` });
 // What the lists offer. Each kind of thing has one function for its row, and groupsOf has the order for all lists.
@@ -4236,7 +4240,7 @@ function inMachines(places: Place[]): [Child, string][] {
     const { copies, speed } = result.copies[p.id],
       { piece, blueprint } = sourceOf(p);
     shards += pieceShards(piece, speed) * copies;
-    sloops += blueprint.buildings.reduce((sum, b) => sum + sloopsOf(b), 0) * copies;
+    sloops += blueprint.buildings.reduce((sum, b) => sum + somersloopsOf(b), 0) * copies;
   }
   return [...(shards ? [["Power Shards", number(shards)] as [Child, string]] : []), ...(sloops ? [["Somersloops", number(sloops)] as [Child, string]] : [])];
 }

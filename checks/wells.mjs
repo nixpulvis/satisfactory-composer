@@ -1,5 +1,5 @@
 // Resource wells: their numbers, their pipes in 3D, and the lines from them. A large well needs more than one pipe.
-import { clashes, linesIn, piecePower, pieceShards } from "satisfactory-blueprint-viewer/plan";
+import { clashes, linesIn, piecePower, pieceShards } from "satisfactory-engine/plan";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource, wellKey } from "../src/mines.ts";
 import { SPREAD } from "../src/outposts.ts";

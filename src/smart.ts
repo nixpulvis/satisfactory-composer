@@ -1,7 +1,7 @@
 // A Smart Splitter of the person. Each of its three outputs has one rule: an item, or one of the general rules of the game. The rules decide which
 // connections there are, thus the numbers need nothing of their own for it.
-import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
-import { itemName, number } from "satisfactory-blueprint-viewer/plan";
+import type { Blueprint } from "satisfactory-engine/blueprint";
+import { itemName, number } from "satisfactory-engine/plan";
 import { junctionSource, setSides, takesAll, whyFull } from "./junctions.ts";
 import { inputPort, newId, takes, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";

@@ -1,5 +1,5 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
-import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
+import type { Blueprint } from "satisfactory-engine/blueprint";
 import {
   BELTS,
   MOST_CLOCK,
@@ -18,7 +18,7 @@ import {
   type Piece,
   type Port,
   type Solution,
-} from "satisfactory-blueprint-viewer/plan";
+} from "satisfactory-engine/plan";
 import { gatesIn, hasRate, solverGates, type Gate } from "./gates.ts";
 import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
 import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from "./junctions.ts";
@@ -256,7 +256,7 @@ export const outputRun = ({ goal }: Place, s: Source) => (goal && !goal.most && 
 export const rateOf = ({ piece }: Source, item: string): number => tradeIn(piece)[item] ?? 0;
 
 /** For the solver, power is an item as each other. */
-const pieceIn = ({ piece }: Source): Piece => (piece.makes > 0 ? { ...piece, net: tradeIn(piece) } : piece);
+const pieceIn = ({ piece }: Source): Piece => (piece.production > 0 ? { ...piece, net: tradeIn(piece) } : piece);
 export function work(real: Plan, sources: Sources): Result {
   const flat = pastJunctions(real, sources),
     first = pastStorage(flat.plan, sources);
@@ -573,7 +573,7 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
   for (const p of places) {
     const { copies: n, speed } = copies[p.id],
       { piece, name } = of(p.id);
-    load[p.id] = { power: n * piecePower(piece, speed), makes: n * speed * piece.makes, machines: n * piece.machines.reduce((a, g) => a + g.count, 0) };
+    load[p.id] = { power: n * piecePower(piece, speed), makes: n * speed * piece.production, machines: n * piece.machines.reduce((a, g) => a + g.count, 0) };
     power += load[p.id].power;
     machines += load[p.id].machines;
     if (p.goal && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
@@ -926,8 +926,8 @@ export function connect(plan: Plan, sources: Sources, from: Place, to: Place, it
 }
 
 /** What a blueprint is for: the first product of one of its machines that it does not use itself. If there is none, it is the power. */
-export function mainItem({ piece: { machines, net, makes } }: Source): string | undefined {
-  return machines.map((g) => purposeOf(g.recipe)).find((i) => net[i] > 0) ?? (makes > 0 ? POWER : Object.keys(net).find((i) => net[i] > 0));
+export function mainItem({ piece: { machines, net, production } }: Source): string | undefined {
+  return machines.map((g) => purposeOf(g.recipe)).find((i) => net[i] > 0) ?? (production > 0 ? POWER : Object.keys(net).find((i) => net[i] > 0));
 }
 /**
  * If a place makes something for others. What only comes back, such as water, is not what the blueprint is for. A sink takes only what is left, thus it

@@ -1,7 +1,7 @@
 // AWESOME Sinks, and the storage, which works the same way in a plan. The app has one of its own, and a blueprint of the person can have one too. A sink gets only what the other connections leave
 // over, thus it changes no other number.
-import type { Blueprint, Building } from "satisfactory-blueprint-viewer/blueprint";
-import { BELTS, RECIPES, isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-blueprint-viewer/plan";
+import type { Blueprint, Building } from "satisfactory-engine/blueprint";
+import { BELTS, RECIPES, isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-engine/plan";
 import type { Place, Plan, Source } from "./plan";
 
 export const SINK = "sink";
