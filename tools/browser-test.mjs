@@ -122,9 +122,14 @@ const holdWorker = () => {
 const sizeOf = (page) => page.evaluate(() => ["limit", "clock"].map((id) => ((i) => i.value || i.placeholder)(document.getElementById(id))).join(" at ") + "%");
 /** The title of the open details. That of an outpost is a field. */
 const titleOf = (page) => page.evaluate(() => [...document.querySelectorAll("#details h2")].map((h) => h.querySelector("input")?.value ?? h.textContent).join());
+/** Safari offers the contacts of the person in a field with "name" in its texts or its id. It does this also with autocomplete off. */
+const noContacts = async (page, what, field) => {
+  const said = await page.locator(field).evaluate((e) => [e.id, e.getAttribute("name"), e.placeholder, e.ariaLabel, e.title].join(" "));
+  check(`${what}: Safari sees no field for a person's name: ${said}`, !/name/i.test(said));
+};
 /** Give the outpost that is chosen a name. */
 const rename = async (page, name) => {
-  await page.click("#outpost-name");
+  await page.click("#outpost-title");
   await page.keyboard.type(name);
   await page.keyboard.press("Enter");
   // The page changes the plan a moment after the field loses the focus.
@@ -350,6 +355,7 @@ await Promise.all([
     );
     // In a field, the keys are for the text.
     await page.click("#add");
+    await noContacts(page, "add", ".chooser [type=search]");
     await page.keyboard.press("Control+v");
     check("paste: a field takes the text itself", (await page.locator(".card").count()) === 4 && /composer/.test(await page.locator(".chooser input").first().inputValue()));
     await page.keyboard.press("Escape");
@@ -554,6 +560,7 @@ await Promise.all([
     await page.keyboard.press("Escape");
     check("outposts: Esc in the title keeps the old name", (await title.inputValue()) === "Outpost 1" && (await saved()).outposts[0].name === "Outpost 1");
     await rename(page, "Steel works");
+    await noContacts(page, "outpost", "#details h2 input");
     const works = page.locator(".card.outpost");
     check("keys: G makes an outpost, and its title is the field for its name", (await saved()).outposts[0].name === "Steel works");
     check(
@@ -2073,6 +2080,7 @@ await Promise.all([
       await page.click("#redo");
 
       await page.locator(".tab .plan-name", { hasText: "Plan 2" }).click();
+      await noContacts(page, "tabs", ".tab input");
       await page.keyboard.type("Motors");
       await page.keyboard.press("Enter");
       check("tabs: Enter ends the rename", !(await page.locator(".tab input").count()));
@@ -3534,7 +3542,16 @@ await Promise.all([
       files.y < first.y && /Iron Ingot → 80\/min Iron Plate/.test(await row(/^Iron Plate Constructor x4/)),
     );
     check("machines: do not show beside the blueprints", (await choice(/^Iron Plate Constructor x4/).count()) === 1 && !(await choice(/^AWESOME Sink/).count()));
-    check("machines: an outpost can be added from each tab", (await choice(/^New outpost/).count()) === 1);
+    const [whole, foot] = [await page.locator(".chooser").boundingBox(), await page.locator("#add").boundingBox()];
+    check(
+      `machines: the list stands on its button: ${[whole.x - foot.x, foot.y - whole.y - whole.height]}`,
+      whole.x === foot.x && Math.abs(foot.y + 1 - whole.y - whole.height) < 0.1,
+    );
+    await page.click("#add");
+    check("machines: a second press on the button closes it", !(await page.locator(".chooser").count()));
+    await page.dblclick("#add");
+    check("machines: a double-click leaves it open", (await page.locator(".chooser").count()) === 1);
+    check("machines: an outpost can be added from each tab", (await choice(/^Outpost/).count()) === 1);
     await page.fill(".chooser [type=search]", "iron plate");
     // The arrow keys bring no choice below a heading.
     const seen = () =>
@@ -3564,6 +3581,14 @@ await Promise.all([
         .first()
         .evaluate((l) => l.scrollTop)) === 0,
     );
+    // A typo, and the first letters of a name.
+    for (const [typed, name] of [
+      ["iorn plate", /^Iron Plate/],
+      ["rip", /^Reinforced Iron Plate/],
+    ]) {
+      await page.fill(".chooser [type=search]", typed);
+      check(`machines: "${typed}" finds what is close, in the same order`, (await choice(name).count()) > 0 && order.startsWith((await parts()).split(",")[0]));
+    }
     await page.fill(".chooser [type=search]", "awesome sink");
     check("machines: a tab without results says so", await tab("Blueprints").isDisabled());
     await page.fill(".chooser [type=search]", "");
