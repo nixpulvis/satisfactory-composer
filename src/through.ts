@@ -4,7 +4,7 @@ import type { Cap, Solution } from "satisfactory-blueprint-viewer/plan";
 import { hasRate, type Gate } from "./gates.ts";
 import { isOpen, outOf, shownAs } from "./outposts.ts";
 import { isOverflow, storageFirst, toSink, type Joint, type Place, type Plan, type Source, type Sources } from "./plan.ts";
-import { asksOf, DEPOT, isStorage, passesOn, STORAGE, storageSource, uploadOf } from "./sinks.ts";
+import { asksOf, DEPOT, passesOn, STORAGE, storageSource, takesParts, uploadOf } from "./sinks.ts";
 
 /** A connection past one container or more. */
 export interface Via extends Joint {
@@ -12,7 +12,7 @@ export interface Via extends Joint {
   by: Joint[];
 }
 /** The connections that one of the solver stands for. */
-export const stepsOf = (l: Joint): Joint[] => (l as Partial<Via>).by ?? [l];
+export const stepsOf = (l: Joint): Joint[] => (l as Partial<Via>).by?.flatMap(stepsOf) ?? [l];
 /** All that a container takes of an item, if the person set it. */
 export interface Held {
   id: string;
@@ -97,7 +97,7 @@ function withFills(plan: Plan, sources: Sources): { plan: Plan; owner: Map<strin
 export function pastStorage(real: Plan, sources: Sources, flows?: Record<string, number>, bare = flows): Past {
   const { plan, owner, blocked, before, rooms } = withFills(real, sources),
     ownerOf = (id: string) => owner.get(id) ?? id,
-    stores = plan.places.filter((p) => isStorage(p.source)),
+    stores = plan.places.filter((p) => takesParts(p.source)),
     isStore = new Set(stores.map((p) => p.id)),
     outOfStore = plan.links.filter((l) => isStore.has(l.from)),
     sending = stores.filter((p) => p.sends);

@@ -1,7 +1,8 @@
 // Outposts: a part of the factory with a name, such as a mine or a steel works. An outpost is like a folder: it holds blueprints and
 // other outposts. The connections always join two blueprints, thus an outpost changes no number.
-import { isSink, isStorage } from "./sinks.ts";
-import type { Joint, Outpost, Place, Plan, Result, Sources } from "./plan";
+import { PRIORITY, SMART, isSink, takesParts } from "./sinks.ts";
+import { outputFor, portOf } from "./smart.ts";
+import type { Belt, Joint, Outpost, Place, Plan, Result, Sources } from "./plan";
 
 /** The outpost that is open. Without one, it is the whole factory. */
 export type Level = string | undefined;
@@ -181,7 +182,7 @@ export function endsFor(plan: Plan, sources: Sources, result: Result, id: string
   // A container is only an end if the person sends the item out of it.
   const sends = (q: Place) => !!q.sends?.[item] || plan.links.some((l) => l.from === q.id && l.item === item && !shownAs(plan, l.to, id)),
     all = placesIn(plan, id).filter(
-      (q) => (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0 || (isStorage(q.source) && (out ? sends(q) : (result.needs[q.id]?.[item] ?? 0) > 0)),
+      (q) => (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0 || (takesParts(q.source) && (out ? sends(q) : (result.needs[q.id]?.[item] ?? 0) > 0)),
     ),
     free = all.filter((q) => (out && outOf(plan, q, item).some((o) => o.id === id)) || !plan.links.some((l) => l.item === item && (out ? l.from : l.to) === q.id)),
     rest = all.filter((q) => (result[out ? "spare" : "needs"][q.id]?.[item] ?? 0) > 0);
@@ -202,22 +203,36 @@ export interface Bundle {
   links: Joint[];
   /** The places that the person sent to the output here. They can have no connection outside yet. */
   sends: Place[];
+  /** The output of a Smart Splitter where it starts. */
+  port?: string;
+  /** The input of a Priority Merger where it ends. */
+  toPort?: string;
 }
 /** The connections between what shows at a level. Those with the same ends and the same item are one. */
 export function bundlesAt(plan: Plan, level: Level): Bundle[] {
   const all = new Map<string, Bundle>(),
-    at = (from: string, to: string, item: string) => {
-      const id = [from, to, item].join(" ");
-      if (!all.has(id)) all.set(id, { id, from, to, item, links: [], sends: [] });
+    is = (source: string, id?: string) => plan.places.some((p) => p.id === id && p.source === source),
+    smart = (id?: string) => is(SMART, id),
+    at = (from: string, to: string, item: string, toPort?: string) => {
+      const id = [from, to, item, ...(toPort ? [toPort] : [])].join(" ");
+      if (!all.has(id)) all.set(id, { id, from, to, item, links: [], sends: [], ...(toPort && { toPort }) });
       return all.get(id)!;
     };
   for (const l of plan.links) {
     const [a, b] = [shownAs(plan, l.from, level), shownAs(plan, l.to, level)];
     if ((!a && !b) || a === b) continue;
-    at(a ?? GATE.in, b ?? GATE.out, l.item).links.push(l);
+    const one = at(a ?? GATE.in, b ?? GATE.out, l.item, is(PRIORITY, b) ? l.toPort : undefined);
+    one.links.push(l);
+    if (smart(a)) one.port ??= l.fromPort;
   }
   for (const p of plan.places)
-    for (const item of Object.keys(p.sends ?? {})) if (outOf(plan, p, item).some((o) => o.id === level)) at(shownAs(plan, p.id, level)!, GATE.out, item).sends.push(p);
+    for (const item of Object.keys(p.sends ?? {}))
+      if (outOf(plan, p, item).some((o) => o.id === level)) {
+        const one = at(shownAs(plan, p.id, level)!, GATE.out, item),
+          side = smart(one.from) && outputFor(p, item);
+        one.sends.push(p);
+        if (side) one.port ??= portOf(side);
+      }
   return [...all.values()];
 }
 
@@ -270,6 +285,7 @@ export function dissolve(plan: Plan, id: string) {
 export interface Clip {
   places: Place[];
   links: Joint[];
+  belts?: Belt[];
   outposts: Outpost[];
 }
 /** Copy what the person chose. An outpost comes with all that is in it. */
@@ -289,12 +305,13 @@ export function copyOf(plan: Plan, ids: string[]): Clip {
       return c;
     }),
     links: plan.links.filter((l) => has.has(l.from) && has.has(l.to)),
+    ...(plan.belts && { belts: plan.belts.filter((l) => has.has(l.from) && has.has(l.to)) }),
     outposts: outposts.map(out),
   };
 }
 /** Put a copy in a plan, on a level of it. All in it gets new names. This gives what is new on that level. */
 export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: string }[]) => string): (Place | Outpost)[] {
-  const { places, links, outposts } = structuredClone(clip),
+  const { places, links, belts = [], outposts } = structuredClone(clip),
     names = new Map<string, string>(),
     taken = new Set((plan.outposts ?? []).map((o) => o.name)),
     top: (Place | Outpost)[] = [];
@@ -323,6 +340,7 @@ export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: 
     joints.set(l.id, id);
     plan.links.push({ ...l, id, from: names.get(l.from)!, to: names.get(l.to)! });
   }
+  for (const l of belts) if (names.has(l.from) && names.has(l.to)) (plan.belts ??= []).push({ ...l, id: newId(plan.belts), from: names.get(l.from)!, to: names.get(l.to)! });
   // The shares of a mix go with their connections.
   for (const { id, mix } of places) {
     if (!mix) continue;

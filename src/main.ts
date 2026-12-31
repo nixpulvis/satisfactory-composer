@@ -108,6 +108,13 @@ import {
   SINK_NAME,
   STORAGE,
   STORAGE_NAME,
+  MERGER,
+  SPLITTER,
+  isJunction,
+  PRIORITY,
+  SMART,
+  GENERAL,
+  isGeneral,
   UPLOADS,
   isSink,
   isStorage,
@@ -119,8 +126,12 @@ import {
   storageSource,
   storedAt,
   sunkAt,
+  takesParts,
   uploadOf,
 } from "./sinks";
+import { beltsAt, junctionSource } from "./junctions";
+import { INPUTS, LEVELS, inputOf, portOfInput, putFirst, setPriority, withPriorities } from "./priority";
+import { OUTPUTS, firstRule, itemsThrough, outputFor, portOf, ruleName, setRule, sideOf, sendAll, sortSmart, whyClosed, disconnect, withRules } from "./smart";
 import { putOnTop, stacked } from "./stacked";
 import { rulesText, sortersOf, type Sorter } from "./mixed";
 import { stackFor } from "./arrange";
@@ -137,6 +148,7 @@ import {
   makeRoom,
   makeRoomForCards,
   spacesOf,
+  bareAt,
   cardHeight,
   cardsAt,
   goesAround,
@@ -322,9 +334,15 @@ function sink() {
   if (!sources.has(SINK)) sources.set(SINK, sinkSource());
   return sources.get(SINK)!;
 }
-/** The same for each kind of storage. */
+const OFFER_TEXT: Record<string, string> = {
+  [MERGER]: "Three belts, one output",
+  [PRIORITY]: "Three belts, a priority for each",
+  [SPLITTER]: "One belt, three outputs",
+  [SMART]: "One belt, an item for each output",
+};
+/** The same for each kind of storage, and for the mergers and the splitters. */
 function storage(key = STORAGE) {
-  if (!sources.has(key)) sources.set(key, storageSource(key));
+  if (!sources.has(key)) sources.set(key, isJunction(key) ? junctionSource(key) : storageSource(key));
   return sources.get(key)!;
 }
 const stackParts = new Map(([BELOW, INDUSTRIAL_BELOW, ONTOP] as const).map((key) => [key, stackPart(key)]));
@@ -398,6 +416,15 @@ const mineOffer = (item: string): Offer => {
       facts: () => ({ needs }),
       source: () => storage(key),
     })),
+  junctionOffers = (): Offer[] =>
+    [MERGER, PRIORITY, SPLITTER, SMART].map((key) => ({
+      kind: "sink",
+      title: "Mergers and splitters",
+      name: storage(key).name,
+      words: "",
+      facts: () => ({ needs: OFFER_TEXT[key] }),
+      source: () => storage(key),
+    })),
   exampleOffer = (g: { id: string; name: string; alt?: unknown }): Offer => {
     const source = () => fromExample(g.id)!;
     return { kind: g.alt ? "exampleAlternate" : "example", name: g.name, words: "", facts: () => sourceFacts(source()), source };
@@ -415,6 +442,7 @@ const allOffers = (search: boolean): Offer[] => [
   ...MACHINES.flatMap(({ name, recipes }) => recipes.map((r) => ({ ...recipeOffer(r, name), title: name }))),
   sinkOffer(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"),
   ...storageOffers("Leftover parts, or a rate that you set"),
+  ...junctionOffers(),
   ...ownSources().map(offerOf),
   ...(example?.EXAMPLES ?? [])
     .filter((g) => search || (g.full && !g.alt))
@@ -502,6 +530,7 @@ function change(f: () => void, undo = true) {
       if ([depot, container].every((p) => plan.places.includes(p)) && !now.has(depot) && depot.x === container.x && depot.z === container.z)
         beside(plan, sources, result.copies, depot, container, 1);
   }
+  sortSmart(plan, sources);
   putOnTop(plan);
   giveWork(plan, sources);
   giveHues(plan);
@@ -567,6 +596,11 @@ const later: (() => void)[] = [],
 /** Put everything where the layout has it. */
 function use(answer: Answer) {
   for (const { id, ...spot } of answer.spots) Object.assign(byId(id), structuredClone(spot));
+  for (const { id, ...side } of answer.sides)
+    Object.assign(
+      plan.links.find((l) => l.id === id)!,
+      side,
+    );
   putOnTop(plan);
   ({ strands, ways, resourceLines, joins, overflows, splits } = answer);
   sorters = sortersOf(answer, (l) => turnOf(plan, sources, l));
@@ -599,6 +633,7 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
   itemsAt = (p: Place) => (passesOn(p.source) ? storedAt(plan, p) : sunkAt(plan, p.id)),
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
   sinkText = (id: string) => {
+    if (isJunction(byId(id).source)) return sunk(id) > 0.001 ? `${number(sunk(id))}/min` : "Empty";
     const stores = isStorage(byId(id).source);
     if (!stores && sunk(id) <= 0.001 && plan.links.some((l) => l.to === id && result.full[l.id] > 0.001)) return "Only overflow";
     const hand = handed(id);
@@ -632,7 +667,7 @@ function sinkRest(p: Place, item: string | string[], rate = result.spare[p.id]?.
 /** Put a new card beside one that it joins, or in the middle of the view. */
 function newCard(c: Place | Outpost) {
   const node = (id: string) => (byId(id) ?? outpostOf(plan, id))?.node,
-    l = bundlesAt(plan, c.in).find((q) => (q.from === c.id && node(q.to)) || (q.to === c.id && node(q.from))),
+    l = [...bundlesAt(plan, c.in), ...bareAt(plan, c.in)].find((q) => (q.from === c.id && node(q.to)) || (q.to === c.id && node(q.from))),
     put = (x: number, y: number) => putCard(plan, sources, result, c, x, y);
   if (l) {
     const before = l.from === c.id,
@@ -661,7 +696,7 @@ async function withSources({ places, links, files: own = [] }: Pick<Plan, "place
       fromExample(baseOf(p.source).slice(8));
       if (!sources.has(p.source)) burningSource(p.source);
     } else if (p.source === SINK) sink();
-    else if (isStorage(p.source)) storage(p.source);
+    else if (takesParts(p.source)) storage(p.source);
     else mine(p.source) ?? machine(p.source);
   return places.filter((p) => sources.has(p.source));
 }
@@ -674,6 +709,7 @@ async function fromFile(text: string) {
     plan = {
       places,
       links: data.links.filter((l) => has.has(l.from) && has.has(l.to)),
+      ...(data.belts && { belts: data.belts.filter((l) => has.has(l.from) && has.has(l.to)) }),
       manual: data.manual,
       ...(data.reflow && { reflow: data.reflow }),
       ...(data.spread !== undefined && { spread: data.spread }),
@@ -904,6 +940,11 @@ function meant({ id, item, out }: End): Place[] {
     .flatMap((b) => b.links);
   return [...new Set(links.map((l) => byId(id === GATE.in ? l.from : l.to)))];
 }
+/** The opening of an end that is an output of a Smart Splitter, or an input of a Priority Merger. */
+const portAt = (end: End) => (end.port ? sourceOf(byId(end.id)).piece.ports.find((q) => q.id === end.port) : undefined);
+/** The outputs of a card, with an own row for each item where one output lets several through. */
+const outputsOf = (c: Card): Side[] =>
+  c.outputs.flatMap((q) => (!q.port || q.item ? [q] : itemsThrough(plan, byId(c.id), sideOf(q.port)!).map((item): Side => ({ ...q, item, name: itemName(item) }))));
 /** Add a blueprint at the end of a connection that the person pulled. */
 function addAt(s: Source, end: End, drop: Drop) {
   const { id, item, out } = end;
@@ -917,7 +958,9 @@ function addAt(s: Source, end: End, drop: Drop) {
       q: Place = { id: newId(plan.places), source: s.key, x: p.x, y: p.y, z: p.z, turn: 0, ...(level && { in: level }) };
     plan.places.push(q);
     if (toOutput) sendOut(plan, q, item, open!);
-    for (const e of ends) bad = out ? connect(plan, sources, e, q, item, { from: drop.port }) : connect(plan, sources, q, e, item, { to: drop.port });
+    const port = drop.port ?? portAt(end);
+    if (!item) bad = out ? sendAll(plan, sources, p, q, port?.id) : sendAll(plan, sources, q, p, undefined, port?.id);
+    else for (const e of ends) bad = out ? connect(plan, sources, e, q, item, { from: port }) : connect(plan, sources, q, e, item, { to: port });
     if (drop.node) {
       // The input or the output of the new card comes to the pointer.
       const [x, y] = drop.node,
@@ -936,40 +979,116 @@ function addAt(s: Source, end: End, drop: Drop) {
   fail(bad);
 }
 /** Join two cards. If they are joined already, this takes the connection away. For a sink that takes any item, on is the output that the person let go on. */
-function joinCards(end: End, other: string, at?: [number, number], on?: string): void {
+function joinCards(end: End, other: string, at?: [number, number], on?: string, port?: string): void {
+  // A belt from such an output brings all, also if the person lets go on the input of one item.
+  if (!end.item && (!on || (end.out && isGeneralOutput(end.id, end.port))) && joinAll(end, other, port)) return;
+  if (!end.item && end.out && end.port) return joinOutput(end, other, at!, on, port);
   if (!end.item && end.out) {
     // The same for an empty container, with the inputs of the other card.
     const items = cards.find((c) => c.id === other)!.inputs.filter((q) => q.item && !isFluid(q.item));
-    if (on || items.length === 1) return joinCards({ ...end, item: on ?? items[0].item }, other);
-    return items.length ? askForUser(end.id, at!, {}, undefined, other) : undefined;
+    if (on || items.length === 1) return joinCards({ ...end, item: on ?? items[0].item }, other, undefined, undefined, port);
+    return items.length ? askForUser(end, at!, {}, undefined, other) : undefined;
   }
   if (!end.item) {
     // If the other card has more than one item for a sink, and the person let go on none of them, the person chooses.
     const to = sourceOf(byId(end.id)),
-      items = cards.find((c) => c.id === other)!.outputs.filter((q) => sinksIt(to, q.item) && !bundles.some((l) => l.item === q.item && l.from === other && l.to === end.id));
-    if (on) return items.some((q) => q.item === on) ? joinCards({ ...end, item: on }, other) : undefined;
-    if (items.length === 1) return joinCards({ ...end, item: items[0].item }, other);
-    return items.length ? askForAny(end.id, at!, {}, undefined, other) : undefined;
+      items = outputsOf(cards.find((c) => c.id === other)!).filter((q) => sinksIt(to, q.item) && !bundles.some((l) => l.item === q.item && l.from === other && l.to === end.id));
+    if (on) return items.some((q) => q.item === on) ? joinCards({ ...end, item: on }, other, undefined, undefined, port) : undefined;
+    if (items.length === 1) return joinCards({ ...end, item: items[0].item }, other, undefined, undefined, port);
+    return items.length ? askForAny(end.id, at!, {}, undefined, other, end.port) : undefined;
   }
   const { id, item, out } = end,
     [from, to] = out ? [id, other] : [other, id],
     old = bundlesAt(plan, open).find((b) => b.from === from && b.to === to && b.item === item);
   let bad: string | undefined;
-  if (old) return cut([old.id]);
+  // From another output of a Smart Splitter, or to another input of a Priority Merger, it moves there.
+  const target = { id: other, item, out: !out, port },
+    [start, goal] = out ? [end, target] : [target, end],
+    moves = (there?: string, now?: string) => !!there && there !== now;
+  if (old && !moves(start.port, old.port) && !moves(goal.port, old.toPort)) return cut([old.id]);
   change(() => {
     const [a, b] = [meant({ id: from, item, out: true }), meant({ id: to, item, out: false })];
-    if (to === GATE.out) for (const p of a) sendOut(plan, p, item, open!);
-    for (const p of a) for (const q of b) bad ??= connect(plan, sources, p, q, item);
+    if (to === GATE.out)
+      for (const p of a) {
+        if (p.source === SMART) {
+          const side = outputFor(p, item, start.port);
+          if (!side) return void (bad ??= whyClosed(p, item, start.port));
+          if (!p.rules?.[side]) setRule(plan, sources, p, side, firstRule(plan, sources, p, item));
+        }
+        sendOut(plan, p, item, open!);
+      }
+    for (const p of a) for (const q of b) bad ??= connect(plan, sources, p, q, item, { from: portAt(start), to: portAt(goal) });
   });
   fail(bad);
+}
+/** If a card only passes on what comes, and nothing comes yet. */
+const isBare = (id: string) => !!byId(id) && passesOn(byId(id).source) && !sunkAt(plan, id).length;
+/** If an output of a Smart Splitter is for no item of its own. As in the game, a belt there takes all that it lets through. */
+function isGeneralOutput(id: string, port?: string) {
+  const p = byId(id),
+    side = p?.source === SMART && port ? sideOf(port) : undefined;
+  return !!side && (!p.rules?.[side] || isGeneral(p.rules[side]));
+}
+/** Join a card that sends on all that comes, also later: one that has nothing yet, or such an output of a Smart Splitter. Joined again, it goes away. */
+function joinAll(end: End, other: string, there?: string): boolean {
+  const [from, to] = end.out ? [end.id, other] : [other, end.id],
+    [port, into] = end.out ? [end.port, there] : [there, end.port];
+  if (!(isBare(from) || isGeneralOutput(from, port)) || !byId(to) || !isSink(sourceOf(byId(to)))) return false;
+  const same = (l: { from: string; fromPort: string; to: string; toPort?: string }) =>
+      l.from === from && l.to === to && (!port || l.fromPort === port) && (!into || l.toPort === into),
+    old = plan.belts?.find(same),
+    links = plan.links.filter(same);
+  if (old || links.length) {
+    change(() => {
+      disconnect(plan, links);
+      plan.belts = plan.belts?.filter((l) => l !== old);
+    });
+    return true;
+  }
+  let bad: string | undefined;
+  change(() => void (bad = sendAll(plan, sources, byId(from), byId(to), port, into)));
+  fail(bad);
+  return true;
+}
+/** The start of the id of a line in the graph for a belt that carries nothing yet. */
+const ALL = "all ";
+/** Join an output of a Smart Splitter that has no rule for one item. */
+function joinOutput(end: End, other: string, at: [number, number], on?: string, port?: string) {
+  if (on) return joinCards({ ...end, item: on }, other, undefined, undefined, port);
+  const p = byId(end.id),
+    side = sideOf(end.port!)!,
+    to = cards.find((c) => c.id === other)!,
+    came = itemsThrough(plan, p, side),
+    fit = came.filter((i) => to.inputs.some((q) => q.item === i) || to.accepts?.(i)),
+    needs = to.inputs.filter((q) => q.item && !isFluid(q.item)),
+    join = (items: string[]) => {
+      let bad: string | undefined;
+      change(() => {
+        for (const item of items)
+          for (const q of meant({ id: other, item, out: false }))
+            bad ??= connect(plan, sources, p, q, item, { from: portAt(end), to: portAt({ id: other, item, out: false, port }) });
+      });
+      fail(bad);
+    };
+  // The output of an outpost has an own row for each item, thus the person says which one goes there.
+  if (other === GATE.out) {
+    if (came.length < 2) return came.length ? joinCards({ ...end, item: came[0] }, other) : fail(`Connect what comes to the ${sourceOf(p).name} first.`);
+    return openChooser(`Send to ${to.title}`, ...at, () => [
+      { title: "", choices: came.map((item): Choice => ({ name: itemName(item), facts: () => ({}), run: () => joinCards({ ...end, item }, other) })) },
+    ]);
+  }
+  if (fit.length === 1 || (p.rules?.[side] && fit.length)) return join(fit);
+  if (needs.length === 1) return joinCards({ ...end, item: needs[0].item }, other);
+  if (needs.length) askForUser(end, at, {}, undefined, other);
 }
 /** Take connections of the graph away. Each one can stand for more than one between two outposts. */
 function cut(ids: string[], level = open) {
   const all = bundlesAt(plan, level).filter((b) => ids.includes(b.id));
   wires = [];
   change(() => {
+    if (plan.belts) plan.belts = plan.belts.filter((l) => !ids.includes(ALL + l.id));
     for (const { links, sends, item, to } of all) {
-      plan.links = plan.links.filter((l) => !links.includes(l));
+      disconnect(plan, links);
       for (const p of sends) keepIn(plan, p, item, level!);
       // Without a connection to the output, its rate has nothing to say.
       if (to === GATE.out && !bundlesAt(plan, level).some((b) => b.to === to && b.item === item)) setRate(plan, level!, item, true);
@@ -1047,10 +1166,26 @@ function moveTo(ids: string[], where: string, choose = true) {
 }
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
-  if (!ends[0].item) return (ends[0].out ? askForUser : askForAny)(ends[0].id, at, drop, closed);
+  if (!ends[0].item) {
+    const [end] = ends,
+      side = end.out && end.port && sideOf(end.port),
+      came = side ? itemsThrough(plan, byId(end.id), side) : [];
+    // At an output of a Smart Splitter, it is one of the items that come in.
+    if (came.length)
+      return askFor(
+        came.map((item) => ({ ...end, item })),
+        at,
+        drop,
+        closed,
+      );
+    return end.out ? askForUser(end, at, drop, closed) : askForAny(end.id, at, drop, closed, undefined, end.port);
+  }
   const { out } = ends[0],
     many = ends.length > 1,
-    names = ends.map((e) => itemName(e.item)).join(" or ");
+    names = ends.map((e) => itemName(e.item)).join(" or "),
+    from = ends[0].port ?? drop.port?.id,
+    /** What takes any item gets all that such an output lets through. A machine gets only its own item. */
+    whole: End | undefined = out && isGeneralOutput(ends[0].id, from) ? { id: ends[0].id, item: "", out, port: from } : undefined;
   openChooser(
     out ? `Send ${names} to` : `Get ${names} from`,
     ...at,
@@ -1059,7 +1194,13 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         offers: (Offer & { end: End })[] = [];
       for (const e of ends) {
         // A person can find these by all of their items, because the list has only what fits.
-        const add = (o: Offer) => offers.push({ ...o, end: e, words: [o.words, ...Object.keys(o.source().piece.net).map(itemName)].join("\n") });
+        const add = (o: Offer) => {
+          const all = o.kind === "sink" ? whole : undefined;
+          // The name of a container does not say which of the items goes there.
+          if (many && !all && o.kind === "sink") o = { ...o, facts: () => ({ needs: itemName(e.item) }) };
+          if (all && offers.some((q) => q.end === all && q.name === o.name)) return;
+          offers.push({ ...o, end: all ?? e, words: [o.words, ...Object.keys(o.source().piece.net).map(itemName)].join("\n") });
+        };
         for (const s of out ? users(e.item, true) : candidates(e.item)) add(offerOf(s));
         for (const { recipe } of recipesFor(e.item, !out)) {
           const net = machine(machineKey(recipe))!.piece.net[e.item] ?? 0,
@@ -1072,6 +1213,7 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         if (out && !isFluid(e.item)) storageOffers("Leftover parts, or a rate that you set").forEach(add);
         // It can stand between what makes the item and what needs it.
         if (!out && !isFluid(e.item)) storageOffers("Any parts", [STORAGE]).forEach(add);
+        if (!isFluid(e.item)) junctionOffers().forEach(add);
         const self = shownAs(plan, e.id, open) ?? e.id;
         for (const card of cards) {
           if (
@@ -1081,7 +1223,10 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           )
             continue;
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
-          here.push({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
+          if (whole && card.kind === "sink") {
+            if (e === ends[0] || !ends.slice(0, ends.indexOf(e)).some((q) => card.accepts?.(q.item)))
+              here.push({ name: card.title, facts: () => ({ needs: GENERAL.any }), run: () => void joinAll(whole, card.id) });
+          } else here.push({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
         }
       }
       return [{ title: "Connect to", choices: here }, ...groupsOf(offers, (o) => addAt(o.source(), o.end, drop))];
@@ -1099,7 +1244,7 @@ function feeds(o: Offer, to: Source) {
   return (o.makes ?? made()).find((i) => sinksIt(to, i));
 }
 /** Ask what goes to a sink, with all that makes something for it. With from, only the outputs of that card. */
-function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => void, from?: string) {
+function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => void, from?: string, into?: string) {
   const to = sourceOf(byId(id));
   openChooser(
     `Send to ${to.name}`,
@@ -1108,20 +1253,27 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
       const here = cards.flatMap((card) =>
           from && card.id !== from
             ? []
-            : card.outputs
-                .filter(({ item }) => sinksIt(to, item) && !bundles.some((l) => l.item === item && l.from === card.id && l.to === id))
-                .map(({ item, name }): Choice => ({ name: card.title, words: name, facts: () => ({ makes: name }), run: () => joinCards({ id, item, out: false }, card.id) })),
+            : isBare(card.id) && card.id !== id && !from
+              ? [{ name: card.title, facts: () => ({ makes: ANY.name }), run: () => void joinAll({ id, item: "", out: false, port: into }, card.id) }]
+              : outputsOf(card)
+                  .filter(({ item }) => item && sinksIt(to, item) && !bundles.some((l) => l.item === item && l.from === card.id && l.to === id))
+                  .map(({ item, name, port }): Choice => ({
+                    name: card.title,
+                    words: name,
+                    facts: () => ({ makes: name }),
+                    run: () => joinCards({ id, item, out: false, port: into }, card.id, undefined, undefined, port),
+                  })),
         ),
         offers = from
           ? []
           : allOffers(searching)
-              .filter((o) => o.kind !== "sink" && feeds(o, to))
+              .filter((o) => (o.kind === "sink" ? passesOn(o.source().key) : feeds(o, to)))
               // A person can find a blueprint by all of its items too.
-              .map((o) => (o.makes ? o : { ...o, words: [o.words, ...Object.keys(o.source().piece.net).map(itemName)].join("\n") }));
+              .map((o) => (o.makes || o.kind === "sink" ? o : { ...o, words: [o.words, ...Object.keys(o.source().piece.net).map(itemName)].join("\n") }));
       return [
         { title: "Connect to", choices: here },
         ...groupsOf(offers, (o) => {
-          addAt(o.source(), { id, item: feeds(o, to)!, out: false }, drop);
+          addAt(o.source(), { id, item: o.kind === "sink" ? "" : feeds(o, to)!, out: false, port: into }, drop);
         }),
       ];
     },
@@ -1131,20 +1283,22 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
 /** The first item of an offer that a container can bring to it. */
 const wants = (o: Offer) => (o.needs ?? Object.entries(o.source().piece.net).flatMap(([i, v]) => (v < 0 ? [i] : []))).find((i) => !isFluid(i));
 /** Ask where an empty container brings something, with all that needs parts. With to, only the inputs of that card. */
-function askForUser(id: string, at: [number, number], drop: Drop, closed?: () => void, to?: string) {
+function askForUser(end: End, at: [number, number], drop: Drop, closed?: () => void, to?: string) {
   openChooser(
-    `Send from ${sourceOf(byId(id)).name} to`,
+    `Send from ${sourceOf(byId(end.id)).name} to`,
     ...at,
     (searching) => {
       const here = cards.flatMap((card) =>
-          card.id === id || (to && card.id !== to)
+          card.id === end.id || (to && card.id !== to)
             ? []
-            : card.inputs
-                .filter(({ item }) => item && !isFluid(item))
-                .map(({ item, name }): Choice => ({ name: card.title, words: name, facts: () => ({ needs: name }), run: () => joinCards({ id, item, out: true }, card.id) })),
+            : !to && isBare(end.id) && card.kind === "sink"
+              ? [{ name: card.title, facts: () => ({ needs: ANY.name }), run: () => void joinAll(end, card.id) }]
+              : card.inputs
+                  .filter(({ item }) => item && !isFluid(item))
+                  .map(({ item, name }): Choice => ({ name: card.title, words: name, facts: () => ({ needs: name }), run: () => joinCards({ ...end, item }, card.id) })),
         ),
-        offers = to ? [] : allOffers(searching).filter((o) => o.kind !== "sink" && wants(o));
-      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, (o) => addAt(o.source(), { id, item: wants(o)!, out: true }, drop))];
+        offers = to ? [] : allOffers(searching).filter((o) => (o.kind === "sink" ? isBare(end.id) : wants(o)));
+      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, (o) => addAt(o.source(), { ...end, item: o.kind === "sink" ? "" : wants(o)! }, drop))];
     },
     closed,
   );
@@ -1275,7 +1429,10 @@ const shapes = new Map<string, THREE.Object3D>(),
 /** The models of a blueprint, with each set of marks, are made again when its file changes. */
 const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === source || k.startsWith(source + " ")).forEach((k) => shapes.delete(k));
 /** The model of a blueprint, for all copies with the same belts. */
-const shapeOf = (p: Place, s: Source, marks: Map<string, number>) => shapeAs([s.key, ...marks, ...(p.turned ?? [])].join(" "), () => withMarks(turnedOf(p, s), marks));
+const shapeOf = (p: Place, s: Source, marks: Map<string, number>) =>
+  shapeAs([s.key, ...marks, ...(p.turned ?? []), ...((p.rules ?? p.priorities) ? [JSON.stringify(p.rules ?? p.priorities)] : [])].join(" "), () =>
+    withPriorities(withRules(withMarks(turnedOf(p, s), marks), p.rules), p.priorities),
+  );
 /** A mine has the belt that its row needs, and nothing comes from before its first node. */
 const mineShapeOf = (s: Source, mark: number, ends: { first: boolean; back: boolean; front: boolean }) =>
   shapeAs([s.key, mark, ...Object.values(ends)].join(" "), () => mineShape(s.blueprint, mark, ends));
@@ -1339,14 +1496,15 @@ function shapesOf(p: Place, s: Source) {
         new Map(
           s.blueprint.buildings.flatMap((b): [string, number][] => {
             if (b.top) return [[b.id, beltMark(up, false)]];
-            const [x, y] = b.position;
-            return b.path ? [[b.id, beltMark(rates.find((q) => q.at[1] === y && (q.at[0] === x || q.at[0] === x + 4))?.rate ?? 0, false)]] : [];
+            // One of the ends of the belt is at the opening.
+            const ends = b.path && [b.path[0], b.path.at(-1)!].map((q) => q.map((v, k) => v + b.position[k]).join());
+            return ends ? [[b.id, beltMark(rates.find((q) => ends.includes(q.at.join()))?.rate ?? 0, false)]] : [];
           }),
         ),
       );
     return () => shape;
   }
-  if (s.key === SINK || isStorage(s.key)) {
+  if (s.key === SINK || takesParts(s.key)) {
     const most = Math.max(...[result.flows, result.full].map((flows) => plan.links.reduce((sum, l) => sum + (l.to === p.id ? (flows[l.id] ?? 0) : 0), 0))),
       mark = beltMark((most / n) * stack.columns, false),
       shape = shapeOf(p, s, new Map(s.blueprint.buildings.flatMap((b) => (b.path || b.top ? [[b.id, mark]] : []))));
@@ -1661,7 +1819,7 @@ function build(model: Model) {
     else if (!isSingle(p)) f.material = BLUEPRINT;
     const top = toWorld(p, s, [(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2], [far[0] / 2, far[1] / 2, far[2]]);
     model.label(s.name, top, {
-      sub: s.missing ? "Needs its file" : isSink(s) || isStorage(s.key) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "",
+      sub: s.missing ? "Needs its file" : isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "",
       color: p.id === chosen ? "#fa9549" : undefined,
     });
     for (const port of s.piece.ports) {
@@ -1685,7 +1843,7 @@ function build(model: Model) {
     const s = sourceOf(p);
     for (const { port, ...feed } of stackOf(p, s, result.copies[p.id].copies).feeds) {
       const rate = rateAt(plan, p, s, port, result);
-      branches(model, model.root, { ...feed, pipe: port.pipe, style: (share) => ({ mark: beltMark(rate * share, port.pipe), moving: rate * share > 0.001 }) });
+      branches(model, model.root, { ...feed, pipe: port.pipe, merges: port.out, style: (share) => ({ mark: beltMark(rate * share, port.pipe), moving: rate * share > 0.001 }) });
     }
   }
   // The belts and the pipes between the blueprints. What two connections share is one belt that carries both. They have no labels, because
@@ -1693,27 +1851,27 @@ function build(model: Model) {
   const shown = new Map(strands.flatMap((l) => (groups.has(l.from) && groups.has(l.to) && ways.has(l.id) ? [[l.id, l] as const] : []))),
     between = linesBetween(shown.values());
   for (const { path, pipe, rate, now } of between) drawLine(model, path, pipe, rate, now);
-  /** A splitter or a merger where belts meet. set gives the setting for the belt that has these connections. */
-  const drawSplitter = (at: Vec3, links: string[], set?: (links: string[]) => Pick<PortLine, "rules" | "priority">) => {
+  /** A splitter or a merger where belts meet: only the layout knows which one, not the belts. set gives the setting for the belt that has these connections. */
+  const drawSplitter = (at: Vec3, links: string[], merges: boolean, set?: (links: string[]) => Pick<PortLine, "rules" | "priority">) => {
     const lines = between.filter((l) => !l.pipe && l.links.some((id) => links.includes(id)));
-    splitter(model.root, { at: [at[0], at[1] - 1, at[2]], ports: portsAt(at, lines.map((l) => ({ path: l.path, ...set?.(l.links) }))) }); // prettier-ignore
+    splitter(model.root, { at: [at[0], at[1] - 1, at[2]], ports: portsAt(at, lines.map((l) => ({ path: l.path, ...set?.(l.links) })), { merges }) }); // prettier-ignore
   };
-  for (const { at, item, links } of splits) {
+  for (const { at, item, links, merges } of splits) {
     if (links.filter((id) => shown.has(id)).length < 2 || sorters.some((q) => sameSpot(q.at, at))) continue;
     if (isFluid(item)) pipelineJunction(model.root, { at });
-    else drawSplitter(at, links);
+    else drawSplitter(at, links, merges);
   }
   for (const j of joins) {
     const to = strands.find((l) => l.id === j.first[0])!;
     if (!groups.has(to.to)) continue;
     if (j.pipe) pipelineJunction(model.root, { at: j.at });
-    else drawSplitter(j.at, [...j.first, ...j.rest], (links) => ({ priority: links.some((id) => j.first.includes(id)) ? 2 : 0 }));
+    else drawSplitter(j.at, [...j.first, ...j.rest], true, (links) => ({ priority: links.some((id) => j.first.includes(id)) ? 2 : 0 }));
     model.label(j.pipe ? "Priority junction" : "Priority Merger", [j.at[0], j.at[1] + 2, j.at[2]]);
   }
   for (const { at, type, branches } of sorters) {
     const all = branches.flatMap((b) => b.links);
     if (all.filter((id) => shown.has(id)).length < 2) continue;
-    drawSplitter(at, all, (links) => {
+    drawSplitter(at, all, false, (links) => {
       const own = branches.find((b) => links.every((id) => b.links.includes(id)));
       // The belt that comes in has all of them.
       return own ? { rules: own.rules.map((r) => r.type) } : {};
@@ -1994,7 +2152,7 @@ let about = "";
 /** What the person chose, in a few words. */
 function chosenText() {
   if (chosen) return outpostOf(plan, chosen)?.name ?? sourceOf(byId(chosen)).name;
-  if (wires.length) return itemsText(chosenBundles());
+  if (wires.length) return chosenBundles().length ? itemsText(chosenBundles()) : ANY.name;
   return `${many.length} chosen`;
 }
 /**
@@ -2059,8 +2217,8 @@ const madeIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id
   },
   powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].power, 0),
   counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
-  /** One that is not in a blueprint: a machine, a miner, a pump or a sink. */
-  isSingle = (p: Place) => !!recipeOf(p.source) || !!mineOf(p.source) || p.source === SINK || isStorage(p.source);
+  /** One that is not in a blueprint: a machine, a miner, a pump, a sink or a splitter. */
+  isSingle = (p: Place) => !!recipeOf(p.source) || !!mineOf(p.source) || p.source === SINK || takesParts(p.source);
 
 // ---- The graph ----
 /** The rates of the input and the output are those of the open outpost. */
@@ -2097,12 +2255,50 @@ const graph = createGraph($("graph"), {
   },
   into: (ids, outpost) => inside || moveTo(ids, outpost, false),
   open: enter,
-  join: (end, id, at, item) => inside || joinCards(end, id, at, item),
+  join: (end, id, at, item, port) => inside || joinCards(end, id, at, item, port),
   pull: (end, { at, to }) => inside || askFor([end], at, { node: to }),
   add: ({ at, to }) => inside || askAny(at, to),
   above: () => $("top").offsetTop + $("top").offsetHeight + 6,
   frame: viewFrame,
 });
+/** The three outputs of a Smart Splitter, from left to right, each with what it lets through. */
+function smartOutputs(p: Place): Side[] {
+  return OUTPUTS.map(({ side, name }) => {
+    const port = portOf(side),
+      rule = p.rules?.[side],
+      own = bundles.filter((b) => b.from === p.id && b.port === port);
+    return {
+      item: rule && !isGeneral(rule) ? rule : "",
+      name: ruleName(rule ?? "any"),
+      rate: [name, ...(own.length ? [`${number(own.reduce((sum, b) => sum + flowOf(b), 0))}/min`] : [])].join(" · "),
+      fluid: false,
+      joined: own.length > 0 || !!plan.belts?.some((l) => l.from === p.id && l.fromPort === port),
+      port,
+      hint: `${name} output: drag to choose ${rule ? `where ${isGeneral(rule) ? `it sends ${ruleName(rule)}` : `the ${ruleName(rule)} goes`}` : "what goes out"}`,
+    };
+  });
+}
+/** What the items on one belt are called together. */
+const together = (items: string[]) => (items.length > 1 ? counted(items.length, "item") : items.length ? itemName(items[0]) : ANY.name);
+/** The three inputs of a Priority Merger, from left to right, each with its priority. */
+function priorityInputs(p: Place): Side[] {
+  return INPUTS.map(({ side, name }) => {
+    const port = portOfInput(side),
+      own = bundles.filter((b) => b.to === p.id && b.toPort === port),
+      items = [...new Set(own.map((b) => b.item))],
+      level = LEVELS[p.priorities?.[side] ?? 0];
+    return {
+      item: items.length === 1 ? items[0] : "",
+      name: together(items),
+      // Its connection says the rate, because the card has no room for more.
+      rate: `${name} · ${level}`,
+      fluid: false,
+      joined: own.length > 0 || !!plan.belts?.some((l) => l.to === p.id && l.toPort === port),
+      port,
+      hint: `${name} input, ${level.toLowerCase()} priority: drag to choose what comes in`,
+    };
+  });
+}
 /** What the graph shows now. */
 let cards: Card[] = [],
   bundles: Bundle[] = [];
@@ -2261,29 +2457,36 @@ function showGraph() {
         fill: fillText(c),
         ...(c.points && { set: { count: true, speed: false }, held: heldPoints(c) }),
         warn: problems([c.id]),
-        inputs: side(
-          c.id,
-          false,
-          itemsAt(c).map((item) => [item, sunk(c.id, item)]),
-        )
-          .map((q) => {
-            if (handed(c.id, q.item) > 0.001) return { ...q, rate: "By hand" };
-            const rate = c.asks?.[q.item],
-              full = rate !== undefined && sunk(c.id, q.item) > rate * 0.9995;
-            return rate === undefined ? q : { ...q, set: full || rateText(q.item, rate), ...(!full && { rate: number(sunk(c.id, q.item)), held: `Only ${q.rate} is possible.` }) };
-          })
-          .concat(ANY),
+        inputs:
+          c.source === PRIORITY
+            ? priorityInputs(c)
+            : side(
+                c.id,
+                false,
+                itemsAt(c).map((item) => [item, sunk(c.id, item)]),
+              )
+                .map((q) => {
+                  if (handed(c.id, q.item) > 0.001) return { ...q, rate: "By hand" };
+                  const rate = c.asks?.[q.item],
+                    full = rate !== undefined && sunk(c.id, q.item) > rate * 0.9995;
+                  return rate === undefined
+                    ? q
+                    : { ...q, set: full || rateText(q.item, rate), ...(!full && { rate: number(sunk(c.id, q.item)), held: `Only ${q.rate} is possible.` }) };
+                })
+                .concat({ ...ANY, joined: !!plan.belts?.some((l) => l.to === c.id && !plan.links.some((q) => q.from === l.from && q.to === l.to)) }),
         outputs: !passesOn(c.source)
           ? []
-          : itemsAt(c).length
-            ? side(
-                c.id,
-                true,
-                itemsAt(c).map((item) => [item, sentFrom(c.id, item)]),
-              ).map((q) => (q.joined ? q : { ...q, rate: "" }))
-            : [ANY],
+          : c.source === SMART
+            ? smartOutputs(c)
+            : itemsAt(c).length
+              ? side(
+                  c.id,
+                  true,
+                  itemsAt(c).map((item) => [item, sentFrom(c.id, item)]),
+                ).map((q) => (q.joined ? q : { ...q, rate: "" }))
+              : [{ ...ANY, joined: !!plan.belts?.some((l) => l.from === c.id) }],
         accepts: (item) => sinksIt(s, item),
-        ...(passesOn(c.source) && { gives: (item) => !isFluid(item) }),
+        ...(passesOn(c.source) && { gives: (item) => !isFluid(item) && (c.source !== SMART || !!outputFor(c, item)) }),
       };
     return {
       ...at,
@@ -2319,9 +2522,39 @@ function showGraph() {
   const lines = bundles.map((b): Wire => {
     const v = flowOf(b),
       // The cards say the rate, unless more than one connection shares it.
-      shared = bundles.some((q) => q !== b && q.item === b.item && (q.from === b.from || q.to === b.to));
-    return { id: b.id, from: b.from, to: b.to, item: b.item, text: shared || b.links.some((l) => around.has(l.id)) ? number(v) : "", idle: v < 0.001 };
+      shared = bundles.some(
+        (q) =>
+          q !== b &&
+          ((q.item === b.item && (q.from === b.from || (q.to === b.to && q.toPort === b.toPort))) ||
+            (!!b.port && q.from === b.from && q.port === b.port) ||
+            (!!b.toPort && q.to === b.to && q.toPort === b.toPort)),
+      );
+    return {
+      id: b.id,
+      from: b.from,
+      to: b.to,
+      item: b.item,
+      text: shared || b.toPort || b.links.some((l) => around.has(l.id)) ? number(v) : "",
+      idle: v < 0.001,
+      port: b.port,
+      toPort: b.toPort,
+    };
   });
+  // A belt that carries nothing yet.
+  for (const l of plan.belts ?? []) {
+    const [from, to] = [shownAs(plan, l.from, open), shownAs(plan, l.to, open)];
+    if (!from || !to || from === to || plan.links.some((q) => q.from === l.from && q.to === l.to)) continue;
+    lines.push({
+      id: ALL + l.id,
+      from,
+      to,
+      item: "",
+      text: "",
+      idle: true,
+      ...(byId(l.from).source === SMART && from === l.from && { port: l.fromPort }),
+      ...(byId(l.to).source === PRIORITY && to === l.to && { toPort: l.toPort }),
+    });
+  }
   // A blueprint can be in an outpost that does not show its content here.
   const on = [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []);
   graph.show(cards, lines, on, wires);
@@ -2463,18 +2696,28 @@ function wayBelow(ray: THREE.Ray): { way: string[]; onTop: boolean } | undefined
   for (const { p, s } of bodies(placesIn(plan, open))) {
     if (!isSink(s)) continue;
     const { ports, max } = s.piece,
-      // Its belts are 4 m long, and the building is between them.
-      points = [
-        [4, 1, 0],
-        [ports.some((q) => q.out) ? max[0] - 4 : max[0], max[1], max[2]],
-      ].map((at) => new THREE.Vector3(...toWorld(p, s, at as Vec3, [0, 0, 0]))),
+      joint = isJunction(p.source),
+      // Its belts are 4 m long, and the building is between them. Those of a merger or a splitter are at all sides.
+      long = joint ? 2 : 4,
+      points = (
+        joint
+          ? [
+              [2, 1, 2],
+              [6, 3, 6],
+            ]
+          : [
+              [4, 1, 0],
+              [ports.some((q) => q.out) ? max[0] - 4 : max[0], max[1], max[2]],
+            ]
+      ).map((at) => new THREE.Vector3(...toWorld(p, s, at as Vec3, [0, 0, 0]))),
       body = ray.intersectBox(new THREE.Box3().setFromPoints(points), new THREE.Vector3())?.distanceTo(ray.origin) ?? Infinity;
     for (const { at, out, id } of ports) {
       const links = own.filter((l) => (out ? l.from === p.id && l.fromPort === id : l.to === p.id && l.toPort === id)).map((l) => l.id),
         [x, y, z] = at;
       if (links.length)
         look(
-          [at, [out ? x - 4 : x + 4, y, z] as Vec3].map((q) => toWorld(p, s, q, [0, 0, 0])),
+          // From the edge to the building.
+          [at, (joint && x === 4 ? [x, y, z ? z - long : long] : [x ? x - long : long, y, z]) as Vec3].map((q) => toWorld(p, s, q, [0, 0, 0])),
           links,
           body,
         );
@@ -2685,7 +2928,11 @@ function pressPort(id: string, port: Port) {
       // An item without a connection comes first, because a belt can take each part of a machine.
       const [from, to] = other.out ? [o, p] : [p, o],
         item = items.find((i) => !plan.links.some((l) => l.to === to.id && l.item === i)) ?? items[0];
-      return change(() => void connect(plan, sources, from, to, item, other.out ? { from: other, to: port } : { from: port, to: other }));
+      const [a, b] = other.out ? [other, port] : [port, other];
+      return change(
+        () =>
+          void (isGeneralOutput(from.id, a.id) && isSink(sourceOf(to)) ? sendAll(plan, sources, from, to, a.id, b.id) : connect(plan, sources, from, to, item, { from: a, to: b })),
+      );
     }
   } else joining = joining ? undefined : { place: id, port };
   const wait = joining;
@@ -2785,7 +3032,20 @@ const chosenBundles = () => bundles.filter((b) => wires.includes(b.id)),
 function wayDetails(): Node[] {
   const list = chosenBundles(),
     [b] = list;
-  if (!b) return [];
+  if (!b) {
+    const all = plan.belts?.find((l) => wires.includes(ALL + l.id));
+    if (!all) return [];
+    return [
+      el("h2", {}, ANY.name),
+      el("p", { className: "soft" }, `${nameOf(all.from)} → ${nameOf(all.to)}`),
+      el("p", { className: "soft" }, "Nothing comes yet."),
+      el(
+        "div",
+        { className: "files" },
+        keyed("Disconnect", "Del", () => cut(wires)),
+      ),
+    ];
+  }
   const pipe = isFluid(b.item),
     links = list.flatMap((q) => q.links),
     now = links.length && links.every((l) => l.way === links[0].way) ? (links[0].way ?? "") : "",
@@ -2935,7 +3195,7 @@ function keyed(text: string, key: string, onclick: () => void, props: Record<str
 /** The names of the keys that are not a letter. */
 const KEYS: Record<string, string> = { Del: "Delete Backspace", "⌘C": "Meta+C", "Ctrl+C": "Control+C" };
 const warnings = (l: Result["problems"]) =>
-  l.map(({ place, text, sink: item, rate, tight }) => {
+  l.map(({ place, text, sink: item, rate, tight, first }) => {
     const w = el("p", { className: "warn" }, text);
     if (place && item)
       w.append(
@@ -2946,6 +3206,11 @@ const warnings = (l: Result["problems"]) =>
       w.append(
         " ",
         button("Make room", () => change(() => makeRoom(plan, sources, result.copies))),
+      );
+    if (place && first)
+      w.append(
+        " ",
+        button(byId(place).source === PRIORITY ? "Give it priority" : "Use a Priority Merger", () => change(() => void (storage(PRIORITY) && putFirst(plan, byId(place), first)))),
       );
     return w;
   });
@@ -3319,6 +3584,9 @@ function details(): Node[] {
   const o = outpostOf(plan, chosen);
   if (o) return outpostDetails(o);
   if (chosen && sourceOf(byId(chosen)).missing) return missingDetails(byId(chosen));
+  if (chosen && byId(chosen).source === SMART) return smartDetails(byId(chosen));
+  if (chosen && byId(chosen).source === PRIORITY) return priorityDetails(byId(chosen));
+  if (chosen && isJunction(byId(chosen).source)) return junctionDetails(byId(chosen));
   if (chosen) return (isSink(sourceOf(byId(chosen))) ? sinkDetails : placeDetails)(byId(chosen));
   return wires.length ? wayDetails() : many.length ? severalDetails() : [];
 }
@@ -3333,7 +3601,11 @@ function connectButton(end: End, more: boolean) {
       if (o && o.in !== open) goTo(o.id);
       askFor([end], [left, top], {});
     },
-    { id: `connect-${end.item}`, ariaLabel: `${more ? "Connect another to" : "Connect"} ${itemName(end.item)}`, className: "quiet" },
+    {
+      id: `connect-${[...(end.port ? [end.out ? sideOf(end.port) : inputOf(end.port)] : []), end.item].join("-")}`,
+      ariaLabel: `${more ? "Connect another to" : "Connect"} ${end.item ? itemName(end.item) : ANY.name}`,
+      className: "quiet",
+    },
   );
   return b;
 }
@@ -3352,8 +3624,13 @@ const linkJoint = (l: Plan["links"][number], out: boolean) =>
     out,
     sourceOf(byId(out ? l.to : l.from)).name,
     () => goTo(out ? l.to : l.from),
-    () => change(() => (plan.links = plan.links.filter((q) => q !== l))),
+    () =>
+      change(() => {
+        disconnect(plan, [l]);
+      }),
   );
+/** The same where no field has the rate. */
+const ratesBelow = (ends: { show: Child; rate: string }[], ...more: Child[]) => el("div", { className: "items all" }, ...ends.map((e) => pair(e.show, e.rate)), ...more);
 /** What one input or output is connected to, below the field of its rate. The field has the rate of a single connection already, thus only several show how they share it. */
 const endsBelow = (ends: { show: Child; rate: string; points?: string }[], ...more: Child[]) =>
   el("div", { className: "items all" }, ...ends.map((e) => pair(e.show, [...(ends.length > 1 ? [e.rate] : []), ...(e.points ? [e.points] : [])].join(", "))), ...more);
@@ -3410,7 +3687,14 @@ function itemEnds(p: Place, i: string, out: boolean) {
       button(`Sink the ${links.length ? `other ${number(left)}${unit(i)}` : "rest"}`, () => sinkRest(p, i, left), { className: "quiet" });
   return { ends, connect, rest: rest ? [rest] : [] };
 }
-/** An item of a blueprint, with the blueprints at the other end. One connection is on the line of the item, and more of them are below it. */
+/** Which of several connections goes in first, where the page joins them with a Priority Merger or a priority junction. */
+function firstNote(p: Place, i: string): Node[] {
+  const own = plan.links.filter((l) => l.to === p.id && l.item === i),
+    meet = joins.find((j) => own.some((l) => j.first.includes(l.id)) && own.some((l) => j.rest.includes(l.id)));
+  if (!meet) return [];
+  const names = [...new Set(own.filter((l) => meet.first.includes(l.id)).map((l) => nameOf(l.from)))];
+  return [el("p", { className: "soft" }, `${names.join(" and ")} ${names.length > 1 ? "have" : "has"} priority.`)];
+}
 /** A checkbox for a mix of several sources, and then the sliders for their shares: one for two of them, or one for each if there are more. */
 function mixFields(p: Place, item: string): Node[] {
   const links = mixable(plan, sources, p, item),
@@ -3478,6 +3762,7 @@ function mixFields(p: Place, item: string): Node[] {
     ),
   ];
 }
+/** An item of a blueprint, with the blueprints at the other end. One connection is on the line of the item, and more of them are below it. */
 function itemRow(p: Place, i: string, out: boolean, rate: number) {
   const { ends, connect, rest } = itemEnds(p, i, out),
     row = (left: Child[], right: string) => el("div", { className: "pair" }, el("span", { className: "goes" }, ...left), el("span", {}, right));
@@ -3486,6 +3771,7 @@ function itemRow(p: Place, i: string, out: boolean, rate: number) {
     {},
     row([el("span", {}, itemName(i)), ...(ends.length === 1 ? [ends[0].show] : ends.length ? [] : [connect])], rateText(i, rate)),
     ...(ends.length > 1 ? ends.map((e) => row([e.show], rateText(i, e.rate))) : []),
+    ...(out ? [] : firstNote(p, i)),
     ...(out ? [] : mixFields(p, i)),
     // An output can go to as many others as the person wants.
     ...(out && ends.length ? [connect] : []),
@@ -3584,7 +3870,7 @@ function sinkInputs(p: Place, items: string[]): Node[] {
       single = items.length === 1,
       ends = links.map((l) => {
         const rate = result.flows[l.id] ?? 0;
-        return { show: linkJoint(l, false), rate: rateText(item, rate), points: isStorage(p.source) || !rate || (single && links.length === 1) ? undefined : points(item, rate) };
+        return { show: linkJoint(l, false), rate: rateText(item, rate), points: takesParts(p.source) || !rate || (single && links.length === 1) ? undefined : points(item, rate) };
       });
     fields.append(
       field(itemName(item), withUnit(input, unit(item).trim()), true),
@@ -3686,6 +3972,129 @@ function industrialBox(p: Place): Node {
       }),
   });
   return el("label", { className: "check", title: `${INDUSTRIAL_NAME}: two inputs and two outputs` }, box, "Industrial");
+}
+/** What an opening of the open card sends or gets, while nothing comes yet. */
+const allAt = (port: string, links: Plan["links"], out = true) =>
+  (plan.belts ?? []).flatMap((b) => {
+    const [here, at, there] = out ? [b.from, b.fromPort, b.to] : [b.to, b.toPort, b.from];
+    if (here !== chosen || at !== port || links.some((l) => (out ? l.to : l.from) === there)) return [];
+    return [
+      {
+        show: jointOf(
+          out,
+          nameOf(there),
+          () => goTo(there),
+          () => cut([ALL + b.id]),
+        ),
+        rate: "0/min",
+      },
+    ];
+  });
+/** The priority of each input of a Priority Merger, and what comes there. */
+function priorityDetails(p: Place): Node[] {
+  const items = itemsAt(p),
+    inputs = INPUTS.flatMap(({ side, name }): Node[] => {
+      const port = portOfInput(side),
+        links = plan.links.filter((l) => l.to === p.id && l.toPort === port),
+        now = p.priorities?.[side] ?? 0,
+        select = el(
+          "select",
+          { id: `input-${side}`, onchange: () => change(() => setPriority(p, side, +select.value)) },
+          ...LEVELS.map((text, level) => el("option", { value: String(level), selected: level === now }, text)).reverse(),
+        ),
+        ends = [...new Set(links.map((l) => l.from))]
+          .map((from) => {
+            const belt = links.filter((l) => l.from === from);
+            return {
+              show: jointOf(
+                false,
+                nameOf(from),
+                () => goTo(from),
+                () => change(() => disconnect(plan, belt)),
+              ),
+              rate: `${number(belt.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0))}/min`,
+            };
+          })
+          .concat(allAt(port, links, false));
+      return [field(`${name} input`, select, true), ratesBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item: "", out: false, port }, false)]))];
+    });
+  return [
+    el("h2", {}, sourceOf(p).name),
+    el("p", { className: "soft" }, sinkText(p.id)),
+    ...warnings(result.problems.filter((q) => q.place === p.id)),
+    ...(items.length ? [el("h3", {}, "Outputs"), el("ul", { className: "items", id: "sent" }, ...items.map((item) => itemRow(p, item, true, sentFrom(p.id, item))))] : []),
+    el("h3", {}, "Inputs"),
+    el("div", { className: "fields" }, ...inputs),
+    layoutPart(p),
+    placeButtons(p),
+  ];
+}
+/** What each output of a Smart Splitter lets through, and where it goes. */
+function smartDetails(p: Place): Node[] {
+  const items = itemsAt(p),
+    outputs = OUTPUTS.flatMap(({ side, name }): Node[] => {
+      const rule = p.rules?.[side],
+        port = portOf(side),
+        links = plan.links.filter((l) => l.from === p.id && l.fromPort === port),
+        rateOfAll = (all: typeof links) => all.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0),
+        option = (value: string, text: string) => el("option", { value, selected: value === (rule ?? "any") }, text),
+        select = el(
+          "select",
+          { id: `output-${side}`, onchange: () => change(() => setRule(plan, sources, p, side, select.value, true)) },
+          option("any", GENERAL.any),
+          ...items.map((i) => option(i, itemName(i))),
+          ...Object.entries(GENERAL).flatMap(([value, text]) => (value === "any" ? [] : [option(value, text)])),
+        );
+      return [
+        field(`${name} output`, select, true),
+        ratesBelow(
+          [...new Set(links.map((l) => l.to))]
+            .map((to) => {
+              const those = links.filter((l) => l.to === to);
+              return { show: linkJoint(those[0], true), rate: `${number(rateOfAll(those))}/min` };
+            })
+            .concat(allAt(port, links)),
+          connectButton({ id: p.id, item: !rule || isGeneral(rule) ? "" : rule, out: true, port }, links.length > 0),
+        ),
+      ];
+    });
+  return [
+    el("h2", {}, sourceOf(p).name),
+    el("p", { className: "soft" }, sinkText(p.id)),
+    ...warnings(result.problems.filter((q) => q.place === p.id)),
+    ...(items.length ? [] : [el("p", { className: "soft" }, "Drag an output here, and then up to three inputs.")]),
+    el("h3", {}, "Outputs"),
+    el("div", { className: "fields" }, ...outputs),
+    ...(items.length ? [el("h3", {}, "Inputs"), el("ul", { className: "items", id: "got" }, ...items.map((item) => itemRow(p, item, false, sunk(p.id, item))))] : []),
+    layoutPart(p),
+    placeButtons(p),
+  ];
+}
+/** What goes through a merger or a splitter. */
+function junctionDetails(p: Place): Node[] {
+  const items = itemsAt(p),
+    merges = p.source === MERGER,
+    list = (title: string, id: string, out: boolean) => [
+      el("h3", {}, title),
+      el("ul", { className: "items", id }, ...items.map((item) => itemRow(p, item, out, out ? sentFrom(p.id, item) : sunk(p.id, item)))),
+    ];
+  return [
+    el("h2", {}, sourceOf(p).name),
+    el("p", { className: "soft" }, sinkText(p.id)),
+    el(
+      "p",
+      { className: "soft" },
+      items.length
+        ? `${beltsAt(plan, p).length} of 3 ${merges ? "inputs" : "outputs"} used`
+        : merges
+          ? "Drag up to three outputs here."
+          : "Drag an output here, and then up to three inputs.",
+    ),
+    ...warnings(result.problems.filter((q) => q.place === p.id)),
+    ...(items.length ? [...list("Outputs", "sent", true), ...list("Inputs", "got", false)] : []),
+    layoutPart(p),
+    placeButtons(p),
+  ];
 }
 /** What a sink takes, and from where. */
 function sinkDetails(p: Place): Node[] {
@@ -4191,7 +4600,11 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
       containers = kept(STORAGE),
       industrial = kept(INDUSTRIAL),
       depots = kept(DEPOT),
-      sinks = sum((p) => (isSink(sourceOf(p)) && !isStorage(p.source) ? result.copies[p.id].copies : 0)),
+      mergers = kept(MERGER),
+      priority = kept(PRIORITY),
+      splitters = kept(SPLITTER),
+      smart = kept(SMART),
+      sinks = sum((p) => (isSink(sourceOf(p)) && !takesParts(p.source) ? result.copies[p.id].copies : 0)),
       copies = sum((p) => (isSingle(p) ? 0 : result.copies[p.id].copies)),
       machines = sum((p) => (mineOf(p.source) ? 0 : result.load[p.id].machines));
     return el(
@@ -4204,6 +4617,10 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(containers ? [counted(containers, STORAGE_NAME)] : []),
         ...(industrial ? [counted(industrial, INDUSTRIAL_NAME)] : []),
         ...(depots ? [counted(depots, DEPOT_NAME)] : []),
+        ...(mergers ? [counted(mergers, storage(MERGER).name)] : []),
+        ...(priority ? [counted(priority, storage(PRIORITY).name)] : []),
+        ...(splitters ? [counted(splitters, storage(SPLITTER).name)] : []),
+        ...(smart ? [counted(smart, storage(SMART).name)] : []),
         counted(machines, "machine"),
         `${number(powerIn(places))} MW`,
         ...(madeIn(places) ? [`makes ${number(madeIn(places))} MW`] : []),
@@ -4249,7 +4666,7 @@ function total(): Node[] {
     mined = new Map<string, number>(),
     n = result.problems.length;
   for (const l of plan.links) {
-    if (toSink(plan, sources, l) && !isStorage(byId(l.to).source) && result.flows[l.id] > 0.001) gone.set(l.item, (gone.get(l.item) ?? 0) + result.flows[l.id]);
+    if (toSink(plan, sources, l) && !takesParts(byId(l.to).source) && result.flows[l.id] > 0.001) gone.set(l.item, (gone.get(l.item) ?? 0) + result.flows[l.id]);
   }
   for (const p of plan.places) for (const [i, v] of mineOf(p.source) ? Object.entries(sourceOf(p).piece.net) : []) mined.set(i, (mined.get(i) ?? 0) + v * (result.runs[p.id] ?? 0));
   const problems = warnings(result.problems).map((w, i) => {

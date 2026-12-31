@@ -20,12 +20,31 @@ import {
   type Solution,
 } from "satisfactory-blueprint-viewer/plan";
 import { gatesIn, hasRate, solverGates, type Gate } from "./gates.ts";
+import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
+import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from "./junctions.ts";
 import { recipeOf } from "./machines.ts";
 import { mendMixes, mixesOf } from "./mix.ts";
 import { HANDFUL, pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
+import {
+  DEPOT_NAME,
+  asksOf,
+  isJunction,
+  isSink,
+  isStorage,
+  passesOn,
+  sinkWithRoom,
+  sinksIt,
+  storedAt,
+  sunkAt,
+  takesParts,
+  uploadOf,
+  whyNotSunk,
+  PRIORITY,
+  SMART,
+} from "./sinks.ts";
+import { firstRule, OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
 import { pipesFor } from "./wells.ts";
-import { DEPOT_NAME, asksOf, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, uploadOf, whyNotSunk } from "./sinks.ts";
 import { limitDepots } from "./uploads.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
@@ -95,6 +114,12 @@ export interface Place {
   mix?: Record<string, Record<string, number>>;
   /** Only for a sink: how many points it asks for in a minute (asksOf in sinks.ts). */
   points?: number;
+  /** Only for a Smart Splitter: what each output lets through. */
+  rules?: Rules;
+  /** At a Priority Merger, the priority of each input that is not low. */
+  priorities?: Priorities;
+  /** The outputs with a rule that the person chose in the details. The others follow from what is connected. */
+  chosen?: Output[];
 }
 export interface Outpost {
   id: string;
@@ -126,9 +151,19 @@ export interface Joint {
   /** How it goes. Without this, the page takes a resource line for a mine or an outpost that is far away. */
   way?: "belt" | "resource";
 }
+/** A belt of the person from a container, a merger or a splitter that had nothing yet. All that comes there goes on, each item with a connection of its own. */
+export interface Belt {
+  id: string;
+  from: string;
+  fromPort: string;
+  to: string;
+  /** At a Priority Merger, the input that the person chose. */
+  toPort?: string;
+}
 export interface Plan {
   places: Place[];
   links: Joint[];
+  belts?: Belt[];
   outposts?: Outpost[];
   /** The blueprints have their places, and stay there. Without this, the page puts all of them in order: at first, and when the person asks for it. */
   manual?: boolean;
@@ -167,8 +202,11 @@ export interface Result extends Solution {
   machines: number;
   /** The machines of each place, with the power that they need, and the power that its generators make. */
   load: Record<string, { power: number; makes: number; machines: number }>;
-  /** sink is an item that can go to a sink, and then the problem is gone. rate is how much of it, if it is not what is left over at the place. */
-  problems: { place?: string; text: string; sink?: string | string[]; rate?: number; tight?: boolean; short?: boolean }[];
+  /**
+   * sink is an item that can go to a sink, and then the problem is gone. rate is how much of it, if it is not what is left over at the place.
+   * first has the connections that should go in before the others at this merger.
+   */
+  problems: { place?: string; text: string; sink?: string | string[]; rate?: number; tight?: boolean; short?: boolean; first?: string[] }[];
   /** The goals that limits hold back: what is possible in a minute, and the places whose limits are too low, with the copies that they need and the speed that would do with the copies that they have. */
   short: Short[];
   /** What each connection carries when the storage is full: what a container or a depot no longer takes goes to the sink beside it. */
@@ -220,15 +258,18 @@ export const rateOf = ({ piece }: Source, item: string): number => tradeIn(piece
 /** For the solver, power is an item as each other. */
 const pieceIn = ({ piece }: Source): Piece => (piece.makes > 0 ? { ...piece, net: tradeIn(piece) } : piece);
 export function work(real: Plan, sources: Sources): Result {
-  const first = pastStorage(real, sources);
+  const flat = pastJunctions(real, sources),
+    first = pastStorage(flat.plan, sources);
   // What a container asks for is all that comes to it. Thus the part that it keeps is known only after the others have theirs.
   const slow = new Map<string, Goal>(),
+    /** The flows past the mergers and splitters are what the next solution needs. */
     solveIt = () => {
-      const r = solved(real, first, slow);
+      const r = solved(real, first, flat, slow);
       if (!first.held.length) return r;
+      const { flows } = flat;
       // What fills another container can bring a user its items on another way. A container keeps nothing for that.
-      const bare = first.fills.length ? solved(real, first, slow, false).flows : r.flows;
-      return solved(real, pastStorage(real, sources, r.flows, bare), slow);
+      if (first.fills.length) solved(real, first, flat, slow, false);
+      return solved(real, pastStorage(flat.plan, sources, flows, flat.flows), flat, slow);
     };
   let r = solveIt();
   // A machine that only a depot takes from makes no more than that uploads, if the person set no output.
@@ -248,7 +289,7 @@ export function work(real: Plan, sources: Sources): Result {
   return r;
 }
 /** Solve a plan where the containers are only at the ends, and put what goes through them back. */
-function solved(real: Plan, past: Past, slow: Map<string, Goal>, filling = true): Result & { over: ReturnType<typeof limitDepots> } {
+function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, filling = true): Result & { over: ReturnType<typeof limitDepots> } {
   let { plan } = past;
   const sources = past.sources;
   const places = plan.places.filter((p) => sources.has(p.source)),
@@ -296,6 +337,19 @@ function solved(real: Plan, past: Past, slow: Map<string, Goal>, filling = true)
       if (places.some((q) => ((q.goal && !passes(q)) || q.asks || q.points) && comesAfter(plan, p.id, q.id))) return;
       return { item: p.goal.item, rate: rateOf(sources.get(p.source)!, p.goal.item), most: true };
     },
+    last = lowInputs(places, plan.links),
+    /**
+     * What stops a place that makes something else too, when nothing takes the rest. A low input of a Priority Merger is no reason to make less: if the
+     * others fill the belt, the place stops, and its details say so.
+     */
+    cantStop = (p: Place) => {
+      const made = Object.entries(sources.get(p.source)!.piece.net).flatMap(([i, v]) => (v > 0 ? [i] : []));
+      if (made.length < 2) return;
+      return made.filter((item) => {
+        const own = plan.links.filter((l) => l.from === p.id && l.item === item);
+        return !isOpen(plan, p, item) && !own.some((l) => toSink(plan, sources, l) || last.some((ids) => ids.includes(l.id)));
+      });
+    },
     stops = places.map((p) => ({
       id: p.id,
       piece: pieceIn(sources.get(p.source)!),
@@ -305,6 +359,7 @@ function solved(real: Plan, past: Past, slow: Map<string, Goal>, filling = true)
       // Without a limit, it is one copy at its highest speed.
       goal: aims(p),
       open: Object.keys(sources.get(p.source)!.piece.net).filter((i) => isLoose(p, i)),
+      stuck: cantStop(p),
     })),
     /** What each sink or storage asks for is an end of its own, which needs all of it. */
     asks = places.flatMap((p) => Object.entries(asksOf(plan, p) ?? {}).map(([item, rate]) => ({ id: `ask ${p.id} ${item}`, place: p.id, item, rate }))),
@@ -333,6 +388,7 @@ function solved(real: Plan, past: Past, slow: Map<string, Goal>, filling = true)
         links,
         caps,
         mixes,
+        last,
       ),
     s = start(ranked ? free : new Set()),
     // Where a set output also goes to a sink, or out of an outpost, it makes all of that output, after the ends of the plan have what they get without that.
@@ -357,6 +413,7 @@ function solved(real: Plan, past: Past, slow: Map<string, Goal>, filling = true)
         links,
         caps,
         mixes,
+        last,
       );
     Object.assign(s, { runs, flows, needs, spare });
   };
@@ -450,8 +507,17 @@ function solved(real: Plan, past: Past, slow: Map<string, Goal>, filling = true)
     }
   }
   for (const { id, place } of asks) if (s.runs[id] > 1e-6) s.runs[place] ||= 1;
+  /** What is left over because a Priority Merger takes the same from others first. Those can bring less. */
+  const waits = new Set(
+    plan.links.flatMap((l) => {
+      const others = plan.links.filter((q) => q.to === l.to && q.item === l.item && q.from !== l.from).reduce((sum, q) => sum + (s.flows[q.id] ?? 0), 0),
+        rest = s.spare[l.from]?.[l.item] ?? 0;
+      return rest > 0.01 && others > rest - 0.01 && last.some((ids) => ids.includes(l.id)) ? [`${l.from} ${l.item}`] : [];
+    }),
+  );
   past.fill(s);
-  const unsent = limitDepots(real, sources, s);
+  const unsent = limitDepots(flat.plan, sources, s);
+  flat.fill(s);
   // All nodes that the person has come first, and then the clock speed.
   const copies = Object.fromEntries(places.map((p) => [p.id, copiesOf(s.runs[p.id], { clock: clock(p), have: p.limit })])),
     asked = new Map(all.map((q) => [q.id, q.goal?.rate ?? 0])),
@@ -578,12 +644,13 @@ function solved(real: Plan, past: Past, slow: Map<string, Goal>, filling = true)
           .filter((l) => !sinkPoints(i) && l.from === p.id && l.item === i && sources.has(plan.places.find((q) => q.id === l.to)!.source))
           .map((l) => mainItem(of(l.to)))
           .find((o) => o && sinkPoints(o)),
+        first = waits.has(`${p.id} ${i}`) ? "give it a higher priority in the Priority Merger, or " : "",
         // Without what is left over, it makes this much less of its other product.
         less = other && made.length === 2 ? `${number((left[i] / piece.net[i]) * piece.net[other])}${unit(other)}` : "some";
       problems.push({
         place: p.id,
         text:
-          `${name} has ${number(left[i])}${unit(i)} of ${itemName(i)} left over. It stops when that ${isFluid(i) ? "pipe" : "belt"} is full, so ${product ? `make more ${itemName(product)} from it and sink that` : sinkPoints(i) ? "sink the rest" : "use the rest"}` +
+          `${name} has ${number(left[i])}${unit(i)} of ${itemName(i)} left over. It stops when that ${isFluid(i) ? "pipe" : "belt"} is full, so ${first}${product ? `make more ${itemName(product)} from it and sink that` : sinkPoints(i) ? "sink the rest" : "use the rest"}` +
           (other ? `, or get ${less} of the ${itemName(other)} from another blueprint.` : ".") +
           (sinkPoints(i) || product ? "" : " " + whyNotSunk(i)),
         ...(sinkPoints(i) && { sink: i }),
@@ -627,7 +694,7 @@ function solved(real: Plan, past: Past, slow: Map<string, Goal>, filling = true)
       });
     }
   // Each output of a container gives all of its items. With several items on one belt, one that can't go on is in the way of the others.
-  for (const p of plan.places.filter((p) => passesOn(p.source))) {
+  for (const p of plan.places.filter((p) => passesOn(p.source) && p.source !== SMART)) {
     const items = storedAt(plan, p),
       flow = (id: "from" | "to", item: string) => plan.links.reduce((sum, l) => sum + (l[id] === p.id && l.item === item ? (s.flows[l.id] ?? 0) : 0), 0),
       sent = new Map(items.map((i) => [i, flow("from", i) + (s.spare[p.id]?.[i] ?? 0)]));
@@ -646,6 +713,9 @@ function solved(real: Plan, past: Past, slow: Map<string, Goal>, filling = true)
       });
     }
   }
+  problems.push(...smartProblems(plan, sources, s.flows, flat.short, (id) => of(id).name));
+  problems.push(...splitterProblems(plan, sources, s.flows, flat.short, (id) => of(id).name));
+  problems.push(...mergerProblems(plan, sources, s.flows));
   // Storage takes an item only until it is full. Then that item stands on the belt, and what is behind it can't go on.
   const carries = (l: Joint) => (s.flows[l.id] ?? 0) > 0.01,
     nameList = (items: string[]) => listed(items.map(itemName));
@@ -660,7 +730,7 @@ function solved(real: Plan, past: Past, slow: Map<string, Goal>, filling = true)
       stops = into.filter((i) => {
         const ends = stuck.has(`${p.id} ${i}`) ? undefined : endsIn(plan, sources, p.id, i, carries);
         // What goes to the same storage is not a reason: that is full too.
-        return ends && out.some((l) => l.item !== i && !ends.has(l.to));
+        return ends && out.some((l) => l.item !== i && placesPast(plan, l).some((id) => !ends.has(id)));
       }),
       sunk = stops.filter((i) => sinkPoints(i));
     if (stops.length)
@@ -717,7 +787,7 @@ function solved(real: Plan, past: Past, slow: Map<string, Goal>, filling = true)
   return {
     ...s,
     over: unsent,
-    full: whenFull(plan, sources, s.flows),
+    full: flat.spread(whenFull(flat.plan, sources, flat.flows)),
     copies,
     power,
     machines,
@@ -765,24 +835,34 @@ export function portFor(plan: Plan, place: Place, s: Source, item: string, out: 
     at = (q: Port) => plan.links.filter((l) => (out ? l.from === place.id && l.fromPort === q.id : l.to === place.id && l.toPort === q.id));
   return ports.find((q) => at(q).some((l) => l.item === item)) ?? ports.find((q) => !at(q).length && q.items[0] === item) ?? ports.find((q) => !at(q).length) ?? ports[0];
 }
+/** The input for an item that comes on this belt. At a Priority Merger, each belt has an input of its own: the one in wish, if that is free. */
+export function inputPort(plan: Plan, place: Place, s: Source, item: string, belt: Pick<Joint, "from" | "fromPort" | "to">, wish?: string): Port | undefined {
+  const id = place.source === PRIORITY && inputFor(plan, place, belt, wish);
+  return id ? s.piece.ports.find((q) => q.id === id) : portFor(plan, place, s, item, false);
+}
 /** Join each connection again whose opening is not there any more, because the blueprint has a new version. It goes to the opening for its item. */
 export function mendLinks(plan: Plan, sources: Sources) {
   const end = (id: string, port: string, item: string, out: boolean) => {
     const p = plan.places.find((q) => q.id === id),
       s = p && sources.get(p.source);
-    return !s || s.piece.ports.some((q) => q.out === out && q.id === port) ? port : (portFor(plan, p, s, item, out)?.id ?? port);
+    if (!s || s.piece.ports.some((q) => q.out === out && q.id === port)) return port;
+    const side = p.source === SMART && out && outputFor(p, item);
+    return side ? portOf(side) : (portFor(plan, p, s, item, out)?.id ?? port);
   };
   for (const l of plan.links) {
     l.fromPort = end(l.from, l.fromPort, l.item, true);
     l.toPort = end(l.to, l.toPort, l.item, false);
   }
+  setSides(plan);
 }
 /** If something can come in: the blueprint needs it, or a sink takes it. */
 export const takes = (s: Source, item: string) => s.piece.net[item] < 0 || sinksIt(s, item);
+/** If an output of a Smart Splitter lets an item through, or can still get a rule for it. */
+const comesOut = (p: Place, { id }: Port, item: string) => p.source !== SMART || !p.rules?.[sideOf(id)!] || lets(p, sideOf(id)!, item);
 /** The items that can go from one opening to the other. */
 export function common(plan: Plan, sources: Sources, p: Place, from: Port, q: Place, to: Port): string[] {
   const b = sources.get(q.source)!;
-  return itemsFrom(plan, sources, p, b).filter((i) => takes(b, i) && canCarry(from, i) && canCarry(to, i));
+  return itemsFrom(plan, sources, p, b).filter((i) => takes(b, i) && comesOut(p, from, i) && canCarry(from, i) && canCarry(to, i));
 }
 /** What can come out of a place. A container without anything for the other one can still get what that one needs. */
 export function itemsFrom(plan: Plan, sources: Sources, p: Place, to?: Source): string[] {
@@ -822,13 +902,27 @@ const linksAt = (plan: Plan, p: Place, port: Port) => plan.links.filter((l) => (
 /** Join two places. The result is what is wrong, or nothing. */
 export function connect(plan: Plan, sources: Sources, from: Place, to: Place, item: string, ports: { from?: Port; to?: Port } = {}): string | undefined {
   const [a, b] = [from, to].map((p) => sources.get(p.source)!),
-    out = ports.from ?? portFor(plan, from, a, item, true),
-    into = ports.to ?? portFor(plan, to, b, item, false);
+    out = ports.from ?? portFor(plan, from, a, item, true);
   if (isSink(b) && !sinksIt(b, item)) return whyNotSunk(item, b);
+  // The output of a Smart Splitter follows from its rules, and one without a rule gets one.
+  const side = from.source === SMART ? outputFor(from, item, ports.from?.id) : undefined;
+  if (from.source === SMART && !side) return whyClosed(from, item, ports.from?.id);
   if (!out) return `${a.name} has no opening where ${itemName(item)} comes out.`;
+  const old = plan.links,
+    was = old.find((l) => l.from === from.id && l.to === to.id && l.item === item),
+    fromPort = side ? portOf(side) : out.id,
+    into = to.source === PRIORITY || !ports.to ? inputPort(plan, to, b, item, { from: from.id, fromPort, to: to.id }, ports.to?.id ?? was?.toPort) : ports.to;
   if (!into) return `${b.name} has no opening that takes ${itemName(item)}.`;
-  plan.links = plan.links.filter((l) => !(l.from === from.id && l.to === to.id && l.item === item));
-  plan.links.push({ id: newId(plan.links), from: from.id, fromPort: out.id, to: to.id, toPort: into.id, item });
+  const link = { id: newId(old), from: from.id, fromPort, to: to.id, toPort: into.id, item };
+  plan.links = [...old.filter((l) => l !== was), link];
+  const full = whyFull(plan, from) ?? whyFull(plan, to);
+  if (full) {
+    plan.links = old;
+    return full;
+  }
+  if (side && !from.rules?.[side]) from.rules = { ...from.rules, [side]: firstRule({ ...plan, links: old }, sources, from, item, to) };
+  setSides(plan);
+  sortSmart(plan, sources);
 }
 
 /** What a blueprint is for: the first product of one of its machines that it does not use itself. If there is none, it is the power. */
@@ -900,6 +994,7 @@ export function onlyFor(plan: Plan, sources: Sources, id: string): Place[] {
 export function remove(plan: Plan, ids: string[]) {
   plan.places = plan.places.filter((p) => !ids.includes(p.id));
   plan.links = plan.links.filter((l) => !ids.includes(l.from) && !ids.includes(l.to));
+  if (plan.belts) plan.belts = plan.belts.filter((l) => !ids.includes(l.from) && !ids.includes(l.to));
 }
 
 /** Put a new place beside another one, where nothing else is. side is -1 for before it, and 1 for after it. A new mine is in front of the factory. */
@@ -1124,8 +1219,22 @@ export function useBeside(plan: Plan, sources: Sources, old: Set<string>, sink: 
 export const toSink = (plan: Plan, sources: Sources, l: Pick<Joint, "to" | "item">, seen: string[] = []): boolean => {
   const to = plan.places.find((p) => p.id === l.to);
   if (!to || !isSink(sources.get(to.source)) || asksOf(plan, to)?.[l.item] || to.fills?.[l.item]) return false;
-  return !isStorage(to.source) || !plan.links.some((q) => q.from === to.id && q.item === l.item && !seen.includes(q.to) && !toSink(plan, sources, q, [...seen, to.id]));
+  return !takesParts(to.source) || !plan.links.some((q) => q.from === to.id && q.item === l.item && !seen.includes(q.to) && !toSink(plan, sources, q, [...seen, to.id]));
 };
+/** If a connection goes to a storage, also past mergers and splitters. One of these that leads nowhere keeps the item back, as a storage does. */
+const toStorage = (plan: Plan, l: Pick<Joint, "to" | "item">, seen: string[] = []): boolean => {
+  const source = plan.places.find((p) => p.id === l.to)?.source;
+  if (!isJunction(source) || seen.includes(l.to)) return isStorage(source);
+  const on = plan.links.filter((q) => q.from === l.to && q.item === l.item);
+  return !on.length || on.some((q) => toStorage(plan, q, [...seen, l.to]));
+};
+/** Where a connection ends, past mergers and splitters. */
+const placesPast = (plan: Plan, l: Joint, seen: string[] = []): string[] =>
+  !isJunction(plan.places.find((p) => p.id === l.to)?.source)
+    ? [l.to]
+    : seen.includes(l.to)
+      ? []
+      : plan.links.filter((q) => q.from === l.to && q.item === l.item).flatMap((q) => placesPast(plan, q, [...seen, l.to]));
 const listed = (names: string[]) => [names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ");
 /**
  * Where an item of a container ends in storage that takes no more of it when it is full. Nothing if none of it does, or if the rest then has another way:
@@ -1151,10 +1260,9 @@ const hasWayOut = (plan: Plan, sources: Sources, id: string, item: string, seen:
     plan.links.some((l) => {
       const to = plan.places.find((q) => q.id === l.to)!;
       return (
-        l.from === id && l.item === item && (isStorage(to.source) ? passesOn(to.source) && hasWayOut(plan, sources, to.id, item, [...seen, id]) : isSink(sources.get(to.source)))
+        l.from === id && l.item === item && (takesParts(to.source) ? passesOn(to.source) && hasWayOut(plan, sources, to.id, item, [...seen, id]) : isSink(sources.get(to.source)))
       );
     }));
-const toStorage = (plan: Plan, l: Pick<Joint, "to">) => isStorage(plan.places.find((p) => p.id === l.to)?.source);
 /** All connections that take what is left over of the same item at the same place, with this one. */
 const restsBeside = (plan: Plan, sources: Sources, l: Joint) => plan.links.filter((q) => q.from === l.from && q.item === l.item && toSink(plan, sources, q));
 /** Of those that take what is left over, the storage, or all if there is none. */
@@ -1192,8 +1300,8 @@ export function goesFirst(plan: Plan, sources: Sources): Set<string> {
   const back = goesAround(plan, sources),
     main = (l: Joint, seen: string[] = []): boolean => {
       const { source } = plan.places.find((p) => p.id === l.from)!;
-      // What comes out of a container is what goes in.
-      if (isStorage(source)) return seen.includes(l.from) || plan.links.filter((q) => q.to === l.from && q.item === l.item).every((q) => main(q, [...seen, l.from]));
+      // What comes out of a container or a merger is what goes in.
+      if (takesParts(source)) return seen.includes(l.from) || plan.links.filter((q) => q.to === l.from && q.item === l.item).every((q) => main(q, [...seen, l.from]));
       return mainItem(sources.get(source)!) === l.item;
     };
   return new Set([
@@ -1355,6 +1463,8 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
   // The last row is for any other item.
   if (isSink(sources.get(p.source))) {
     const has = storedAt(plan, p).length;
+    if (p.source === SMART) return rowsHeight(has + 1, 3);
+    if (p.source === PRIORITY) return rowsHeight(3, Math.max(1, has));
     return passesOn(p.source) ? rowsHeight(has + 1, Math.max(1, has)) : rowsHeight(sunkAt(plan, id).length + 1, 0);
   }
   const { piece, missing } = sources.get(p.source)!;
@@ -1411,6 +1521,12 @@ function byName(plan: Plan, sources: Sources, level: Level): (Place | Outpost)[]
   }
   return cards.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
 }
+/** The cards of a level that a belt joins which can carry nothing yet. */
+export const bareAt = (plan: Plan, level: Level): { from: string; to: string }[] =>
+  (plan.belts ?? []).flatMap((l) => {
+    const [from, to] = [shownAs(plan, l.from, level), shownAs(plan, l.to, level)];
+    return from && to && from !== to ? [{ from, to }] : [];
+  });
 /** Put all cards of a level in columns, all that needs nothing in the first one on the left. */
 export function layout(plan: Plan, sources: Sources, result: Result, level: Level) {
   const back = goesAround(plan, sources),
@@ -1418,11 +1534,21 @@ export function layout(plan: Plan, sources: Sources, result: Result, level: Leve
     beside = (id: string) =>
       plan.links.some((l) => back.has(l.id) && shownAs(plan, l.from, level) === id && shownAs(plan, l.to, level) !== id) ||
       plan.links.some((l) => !back.has(l.id) && shownAs(plan, l.from, level) === id && plan.links.some((q) => back.has(q.id) && q.to === l.to && q.item === l.item)),
-    cards = byName(plan, sources, level).sort((a, b) => +beside(b.id) - +beside(a.id)),
-    turn = new Map(cards.map((c, i) => [c.id, i])),
+    cards = byName(plan, sources, level).sort((a, b) => +beside(b.id) - +beside(a.id));
+  // What the outputs of a Smart Splitter go to is in the order of these, thus the connections do not cross. The same for the inputs of a Priority Merger.
+  for (const p of plan.places.filter((p) => p.source === SMART || p.source === PRIORITY)) {
+    const rank = (id: string) =>
+        p.source === SMART
+          ? OUTPUTS.findIndex(({ side }) => plan.links.some((l) => l.from === p.id && l.fromPort === portOf(side) && shownAs(plan, l.to, level) === id))
+          : INPUTS.findIndex(({ side }) => plan.links.some((l) => l.to === p.id && l.toPort === portOfInput(side) && shownAs(plan, l.from, level) === id)),
+      at = cards.flatMap((c, i) => (rank(c.id) < 0 ? [] : [i])),
+      some = at.map((i) => cards[i]).sort((a, b) => rank(a.id) - rank(b.id));
+    at.forEach((i, k) => (cards[i] = some[k]));
+  }
+  const turn = new Map(cards.map((c, i) => [c.id, i])),
     // The Input and the Output of an open outpost are no cards.
-    at = (id: string) => turn.get(id) ?? -1;
-  const ahead = forward(plan, sources)(level).sort((a, b) => at(a.from) - at(b.from) || at(a.to) - at(b.to)),
+    at = (id: string) => turn.get(id) ?? -1,
+    ahead = [...forward(plan, sources)(level), ...bareAt(plan, level)].sort((a, b) => at(a.from) - at(b.from) || at(a.to) - at(b.to)),
     pairs = pairsOf(bundlesAt(plan, level)),
     goesOn = (id: string) => ahead.some((l) => l.from === id && l.to !== pairs.get(id)),
     // The one that brings something to the rest of the factory is above, and stands for both.

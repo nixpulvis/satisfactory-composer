@@ -1,10 +1,11 @@
 // The mix of several sources at one input: each brings its share, also through containers, and it goes with the plan.
 import { machineKey, machineSource } from "../src/machines.ts";
+import { junctionSource } from "../src/junctions.ts";
 import { readPlan } from "../src/mend.ts";
 import { mixable, withShare } from "../src/mix.ts";
 import { addOutpost, paste } from "../src/outposts.ts";
 import { connect, giveWork, newId, work } from "../src/plan.ts";
-import { STORAGE, storageSource } from "../src/sinks.ts";
+import { MERGER, PRIORITY, SPLITTER, STORAGE, storageSource } from "../src/sinks.ts";
 import { check, finish } from "./looks.mjs";
 
 const BIOMASS = "Desc_GenericBiomass",
@@ -126,6 +127,28 @@ for (const share of [0, 0.25, 0.5, 0.75, 1]) collects(`${share} of leaves`, mix(
     Object.keys(r.flows).every((id) => p.links.some((l) => l.id === id)),
     "with less wood: a connection that nobody made",
   );
+}
+// A share stays the same through mergers and splitters: two machines for the leaves come together, and one box sends wood to a splitter.
+{
+  for (const key of [MERGER, SPLITTER, PRIORITY]) sources.set(key, junctionSource(key));
+  for (const merger of [MERGER, PRIORITY]) {
+    const p = biofuel();
+    for (const [id, source] of Object.entries({ merger, more: machine("Recipe_Biomass_Leaves"), splitter: SPLITTER }))
+      p.places.push({ id, source, x: p.places.length * 100, y: 0, z: 0, turn: 0 });
+    p.links = p.links.filter((l) => l.from !== "leaves" && l.from !== "woodBox");
+    join(p, "leafBox", "more", LEAVES);
+    join(p, "leaves", "merger", BIOMASS);
+    join(p, "more", "merger", BIOMASS);
+    join(p, "merger", "fuel", BIOMASS);
+    join(p, "woodBox", "splitter", WOOD);
+    join(p, "splitter", "wood", WOOD);
+    for (const share of [0.25, 0.5]) {
+      at(p, "fuel").mix = { [BIOMASS]: { [linkOf(p, "wood")]: 1 - share, [linkOf(p, "merger")]: share } };
+      giveWork(p, sources);
+      const r = collects(`a mix behind a ${merger}, ${share}`, p, 40 * (1 - share), 400 * share);
+      check(near(r.flows[linkOf(p, "merger")], 200 * share), `a mix behind a ${merger}: ${r.flows[linkOf(p, "merger")]}`);
+    }
+  }
 }
 // Water that comes back goes first, thus nobody can mix it.
 {

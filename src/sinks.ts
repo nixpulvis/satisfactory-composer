@@ -39,10 +39,26 @@ export const ONTOP = "depot on top";
 /** The height of the top of the container. */
 export const ON_TOP = 5;
 export const ON_INDUSTRIAL = 9;
+/** A merger or a splitter of the person (junctions.ts). It works as a container that keeps nothing. */
+export const MERGER = "merger";
+export const SPLITTER = "splitter";
+/** A splitter whose outputs each have a rule of the person (smart.ts). */
+export const SMART = "smart splitter";
+/** A merger whose inputs each have a priority of the person (priority.ts). */
+export const PRIORITY = "priority merger";
+export const isMerger = (key?: string) => key === MERGER || key === PRIORITY;
+export const isJunction = (key?: string) => isMerger(key) || key === SPLITTER || key === SMART;
+/** The rules of its outputs that are for no item of their own, in the words of the game. */
+export const GENERAL: Record<string, string> = { any: "Any item", undefined: "Any Undefined", overflow: "Overflow" };
+export const isGeneral = (rule?: string) => !!rule && Object.hasOwn(GENERAL, rule);
+/** One where the page chooses the opening of each belt. At a Smart Splitter and a Priority Merger, the person does. */
+export const picksSides = (key?: string) => key === MERGER || key === SPLITTER;
 const STORAGES = [STORAGE, INDUSTRIAL, DEPOT, STACK, INDUSTRIAL_STACK, BELOW, INDUSTRIAL_BELOW, ONTOP];
 export const isStorage = (key?: string) => STORAGES.includes(key ?? "");
-/** A container brings on what comes to it. From a depot, nothing comes back. */
-export const passesOn = (key?: string) => key === STORAGE || key === INDUSTRIAL;
+/** It takes any part and gives no points for it: a storage, a merger or a splitter. */
+export const takesParts = (key?: string) => isStorage(key) || isJunction(key);
+/** A container brings on what comes to it, and so do a merger and a splitter. From a depot, nothing comes back. */
+export const passesOn = (key?: string) => key === STORAGE || key === INDUSTRIAL || isJunction(key);
 /** All that this source does is to take what is left over. */
 export const isSink = (s?: Source) => !!s && !Object.keys(s.piece.net).length && s.piece.ports.some((p) => p.sink);
 
@@ -159,14 +175,21 @@ export function stackPart(key: typeof BELOW | typeof INDUSTRIAL_BELOW | typeof O
   };
 }
 /** If this sink or this storage takes an item. */
-export const sinksIt = (s: Source, item: string) => isSink(s) && (isStorage(s.key) ? !isFluid(item) : sinkPoints(item) > 0);
+export const sinksIt = (s: Source, item: string) => isSink(s) && (takesParts(s.key) ? !isFluid(item) : sinkPoints(item) > 0);
 
 /** The items that come to a sink, each one once. */
 export const sunkAt = (plan: Plan, id: string) => [...new Set(plan.links.filter((l) => l.to === id).map((l) => l.item))];
 /** The items that a container has: what comes in, and what goes out, also if nothing brings it yet. */
-export function storedAt(plan: Plan, { id, source, sends }: Place): string[] {
+export function storedAt(plan: Plan, { id, source, sends, rules }: Place): string[] {
   if (!passesOn(source)) return [];
-  return [...new Set([...sunkAt(plan, id), ...plan.links.filter((l) => l.from === id).map((l) => l.item), ...Object.keys(sends ?? {})])];
+  return [
+    ...new Set([
+      ...sunkAt(plan, id),
+      ...plan.links.filter((l) => l.from === id).map((l) => l.item),
+      ...Object.keys(sends ?? {}),
+      ...Object.values(rules ?? {}).filter((r) => !isGeneral(r)),
+    ]),
+  ];
 }
 /**
  * How much of each item a sink or a storage asks for in a minute: the rates that the person set. If the person set points, the items without a rate
@@ -183,7 +206,7 @@ export function asksOf(plan: Plan, { id, source, asks, points }: Place): Record<
 }
 /** What the person can do with an item that a sink does not take. */
 export function whyNotSunk(item: string, s?: Source): string {
-  if (isStorage(s?.key)) return `A ${s!.name} takes no fluids.`;
+  if (takesParts(s?.key)) return `A ${s!.name} takes no fluids.`;
   if (!isFluid(item)) return `An ${SINK_NAME} doesn't take ${itemName(item)}.`;
   const packed = Object.values(RECIPES).find((r) => r.machine === "Packager" && r.in.some(([i]) => i === item) && sinkPoints(r.out[0][0]));
   return `An ${SINK_NAME} takes no fluids.` + (packed ? ` It does take ${itemName(packed.out[0][0])}.` : "");
@@ -196,7 +219,7 @@ export function sinkWithRoom(plan: Plan, sources: Map<string, Source>, flows: Re
       p.in === level &&
       !p.asks &&
       !p.points &&
-      !isStorage(p.source) &&
+      !takesParts(p.source) &&
       isSink(sources.get(p.source)) &&
       plan.links.reduce((sum, l) => sum + (l.to === p.id ? (flows[l.id] ?? 0) : 0), rate) <= most,
   );

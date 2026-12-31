@@ -7,6 +7,7 @@ import path from "node:path";
 import { readBlueprint, writeBlueprint } from "satisfactory-blueprint-viewer/blueprint";
 import { linkTo, withSettings } from "satisfactory-blueprint-viewer/plan";
 import { folder, launch, open } from "./browser.mjs";
+import { machineKey, usualRecipe } from "../src/machines.ts";
 
 const ROOT = path.resolve(import.meta.dirname, ".."),
   files = folder(path.join(ROOT, "dist")),
@@ -460,7 +461,7 @@ await Promise.all([
     await pull(page.locator(".card .end.in i"), graph.x + 60, graph.y + 60);
     check(
       "graph: offers only what fits",
-      (await page.locator(".choices button").allInnerTexts()).every((t) => /Ingot|^Storage Container/i.test(t)),
+      (await page.locator(".choices button").allInnerTexts()).every((t) => /Ingot|^(Storage Container|Conveyor (Merger|Splitter)|Priority Merger|Smart Splitter)/i.test(t)),
     );
     await page.locator(".choices button", { hasText: "Iron Ingot Smelter" }).click();
     let p = await saved();
@@ -2851,6 +2852,308 @@ await Promise.all([
     await page.mouse.up();
     check("loop: the connections depend only on where the cards are", (await ways()) === end);
   }),
+  visit("junctions", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card } = toolsOf(page),
+      merger = page.locator(".card", { hasText: "Conveyor Merger" }),
+      details = () => page.locator("#chosen").innerText();
+    await add("Iron Ore Mine");
+    await page.fill("#limit", "1");
+    await page.press("#limit", "Tab");
+    await placed(page);
+    await card("Iron Ore Mine").locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: /^Conveyor Merger/ }).click();
+    await placed(page);
+    check("junctions: a merger shows what comes in", /Iron Ore\s+120\/min\s+Any item\s+Iron Ore\s+120\/min/.test(await merger.innerText()));
+    // Another miner, with another setting, on the same belt.
+    await merger.locator(".end.in .dot").first().click();
+    await page.locator(".choices button", { hasText: /^Iron Ore Mine/ }).click();
+    await page.fill("#limit", "2");
+    await page.press("#limit", "Tab");
+    await placed(page);
+    check("junctions: it adds the two", /360\/min/.test(await merger.innerText()));
+    // Their belts have openings of their own.
+    const { links } = await saved();
+    check("junctions: each belt has its opening", links.length === 2 && links[0].toPort !== links[1].toPort);
+    await merger.locator(".name").click({ button: "right" });
+    check("junctions: the details count the inputs", /2 of 3 inputs used/.test(await details()) && !/points|MW/.test(await details()));
+    check("junctions: the 3D view shows it", await drawsModel(page));
+    await page.keyboard.press("Escape");
+    await merger.locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: /^Conveyor Splitter/ }).click();
+    await placed(page);
+    const splitter = page.locator(".card", { hasText: "Conveyor Splitter" });
+    check("junctions: a splitter goes on", /360\/min/.test(await splitter.innerText()));
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 4);
+    check("junctions: a reload keeps them", (await saved()).places.filter((p) => ["merger", "splitter"].includes(p.source)).length === 2);
+  }),
+  visit("smart", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card } = toolsOf(page),
+      smart = page.locator(".card", { hasText: "Smart Splitter" }),
+      out = (n) => smart.locator(".end.out").nth(n),
+      choose = async (name) => {
+        await page.locator(".choices button", { hasText: name }).first().click();
+        await placed(page);
+      },
+      state = async () => {
+        const { places, links } = await saved(),
+          { id, rules } = places.find((p) => p.source === "smart splitter");
+        return { rules, out: links.filter((l) => l.from === id), ways: new Set(links.filter((l) => l.from === id).map((l) => l.fromPort)).size };
+      };
+    await add("Iron Ore Mine");
+    await card("Iron Ore Mine").locator(".end.out .dot").click();
+    await choose(/^Smart Splitter/);
+    check("smart: three outputs for any item", /Any item\s+Left\s+Any item\s+Center\s+Any item\s+Right/.test(await smart.innerText()));
+    // Something else comes on the same belt.
+    await smart.locator(".end.in .dot").last().click();
+    await choose(/^Copper Ore Mine/);
+    await out(0).locator(".dot").click();
+    check("smart: an output offers what comes in", /Iron Ore or Copper Ore/.test(await page.locator(".chooser").innerText()));
+    await choose(/^Smelter: Iron Ingot/);
+    check("smart: a connection sets the item", (await state()).rules.left === "Desc_OreIron" && /^Iron Ore\s+Left · /.test((await out(0).innerText()).trim()));
+    await out(2).locator(".dot").click();
+    await choose(/^AWESOME Sink/);
+    // The rule in the details decides what goes there.
+    await page.keyboard.press("Escape");
+    await smart.locator(".name").click({ button: "right" });
+    await page.selectOption("#output-right", "overflow");
+    await placed(page);
+    const rest = await state();
+    check("smart: overflow brings all items to the sink", rest.rules.right === "overflow" && rest.out.length === 3 && rest.ways === 2);
+    check("smart: the 3D view shows it", await drawsModel(page));
+    await page.selectOption("#output-left", "Desc_OreCopper");
+    await placed(page);
+    check("smart: what does not take the new item is not connected any more", (await state()).out.length === 2);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("ControlOrMeta+z");
+    await placed(page);
+    check("smart: undo", (await state()).rules.left === "Desc_OreIron" && (await state()).out.length === 3);
+    // From one card to the other: the output that the person lets go on, or starts at.
+    const drag = async (from, to) => {
+      const [a, b] = [await from.boundingBox(), await to.boundingBox()];
+      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 8 });
+      await page.mouse.up();
+      await placed(page);
+    };
+    await drag(out(1).locator(".dot"), card("AWESOME Sink").locator(".name"));
+    // It is a belt, and thus needs no setting.
+    check("smart: any item goes to a sink without a question", !(await page.locator(".chooser").isVisible()) && (await state()).rules.center === "any");
+    await smart.locator(".name").click({ button: "right" });
+    await page.selectOption("#output-center", "undefined");
+    await placed(page);
+    const both = await state();
+    check("smart: the items without an output go there", both.rules.center === "undefined" && both.out.length >= 3);
+    // A right click on one of the lines of a general rule takes the whole belt away.
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 5);
+    check("smart: a reload keeps the rules", JSON.stringify((await state()).rules) === JSON.stringify(both.rules));
+    // The same at a Priority Merger. An input that is in use does not change what the output lets through: the belt gets a free one.
+    await add("Priority Merger");
+    await page.keyboard.press("Escape");
+    const priority = page.locator(".card", { hasText: "Priority Merger" }),
+      into = priority.locator(".end.in");
+    await into.first().locator(".dot").click();
+    await page
+      .locator(".choices button", { hasText: /^Iron Ore Mine/ })
+      .last()
+      .click();
+    await placed(page);
+    await page.keyboard.press("Escape");
+    await page
+      .locator("#fit")
+      .click()
+      .catch(() => {});
+    await drag(out(1).locator(".dot"), into.first().locator(".dot"));
+    check(
+      "smart: a belt with all items goes to the free input of a Priority Merger",
+      !(await page.locator(".chooser").isVisible()) &&
+        (await state()).rules.center === "undefined" &&
+        /^Iron Ore/.test((await into.first().innerText()).trim()) &&
+        (await into.nth(1).locator(".dot").count()) === 1 &&
+        !/^Any item/.test((await into.nth(1).innerText()).trim()),
+    );
+  }),
+  visit("priority", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card } = toolsOf(page),
+      merger = page.locator(".card", { hasText: "Priority Merger" }),
+      input = (n) => merger.locator(".end.in").nth(n),
+      choose = async (name) => {
+        await page.locator(".choices button", { hasText: name }).first().click();
+        await placed(page);
+      },
+      state = async () => {
+        const { places, links } = await saved(),
+          { id, priorities } = places.find((p) => p.source === "priority merger"),
+          into = links.filter((l) => l.to === id);
+        return { priorities, into, ports: new Set(into.map((l) => l.toPort)).size };
+      };
+    await add("Priority Merger");
+    check("priority: three inputs with a low priority", /Any item\s+Left · Low\s+Any item\s+Center · Low\s+Any item\s+Right · Low/.test(await merger.innerText()));
+    // The input that the person starts at gets the belt.
+    await input(2).locator(".dot").click();
+    await choose(/^Iron Ore Mine/);
+    check("priority: a mine at the right input", /^Iron Ore\s+Right · Low$/.test((await input(2).innerText()).trim()) && /^Any item/.test((await input(0).innerText()).trim()));
+    await page.fill("#limit", "1");
+    await page.press("#limit", "Tab");
+    await input(0).locator(".dot").click();
+    await choose(/^Conveyor Merger/);
+    check("priority: an empty merger has its input too", (await saved()).belts[0].toPort !== (await state()).into[0].toPort);
+    await page.locator(".card", { hasText: "Conveyor Merger" }).locator(".end.in .dot").last().click();
+    // The last one is a new mine, and not the one that is there.
+    await page
+      .locator(".choices button", { hasText: /^Iron Ore Mine/ })
+      .last()
+      .click();
+    await placed(page);
+    check("priority: what comes later goes there", (await state()).ports === 2 && /^Iron Ore\s+Left · Low$/.test((await input(0).innerText()).trim()));
+    await merger.locator(".end.out .dot").click();
+    await choose(/^Smelter: Iron Ingot/);
+    await page.fill("#limit", "2");
+    await page.press("#limit", "Tab");
+    await placed(page);
+    await page.keyboard.press("Escape");
+    await merger.locator(".name").click({ button: "right" });
+    const rates = () => page.locator("#chosen .fields .items .pair").evaluateAll((all) => all.map((e) => e.lastElementChild.textContent));
+    for (const [side, other, want] of [
+      ["left", "right", "60/min,0/min"],
+      ["right", "left", "0/min,60/min"],
+    ]) {
+      await page.selectOption("#input-" + side, "2");
+      await page.selectOption("#input-" + other, "0");
+      await placed(page);
+      check(`priority: the ${side} one comes first`, (await rates()).join() === want);
+    }
+    check("priority: the card shows it", /Right · High/.test(await merger.innerText()) && (await state()).priorities.right === 2);
+    check("priority: the 3D view shows it", await drawsModel(page));
+    // A pull to another input moves the belt.
+    const [a, b] = [await card("Conveyor Merger").locator(".end.out .dot").boundingBox(), await input(1).locator(".dot").boundingBox()],
+      before = (await state()).into.length;
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await placed(page);
+    check("priority: a pull to another input moves the belt", (await state()).into.length === before && /^Any item/.test((await input(0).innerText()).trim()) && /^Iron Ore/.test((await input(1).innerText()).trim())); // prettier-ignore
+    const was = JSON.stringify(await state());
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 5);
+    check("priority: a reload keeps it", JSON.stringify(await state()) === was);
+  }),
+  // Silica that is left over beside Alumina Solution, together with new silica: in a merger it can wait, and without one the page puts it first.
+  ...[true, false].map((merged) => {
+    const at = (id, source, more = {}) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
+      made = (item) => machineKey(usualRecipe(item)),
+      silica = (from, to) => [from, to, "Desc_Silica"],
+      plan = {
+        composer: 1,
+        places: [
+          at("solution", made("Desc_AluminaSolution")),
+          at("scrap", made("Desc_AluminumScrap")),
+          at("silica", made("Desc_Silica")),
+          at("ingot", made("Desc_AluminumIngot"), { goal: { item: "Desc_AluminumIngot", rate: 240 } }),
+          ...(merged ? [at("merger", "merger")] : []),
+        ],
+        links: [
+          ["solution", "scrap", "Desc_AluminaSolution"],
+          ["scrap", "ingot", "Desc_AluminumScrap"],
+          ...(merged ? [silica("solution", "merger"), silica("silica", "merger"), silica("merger", "ingot")] : [silica("solution", "ingot"), silica("silica", "ingot")]),
+        ].map(([from, to, item], i) => ({ id: "l" + i, from, to, fromPort: "", toPort: "", item })),
+      };
+    return visit("priority", "", { width: 1600, height: 900, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(plan))}` }, async (page) => {
+      const { saved } = toolsOf(page),
+        details = () => page.locator("#chosen").innerText();
+      await placed(page);
+      await page
+        .locator(".card", { hasText: merged ? "Conveyor Merger" : "Foundry" })
+        .locator(".name")
+        .click({ button: "right" });
+      if (!merged) {
+        check("priority: the page says what goes in first", /Refinery: Alumina Solution has priority\./.test(await details()));
+        const space = await page
+          .locator("#chosen p", { hasText: "has priority" })
+          .evaluate((e) => e.getBoundingClientRect().top - e.previousElementSibling.getBoundingClientRect().bottom);
+        return check(`priority: the text has room above it: ${space} px`, space >= 6);
+      }
+      check("priority: a merger where something left over can wait", /Other Silica can block Refinery: Alumina Solution/.test(await details()));
+      await page.locator("#chosen").getByRole("button", { name: "Use a Priority Merger" }).click();
+      await placed(page);
+      const { places, links } = await saved(),
+        { source, priorities } = places.find((p) => p.id === "merger");
+      check("priority: one press puts it first", source === "priority merger" && Object.values(priorities).join() === "2" && links.length === 5);
+      check("priority: then nothing waits", /High/.test(await page.locator(".card", { hasText: "Priority Merger" }).innerText()) && !/can block/.test(await details()));
+    });
+  }),
+  // The splitters and containers first, and what comes there later.
+  visit("empty", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card } = toolsOf(page),
+      smart = page.locator(".card", { hasText: "Smart Splitter" }),
+      merger = page.locator(".card", { hasText: "Conveyor Merger" }),
+      names = () => page.locator(".chooser .choices button").allInnerTexts(),
+      choose = async (name) => {
+        await page.locator(".choices button", { hasText: name }).first().click();
+        await placed(page);
+      };
+    await add("Smart Splitter");
+    await smart.locator(".end.in .dot").click();
+    const before = (await names()).join();
+    check("empty: a merger and a container can come before it", /Conveyor Merger/.test(before) && /Storage Container/.test(before) && !/AWESOME|Depot/.test(before));
+    await choose(/^Conveyor Merger/);
+    await smart.locator(".end.out .dot").last().click();
+    check("empty: a sink and a depot can come after it", /AWESOME Sink/.test((await names()).join()) && /Dimensional Depot/.test((await names()).join()));
+    await choose(/^Storage Container/);
+    // The details can connect too, and the new card goes to the right of this one.
+    await smart.locator(".name").click({ button: "right" });
+    await page.locator("#connect-left-").click();
+    await choose(/^Conveyor Splitter/);
+    {
+      const [a, b] = [await smart.boundingBox(), await card("Conveyor Splitter").boundingBox()];
+      check("empty: a card that the details connect comes after it", b.x >= a.x + a.width);
+    }
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("ControlOrMeta+z");
+    await placed(page);
+    const state = await saved();
+    check("empty: two lines that carry nothing yet", state.belts.length === 2 && !state.links.length && (await page.locator(".hit").count()) === 2);
+    check("empty: the output lets all through", state.places.find((p) => p.source === "smart splitter").rules.right === "any");
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 3 && document.querySelectorAll(".hit").length === 2);
+    for (const [i, name] of ["Iron Ore Mine", "Copper Ore Mine"].entries()) {
+      await merger.locator(".end.in .dot").last().click();
+      await choose(new RegExp("^" + name));
+      check(`empty: ${name} goes on to the end`, (await saved()).links.length === 3 * (i + 1));
+    }
+    check("empty: no line without an item any more", (await page.locator(".hit").count()) === 6);
+    await card("Storage Container").locator(".name").click();
+    await page.keyboard.press("Delete");
+    await placed(page);
+    check("empty: its line goes away with it", (await saved()).belts.length === 1);
+    check(
+      "empty: the output is for any item again",
+      /Any item\s+Right$/.test((await smart.innerText()).split("240/min")[0].trim()) && !(await saved()).places.find((p) => p.source === "smart splitter").rules.right,
+    );
+    // A pull from one empty card to another one connects them, and a right click on the line takes that away.
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 4);
+    await add("Conveyor Splitter");
+    await placed(page);
+    await page.keyboard.press("Escape");
+    const [from, to] = [
+      await page.locator(".card", { hasText: "Conveyor Splitter" }).locator(".end.out .dot").boundingBox(),
+      await merger.locator(".end.in .dot").last().boundingBox(),
+    ];
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await placed(page);
+    check("empty: a pull connects two of them", (await saved()).belts.length === 2);
+    await page.locator('.hit[data-wire^="all "]').dispatchEvent("pointerdown", { button: 0, isPrimary: true });
+    await page.keyboard.press("Delete");
+    await placed(page);
+    check("empty: Delete takes the line away", (await saved()).belts.length === 1);
+  }),
   visit("storage", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card, shut } = toolsOf(page);
     await add("Iron Ingot Smelter");
@@ -3201,7 +3504,7 @@ await Promise.all([
     await page.keyboard.press("Escape");
     const at = await any.boundingBox();
     await pull(any, [at.x - 120, at.y + 60]);
-    check("any item: a drag from an empty depot opens the list", /Iron Ore/.test((await titles()).join()) && !/AWESOME Sink|Storage Container/.test((await titles()).join()));
+    check("any item: a drag from an empty depot opens the list", /Iron Ore.*Storage Container/.test((await titles()).join()) && !/AWESOME Sink/.test((await titles()).join()));
     await page.keyboard.type("Iron Plate");
     await page
       .locator(".choices button", { hasText: /^Iron Plate/ })
@@ -3614,7 +3917,7 @@ await Promise.all([
     const titles = await page.locator(".choices h3").allInnerTexts();
     check(
       `machines: stand below the name of their machine, and mines are at the top: ${titles}`,
-      titles[0] === "Extractors" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.at(-1) === "Sinks and storage",
+      titles[0] === "Extractors" && titles[1] === "Smelter" && titles.includes("Constructor") && titles.slice(-2).join() === "Sinks and storage,Mergers and splitters",
     );
     const top = await page
       .locator(".choices")
@@ -3699,10 +4002,10 @@ await Promise.all([
     check("machines: as many as the rate needs", (await sizeOf(page)) === "5 at 90%" && /Iron Ingot\s[^/]*\s135\/min/.test(await chosen()));
     // The list of an input has the order of Add: machines, alternate recipes, blueprints.
     await card("Constructor: Iron Plate").locator(".end.in .dot").click();
-    // A container can bring it too. In Add, a search for the ingot does not find that.
+    // A container, a merger or a splitter can bring it too. In Add, a search for the ingot does not find that.
     const all = await page.locator(".choices h3").allInnerTexts(),
-      groups = all.filter((t) => t !== "Sinks and storage");
-    check("machines: a container can bring what an input needs", all.length === groups.length + 1);
+      groups = all.filter((t) => !["Sinks and storage", "Mergers and splitters"].includes(t));
+    check("machines: a container or a merger can bring what an input needs", all.length === groups.length + 2);
     // Both lists come from the same place in the code. This compares what they show.
     await page.keyboard.press("Escape");
     await page.click("#add");

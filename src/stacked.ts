@@ -1,8 +1,9 @@
 // A Dimensional Depot on its container. In the plan they are two places with a connection. If the container has only one item, and it brings that to
 // one depot which nothing else fills, the depot stands on the container, and one lift joins them. A container has only one output. If it also
 // fills something else, it must be an industrial one, whose upper output goes to the depot.
+import { setSides } from "./junctions.ts";
 import type { Place, Plan, Source, Sources } from "./plan.ts";
-import { DEPOT, INDUSTRIAL, INDUSTRIAL_STACK, STACK, passesOn, storageSource, storedAt } from "./sinks.ts";
+import { DEPOT, INDUSTRIAL, INDUSTRIAL_STACK, STACK, isJunction, passesOn, storageSource, storedAt } from "./sinks.ts";
 
 /** The depots that stand on a container, each with that container. */
 export function stacked(plan: Plan): Map<Place, Place> {
@@ -11,7 +12,7 @@ export function stacked(plan: Plan): Map<Place, Place> {
   for (const depot of plan.places) {
     if (depot.source !== DEPOT) continue;
     const container = plan.places.find((p) => p.id === plan.links.find((l) => l.to === depot.id)?.from);
-    if (!container || !passesOn(container.source) || container.in !== depot.in || storedAt(plan, container).length !== 1) continue;
+    if (!container || !passesOn(container.source) || isJunction(container.source) || container.in !== depot.in || storedAt(plan, container).length !== 1) continue;
     const others = plan.links.filter((l) => l.from === container.id && l.to !== depot.id);
     if (plan.links.some((l) => l.to === depot.id && l.from !== container.id) || others.some((l) => isDepot.has(l.to))) continue;
     if (container.source === INDUSTRIAL || (!others.length && !container.sends)) found.set(depot, container);
@@ -60,8 +61,9 @@ export function asOne(plan: Plan, sources: Sources): { plan: Plan; sources: Sour
     sources: new Map([...sources, ...both]),
   };
 }
-/** Put each depot where its container is, with the belts at the right outputs. */
+/** Put each depot where its container is, with the belts at the right outputs, also at the splitters and mergers. */
 export function putOnTop(plan: Plan) {
   setOutputs(plan);
+  setSides(plan);
   for (const [depot, { x, y, z, turn }] of stacked(plan)) Object.assign(depot, { x, y, z, turn });
 }

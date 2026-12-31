@@ -25,6 +25,38 @@ export function finish(text) {
   console.log(text);
 }
 
+/**
+ * Each merger has one output and more than one input, and each splitter the other way round. What goes in first at a Priority Merger has an input of
+ * its own.
+ */
+export function ports({ ways, splits, joins, overflows, strands }, name) {
+  const belt = (l) => !isFluid(l.item),
+    nodes = [
+      ...splits.filter(belt).map(({ at, merges }) => ({ at, merges })),
+      ...overflows.filter(belt).map(({ at }) => ({ at, merges: false })),
+      ...joins.filter((j) => !j.pipe).map(({ at, first }) => ({ at, first, merges: true })),
+    ],
+    lines = stretches(
+      new Map(strands.flatMap((l) => (belt(l) && ways.has(l.id) ? [[l.id, ways.get(l.id)]] : []))),
+      nodes.map((n) => n.at),
+    );
+  for (const { at, merges, first } of nodes) {
+    const is = (p) => p.every((v, k) => Math.abs(v - at[k]) < 0.1),
+      /** The sides with a belt. */
+      sides = (all, next) => new Set(all.map(({ path }) => path.at(next).map((v, k) => Math.sign(Math.round(v - at[k]))).join())),
+      into = lines.filter(({ path }) => is(path.at(-1))),
+      // Where something stands right in front of an opening, the belt to it has no length, and the splitter or the merger is at the opening itself.
+      opens = (n) => +[...ways.values()].some(({ path }) => is(path.at(n))),
+      ins = sides(into, -2).size + opens(0),
+      outs = sides(lines.filter(({ path }) => is(path[0])), 1).size + opens(-1); // prettier-ignore
+    check(
+      merges ? ins > 1 && ins < 4 && outs === 1 : ins === 1 && outs > 1 && outs < 4,
+      `${name}: a ${merges ? "merger" : "splitter"} with ${ins} inputs and ${outs} outputs, at ${at}`,
+    );
+    if (first) check(!into.some(({ links }) => links.some((id) => first.includes(id)) && links.some((id) => !first.includes(id))), `${name}: a Priority Merger gets both on one belt, at ${at}`); // prettier-ignore
+  }
+}
+
 /** A belt on the ground never turns back on itself, and it goes around the blueprints. Only its two ends can be in one. found is what waysOf says, if the check knows it already. */
 export function looks(plan, sources, r, name, found = waysOf(plan, sources, r)) {
   const boxes = plan.places.map((p) => space(p, sources.get(p.source), r.copies[p.id].copies));
@@ -32,6 +64,7 @@ export function looks(plan, sources, r, name, found = waysOf(plan, sources, r)) 
     // All straight parts of a belt or a pipe, with its lifts.
     partsOf = (id) => ways.get(id).path.slice(1).map((q, i) => [ways.get(id).path[i], q]), // prettier-ignore
     room = (l) => (isFluid(l.item) ? 0.65 : 1);
+  ports(found, name);
   // A deck of a resource line is one foundation wide, with three belts and pipes at the most.
   for (const u of resourceLines)
     for (let d = 0; d < u.decks; d++) {

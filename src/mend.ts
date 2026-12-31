@@ -1,8 +1,8 @@
 // Makes a plan from outside safe to use. A link or a file can be damaged, or somebody changed it by hand, and one bad number must not stop the page.
 import type { OwnFile } from "./loaders.ts";
-import { DEPOT, STACK, STORAGE, UPLOADS, sunkAt } from "./sinks.ts";
+import { DEPOT, STACK, STORAGE, UPLOADS, passesOn, sunkAt } from "./sinks.ts";
 import { HUES, SPREAD } from "./outposts.ts";
-import { CARD, MOST_COUNT, newId, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
+import { CARD, MOST_COUNT, newId, type Belt, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
 
 /** Farther than this from the middle, nothing can be. The map of the game is about 7,500 m wide. */
 const FAR = 100_000,
@@ -28,6 +28,9 @@ function mendPlace(p: Record<string, unknown>) {
     node: isPoint,
     in: isId,
     asks: (v) => isRecord(v) && Object.values(v).every((n) => isNumber(n) && n > 0),
+    rules: (v) => isRecord(v) && Object.entries(v).every(([k, r]) => ["left", "center", "right"].includes(k) && isId(r)),
+    chosen: (v) => Array.isArray(v) && v.every((k) => ["left", "center", "right"].includes(k)),
+    priorities: (v) => isRecord(v) && Object.entries(v).every(([k, n]) => ["left", "center", "right"].includes(k) && (n === 1 || n === 2)),
     fills: (v) => isRecord(v) && Object.values(v).every((n) => isNumber(n) && n > 0),
     mix: (v) => isRecord(v) && Object.values(v).every((s) => isRecord(s) && Object.values(s).every((n) => isNumber(n, 0, 1))),
     points: (v) => isNumber(v) && v > 0,
@@ -66,11 +69,12 @@ const mendOutpost = ({ node, in: up, drawn, id, name, spread, fixed, reflow, hue
     ...(HUES[hue as number] !== undefined && { hue }),
   }) as Outpost;
 
-type Parts = Pick<Plan, "places" | "links"> & { outposts: Outpost[]; files: OwnFile[] };
+type Parts = Pick<Plan, "places" | "links" | "belts"> & { outposts: Outpost[]; files: OwnFile[] };
 /** The parts of a plan, without what the page can't use. */
 export function mendParts(data: Partial<Record<keyof Parts, unknown>>): Parts {
   const ids = new Set<unknown>(),
     joints = new Set<unknown>(),
+    belts = new Set<unknown>(),
     isNew = ({ id }: Record<string, unknown>, seen = ids) => isId(id) && !seen.has(id) && !!seen.add(id),
     port = (v: unknown) => (typeof v === "string" ? v : "");
   return {
@@ -84,6 +88,11 @@ export function mendParts(data: Partial<Record<keyof Parts, unknown>>): Parts {
         const now = ["skyway", "utility"].includes(way as string) ? "resource" : way;
         return { ...l, fromPort: port(l.fromPort), toPort: port(l.toPort), ...((now === "belt" || now === "resource") && { way: now }) } as Joint;
       }),
+    ...(Array.isArray(data.belts) && {
+      belts: listOf(data.belts)
+        .filter((l) => [l.from, l.to].every(isId) && listOf(data.places).some((p) => p.id === l.from && passesOn(p.source as string)) && isNew(l, belts))
+        .map((l) => ({ id: l.id, from: l.from, fromPort: port(l.fromPort), to: l.to, ...(isId(l.toPort) && { toPort: l.toPort }) }) as Belt),
+    }),
     outposts: listOf(data.outposts)
       .filter((o) => isNew(o))
       .map(mendOutpost),

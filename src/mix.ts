@@ -32,10 +32,17 @@ export function mendMixes(plan: Plan, sources: Sources) {
     else delete p.mix;
   }
 }
-/** The mixes for the solver. links are its own connections: one of the person can be several there, through containers. */
+/**
+ * The mixes for the solver. links are its own connections: one of the person can be several there, through containers and mergers. One that brings
+ * nothing yet, such as that of an empty merger, has none there, and the others share what it would bring.
+ */
 export const mixesOf = (places: Place[], links: Joint[]): Mix[] =>
   places.flatMap((p) =>
-    Object.values(p.mix ?? {}).map((shares) => ({
-      parts: Object.entries(shares).map(([id, share]) => ({ share, links: links.filter((l) => l.to === p.id && stepsOf(l).at(-1)!.id === id).map((l) => l.id) })),
-    })),
+    Object.values(p.mix ?? {}).flatMap((shares) => {
+      const parts = Object.entries(shares)
+          .map(([id, share]) => ({ share, links: links.filter((l) => l.to === p.id && stepsOf(l).at(-1)!.id === id).map((l) => l.id) }))
+          .filter((q) => q.links.length),
+        all = parts.reduce((sum, q) => sum + q.share, 0);
+      return parts.length > 1 && all > 0 ? [{ parts: parts.map((q) => ({ ...q, share: q.share / all })) }] : [];
+    }),
   );

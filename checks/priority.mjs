@@ -4,10 +4,10 @@ import { isFluid } from "satisfactory-blueprint-viewer/plan";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { SPREAD } from "../src/outposts.ts";
-import { connect, fill, giveWork, idle, leaveIdle, work } from "../src/plan.ts";
+import { connect, fill, giveWork, idle, leaveIdle, makeRoom, work } from "../src/plan.ts";
 import { LEAST } from "../src/strands.ts";
 import { waysOf } from "../src/ways.ts";
-import { check, finish, looks, tidy } from "./looks.mjs";
+import { check, finish, looks, ports, tidy } from "./looks.mjs";
 
 const all = new Map(),
   get = (key) => {
@@ -72,6 +72,32 @@ for (const spread of [SPREAD.least, SPREAD.usual, SPREAD.most]) {
     );
     looks(plan, all, r, name, found);
     pipes += found.strands.filter((l) => isFluid(l.item)).length;
+  }
+}
+// Silica that is left over goes in before new silica, wherever the person puts the blueprints.
+{
+  let seed = 5;
+  const random = (n) => (seed = (seed * 48271) % 2147483647) % n,
+    [SOLUTION, SCRAP, SILICA, INGOT] = ["Desc_AluminaSolution", "Desc_AluminumScrap", "Desc_Silica", "Desc_AluminumIngot"];
+  for (let n = 0; n < 400; n++) {
+    const [solution, scrap, silica, ingot] = [SOLUTION, SCRAP, SILICA, INGOT].map((item) => ({
+        id: item,
+        source: get(machineKey(usualRecipe(item))).key,
+        x: random(20) * 8,
+        y: 0,
+        z: random(20) * 8,
+        turn: random(4),
+      })),
+      plan = { places: [solution, scrap, silica, ingot], links: [], manual: true };
+    ingot.goal = { item: INGOT, rate: 240 };
+    connect(plan, all, solution, scrap, SOLUTION);
+    connect(plan, all, scrap, ingot, SCRAP);
+    connect(plan, all, solution, ingot, SILICA);
+    connect(plan, all, silica, ingot, SILICA);
+    makeRoom(plan, all, work(plan, all).copies);
+    const found = waysOf(plan, all, work(plan, all));
+    check(found.joins.length === 1, `silica ${n}: ${found.joins.length} Priority Mergers`);
+    ports(found, `silica ${n}`);
   }
 }
 // What starts a loop stays, with all that it needs: Dark Matter gets back all of its Dark Energy, but only once it runs.
