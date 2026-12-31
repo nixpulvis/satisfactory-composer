@@ -127,7 +127,7 @@ import {
 } from "./sinks";
 import { beltsAt, junctionSource } from "./junctions";
 import { INPUTS, LEVELS, inputOf, portOfInput, setPriority, withPriorities } from "./priority";
-import { OUTPUTS, itemsThrough, outputFor, portOf, ruleName, setRule, sideOf, sendAll, sortSmart, whyClosed, disconnect, withRules } from "./smart";
+import { OUTPUTS, firstRule, itemsThrough, outputFor, portOf, ruleName, setRule, sideOf, sendAll, sortSmart, whyClosed, disconnect, withRules } from "./smart";
 import { putOnTop, stacked } from "./stacked";
 import { rulesText, sortersOf, type Sorter } from "./mixed";
 import { stackFor } from "./arrange";
@@ -960,7 +960,8 @@ function addAt(s: Source, end: End, drop: Drop) {
 }
 /** Join two cards. If they are joined already, this takes the connection away. For a sink that takes any item, on is the output that the person let go on. */
 function joinCards(end: End, other: string, at?: [number, number], on?: string, port?: string): void {
-  if (!end.item && !on && joinAll(end, other, port)) return;
+  // A belt from such an output brings all, also if the person lets go on the input of one item.
+  if (!end.item && (!on || (end.out && isGeneralOutput(end.id, end.port))) && joinAll(end, other, port)) return;
   if (!end.item && end.out && end.port) return joinOutput(end, other, at!, on, port);
   if (!end.item && end.out) {
     // The same for an empty container, with the inputs of the other card.
@@ -992,7 +993,7 @@ function joinCards(end: End, other: string, at?: [number, number], on?: string, 
         if (p.source === SMART) {
           const side = outputFor(p, item, start.port);
           if (!side) return void (bad ??= whyClosed(p, item, start.port));
-          if (!p.rules?.[side]) setRule(plan, sources, p, side, item);
+          if (!p.rules?.[side]) setRule(plan, sources, p, side, firstRule(plan, sources, p, item));
         }
         sendOut(plan, p, item, open!);
       }
@@ -1002,14 +1003,26 @@ function joinCards(end: End, other: string, at?: [number, number], on?: string, 
 }
 /** If a card only passes on what comes, and nothing comes yet. */
 const isBare = (id: string) => !!byId(id) && passesOn(byId(id).source) && !sunkAt(plan, id).length;
-/** Join a card that has nothing yet: all that comes there later goes on. Joined again, it goes away. */
+/** If an output of a Smart Splitter is for no item of its own. As in the game, a belt there takes all that it lets through. */
+function isGeneralOutput(id: string, port?: string) {
+  const p = byId(id),
+    side = p?.source === SMART && port ? sideOf(port) : undefined;
+  return !!side && (!p.rules?.[side] || isGeneral(p.rules[side]));
+}
+/** Join a card that sends on all that comes, also later: one that has nothing yet, or such an output of a Smart Splitter. Joined again, it goes away. */
 function joinAll(end: End, other: string, there?: string): boolean {
   const [from, to] = end.out ? [end.id, other] : [other, end.id],
     [port, into] = end.out ? [end.port, there] : [there, end.port];
-  if (!isBare(from) || !byId(to) || !isSink(sourceOf(byId(to)))) return false;
-  const old = plan.belts?.find((l) => l.from === from && l.to === to && (!port || l.fromPort === port) && (!into || l.toPort === into));
-  if (old) {
-    cut([ALL + old.id]);
+  if (!(isBare(from) || isGeneralOutput(from, port)) || !byId(to) || !isSink(sourceOf(byId(to)))) return false;
+  const same = (l: { from: string; fromPort: string; to: string; toPort?: string }) =>
+      l.from === from && l.to === to && (!port || l.fromPort === port) && (!into || l.toPort === into),
+    old = plan.belts?.find(same),
+    links = plan.links.filter(same);
+  if (old || links.length) {
+    change(() => {
+      disconnect(plan, links);
+      plan.belts = plan.belts?.filter((l) => l !== old);
+    });
     return true;
   }
   let bad: string | undefined;
@@ -1028,41 +1041,31 @@ function joinOutput(end: End, other: string, at: [number, number], on?: string, 
     came = itemsThrough(plan, p, side),
     fit = came.filter((i) => to.inputs.some((q) => q.item === i) || to.accepts?.(i)),
     needs = to.inputs.filter((q) => q.item && !isFluid(q.item)),
-    join = (items: string[], rule?: string) => {
+    join = (items: string[]) => {
       let bad: string | undefined;
       change(() => {
-        // The first one is enough for a general rule, which then brings the others.
-        for (const item of rule ? [items.find((i) => !Object.values(p.rules ?? {}).includes(i)) ?? items[0]] : items)
+        for (const item of items)
           for (const q of meant({ id: other, item, out: false }))
             bad ??= connect(plan, sources, p, q, item, { from: portAt(end), to: portAt({ id: other, item, out: false, port }) });
-        if (rule && !bad) setRule(plan, sources, p, side, rule);
       });
       fail(bad);
     };
-  if (p.rules?.[side] && fit.length && other !== GATE.out) return join(fit);
-  if (to.accepts) {
-    if (!came.length) return fail(`Connect what comes to the ${sourceOf(p).name} first.`);
-    // Each item can go there, thus the person says which one.
-    return openChooser(`Let through to ${to.title}`, ...at, (text) => [
+  // The output of an outpost has an own row for each item, thus the person says which one goes there.
+  if (other === GATE.out) {
+    if (came.length < 2) return came.length ? joinCards({ ...end, item: came[0] }, other) : fail(`Connect what comes to the ${sourceOf(p).name} first.`);
+    return openChooser(`Send to ${to.title}`, ...at, (text) => [
       {
         title: "",
-        choices: [
-          ...fit.map((item): Choice => ({ name: itemName(item), facts: () => ({}), run: () => joinCards({ ...end, item }, other, undefined, undefined, port) })),
-          ...(other === GATE.out || p.rules?.[side] ? [] : Object.keys(GENERAL)).map((rule): Choice => ({
-            name: GENERAL[rule],
-            facts: () => ({ needs: GENERAL_TEXT[rule] }),
-            run: () => join(fit, rule),
-          })),
-        ].filter((c) => c.name.toLowerCase().includes(text)),
+        choices: came
+          .map((item): Choice => ({ name: itemName(item), facts: () => ({}), run: () => joinCards({ ...end, item }, other) }))
+          .filter((c) => c.name.toLowerCase().includes(text)),
       },
     ]);
   }
-  if (fit.length === 1) return join(fit);
+  if (fit.length === 1 || (p.rules?.[side] && fit.length)) return join(fit);
   if (needs.length === 1) return joinCards({ ...end, item: needs[0].item }, other);
   if (needs.length) askForUser(end, at, {}, undefined, other);
 }
-/** What the general rules of a Smart Splitter let through. */
-const GENERAL_TEXT: Record<string, string> = { any: "All items", undefined: "Items without an output of their own", overflow: "What the other outputs can't take" };
 /** Take connections of the graph away. Each one can stand for more than one between two outposts. */
 function cut(ids: string[], level = open) {
   const all = bundlesAt(plan, level).filter((b) => ids.includes(b.id));
@@ -1164,7 +1167,10 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
   }
   const { out } = ends[0],
     many = ends.length > 1,
-    names = ends.map((e) => itemName(e.item)).join(" or ");
+    names = ends.map((e) => itemName(e.item)).join(" or "),
+    from = ends[0].port ?? drop.port?.id,
+    /** What takes any item gets all that such an output lets through. A machine gets only its own item. */
+    whole: End | undefined = out && isGeneralOutput(ends[0].id, from) ? { id: ends[0].id, item: "", out, port: from } : undefined;
   openChooser(
     out ? `Send ${names} to` : `Get ${names} from`,
     ...at,
@@ -1173,7 +1179,13 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
         offers: (Offer & { end: End })[] = [];
       for (const e of ends) {
         // A person can find these by all of their items, because the list has only what fits.
-        const add = (o: Offer) => offers.push({ ...o, end: e, words: [o.words, ...Object.keys(o.source().piece.net).map(itemName)].join("\n") });
+        const add = (o: Offer) => {
+          const all = o.kind === "sink" ? whole : undefined;
+          // The name of a container does not say which of the items goes there.
+          if (many && !all && o.kind === "sink") o = { ...o, facts: () => ({ needs: itemName(e.item) }) };
+          if (all && offers.some((q) => q.end === all && q.name === o.name)) return;
+          offers.push({ ...o, end: all ?? e, words: [o.words, ...Object.keys(o.source().piece.net).map(itemName)].join("\n") });
+        };
         for (const s of out ? users(e.item, true) : candidates(e.item)) add(offerOf(s));
         for (const { recipe } of recipesFor(e.item, !out)) {
           const net = machine(machineKey(recipe))!.piece.net[e.item] ?? 0,
@@ -1196,8 +1208,11 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           )
             continue;
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
-          if (card.title.toLowerCase().includes(text))
-            here.push({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
+          if (!card.title.toLowerCase().includes(text)) continue;
+          if (whole && card.kind === "sink") {
+            if (e === ends[0] || !ends.slice(0, ends.indexOf(e)).some((q) => card.accepts?.(q.item)))
+              here.push({ name: card.title, facts: () => ({ needs: GENERAL.any }), run: () => void joinAll(whole, card.id) });
+          } else here.push({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
         }
       }
       return [{ title: "Connect to", choices: here }, ...groupsOf(offers, text, (o) => addAt(o.source(), o.end, drop))];
@@ -2877,7 +2892,11 @@ function pressPort(id: string, port: Port) {
       // An item without a connection comes first, because a belt can take each part of a machine.
       const [from, to] = other.out ? [o, p] : [p, o],
         item = items.find((i) => !plan.links.some((l) => l.to === to.id && l.item === i)) ?? items[0];
-      return change(() => void connect(plan, sources, from, to, item, other.out ? { from: other, to: port } : { from: port, to: other }));
+      const [a, b] = other.out ? [other, port] : [port, other];
+      return change(
+        () =>
+          void (isGeneralOutput(from.id, a.id) && isSink(sourceOf(to)) ? sendAll(plan, sources, from, to, a.id, b.id) : connect(plan, sources, from, to, item, { from: a, to: b })),
+      );
     }
   } else joining = joining ? undefined : { place: id, port };
   const wait = joining;

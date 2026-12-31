@@ -44,6 +44,16 @@ export function outputFor(p: Place, item: string, port?: string): Output | undef
     turn = (side: Output) => (rule(side) === item ? 0 : !rule(side) ? 1 : rule(side) === "overflow" ? 3 : 2);
   return may.sort((a, b) => turn(a) - turn(b))[0];
 }
+/**
+ * The rule that an output gets from its first connection. That is the item, unless Any Undefined already sends it to others: a rule for the item would take
+ * it from them. Then both outputs have Any Undefined and share it, if the new end takes all that this lets through.
+ */
+export function firstRule(plan: Plan, sources: Sources, p: Place, item: string, to?: Place): string {
+  const s = to && sources.get(to.source),
+    shared = OUTPUTS.some(({ side }) => p.rules?.[side] === "undefined" && plan.links.some((l) => l.from === p.id && l.fromPort === portOf(side) && l.item === item)),
+    others = sunkAt(plan, p.id).filter((i) => i !== item && !OUTPUTS.some(({ side }) => p.rules?.[side] === i));
+  return shared && others.every((i) => s && takes(s, i)) ? "undefined" : item;
+}
 /** Why no output is for an item. */
 export const whyClosed = (p: Place, item: string, port?: string) => {
   const side = port && sideOf(port);

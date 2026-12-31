@@ -275,6 +275,32 @@ carries(
   check(out() === 90, `a rate for the output: ${out()}`);
 }
 
+// A second end for what Any Undefined sends on shares it, and takes nothing away. In the screens of the user, that was Iron Ore beside Caterium Ore.
+{
+  const start = (more = {}) => {
+      const p = plan(
+        { a: mine("normal", "MinerMk1", { limit: 1, clock: 1 }), b: mine("normal", "MinerMk1", { limit: 1, clock: 1 }, COPPER), m: { of: MERGER }, t: { of: SMART }, k: { of: STORAGE }, x: smelter(), y: smelter(), d: { of: STORAGE }, ...more }, // prettier-ignore
+        ["a > m", `b > m of ${COPPER}`, "m > t", `m > t of ${COPPER}`, `t > k of ${COPPER}`],
+      );
+      return p;
+    },
+    at = (p, id) => p.places.find((q) => q.id === id),
+    to = (p, id) => p.links.filter((l) => l.from === "t" && l.to === id),
+    flow = (p, id) => {
+      giveWork(p, sources);
+      const { flows } = work(p, sources);
+      return to(p, id).map((l) => Math.round(flows[l.id])).join(); // prettier-ignore
+    };
+  let p = start();
+  join(p, "t > x");
+  setRule(p, sources, at(p, "t"), "center", "undefined");
+  check(!join(p, "t > y") && at(p, "t").rules.right === "undefined" && flow(p, "x") === "30" && flow(p, "y") === "30", `two smelters behind Any Undefined: ${JSON.stringify(at(p, "t").rules)}, ${flow(p, "x")} and ${flow(p, "y")}`); // prettier-ignore
+  p = start();
+  join(p, "t > d");
+  setRule(p, sources, at(p, "t"), "center", "undefined");
+  check(!sendAll(p, sources, at(p, "t"), at(p, "x"), portOf("right")) && to(p, "d").length === 1 && to(p, "x").length === 1, "Any item beside Any Undefined");
+}
+
 // Balancers share all that comes in, also where a belt goes back to the start. What is on the belts inside is the same for each way.
 {
   const three = [0, 1, 2],

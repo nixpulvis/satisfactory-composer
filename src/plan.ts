@@ -26,7 +26,7 @@ import { recipeOf } from "./machines.ts";
 import { pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
 import { asksOf, isJunction, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, takesParts, whyNotSunk, PRIORITY, SMART } from "./sinks.ts";
-import { OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
+import { firstRule, OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
@@ -700,7 +700,7 @@ export function connect(plan: Plan, sources: Sources, from: Place, to: Place, it
     plan.links = old;
     return full;
   }
-  if (side && !from.rules?.[side]) from.rules = { ...from.rules, [side]: item };
+  if (side && !from.rules?.[side]) from.rules = { ...from.rules, [side]: firstRule({ ...plan, links: old }, sources, from, item, to) };
   setSides(plan);
   sortSmart(plan, sources);
 }

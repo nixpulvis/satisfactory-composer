@@ -2765,14 +2765,42 @@ await Promise.all([
       await placed(page);
     };
     await drag(out(1).locator(".dot"), card("AWESOME Sink").locator(".name"));
-    check("smart: a sink asks which items", /Any Undefined/.test(await page.locator(".chooser").innerText()));
-    await choose(/^Any Undefined/);
+    // It is a belt, and thus needs no setting.
+    check("smart: any item goes to a sink without a question", !(await page.locator(".chooser").isVisible()) && (await state()).rules.center === "any");
+    await smart.locator(".name").click({ button: "right" });
+    await page.selectOption("#output-center", "undefined");
+    await placed(page);
     const both = await state();
     check("smart: the items without an output go there", both.rules.center === "undefined" && both.out.length >= 3);
     // A right click on one of the lines of a general rule takes the whole belt away.
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 5);
     check("smart: a reload keeps the rules", JSON.stringify((await state()).rules) === JSON.stringify(both.rules));
+    // The same at a Priority Merger. An input that is in use does not change what the output lets through: the belt gets a free one.
+    await add("Priority Merger");
+    await page.keyboard.press("Escape");
+    const priority = page.locator(".card", { hasText: "Priority Merger" }),
+      into = priority.locator(".end.in");
+    await into.first().locator(".dot").click();
+    await page
+      .locator(".choices button", { hasText: /^Iron Ore Mine/ })
+      .last()
+      .click();
+    await placed(page);
+    await page.keyboard.press("Escape");
+    await page
+      .locator("#fit")
+      .click()
+      .catch(() => {});
+    await drag(out(1).locator(".dot"), into.first().locator(".dot"));
+    check(
+      "smart: a belt with all items goes to the free input of a Priority Merger",
+      !(await page.locator(".chooser").isVisible()) &&
+        (await state()).rules.center === "undefined" &&
+        /^Iron Ore/.test((await into.first().innerText()).trim()) &&
+        (await into.nth(1).locator(".dot").count()) === 1 &&
+        !/^Any item/.test((await into.nth(1).innerText()).trim()),
+    );
   }),
   visit("priority", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card } = toolsOf(page),
