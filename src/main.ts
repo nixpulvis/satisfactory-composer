@@ -188,7 +188,6 @@ import {
   putCards,
   toFree,
   turnOf,
-  toSink,
   useBeside,
   work,
   type Outpost,
@@ -3359,11 +3358,39 @@ function free(p: Place) {
   delete p.asks;
   delete p.fills;
   delete p.points;
+  delete p.mix;
   if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: rateOf(sourceOf(p), p.goal.item), auto: true, most: true };
 }
 /** Why a rate of an outpost is too low. */
 const heldRate = ({ item, now, need }: Result["tight"][number]) => (need === undefined ? `Only ${rateText(item, now)} is possible.` : `${rateText(item, need)} is needed.`);
-/** The outputs, the counts and the clock speeds that the person set, and the rates of some outposts. */
+/** A number that the person set, on a line of its own that says what it is for. */
+interface Row {
+  label: string;
+  text: string;
+  held: boolean;
+}
+/** The rates that the person set at a sink or a storage with several items, each with its item. */
+function ratesAt(p: Place): Row[] {
+  const items = isSink(sourceOf(p)) ? itemsAt(p) : [];
+  if (items.length < 2) return [];
+  return items.flatMap((item) => {
+    const now = sunk(p.id, item) || handed(p.id, item),
+      set = p.asks?.[item],
+      fill = p.fills?.[item];
+    if (!set && !fill) return [];
+    const texts = [...(set ? [rateText(item, set)] : []), ...(fill ? [`${rateText(item, fill)} to fill`] : [])];
+    return [{ label: itemName(item), text: texts.join(", "), held: (set ?? 0) * 0.9995 > now || (fill ?? 0) * 0.9995 > now - sentFrom(p.id, item) }];
+  });
+}
+/** The shares of a custom mix, each with its source. */
+const sharesAt = (p: Place): Row[] =>
+  Object.values(p.mix ?? {}).flatMap((shares) =>
+    Object.entries(shares).flatMap(([id, share]) => {
+      const l = plan.links.find((q) => q.id === id);
+      return l ? [{ label: shortNameOf(byId(l.from)), text: percent(share), held: false }] : [];
+    }),
+  );
+/** The outputs, the counts, the clock speeds, the rates and the mixes that the person set, and the rates of some outposts. */
 function constraints(places: Place[], outposts: Outpost[]): Node[] {
   const { short, tight } = result,
     ofGates = gatesIn(
@@ -3371,23 +3398,29 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       outposts.map((o) => o.id),
     ).map((g) => ({
       name: `${outpostOf(plan, g.outpost)!.name} ${g.out ? "output" : "input"}`,
-      text: rateText(g.item, g.rate),
-      held: tight.some((q) => q.id === g.id),
+      text: "",
+      held: false,
+      rows: [{ label: itemName(g.item), text: rateText(g.item, g.rate), held: tight.some((q) => q.id === g.id) }],
       go: () => goTo(g.outpost),
       clear: () => setRate(plan, g.outpost, g.item, g.out),
     }));
   const ofPlaces = places.flatMap((p) => {
+    const held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)),
+      goal = p.goal && !p.goal.auto ? p.goal : undefined,
+      several = Object.values(tradeIn(sourceOf(p).piece)).filter((v) => v > 0).length > 1,
+      rates = ratesAt(p),
+      rows = [...(goal && several ? [{ label: itemName(goal.item), text: rateText(goal.item, goal.rate), held }] : []), ...rates, ...sharesAt(p)];
     const texts = [
-      ...(p.goal && !p.goal.auto ? [rateText(p.goal.item, p.goal.rate)] : []),
+      ...(goal && !several ? [rateText(goal.item, goal.rate)] : []),
       ...(p.limit !== undefined ? [`${number(p.limit)} ${copyWord(p, p.limit)}`] : []),
       ...(p.clock !== undefined ? [percent(p.clock)] : []),
-      ...Object.entries(p.asks ?? {}).map(([item, rate]) => rateText(item, rate)),
-      ...Object.entries(p.fills ?? {}).map(([item, rate]) => `${rateText(item, rate)} to fill`),
+      ...(rates.length
+        ? []
+        : [...Object.entries(p.asks ?? {}).map(([item, rate]) => rateText(item, rate)), ...Object.entries(p.fills ?? {}).map(([item, rate]) => `${rateText(item, rate)} to fill`)]),
       ...(p.points ? [`${number(p.points)} points/min`] : []),
     ];
-    if (!texts.length) return [];
-    const held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id));
-    return [{ name: sourceOf(p).name, text: texts.join(", "), held, go: () => goTo(p.id), clear: () => free(p) }];
+    if (!texts.length && !rows.length) return [];
+    return [{ name: sourceOf(p).name, text: texts.join(", "), held, rows, go: () => goTo(p.id), clear: () => free(p) }];
   });
   const some = [...ofGates, ...ofPlaces];
   if (!some.length) return [];
@@ -3396,19 +3429,24 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
     el(
       "ul",
       { id: "constraints" },
-      ...some.map(({ name, text, held, go, clear }) => {
-        return el(
+      ...some.map(({ name, text, held, rows, go, clear }) =>
+        el(
           "li",
-          { className: "pair" },
-          button(name, go),
+          {},
           el(
-            "span",
-            { className: held ? "held" : "set" },
-            text,
-            button("×", () => change(clear), { className: "off", ariaLabel: `Clear ${name}`, title: "Clear" }),
+            "div",
+            { className: "pair" },
+            button(name, go),
+            el(
+              "span",
+              { className: held ? "held" : "set" },
+              text,
+              button("×", () => change(clear), { className: "off", ariaLabel: `Clear ${name}${rows.length === 1 ? ` ${rows[0].label}` : ""}`, title: "Clear" }),
+            ),
           ),
-        );
-      }),
+          ...rows.map((q) => el("div", { className: "pair rate" }, el("span", {}, q.label), el("span", { className: q.held ? "held" : "set" }, q.text))),
+        ),
+      ),
     ),
     ...(some.length > 1 ? [button("Clear all", () => change(() => some.forEach((q) => q.clear())), { id: "clear-all", className: "quiet" })] : []),
   ];
@@ -3465,6 +3503,7 @@ function severalDetails(): Node[] {
           places,
           many.flatMap((id) => (outpostOf(plan, id) ? [outpostOf(plan, id)!, ...outpostsIn(plan, id)] : [])),
         ),
+        ...goneLists(places),
         el(
           "div",
           { className: "files" },
@@ -3575,6 +3614,7 @@ function outpostDetails(o: Outpost): Node[] {
         ...rateFields(o, false),
         // Its own rates are above.
         ...constraints(places, outpostsIn(plan, o.id)),
+        ...goneLists(places),
         el("div", { id: "layout" }, el("h3", {}, "Layout"), el("div", { className: "fields" }, whereSelect([o.id], o.in))),
         el(
           "div",
@@ -3706,6 +3746,11 @@ function firstNote(p: Place, i: string): Node[] {
   const names = [...new Set(own.filter((l) => meet.first.includes(l.id)).map((l) => nameOf(l.from)))];
   return [el("p", { className: "soft" }, `${names.join(" and ")} ${names.length > 1 ? "have" : "has"} priority.`)];
 }
+/** The name of a source in a mix: of a machine, only its recipe. */
+function shortNameOf(p: Place) {
+  const recipe = recipeOf(p.source);
+  return recipe ? shortName(recipe) : sourceOf(p).name;
+}
 /** A checkbox for a mix of several sources, and then the sliders for their shares: one for two of them, or one for each if there are more. */
 function mixFields(p: Place, item: string): Node[] {
   const links = mixable(plan, sources, p, item),
@@ -3714,11 +3759,7 @@ function mixFields(p: Place, item: string): Node[] {
   if (!links.length) return [];
   // It starts with what the page chose, thus the box alone moves nothing.
   const shares = set ?? Object.fromEntries(links.map((l) => [l.id, all > 1e-6 ? (result.flows[l.id] ?? 0) / all : 1 / links.length])),
-    name = (l: Plan["links"][number]) => {
-      const { source } = byId(l.from),
-        recipe = recipeOf(source);
-      return recipe ? shortName(recipe) : sourceOf(byId(l.from)).name;
-    },
+    name = (l: Plan["links"][number]) => shortNameOf(byId(l.from)),
     part = (l: Plan["links"][number]) => el("span", {}, name(l), el("small", { className: "set" }, percent(shares[l.id]))),
     slider = (l: Plan["links"][number]) => {
       const before = p.mix,
@@ -4488,6 +4529,11 @@ function placeDetails(p: Place): Node[] {
   const why = sizedBy(p),
     // An output and a count decide before all clock speeds.
     byClock = why && why.limit === undefined && !why.asks && !why.fills && !why.points && !makesAll(why),
+    ratesOf = (some: Record<string, number>) => Object.entries(some).map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`),
+    // A sink can ask for points and for rates, and a container for a rate that has a part to fill it.
+    asks = [...(why?.points ? [`${number(why.points)} points/min`] : []), ...ratesOf(why?.asks ?? {})],
+    fills = ratesOf(why?.fills ?? {}),
+    asked = [...(asks.length ? [`asks for ${asks.join(" and ")}`] : []), ...(fills.length ? [`fills with ${fills.join(" and ")}`] : [])],
     because = why
       ? [
           ", because ",
@@ -4496,17 +4542,9 @@ function placeDetails(p: Place): Node[] {
             ? ` has an output of ${rateText(why.goal!.item, why.goal!.rate)}.`
             : byClock
               ? ` at ${percent(why.clock!)} sets the size of the plan. `
-              : why.points
-                ? ` asks for ${number(why.points)} points/min.`
-                : why.asks
-                  ? ` asks for ${Object.entries(why.asks)
-                      .map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`)
-                      .join(" and ")}.`
-                  : why.fills
-                    ? ` fills with ${Object.entries(why.fills)
-                        .map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`)
-                        .join(" and ")}.`
-                    : ` has a count of ${number(why.limit!)}.`,
+              : asked.length
+                ? ` ${asked.join(" and ")}.`
+                : ` has a count of ${number(why.limit!)}.`,
         ]
       : ["."],
     slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,
@@ -4675,14 +4713,22 @@ function toBuild(places: Place[]): Node[] {
   };
   return [...list("Blueprints", places.filter((p) => !isSingle(p))), ...list("Machines", places.filter(isSingle))]; // prettier-ignore
 }
-function total(): Node[] {
+/** What some places bring to AWESOME Sinks, and what they take from the ground. */
+function goneLists(places: Place[]): Node[] {
   const gone = new Map<string, number>(),
     mined = new Map<string, number>(),
-    n = result.problems.length;
-  for (const l of plan.links) {
-    if (toSink(plan, sources, l) && !takesParts(byId(l.to).source) && result.flows[l.id] > 0.001) gone.set(l.item, (gone.get(l.item) ?? 0) + result.flows[l.id]);
+    add = (to: Map<string, number>, item: string, rate: number) => rate > 0.001 && to.set(item, (to.get(item) ?? 0) + rate);
+  for (const p of places) {
+    if (isSink(sourceOf(p)) && !takesParts(p.source)) for (const item of sunkAt(plan, p.id)) add(gone, item, sunk(p.id, item));
+    if (mineOf(p.source)) for (const [item, v] of Object.entries(sourceOf(p).piece.net)) add(mined, item, v * (result.runs[p.id] ?? 0));
   }
-  for (const p of plan.places) for (const [i, v] of mineOf(p.source) ? Object.entries(sourceOf(p).piece.net) : []) mined.set(i, (mined.get(i) ?? 0) + v * (result.runs[p.id] ?? 0));
+  return [
+    ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
+    ...(mined.size ? [el("h3", {}, "Resources"), ul(rates(Object.fromEntries(mined)))] : []),
+  ];
+}
+function total(): Node[] {
+  const n = result.problems.length;
   const problems = warnings(result.problems).map((w, i) => {
     const { place } = result.problems[i];
     if (place)
@@ -4701,8 +4747,7 @@ function total(): Node[] {
         ...tradeLists(tradeOf(plan, sources, result, undefined), plan.places),
         ...(missing().length ? [el("div", { className: "files" }, button("Add extractors for these", addMines, { id: "add-mines", className: "primary" }))] : []),
         ...constraints(plan.places, plan.outposts ?? []),
-        ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
-        ...(mined.size ? [el("h3", {}, "Resources"), ul(rates(Object.fromEntries(mined)))] : []),
+        ...goneLists(plan.places),
       ],
       [
         ...buildFor(plan.places),
