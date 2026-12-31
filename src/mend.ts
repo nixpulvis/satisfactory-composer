@@ -1,4 +1,5 @@
 // Makes a plan from outside safe to use. A link or a file can be damaged, or somebody changed it by hand, and one bad number must not stop the page.
+import { BELTS } from "satisfactory-engine/plan";
 import type { OwnFile } from "./loaders.ts";
 import { DEPOT, STACK, STORAGE, UPLOADS, passesOn, sunkAt } from "./sinks.ts";
 import { HUES, SPREAD } from "./outposts.ts";
@@ -141,5 +142,6 @@ export function readPlan(text: string): Plan & Parts {
     drawn: !!data.drawn,
     ...(isNumber(data.spread) && { spread: data.spread }),
     ...(UPLOADS.includes(data.upload as number) && { upload: data.upload as number }),
+    ...(BELTS[(data.belt as number) - 1] && { belt: data.belt as number }),
   };
 }

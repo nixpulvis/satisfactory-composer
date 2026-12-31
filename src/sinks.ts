@@ -2,6 +2,7 @@
 // over, thus it changes no other number.
 import type { Blueprint, Building } from "satisfactory-engine/blueprint";
 import { BELTS, RECIPES, isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-engine/plan";
+import { maxBelt, mostOn } from "./belts.ts";
 import type { Place, Plan, Source } from "./plan";
 
 export const SINK = "sink";
@@ -221,7 +222,7 @@ export function whyNotSunk(item: string, s?: Source): string {
 }
 /** The sink that is best for more items: one at the same level that has room on its belt, and no rate of the person. */
 export function sinkWithRoom(plan: Plan, sources: Map<string, Source>, flows: Record<string, number>, level: Place["in"], rate: number): Place | undefined {
-  const most = BELTS.at(-1)!;
+  const most = mostOn(false, maxBelt(plan));
   return plan.places.find(
     (p) =>
       p.in === level &&

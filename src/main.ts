@@ -138,7 +138,8 @@ import { rulesText, sortersOf, type Sorter } from "./mixed";
 import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { orderRows } from "./rows";
-import { beltMark, canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf, withMarks } from "./stack";
+import { beltMark, maxBelt, mostOn } from "./belts";
+import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf, withMarks } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type ResourceLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import type { Strand } from "./strands";
@@ -445,7 +446,7 @@ const allOffers = (search: boolean): Offer[] => [
   ...RAW.map(mineOffer),
   // Add has a heading for each machine.
   ...MACHINES.flatMap(({ name, recipes }) => recipes.map((r) => ({ ...recipeOffer(r, name), title: name }))),
-  sinkOffer(`Up to ${perMinute(BELTS.at(-1)!, false)} leftover parts`, "points for coupons"),
+  sinkOffer(`Up to ${perMinute(mostOn(false, maxBelt(plan)), false)} leftover parts`, "points for coupons"),
   ...storageOffers("Leftover parts, or a rate that you set"),
   ...junctionOffers(),
   ...ownSources().map(offerOf),
@@ -723,6 +724,7 @@ async function fromFile(text: string) {
       ...(data.spread !== undefined && { spread: data.spread }),
       ...(data.fixed && { fixed: true }),
       ...(data.upload && { upload: data.upload }),
+      ...(data.belt && { belt: data.belt }),
       drawn: data.drawn || places.some((p) => p.node),
       outposts: data.outposts,
     };
@@ -1415,6 +1417,8 @@ const standardMachine = (item: string) => {
 const standardFor = (p: Place) => (recipeOf(p.source) ? standardMachine : standardBlueprint);
 
 // ---- The 3D view ----
+/** The mark of a belt or a pipe for a rate, with the fastest belt of the plan. */
+const markOn = (rate: number, pipe: boolean) => beltMark(rate, pipe, maxBelt(plan));
 /** What to build, by its name: how many of each building, and how many metres of each belt and each pipe, such as "Belt Mk.2". */
 type Parts = Map<string, number>;
 const lineKey = (pipe: boolean, mark: number) => `${pipe ? "Pipe" : "Belt"} Mk.${mark}`,
@@ -1486,7 +1490,7 @@ function shapesOf(p: Place, s: Source) {
     return () => shape;
   }
   if (mine) {
-    const mark = beltMark(stack.columns * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)),
+    const mark = markOn(stack.columns * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)),
       back = !!p.back,
       isLast = (i: number) => i === n - 1 || (i + 1) % stack.columns === 0,
       isFirst = (i: number) => i % stack.columns === 0;
@@ -1503,10 +1507,10 @@ function shapesOf(p: Place, s: Source) {
         s,
         new Map(
           s.blueprint.buildings.flatMap((b): [string, number][] => {
-            if (b.top) return [[b.id, beltMark(up, false)]];
+            if (b.top) return [[b.id, markOn(up, false)]];
             // One of the ends of the belt is at the opening.
             const ends = b.path && [b.path[0], b.path.at(-1)!].map((q) => q.map((v, k) => v + b.position[k]).join());
-            return ends ? [[b.id, beltMark(rates.find((q) => ends.includes(q.at.join()))?.rate ?? 0, false)]] : [];
+            return ends ? [[b.id, markOn(rates.find((q) => ends.includes(q.at.join()))?.rate ?? 0, false)]] : [];
           }),
         ),
       );
@@ -1514,16 +1518,16 @@ function shapesOf(p: Place, s: Source) {
   }
   if (s.key === SINK || takesParts(s.key)) {
     const most = Math.max(...[result.flows, result.full].map((flows) => plan.links.reduce((sum, l) => sum + (l.to === p.id ? (flows[l.id] ?? 0) : 0), 0))),
-      mark = beltMark((most / n) * stack.columns, false),
+      mark = markOn((most / n) * stack.columns, false),
       shape = shapeOf(p, s, new Map(s.blueprint.buildings.flatMap((b) => (b.path || b.top ? [[b.id, mark]] : []))));
     return () => shape;
   }
   const machine = !!recipeOf(s.key),
-    inner = machine ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed);
+    inner = machine ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed, maxBelt(plan));
   return (i: number) => {
-    if (inner) return shapeOf(p, s, new Map([...inner, ...marksIn(s, stack, i, (port) => rate.get(port)!)]));
+    if (inner) return shapeOf(p, s, new Map([...inner, ...marksIn(s, stack, i, (port) => rate.get(port)!, maxBelt(plan))]));
     const column = i % stack.columns,
-      marks = Object.fromEntries(s.piece.ports.map((q) => [q.id, beltMark(rate.get(q)! * stack.carries(q, i), q.pipe)]));
+      marks = Object.fromEntries(s.piece.ports.map((q) => [q.id, markOn(rate.get(q)! * stack.carries(q, i), q.pipe)]));
     return machineShapeOf(p, s, marks, !column, column === stack.columns - 1 || i === n - 1);
   };
 }
@@ -1548,9 +1552,9 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
       tiles = (m: number) => Math.ceil(m / 8 - 1e-6);
     // A single machine is in no blueprint.
     for (let i = 0; i < copies; i++) for (const [key, n] of shapeAt(i).parts) addPart(isSingle(p) ? added : inside, key, n);
-    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) addPart(added, lineKey(port.pipe, beltMark((rate(port) / copies) * behind, port.pipe)), lengthOf(path));
+    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) addPart(added, lineKey(port.pipe, markOn((rate(port) / copies) * behind, port.pipe)), lengthOf(path));
     for (const { port, parts, joints, holes } of stack.feeds) {
-      for (const { path, share } of parts) addPart(added, lineKey(port.pipe, beltMark(rate(port) * share, port.pipe)), lengthOf(path));
+      for (const { path, share } of parts) addPart(added, lineKey(port.pipe, markOn(rate(port) * share, port.pipe)), lengthOf(path));
       if (joints.length) split(port.pipe, port.out ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter", joints.length);
       if (holes.length) addBuilding(added, "FoundationPassthrough_Pipe", holes.length);
     }
@@ -1561,7 +1565,7 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
   }
   const ids = new Set(own.map((l) => l.id)),
     ours = (links: string[]) => links.some((id) => ids.has(id));
-  for (const { path, pipe, rate } of linesBetween(own)) addPart(added, lineKey(pipe, beltMark(rate, pipe)), lengthOf(path));
+  for (const { path, pipe, rate } of linesBetween(own)) addPart(added, lineKey(pipe, markOn(rate, pipe)), lengthOf(path));
   /** If a Smart Splitter is there, in place of a splitter. */
   const sorted = (at: Vec3) => sorters.some((q) => sameSpot(q.at, at));
   for (const q of splits) if (ours(q.links) && !sorted(q.at)) split(isFluid(q.item), q.merges ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter");
@@ -1803,7 +1807,7 @@ function build(model: Model) {
     const between: Vec3[][] = [];
     for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) {
       const v = rate.get(port)! * behind;
-      const mark = beltMark(v, port.pipe);
+      const mark = markOn(v, port.pipe);
       if (port.pipe) model.pipe(model.root, path, { mark });
       else model.belt(model.root, path, { mark });
       if (!port.pipe && v > 0.001) between.push(path);
@@ -1851,7 +1855,7 @@ function build(model: Model) {
     const s = sourceOf(p);
     for (const { port, ...feed } of stackOf(p, s, result.copies[p.id].copies).feeds) {
       const rate = rateAt(plan, p, s, port, result);
-      branches(model, model.root, { ...feed, pipe: port.pipe, merges: port.out, style: (share) => ({ mark: beltMark(rate * share, port.pipe), moving: rate * share > 0.001 }) });
+      branches(model, model.root, { ...feed, pipe: port.pipe, merges: port.out, style: (share) => ({ mark: markOn(rate * share, port.pipe), moving: rate * share > 0.001 }) });
     }
   }
   // The belts and the pipes between the blueprints. What two connections share is one belt that carries both. They have no labels, because
@@ -1912,7 +1916,7 @@ const sameSpot = (a: Vec3, b: Vec3) => a.every((v, k) => Math.abs(v - b[k]) < 0.
   endsOf = ({ links }: { links: string[] }) => [...new Set(strands.filter((l) => links.includes(l.id) && byId(l.to)).map((l) => sourceOf(byId(l.to)).name))].join(", ");
 /** A belt with its lifts, or a pipe. */
 function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number, now = rate) {
-  const mark = beltMark(rate, pipe);
+  const mark = markOn(rate, pipe);
   if (pipe) model.pipe(model.root, path, { mark });
   else beltLine(model, model.root, path, { mark, moving: now > 0.001 });
 }
@@ -3455,7 +3459,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
 function sharedClock(places: Place[]): Node[] {
   const some = places.filter((p) => Object.values(tradeIn(sourceOf(p).piece)).some((v) => v > 0));
   if (!some.length) return [];
-  const top = Math.min(...some.map((p) => topSpeed(sourceOf(p)))),
+  const top = Math.min(...some.map((p) => topSpeed(sourceOf(p), maxBelt(plan)))),
     same = <T>(f: (p: Place) => T) => (some.every((p) => f(p) === f(some[0])) ? f(some[0]) : undefined),
     now = same((p) => p.clock),
     speed = same((p) => percent(result.copies[p.id].speed));
@@ -3888,6 +3892,26 @@ const depotSpeed = (): Node =>
       true,
     ),
   );
+/** The fastest belt that the person has. No row, no belt and no resource line of the plan needs a faster one. */
+const beltField = (): Node =>
+  field(
+    "Max belt",
+    el(
+      "select",
+      {
+        id: "max-belt",
+        title: "The fastest belt that you unlocked. If it is not enough for a row, the copies stand in more rows.",
+        onchange: (e: Event) =>
+          change(() => {
+            const mark = +(e.target as HTMLSelectElement).value;
+            if (mark === BELTS.length) delete plan.belt;
+            else plan.belt = mark;
+          }),
+      },
+      ...BELTS.map((rate, i) => el("option", { value: String(i + 1), selected: i + 1 === maxBelt(plan) }, `Mk.${i + 1} (${perMinute(rate, false)})`)),
+    ),
+    true,
+  );
 /** Why a sink does not get the points that the person set. */
 function heldPoints(p: Place): string | undefined {
   const now = pointsAt(p.id),
@@ -4227,7 +4251,7 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
     marks = (pipe: boolean) => s.piece.ports.filter((q) => q.pipe === pipe).map((q) => (rateAt(plan, p, s, q, result) / copies) * Math.min(columns, copies)), // prettier-ignore
     needs = [false, true].flatMap((pipe) => {
       const most = Math.max(0, ...marks(pipe));
-      return most > 0 ? [`Mk.${beltMark(most, pipe)} ${pipe ? "pipes" : "belts"}`] : [];
+      return most > 0 ? [`Mk.${markOn(most, pipe)} ${pipe ? "pipes" : "belts"}`] : [];
     }),
     { min, max } = space(p, s, copies),
     size = [0, 2, 1].map((k) => Math.round(max[k] - min[k])).join(" × ");
@@ -4348,7 +4372,7 @@ function changesOf(p: Place, s: Source, copies: number): { marks: string[]; list
       return ` (${isNew ? "after " : ""}${word}${start}${n > 1 ? `–${start + n - 1}` : ""})`;
     },
     list = lanesIn(s).flatMap((lane) => {
-      const { parts, isNew } = changesFor(s, lane, columns, rateAt(plan, p, s, lane.port, result) / copies);
+      const { parts, isNew } = changesFor(s, lane, columns, rateAt(plan, p, s, lane.port, result) / copies, maxBelt(plan));
       let start = 1;
       const texts = parts.map((q) => {
         // Each of them stays on one line.
@@ -4450,7 +4474,7 @@ function placeDetails(p: Place): Node[] {
         copyWord(p, 2),
       ),
     ),
-    top = topSpeed(s),
+    top = topSpeed(s, maxBelt(plan)),
     clock = field(
       "Clock",
       withUnit(
@@ -4748,6 +4772,7 @@ function total(): Node[] {
         ...(missing().length ? [el("div", { className: "files" }, button("Add extractors for these", addMines, { id: "add-mines", className: "primary" }))] : []),
         ...constraints(plan.places, plan.outposts ?? []),
         ...goneLists(plan.places),
+        el("div", { id: "layout" }, el("h3", {}, "Layout"), el("div", { className: "fields" }, beltField())),
       ],
       [
         ...buildFor(plan.places),

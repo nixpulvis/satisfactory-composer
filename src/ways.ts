@@ -40,6 +40,9 @@ export interface ResourceLine {
 
 /** How many belts get another way at most, if some are in the way of each other. */
 export const TRIES = 16;
+/** How many layouts, or changes of one, the page looks at if there are many belts: this many belts in all, but never fewer of them than the second number. */
+export const LOOKS = 100,
+  FEWEST = 6;
 export const DECK = { y: 16, up: 4, wide: 8, lanes: [[0], [-2, 2], [-2, 0, 2]], tube: 5.3 };
 const LEG = 64,
   /** The space between two places that gets a resource line by itself, and the shortest resource line. */
@@ -219,26 +222,31 @@ export function stretches(ways: Map<string, Way>, nodes: Vec3[]) {
 }
 
 /** How many times a belt or a pipe goes through a blueprint, or through another belt where it had no other way. */
-export function tangled(plan: Plan, sources: Sources, result: Result, { ways, strands, tight }: Pick<Ways, "ways" | "strands" | "tight">) {
+export const tangled = (plan: Plan, sources: Sources, result: Result, found: Pick<Ways, "ways" | "strands" | "tight">) =>
+  found.tight + knotsOf(plan, sources, result, found).length;
+/** The same as a list, with the belts and the pipes of each one. */
+function knotsOf(plan: Plan, sources: Sources, result: Result, { ways, strands }: Pick<Ways, "ways" | "strands">): Strand[][] {
   const boxes = plan.places.map((p) => space(p, sources.get(p.source)!, result.copies[p.id].copies)),
     all = strands.flatMap((link) => {
       const way = ways.get(link.id);
       return way ? [{ link, way, parts: way.path.slice(1).map((q, i): [Vec3, Vec3] => [way.path[i], q]) }] : [];
     }),
     wide = (l: Joint) => (isFluid(l.item) ? 0.65 : 1);
-  let n = tight;
+  const knots: Strand[][] = [];
   all.forEach(({ link: a, way, parts }, i) => {
     // The first and the last part are at the openings.
     if (!way.resourceLine)
-      for (const [p, q] of parts.slice(1, -1)) if (boxes.some((b) => [0, 1, 2].every((k) => Math.min(p[k], q[k]) < b.max[k] - 0.1 && Math.max(p[k], q[k]) > b.min[k] + 0.1))) n++;
+      for (const [p, q] of parts.slice(1, -1))
+        if (boxes.some((b) => [0, 1, 2].every((k) => Math.min(p[k], q[k]) < b.max[k] - 0.1 && Math.max(p[k], q[k]) > b.min[k] + 0.1))) knots.push([a]);
     for (const { link: b, parts: others } of all.slice(i + 1)) {
       if (sameStart(a, b) || sameEnd(a, b)) continue;
       const near = { room: wide(a) + wide(b), over: 1.5 };
       for (const [p, q] of parts)
-        for (const [s, t] of others) if ((p[1] === q[1] ? meets(p, q, { ...near, from: s, to: t }) : s[1] === t[1] ? meets(s, t, { ...near, from: p, to: q }) : 0) > 0.2) n++;
+        for (const [s, t] of others)
+          if ((p[1] === q[1] ? meets(p, q, { ...near, from: s, to: t }) : s[1] === t[1] ? meets(s, t, { ...near, from: p, to: q }) : 0) > 0.2) knots.push([a, b]);
     }
   });
-  return n;
+  return knots;
 }
 
 /**
@@ -247,7 +255,8 @@ export function tangled(plan: Plan, sources: Sources, result: Result, { ways, st
  * It returns the ways of all belts and pipes.
  */
 export function chooseEnds(plan: Plan, sources: Sources, result: Result): Ways {
-  const length = (links: Joint[]) => [...waysOf({ ...plan, links }, sources, result).ways.values()].reduce((sum, w) => sum + w.length, 0);
+  // Which end is shorter does not need the belts that got out of the way of others.
+  const length = (links: Joint[]) => [...waysOf({ ...plan, links }, sources, result, 0).ways.values()].reduce((sum, w) => sum + w.length, 0);
   for (const p of plan.places) {
     p.back = p.front = p.turned = undefined;
     const links = plan.links.filter((l) => l.from === p.id);
@@ -292,18 +301,36 @@ export function chooseEnds(plan: Plan, sources: Sources, result: Result): Ways {
     }
   // Alone, each of these inputs is better there. One that is in the way of others goes back to the usual end.
   const turned = plan.places.flatMap((p) => (p.turned ?? []).map((id) => [p, id] as const));
-  let ways = waysOf(plan, sources, result),
-    knots = turned.length && tangled(plan, sources, result, ways);
-  for (const [p, id] of turned) {
+  let ways = waysOf(plan, sources, result);
+  if (!turned.length || !tangled(plan, sources, result, ways)) return ways;
+  const quick = () => waysOf(plan, sources, result, 0),
+    first = quick(),
+    all = knotsOf(plan, sources, result, first),
+    inKnots = ([p, id]: (typeof turned)[number]) => all.filter((links) => links.some((l) => l.to === p.id && l.toPort === id)).length;
+  // Each test takes a moment if there are many belts, thus only those that are the most in the way get one.
+  const tests = turned
+      .map((it) => ({ it, n: inKnots(it) }))
+      .filter(({ n }) => n)
+      .sort((a, b) => b.n - a.n)
+      .slice(0, Math.max(FEWEST, Math.ceil(LOOKS / ways.strands.length))),
+    was = turned.map(([p]) => [p, p.turned] as const);
+  let knots = first.tight + all.length,
+    changed = false;
+  for (const {
+    it: [p, id],
+  } of tests) {
     if (!knots) break;
     const old = p.turned,
       rest = old!.filter((o) => o !== id);
     p.turned = rest.length ? rest : undefined;
-    const other = waysOf(plan, sources, result),
-      left = tangled(plan, sources, result, other);
-    if (left < knots) [ways, knots] = [other, left];
+    const left = tangled(plan, sources, result, quick());
+    if (left < knots) [knots, changed] = [left, true];
     else p.turned = old;
   }
+  if (!changed) return ways;
+  const other = waysOf(plan, sources, result);
+  if (tangled(plan, sources, result, other) < tangled(plan, sources, result, ways)) ways = other;
+  else for (const [p, ids] of was) p.turned = ids;
   return ways;
 }
 
