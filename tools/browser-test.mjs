@@ -3712,7 +3712,7 @@ await Promise.all([
     await load({ in: "o1" }, { outposts: [{ id: "o1", name: "Sinks", rates: { in: { Desc_IronIngot: 15, Desc_Wire: 20 } } }] });
     const gates = await rows();
     check(`constraints: the rates of an outpost have their items: ${gates}`, gates.length === 4 && gates[1] === "Iron Ingot 15/min" && gates[3] === "Wire 20/min");
-    const inSinks = /To AWESOME Sinks[^]*Iron Ingot\s+30\/min[^]*Wire\s+30\/min[^]*Copper Ingot\s+30\/min/;
+    const inSinks = /To AWESOME Sinks[^]*Iron Ingot\s+15\/min[^]*Wire\s+20\/min[^]*Copper Ingot\s+30\/min/;
     await page.locator(".card.outpost .name").click({ button: "right" });
     check("constraints: an outpost lists what its sinks take", inSinks.test(await chosen.innerText()));
     await page
