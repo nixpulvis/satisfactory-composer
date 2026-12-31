@@ -8,7 +8,7 @@ export const unit = (item: string) => (item === POWER ? " MW" : unitOf(item));
 export const rateText = (item: string, rate: number) => (item === POWER ? `${number(rate)} MW` : rateOf(item, rate));
 
 /** What a blueprint needs and makes, with its power in MW. */
-export const tradeIn = ({ net, makes }: Pick<Piece, "net" | "makes">): Record<string, number> => (makes > 0 ? { [POWER]: makes, ...net } : net);
+export const tradeIn = ({ net, production }: Pick<Piece, "net" | "production">): Record<string, number> => (production > 0 ? { [POWER]: production, ...net } : net);
 /** The power that a machine with this recipe makes. */
 export const madeBy = ({ machine }: Recipe) => generatorPower(machine);
 /** What a recipe is for: its first product, or the power. The waste of a power plant is not what it is for. */

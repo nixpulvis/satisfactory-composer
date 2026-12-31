@@ -11,6 +11,7 @@ A general tool that replaces Satisfactory Modeler: people compose factories from
 - The graph works like Satisfactory Modeler, with blueprints as nodes. All connections have one style, and they should not cross or overlap.
 - Write rates as 30/min or 30 m³/min. A size says what its numbers are, such as "(width × depth × height)".
 - Texts about items and buildings come from the game or the wiki. Do not write your own.
+- Use the words of the game in texts and code, such as Input, Output, Efficiency, Clock speed, Consumption and Production. If you don't know the word, look it up.
 - Fluids go at the bottom. Belts come from above, with lifts at the machine. Pipes turn with pipeline junctions, always at 90°.
 - Belts part only on level ground, and two lifts never share a column. Nothing that the page draws stands in something else: `checks/composer.mjs` looks at this with `clashes` from the library.
 - Code that draws or solves belongs in the library, satisfactory-engine, because the guide and the viewer use it too. Here is only what is for this app.

@@ -52,9 +52,9 @@ function look({ blueprint }: Source): Inside {
     parts.set(b.id, {
       building: b,
       name: made ? `${name}: ${made}` : name,
-      ...(work && !sink && Object.keys(net).length && { speed: (b.clock ?? 1) * work.time }),
-      needs: work?.needs ?? 0,
-      makes: work?.makes ?? 0,
+      ...(work && !sink && Object.keys(net).length && { speed: (b.clock ?? 1) * work.efficiency }),
+      needs: work?.consumption ?? 0,
+      makes: work?.production ?? 0,
       net,
     });
   }
