@@ -1,6 +1,6 @@
 // What a machine has left over goes in before the water of a pump. The junction for that has its place first, and a pipe with nothing in it is not
 // there at all.
-import { isFluid } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/plan";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { SPREAD } from "../src/outposts.ts";
@@ -25,7 +25,7 @@ const all = new Map(),
     return plan;
   },
   pumped = (plan) => plan.links.find((l) => l.to === "end" && l.item === "Desc_Water" && mineOf(plan.places.find((p) => p.id === l.from).source)),
-  empty = (strands) => strands.filter((l) => isFluid(l.item) && !(l.flow > LEAST));
+  empty = (strands) => strands.filter((l) => Item.of(l.item).isFluid && !(l.flow > LEAST));
 let pipes = 0;
 
 for (const spread of [SPREAD.least, SPREAD.usual, SPREAD.most]) {
@@ -71,7 +71,7 @@ for (const spread of [SPREAD.least, SPREAD.usual, SPREAD.most]) {
       `${name}: no priority junction`,
     );
     looks(plan, all, r, name, found);
-    pipes += found.strands.filter((l) => isFluid(l.item)).length;
+    pipes += found.strands.filter((l) => Item.of(l.item).isFluid).length;
   }
 }
 // Silica that is left over goes in before new silica, wherever the person puts the blueprints.

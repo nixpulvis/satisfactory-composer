@@ -125,7 +125,7 @@ const netOf = ({ name, size }) =>
     name,
     designer: [size, size, size],
     buildings: files[name].map((i) => ({ rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...buildings[i] })),
-  }).analysis.net;
+  }).analysis.piece.net;
 const designs = Object.entries(DESIGNS).flatMap(([id, list]) =>
   list.map((step) => {
     const want = needs(id, step),

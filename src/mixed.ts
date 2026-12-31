@@ -1,5 +1,5 @@
 // Belts that carry more than one item, because they start at one opening. Where they part, a Smart Splitter sends each item on its way.
-import { isFluid, itemName } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/plan";
 import type { Vec3 } from "./router.ts";
 import { sameStart, type Strand } from "./strands.ts";
 import type { Ways } from "./ways.ts";
@@ -34,7 +34,7 @@ export function sortersOf({ strands, ways, splits, overflows }: Pick<Ways, "stra
     /** Who comes first of some, for an item. */
     first = (list: Strand[], item: string) => Math.min(...list.filter((l) => l.item === item).map(turnOf)),
     nodes = [
-      ...splits.filter((q) => !q.merges && !isFluid(q.item)).map(({ at, links }) => ({ at, start: byId.get(links[0])! })),
+      ...splits.filter((q) => !q.merges && !Item.of(q.item).isFluid).map(({ at, links }) => ({ at, start: byId.get(links[0])! })),
       ...overflows.map(({ at, link }) => ({ at, start: byId.get(link)! })),
       // Belts of several items can part at the same point.
     ].filter(({ at }, i, all) => all.findIndex((o) => o.at.every((v, k) => near(v, at[k]))) === i);
@@ -88,4 +88,4 @@ export function sortersOf({ strands, ways, splits, overflows }: Pick<Ways, "stra
 }
 /** What a person sets at an output, in the words of the game. */
 export const rulesText = ({ rules }: Branch) =>
-  rules.map((r) => (r.type === "item" ? itemName(r.item) : { any: "Any", undefined: "Any Undefined", overflow: "Overflow" }[r.type])).join(", ");
+  rules.map((r) => (r.type === "item" ? Item.of(r.item).name : { any: "Any", undefined: "Any Undefined", overflow: "Overflow" }[r.type])).join(", ");

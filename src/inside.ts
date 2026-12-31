@@ -45,10 +45,10 @@ function look({ factory }: Source): Inside {
     if (!sink && !(b instanceof Machine)) continue;
     const { name, recipe } = analysis.describe(b),
       net: Part["net"] = {};
-    for (const [item, v] of work?.out ?? []) net[item] = v;
-    for (const [item, v] of work?.in ?? []) net[item] = (net[item] ?? 0) - v;
+    for (const [item, v] of work?.out ?? []) net[item.key] = v;
+    for (const [item, v] of work?.in ?? []) net[item.key] = (net[item.key] ?? 0) - v;
     // One belt can bring more than one item to a sink. Then only their sum is known.
-    if (sink) for (const { out, items, perMinute = 0 } of branches.get(b.id) ?? []) if (!out) for (const item of items) net[item] = -(items.length > 1 ? 0 : perMinute);
+    if (sink) for (const { out, items, perMinute = 0 } of branches.get(b.id) ?? []) if (!out) for (const { key } of items) net[key] = -(items.length > 1 ? 0 : perMinute);
     const machine = b instanceof Machine ? b : undefined,
       made = recipe?.name ?? (machine?.recipe && RECIPES[machine.recipe]?.name);
     parts.set(b.id, {
@@ -65,7 +65,7 @@ function look({ factory }: Source): Inside {
     plan: Plan = {
       places: [...nets.keys()].map((id) => ({ id, source: id, x: 0, y: 0, z: 0, turn: 0, ...(parts.has(id) && { in: INSIDE }) })),
       // The library follows the belts and the pipes, for the flows of the 3D model too.
-      links: analysis.routes.map(({ from = FROM, to = TO, item }) => ({ id: [from, to, item].join(" "), from, fromPort: "", to, toPort: "", item })),
+      links: analysis.routes.map(({ from = FROM, to = TO, item: { key: item } }) => ({ id: [from, to, item].join(" "), from, fromPort: "", to, toPort: "", item })),
     },
     sources: Sources = new Map([...nets].map(([id, net]) => [id, { key: id, name: parts.get(id)?.name ?? "", factory, piece: { ...piece, net, ports: [] } }])),
     result: Result = {

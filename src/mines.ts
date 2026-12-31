@@ -2,7 +2,7 @@
 // its own. One copy is one node. The copies stand in a row, and one belt or pipe takes everything to the end of the row.
 import { kindOf, withMark, type BuildingData } from "satisfactory-engine/blueprint";
 import { Factory, Line } from "satisfactory-engine/factory";
-import { BELTS, MOST_CLOCK, ORES, PIPES, PURITIES, extraction, itemName, type Purity } from "satisfactory-engine/plan";
+import { Item, BELTS, MOST_CLOCK, ORES, PIPES, PURITIES, extraction, type Purity } from "satisfactory-engine/plan";
 import type { Source } from "./plan";
 import { PRESSURIZER, USUAL, isNodes, nodesText, outletOf, sizeOfWell, wellFactory, type Nodes } from "./wells.ts";
 
@@ -42,7 +42,7 @@ export function mineOf(key: string): Mine | undefined {
     : undefined;
 }
 export const mineName = ({ item, nodes }: Pick<Mine, "item" | "nodes">) =>
-  itemName(item) + (nodes ? " Resource Well" : item === OIL ? " Well" : item === WATER ? " Pump" : " Mine");
+  Item.of(item).name + (nodes ? " Resource Well" : item === OIL ? " Well" : item === WATER ? " Pump" : " Mine");
 /** What stands on the ground, such as "Miner Mk.2, normal node". */
 export const groundOf = (m: Mine) => kindOf(m.machine).name + (m.nodes ? `, ${nodesText(m.nodes)}` : m.item === WATER ? "" : `, ${m.purity} node`);
 

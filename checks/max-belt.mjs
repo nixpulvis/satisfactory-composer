@@ -1,5 +1,5 @@
 // The fastest belt that the person has: no row and no connection needs a faster one, and the page says where one copy alone does.
-import { BELTS, isFluid, pieceOf } from "satisfactory-engine/plan";
+import { Item, BELTS } from "satisfactory-engine/plan";
 import { beltMark, mostOn } from "../src/belts.ts";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
@@ -41,7 +41,7 @@ for (const [start, rate, belts] of [
       found = waysOf(plan, all, r),
       used = new Map();
     for (const q of found.strands)
-      if (!isFluid(q.item)) for (const key of [`${q.from} ${q.fromPort} ${q.fromGate}`, `${q.to} ${q.toPort} ${q.toGate}`]) used.set(key, (used.get(key) ?? 0) + q.flow);
+      if (!Item.of(q.item).isFluid) for (const key of [`${q.from} ${q.fromPort} ${q.fromGate}`, `${q.to} ${q.toPort} ${q.toGate}`]) used.set(key, (used.get(key) ?? 0) + q.flow);
     const top = Math.max(...used.values());
     check(!r.problems.length && top <= most + 0.1, `${name}: ${top}/min on one belt, ${JSON.stringify(r.problems)}`);
     check(found.strands.length > usual, `${name}: needs more belts`);

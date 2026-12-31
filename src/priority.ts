@@ -1,7 +1,7 @@
 // A Priority Merger of the person. Each of its three inputs has a priority. What it passes on comes from the input with the highest one, and the others
 // bring only what is missing. Inputs with the same priority share, as those of a merger do.
 import type { Factory } from "satisfactory-engine/factory";
-import { itemName } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/plan";
 import { allBeltsAt, beltsAt, junctionSource, sidesOf } from "./junctions.ts";
 import { mainItem, toSink, type Belt, type Joint, type Place, type Plan, type Source, type Sources } from "./plan.ts";
 import { PRIORITY, isMerger, takesParts } from "./sinks.ts";
@@ -109,7 +109,7 @@ export function mergerProblems(plan: Plan, sources: Sources, flows: Record<strin
         return [
           {
             place: p.id,
-            text: `Other ${itemName(item)} can block ${name}.`,
+            text: `Other ${Item.of(item).name} can block ${name}.`,
             first: into.filter((b) => b.onlyLeft).flatMap((b) => b.links.map((l) => l.id)),
           },
         ];

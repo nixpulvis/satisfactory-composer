@@ -1,6 +1,6 @@
 // A blueprint that a plan has only by its name. It keeps its place, its card and its connections until the person adds the file.
 import { Factory } from "satisfactory-engine/factory";
-import { isFluid, type Port } from "satisfactory-engine/plan";
+import { Item, type Port } from "satisfactory-engine/plan";
 import type { Plan, Source } from "./plan.ts";
 import type { Vec3 } from "./router.ts";
 
@@ -22,7 +22,7 @@ export function missingSource(key: string, name: string, plans: Pick<Plan, "plac
       ] as const) {
         if (!here.has(place)) continue;
         const items = ports.get(`${out} ${id}`)?.items ?? [];
-        ports.set(`${out} ${id}`, { id, out, pipe: isFluid(l.item), at: [0, 0, 0], end: ["", ""], items: [...new Set([...items, l.item])], most: Infinity });
+        ports.set(`${out} ${id}`, { id, out, pipe: Item.of(l.item).isFluid, at: [0, 0, 0], end: ["", ""], items: [...new Set([...items, l.item])], most: Infinity });
       }
   }
   for (const out of [false, true]) {

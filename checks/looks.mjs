@@ -1,5 +1,5 @@
 // How the belts and the pipes look, for all checks. A check that fails is in the list of problems.
-import { clashes, isFluid, itemName } from "satisfactory-engine/plan";
+import { Item, clashes } from "satisfactory-engine/plan";
 import { arrange } from "../src/arrange.ts";
 import { work } from "../src/plan.ts";
 import { meets } from "../src/router.ts";
@@ -30,7 +30,7 @@ export function finish(text) {
  * its own.
  */
 export function ports({ ways, splits, joins, overflows, strands }, name) {
-  const belt = (l) => !isFluid(l.item),
+  const belt = (l) => !Item.of(l.item).isFluid,
     nodes = [
       ...splits.filter(belt).map(({ at, merges }) => ({ at, merges })),
       ...overflows.filter(belt).map(({ at }) => ({ at, merges: false })),
@@ -63,7 +63,7 @@ export function looks(plan, sources, r, name, found = waysOf(plan, sources, r)) 
   const { ways, resourceLines, splits, joins, overflows, strands } = found,
     // All straight parts of a belt or a pipe, with its lifts.
     partsOf = (id) => ways.get(id).path.slice(1).map((q, i) => [ways.get(id).path[i], q]), // prettier-ignore
-    room = (l) => (isFluid(l.item) ? 0.65 : 1);
+    room = (l) => (Item.of(l.item).isFluid ? 0.65 : 1);
   ports(found, name);
   // A deck of a resource line is one foundation wide, with three belts and pipes at the most.
   for (const u of resourceLines)
@@ -83,16 +83,19 @@ export function looks(plan, sources, r, name, found = waysOf(plan, sources, r)) 
           const o = { from: s, to: t, room: room(a) + room(b), over: 1.5 },
             level = p[1] === q[1];
           const m = level ? meets(p, q, o) : s[1] === t[1] ? meets(s, t, { ...o, from: p, to: q }) : 0;
-          check(m < 0.2, `${name}: ${itemName(a.item)} and ${itemName(b.item)} meet: ${JSON.stringify([p, q, s, t])}`);
+          check(m < 0.2, `${name}: ${Item.of(a.item).name} and ${Item.of(b.item).name} meet: ${JSON.stringify([p, q, s, t])}`);
         }
     }),
   );
   // What the page draws: no belt, lift, splitter or pipe stands in another one, also not in the lines of the stacks.
-  const nodes = [...splits, ...joins, ...overflows].map(({ at, item, first, link }) => ({ at, pipe: isFluid(item ?? strands.find((l) => l.id === (link ?? first[0])).item) })),
+  const nodes = [...splits, ...joins, ...overflows].map(({ at, item, first, link }) => ({
+      at,
+      pipe: Item.of(item ?? strands.find((l) => l.id === (link ?? first[0])).item).isFluid,
+    })),
     lines = stretches(
       ways,
       nodes.map((n) => n.at),
-    ).map(({ path, links: [id] }) => ({ path, pipe: isFluid(strands.find((l) => l.id === id).item) })),
+    ).map(({ path, links: [id] }) => ({ path, pipe: Item.of(strands.find((l) => l.id === id).item).isFluid })),
     feeds = plan.places.flatMap((p) => stackOf(p, sources.get(p.source), r.copies[p.id].copies).feeds),
     pathsOf = (pipe) => [...lines.filter((l) => l.pipe === pipe).map((l) => l.path), ...feeds.filter((f) => f.port.pipe === pipe).flatMap((f) => f.parts.map((q) => q.path))],
     nodesOf = (pipe) => [...nodes.filter((n) => n.pipe === pipe).map((n) => n.at), ...feeds.filter((f) => f.port.pipe === pipe).flatMap((f) => f.joints)];
@@ -109,10 +112,10 @@ export function looks(plan, sources, r, name, found = waysOf(plan, sources, r)) 
         for (const [s, t] of partsOf(b.id)) {
           // Two belts can lie side by side. Only near the opening that they share, below the deck, there must be room for a splitter.
           const shared = p[1] < q[1] ? sameStart(a, b) : sameEnd(a, b),
-            room = shared && a.of !== b.of && !(s[1] === deck && t[1] === deck) ? 2.9 : isFluid(a.item) ? 1.2 : 1.9,
+            room = shared && a.of !== b.of && !(s[1] === deck && t[1] === deck) ? 2.9 : Item.of(a.item).isFluid ? 1.2 : 1.9,
             close = [0, 2].every((k) => p[k] > Math.min(s[k], t[k]) - room && p[k] < Math.max(s[k], t[k]) + room),
             high = Math.max(s[1], t[1]) > Math.min(p[1], q[1]) - 1 && Math.min(s[1], t[1]) < Math.max(p[1], q[1]) + 1;
-          check(!close || !high, `${name}: the lift of ${itemName(a.item)} is too near to the other belt of its opening: ${JSON.stringify([p, q, s, t])}`);
+          check(!close || !high, `${name}: the lift of ${Item.of(a.item).name} is too near to the other belt of its opening: ${JSON.stringify([p, q, s, t])}`);
         }
     }
   for (const { at, links } of splits)

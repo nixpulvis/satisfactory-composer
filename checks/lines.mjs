@@ -1,5 +1,5 @@
 // Whole production lines as cards and connections of the graph, from the blueprints of the example and from single machines, after Arrange.
-import { itemName } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
@@ -21,7 +21,7 @@ function graphOf(plan, sources, r) {
   const boxes = plan.places.map((p) => ({ x: p.node[0], y: p.node[1], w: CARD.w, h: cardHeight(plan, sources, r, p.id) })),
     cards = plan.places.map((p, i) => {
       const { net } = sources.get(p.source).piece,
-        rows = (out) => Object.keys(net).filter((k) => net[k] > 0 === out).map((item) => ({ item, name: itemName(item) })); // prettier-ignore
+        rows = (out) => Object.keys(net).filter((k) => net[k] > 0 === out).map((item) => ({ item, name: Item.of(item).name })); // prettier-ignore
       return { id: p.id, x: boxes[i].x, y: boxes[i].y, inputs: rows(false), outputs: rows(true) };
     }),
     side = (id, item, out) => {
@@ -30,7 +30,7 @@ function graphOf(plan, sources, r) {
     };
   orderRows(cards, bundlesAt(plan, undefined));
   const runs = plan.links.map((l) => ({
-    id: `${itemName(l.item)} ${l.from} to ${l.to}`,
+    id: `${Item.of(l.item).name} ${l.from} to ${l.to}`,
     out: `${l.from} ${l.item}`,
     into: `${l.to} ${l.item}`,
     from: side(l.from, l.item, true),
@@ -53,7 +53,7 @@ export function productionLines(items = ["Desc_Motor", "Desc_Computer", "Desc_Mo
       fill(plan, sources, end, choose);
       const r = work(plan, sources);
       layout(plan, sources, r, undefined);
-      all.push({ name: `${itemName(item)} from ${kind}`, ...graphOf(plan, sources, r) });
+      all.push({ name: `${Item.of(item).name} from ${kind}`, ...graphOf(plan, sources, r) });
     }
   return all;
 }

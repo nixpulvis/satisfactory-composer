@@ -1,6 +1,7 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
 import { Network, type Factory } from "satisfactory-engine/factory";
-import { BELTS, MOST_CLOCK, PIPES, copiesOf, isFluid, markFor, number, piecePower, sinkPoints, type Goal, type Piece, type Port, type Solution } from "satisfactory-engine/plan";
+import { Item, MOST_CLOCK, copiesOf, number, piecePower, type Goal, type Piece, type Port, type Solution } from "satisfactory-engine/plan";
+import { isEnough, maxBelt, mostOn } from "./belts.ts";
 import { gatesIn, hasRate, solverGates, type Gate, type PlanNode } from "./gates.ts";
 import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
 import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from "./junctions.ts";
@@ -248,7 +249,8 @@ export function topSpeed({ key, factory }: Source): number {
 /** The highest clock speed of a source, before one of its machines, belts or pipes is at its end. A mine is one machine. max is the fastest belt. */
 export function topSpeed({ key, blueprint, piece }: Source, max?: number): number {
   const mine = mineOf(key),
-    { speed, belt } = mine ? { speed: MOST_CLOCK, belt: isFluid(mine.item) ? 0 : Math.max(0, ...Object.values(piece.net)) } : limitsOf(blueprint),
+    speed = mine ? MOST_CLOCK : factory.analysis.mostSpeed,
+    belt = !mine ? fullestBelt(factory) : Item.of(mine.item).isFluid ? 0 : Math.max(0, ...Object.values(piece.net)),
     // At the usual speed, what is too much for a belt is a problem that the page shows.
     top = belt > 0 ? Math.min(speed, Math.max(1, mostOn(false, max) / belt)) : speed;
   return Math.floor(top * 1e4 + 1e-6) / 1e4;
@@ -769,12 +771,8 @@ function solved(
     if (!slow.has(from) && !least[from] && !real.places.find((p) => p.id === from)!.goal?.auto)
       problems.push({
         place: from,
-        text:
-          `${of(from).name} has ${number(rate)}${unit(item)} of ${itemName(item)} left over, because ` +
-          (real.links.some((l) => l.from === from && l.item === item && real.places.find((p) => p.id === l.to)?.source === DEPOT)
-            ? `the ${DEPOT_NAME} uploads only ${number(uploadOf(real))}/min.`
-            : "nothing takes it."),
-        ...(sinkPoints(item) && { sink: item }),
+        text: `${of(from).name} has ${number(rate)}${unit(item)} of ${itemName(item)} left over, because the ${DEPOT_NAME} uploads only ${number(uploadOf(real))}/min.`,
+        ...(Item.of(item).sinkPoints && { sink: item }),
       });
   for (const g of tight) {
     if (g.need !== undefined) continue;
@@ -817,19 +815,19 @@ function solved(
       const other = made.find((q) => q !== i && q !== POWER && !(left[q] > 0.01)),
         // A fluid can go to a sink as what is made from it.
         product = plan.links
-          .filter((l) => !sinkPoints(i) && l.from === p.id && l.item === i && sources.has(plan.places.find((q) => q.id === l.to)!.source))
+          .filter((l) => !Item.of(i).sinkPoints && l.from === p.id && l.item === i && sources.has(plan.places.find((q) => q.id === l.to)!.source))
           .map((l) => mainItem(of(l.to)))
-          .find((o) => o && sinkPoints(o)),
+          .find((o) => o && Item.of(o).sinkPoints),
         first = waits.has(`${p.id} ${i}`) ? "give it a higher priority in the Priority Merger, or " : "",
         // Without what is left over, it makes this much less of its other product.
         less = other && made.length === 2 ? `${number((left[i] / piece.net[i]) * piece.net[other])}${unit(other)}` : "some";
       problems.push({
         place: p.id,
         text:
-          `${name} has ${number(left[i])}${unit(i)} of ${itemName(i)} left over. It stops when that ${isFluid(i) ? "pipe" : "belt"} is full, so ${first}${product ? `make more ${itemName(product)} from it and sink that` : sinkPoints(i) ? "sink the rest" : "use the rest"}` +
+          `${name} has ${number(left[i])}${unit(i)} of ${itemName(i)} left over. It stops when that ${Item.of(i).isFluid ? "pipe" : "belt"} is full, so ${first}${product ? `make more ${itemName(product)} from it and sink that` : Item.of(i).sinkPoints ? "sink the rest" : "use the rest"}` +
           (other ? `, or get ${less} of the ${itemName(other)} from another blueprint.` : ".") +
-          (sinkPoints(i) || product ? "" : " " + whyNotSunk(i)),
-        ...(sinkPoints(i) && { sink: i }),
+          (Item.of(i).sinkPoints || product ? "" : " " + whyNotSunk(i)),
+        ...(Item.of(i).sinkPoints && { sink: i }),
       });
     }
   }
@@ -927,8 +925,8 @@ function solved(
         place: p.id,
         text:
           `${number(stays)}${unit(i)} of ${itemName(i)} can't go on from the ${of(p.id).name}. All its items leave on one belt, so this one stops the others.` +
-          (sinkPoints(i) ? "" : ` ${whyNotSunk(i)}`),
-        ...(sinkPoints(i) && { sink: i, rate: stays }),
+          (Item.of(i).sinkPoints ? "" : ` ${whyNotSunk(i)}`),
+        ...(Item.of(i).sinkPoints && { sink: i, rate: stays }),
       });
     }
   }
@@ -958,14 +956,14 @@ function solved(
         // What goes to the same storage is not a reason: that is full too.
         return ends && out.some((l) => l.item !== i && placesPast(plan, l).some((id) => !ends.has(id)));
       }),
-      sunk = stops.filter((i) => sinkPoints(i));
+      sunk = stops.filter((i) => Item.of(i).sinkPoints);
     if (stops.length)
       problems.push({
         place: p.id,
         text:
           `When the storage is full of ${nameList(stops)}, that stops the other items on the belt from the ${of(p.id).name}.` +
           stops
-            .filter((i) => !sinkPoints(i))
+            .filter((i) => !Item.of(i).sinkPoints)
             .map((i) => " " + whyNotSunk(i))
             .join(""),
         ...(sunk.length && {
@@ -1072,7 +1070,7 @@ export function rotate(places: Place[], sources: Sources, copies: Result["copies
   for (const p of places) Object.assign(p, { x: x0 + p.z - z0, z: z0 - p.x + x0, turn: (p.turn + 1) % 4 });
 }
 
-const canCarry = (port: Port, item: string) => port.pipe === isFluid(item) && (!port.items.length || port.items.includes(item));
+const canCarry = (port: Port, item: string) => port.pipe === Item.of(item).isFluid && (!port.items.length || port.items.includes(item));
 /** The opening for an item. An opening that has the same item comes first, then a free one, and best the one whose belts are made for it. */
 export function portFor(plan: Plan, place: Place, s: Source, item: string, out: boolean): Port | undefined {
   const ports = s.piece.ports.filter((q) => q.out === out && canCarry(q, item)),
@@ -1127,7 +1125,7 @@ export function itemsFrom(plan: Plan, sources: Sources, p: Place, to?: Source): 
     has = storedAt(plan, p);
   if (passesOn(p.source)) {
     if (!to || has.some((i) => takes(to, i))) return has;
-    return Object.keys(to.piece.net).filter((i) => to.piece.net[i] < 0 && !isFluid(i));
+    return Object.keys(to.piece.net).filter((i) => to.piece.net[i] < 0 && !Item.of(i).isFluid);
   }
   return Object.keys(net).filter((i) => net[i] > 0);
 }
@@ -1460,7 +1458,7 @@ export function useBeside(plan: Plan, sources: Sources, old: Set<string>, sink: 
           const at = next.links.filter((l) => l.from === q.id && l.item === i);
           if (rate < 0.01 || !at.length) continue;
           // A sink takes no fluids, but it can take what is made from one.
-          const from = sinkPoints(i) ? q : next.places.find((o) => at.some((l) => l.to === o.id) && sinkPoints(mainItem(sources.get(o.source)!) ?? ""));
+          const from = Item.of(i).sinkPoints ? q : next.places.find((o) => at.some((l) => l.to === o.id) && Item.of(mainItem(sources.get(o.source)!) ?? "").sinkPoints);
           if (!from) return;
           const what = from === q ? i : mainItem(sources.get(from.source)!)!;
           let to = sinkWithRoom(next, sources, flows, from.in, from === q ? rate : 0);

@@ -2,7 +2,8 @@
 // over, thus it changes no other number.
 import type { BuildingData } from "satisfactory-engine/blueprint";
 import { Factory } from "satisfactory-engine/factory";
-import { BELTS, RECIPES, isFluid, itemName, sinkPoints } from "satisfactory-engine/plan";
+import { Item, BELTS, RECIPES } from "satisfactory-engine/plan";
+import { maxBelt, mostOn } from "./belts.ts";
 import type { Place, Plan, Source } from "./plan";
 import { ownSign, setSign, signOf, type Sign } from "./signs.ts";
 
@@ -178,7 +179,7 @@ export function stackPart(key: typeof BELOW | typeof INDUSTRIAL_BELOW | typeof O
   };
 }
 /** If this sink or this storage takes an item. */
-export const sinksIt = (s: Source, item: string) => isSink(s) && (isElevator(s.key) ? neededOf(s.key, item) > 0 : takesParts(s.key) ? !isFluid(item) : sinkPoints(item) > 0);
+export const sinksIt = (s: Source, item: string) => isSink(s) && (takesParts(s.key) ? !Item.of(item).isFluid : Item.of(item).sinkPoints > 0);
 
 /** The items that come to a sink, each one once. */
 export const sunkAt = (plan: Plan, id: string) => [...new Set(plan.links.filter((l) => l.to === id).map((l) => l.item))];
@@ -301,9 +302,9 @@ export function asksOf(plan: Plan, p: Place): Record<string, number> | undefined
     return parts.length ? { ...asks, ...Object.fromEntries(parts.map(([i, count]) => [i, count / minutes])) } : asks;
   }
   if (!points) return asks;
-  const free = sunkAt(plan, id).filter((i) => !p.asks?.[i] && sinkPoints(i) > 0),
-    rest = points - Object.entries(asks ?? {}).reduce((sum, [i, rate]) => sum + rate * sinkPoints(i), 0),
-    each = rest / free.reduce((sum, i) => sum + sinkPoints(i), 0);
+  const free = sunkAt(plan, id).filter((i) => !asks?.[i] && Item.of(i).sinkPoints > 0),
+    rest = points - Object.entries(asks ?? {}).reduce((sum, [i, rate]) => sum + rate * Item.of(i).sinkPoints, 0),
+    each = rest / free.reduce((sum, i) => sum + Item.of(i).sinkPoints, 0);
   return rest > 1e-6 && free.length ? { ...asks, ...Object.fromEntries(free.map((i) => [i, each])) } : asks;
 }
 /** The sign of what it asks for of an item. A shorter time is a higher rate. */
@@ -325,9 +326,9 @@ export const asksForSome = (plan: Plan, p: Place) => !!(asksOf(plan, p) || (p.po
 export function whyNotSunk(item: string, s?: Source): string {
   if (s && isElevator(s.key)) return whyNotInPhase(s.key, item);
   if (takesParts(s?.key)) return `A ${s!.name} takes no fluids.`;
-  if (!isFluid(item)) return `An ${SINK_NAME} doesn't take ${itemName(item)}.`;
-  const packed = Object.values(RECIPES).find((r) => r.machine === "Packager" && r.in.some(([i]) => i === item) && sinkPoints(r.out[0][0]));
-  return `An ${SINK_NAME} takes no fluids.` + (packed ? ` It does take ${itemName(packed.out[0][0])}.` : "");
+  if (!Item.of(item).isFluid) return `An ${SINK_NAME} doesn't take ${Item.of(item).name}.`;
+  const packed = Object.values(RECIPES).find((r) => r.machine === "Packager" && r.in.some(([i]) => i === item) && Item.of(r.out[0][0]).sinkPoints);
+  return `An ${SINK_NAME} takes no fluids.` + (packed ? ` It does take ${Item.of(packed.out[0][0]).name}.` : "");
 }
 /** The sink that is best for more items: one at the same level that has room on its belt, and no rate of the person. */
 export function sinkWithRoom(plan: Plan, sources: Map<string, Source>, flows: Record<string, number>, level: Place["in"], rate: number): Place | undefined {

@@ -2,7 +2,7 @@
 // on stays where it comes from. A merger has three inputs and one output, and a splitter has one input and three outputs.
 import type { BuildingData } from "satisfactory-engine/blueprint";
 import { Factory } from "satisfactory-engine/factory";
-import { BELTS, itemName, number } from "satisfactory-engine/plan";
+import { Item, BELTS, number } from "satisfactory-engine/plan";
 import { isOverflow, toSink, type Belt, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";
 import { DEPOT, MERGER, PRIORITY, SMART, SPLITTER, isJunction, isMerger, picksSides, storedAt, uploadOf } from "./sinks.ts";
@@ -231,7 +231,7 @@ export function splitterProblems(
           return [
             {
               place: p.id,
-              text: `${itemName(other)} can block ${nameOf(to)}. Use a Smart Splitter.`,
+              text: `${Item.of(other).name} can block ${nameOf(to)}. Use a Smart Splitter.`,
             },
           ];
       }

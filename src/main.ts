@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import "satisfactory-engine/viewer.css";
 import { LAYERS, fromDrop, fromInput, kindOf, markOf, type Added } from "satisfactory-engine/blueprint";
-import { Belt, Building, Hypertube, Lift, Line, PowerLine, type Factory } from "satisfactory-engine/factory";
+import { Belt, Building, Hypertube, Lift, Line, Machine, PowerLine, type Factory } from "satisfactory-engine/factory";
 import {
   MATERIALS,
   Model,
@@ -18,18 +18,18 @@ import {
   pipeMaterial,
   beltJoint,
   portsAt,
-  turned,
+  groupAt,
   type PortLine,
   type Vec3,
 } from "satisfactory-engine/model";
 import {
+  Item,
   BELTS,
   MOST_CLOCK,
   RECIPES,
   PHASES,
   SINK_POWER,
   hasPlan,
-  isFluid,
   isGenerator,
   linkTo,
   piecePower,
@@ -37,9 +37,8 @@ import {
   planIn,
   powerAt,
   powerOf,
-  ratesOf,
-  sinkPoints,
   type Port,
+  type MachineType,
 } from "satisfactory-engine/plan";
 import { createBackground } from "./background";
 import { closeChooser, openChooser, type Choice, type Facts } from "./chooser";
@@ -450,7 +449,7 @@ function fail(message = "") {
   $("error").hidden = !message;
 }
 
-const points = (item: string, n = 1) => `${number(sinkPoints(item) * n)} points`;
+const points = (item: string, n = 1) => `${number(Item.of(item).sinkPoints * n)} points`;
 const makes = (s: Source) =>
   Object.entries(tradeIn(s.piece))
     .filter(([, v]) => v > 0)
@@ -476,9 +475,9 @@ const sourceFacts = (s: Source): Facts => {
     return facts;
   },
   recipeFacts = (recipe: string): Facts => {
-    const { in: needs, out } = ratesOf(RECIPES[recipe]);
+    const { in: needs, out } = new Machine(RECIPES[recipe].machine as MachineType, { recipe }).rates;
     return factsOf(
-      tradeIn({ net: Object.fromEntries([...needs.map(([i, v]) => [i, -v]), ...out]), production: madeBy(RECIPES[recipe]) }),
+      tradeIn({ net: Object.fromEntries([...needs.map(([i, v]) => [i.key, -v]), ...out.map(([i, v]) => [i.key, v])]), production: madeBy(RECIPES[recipe]) }),
       purposeOf(recipe),
       powerOf(RECIPES[recipe]),
     );
@@ -739,10 +738,8 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
   sentFrom = (id: string, item: string) => plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item ? (result.flows[l.id] ?? 0) : 0), result.spare[id]?.[item] ?? 0),
   /** The items of a sink, a depot or a container. */
   /** What a sink or a storage has, and then what it has only a rate for. */
-  itemsAt = (p: Place) => (isElevator(p.source) ? itemsOf(p.source) : [...(passesOn(p.source) ? storedAt(plan, p) : comesTo(plan, p)), ...waitingAt(plan, p)]),
-  /** What a Space Elevator gets of each item of its phase in a minute. */
-  partsAt = (p: Place) => Object.fromEntries(phaseOf(p.source).needs.map(([item]) => [item, sunk(p.id, item)])),
-  pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
+  itemsAt = (p: Place) => [...(passesOn(p.source) ? storedAt(plan, p) : sunkAt(plan, p.id)), ...waitingAt(plan, p)],
+  pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * Item.of(item).sinkPoints, 0),
   sinkText = (id: string) => {
     if (isJunction(byId(id).source)) return sunk(id) > 0.001 ? `${number(sunk(id))}/min` : "Empty";
     if (isElevator(byId(id).source)) return `Phase ${phaseNumber(byId(id).source)}: ${phaseText(byId(id).source, partsAt(byId(id)))}`;
@@ -1135,7 +1132,7 @@ function joinCards(end: End, other: string, at?: [number, number], on?: string, 
   if (!end.item && end.out && end.port) return joinOutput(end, other, at!, on, port);
   if (!end.item && end.out) {
     // The same for an empty container, with the inputs of the other card.
-    const items = cards.find((c) => c.id === other)!.inputs.filter((q) => q.item && !isFluid(q.item));
+    const items = cards.find((c) => c.id === other)!.inputs.filter((q) => q.item && !Item.of(q.item).isFluid);
     if (on || items.length === 1) return joinCards({ ...end, item: on ?? items[0].item }, other, undefined, undefined, port);
     if (!items.length && outpostOf(plan, other)) return fail(`Connect what comes to the ${nameOf(end.id)} first.`);
     return items.length ? askForUser(end, at!, {}, undefined, other) : undefined;
@@ -1246,7 +1243,7 @@ function joinOutput(end: End, other: string, at: [number, number], on?: string, 
     to = cards.find((c) => c.id === other)!,
     came = itemsThrough(plan, p, side),
     fit = came.filter((i) => to.inputs.some((q) => q.item === i) || to.accepts?.(i)),
-    needs = to.inputs.filter((q) => q.item && !isFluid(q.item)),
+    needs = to.inputs.filter((q) => q.item && !Item.of(q.item).isFluid),
     join = (items: string[]) => {
       let bad: string | undefined;
       change(() => {
@@ -1396,12 +1393,11 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           // Few of them fit, thus the machine is in the name and not in a heading.
           if (out ? net < 0 : net > 0) add({ ...o, name: `${name}: ${o.name}` });
         }
-        if (out && sinkPoints(e.item)) add(sinkOffer("Leftover parts", `${points(e.item)} each`));
-        if (out && !isFluid(e.item)) storageOffers("Leftover parts, or a rate that you set").forEach(add);
+        if (out && Item.of(e.item).sinkPoints) add(sinkOffer("Leftover parts", `${points(e.item)} each`));
+        if (out && !Item.of(e.item).isFluid) storageOffers("Leftover parts, or a rate that you set").forEach(add);
         // It can stand between what makes the item and what needs it.
-        if (!out && !isFluid(e.item)) storageOffers("Any parts", [STORAGE]).forEach(add);
-        if (!isFluid(e.item)) junctionOffers().forEach(add);
-        if (out && phaseFor(e.item)) add(elevatorOffer(e.item));
+        if (!out && !Item.of(e.item).isFluid) storageOffers("Any parts", [STORAGE]).forEach(add);
+        if (!Item.of(e.item).isFluid) junctionOffers().forEach(add);
         const self = shownAs(plan, e.id, open) ?? e.id;
         for (const card of cards) {
           if (
@@ -1475,7 +1471,7 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
   );
 }
 /** The first item of an offer that a container can bring to it. */
-const wants = (o: Offer) => (o.needs ?? Object.entries(o.source().piece.net).flatMap(([i, v]) => (v < 0 ? [i] : []))).find((i) => !isFluid(i));
+const wants = (o: Offer) => (o.needs ?? Object.entries(o.source().piece.net).flatMap(([i, v]) => (v < 0 ? [i] : []))).find((i) => !Item.of(i).isFluid);
 /** Ask where an empty container brings something, with all that needs parts. With to, only the inputs of that card. */
 function askForUser(end: End, at: [number, number], drop: Drop, closed?: () => void, to?: string) {
   openChooser(
@@ -1489,7 +1485,7 @@ function askForUser(end: End, at: [number, number], drop: Drop, closed?: () => v
             : !to && isAnything && card.kind === "sink"
               ? [{ name: card.title, facts: () => ({ needs: ANY.name }), run: () => joinCards(end, card.id) }]
               : card.inputs
-                  .filter(({ item }) => item && !isFluid(item))
+                  .filter(({ item }) => item && !Item.of(item).isFluid)
                   .map(({ item, name }): Choice => ({ name: card.title, words: name, facts: () => ({ needs: name }), run: () => joinCards({ ...end, item }, card.id) })),
         ),
         offers = to ? [] : allOffers(searching).filter((o) => (o.kind === "sink" ? isAnything : wants(o)));
@@ -1629,7 +1625,13 @@ const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === 
 /** The model of a blueprint, for all copies with the same belts. */
 const shapeOf = (p: Place, s: Source, marks: Map<string, number>) =>
   shapeAs([s.key, ...marks, ...(p.turned ?? []), ...((p.rules ?? p.priorities) ? [JSON.stringify(p.rules ?? p.priorities)] : [])].join(" "), () =>
-    withPriorities(withRules(turnedOf(p, s).withMarks(marks, { exact: true }), p.rules), p.priorities),
+    withPriorities(
+      withRules(
+        turnedOf(p, s).withMarks((b) => marks.get(b.id), { exact: true }),
+        p.rules,
+      ),
+      p.priorities,
+    ),
   );
 /** A mine has the belt that its row needs, and nothing comes from before its first node. */
 const mineShapeOf = (s: Source, mark: number, ends: { first: boolean; back: boolean; front: boolean }) =>
@@ -1676,7 +1678,7 @@ function shapesOf(p: Place, s: Source) {
     return () => shape;
   }
   if (mine) {
-    const mark = markOn(stack.columns * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)),
+    const mark = markOn(stack.columns * speed * Math.max(0, ...Object.values(s.piece.net)), Item.of(mine.item).isFluid),
       back = !!p.back,
       isLast = (i: number) => i === n - 1 || (i + 1) % stack.columns === 0,
       isFirst = (i: number) => i % stack.columns === 0;
@@ -1758,7 +1760,7 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
   for (const { path, pipe, rate } of linesBetween(own)) addPart(added, lineKey(pipe, markOn(rate, pipe)), lengthOf(path));
   /** If a Smart Splitter is there, in place of a splitter. */
   const sorted = (at: Vec3) => sorters.some((q) => sameSpot(q.at, at));
-  for (const q of splits) if (ours(q.links) && !sorted(q.at)) split(isFluid(q.item), q.merges ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter");
+  for (const q of splits) if (ours(q.links) && !sorted(q.at)) split(Item.of(q.item).isFluid, q.merges ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter");
   for (const q of joins) if (ours([...q.first, ...q.rest])) split(q.pipe, "ConveyorAttachmentMergerPriority");
   for (const q of sorters) if (ours(q.branches.flatMap((b) => b.links))) addBuilding(added, SORTER_TYPE[q.type]);
   for (const s of resourceLines) {
@@ -1796,7 +1798,7 @@ function linesBetween(own: Iterable<Strand>): Stretch[] {
       ).map(({ path, links }) => ({
         path,
         links,
-        pipe: isFluid(known.get(links[0])!.item),
+        pipe: Item.of(known.get(links[0])!.item).isFluid,
         now: links.reduce((sum, id) => sum + known.get(id)!.flow, 0),
         // It must also carry what comes when the storage is full.
         rate: Math.max(...[result.flows, result.full].map((flows) => links.reduce((sum, id) => sum + partOf(known.get(id)!, flows), 0))),
@@ -1977,7 +1979,7 @@ function build(model: Model) {
       n = Math.max(1, copies),
       stack = stackOf(p, s, copies),
       far: [number, number, number] = [stack.columns - 1, stack.rows - 1, stack.floors - 1],
-      g = turned(model.root, { at: [p.x, p.y, p.z], turns: p.turn }),
+      g = groupAt(model.root, { at: [p.x, p.y, p.z], turns: p.turn }),
       rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
       shapeAt = shapesOf(p, s);
     groups.set(p.id, g);
@@ -2064,7 +2066,7 @@ function build(model: Model) {
   };
   for (const { at, item, links, merges } of splits) {
     if (links.filter((id) => shown.has(id)).length < 2 || sorters.some((q) => sameSpot(q.at, at))) continue;
-    if (isFluid(item)) new Building("PipelineJunction_Cross", { at }).draw(model);
+    if (Item.of(item).isFluid) new Building("PipelineJunction_Cross", { at }).draw(model);
     else drawSplitter(at, links, merges);
   }
   for (const j of joins) {
@@ -2556,7 +2558,7 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
           item,
           name: itemName(item),
           rate: rateText(item, Math.abs(net[item]) * speed),
-          fluid: isFluid(item),
+          fluid: Item.of(item).isFluid,
           joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
         })),
     /** The power in short, if there is some. */
@@ -2612,7 +2614,7 @@ function showGraph() {
         item,
         name: itemName(item),
         rate: rateText(item, rate),
-        fluid: isFluid(item),
+        fluid: Item.of(item).isFluid,
         free: item === POWER,
         joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
       }));
@@ -2747,7 +2749,7 @@ function showGraph() {
                 ).map((q) => (q.joined ? q : { ...q, rate: "" }))
               : [{ ...ANY, joined: !!plan.belts?.some((l) => l.from === c.id) }],
         accepts: (item) => sinksIt(s, item),
-        ...(passesOn(c.source) && { gives: (item) => !isFluid(item) && (c.source !== SMART || !!outputFor(c, item)) }),
+        ...(passesOn(c.source) && { gives: (item) => !Item.of(item).isFluid && (c.source !== SMART || !!outputFor(c, item)) }),
       };
     return {
       ...at,
@@ -3174,7 +3176,7 @@ function dropPort(id: string, port: Port, q: PointerEvent) {
     p = byId(id),
     net = sourceOf(p).piece.net,
     items = (port.out ? itemsFrom(plan, sources, p) : Object.keys(net).filter((i) => net[i] < 0)).filter(
-      (i) => port.pipe === isFluid(i) && (!port.items.length || port.items.includes(i)),
+      (i) => port.pipe === Item.of(i).isFluid && (!port.items.length || port.items.includes(i)),
     );
   if (it && "ball" in it && it.ball!.place !== id) return fits(byId(it.ball!.place), it.ball!.port).length ? pressPort(it.ball!.place, it.ball!.port) : stopJoining();
   const other = it && "place" in it && it.place !== p ? it.place : undefined;
@@ -3326,7 +3328,7 @@ function wayDetails(): Node[] {
       ),
     ];
   }
-  const pipe = isFluid(b.item),
+  const pipe = Item.of(b.item).isFluid,
     links = list.flatMap((q) => q.links),
     now = links.length && links.every((l) => l.way === links[0].way) ? (links[0].way ?? "") : "",
     title = (id: string) => cards.find((c) => c.id === id)?.title ?? "",
@@ -4062,7 +4064,7 @@ function itemEnds(p: Place, i: string, out: boolean) {
     rest =
       left > 0.01 &&
       !outer &&
-      sinkPoints(i) &&
+      Item.of(i).sinkPoints &&
       (links.length || i !== mainItem(sourceOf(p))) &&
       button(`Sink the ${links.length ? `other ${number(left)}${unit(i)}` : "rest"}`, () => sinkRest(p, i, left), { className: "quiet" });
   return { ends, connect, rest: rest ? [rest] : [] };
@@ -4276,9 +4278,8 @@ const beltField = (): Node =>
 /** Why a sink does not get the points that the person set. */
 function heldPoints(p: Place): string | undefined {
   const now = pointsAt(p.id),
-    own = Object.entries(p.asks ?? {}).reduce((sum, [i, rate]) => sum + rate * sinkPoints(i), 0);
-  const sign = signOf(p, "points");
-  if (!p.points || isOnStandby(plan, p) || sign === "<" || (sign === ">" && now > p.points) || Math.abs(now - p.points) < p.points * 0.0005) return;
+    own = Object.entries(p.asks ?? {}).reduce((sum, [i, rate]) => sum + rate * Item.of(i).sinkPoints, 0);
+  if (!p.points || Math.abs(now - p.points) < p.points * 0.0005) return;
   const items = sunkAt(plan, p.id);
   // Then no item is there that can bring more or less.
   return items.length && (own > p.points || items.every((i) => p.asks?.[i]))

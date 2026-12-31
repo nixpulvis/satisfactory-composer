@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { markOf } from "satisfactory-engine/blueprint";
 import { Factory } from "satisfactory-engine/factory";
-import { RECIPES, burning, clashes, isFluid, itemName, linesIn, markFor, sinkPoints } from "satisfactory-engine/plan";
+import { Item, RECIPES, burning, clashes, linesIn, markFor } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { fuelKey, fuelled, fuelsOf } from "../src/fuels.ts";
 import { POWER } from "../src/power.ts";
@@ -31,7 +31,7 @@ for (const g of GUIDE.blueprints) {
         want = g[way][+pipe];
       check(
         g.more && way === "in" ? found.length >= want : found.length === want,
-        `${name}: ${want} ${pipe ? "pipes" : "belts"} ${way}, but the app finds ${found.length}: ${found.map((q) => q.id + " " + q.items.map(itemName)).join(" / ")}`,
+        `${name}: ${want} ${pipe ? "pipes" : "belts"} ${way}, but the app finds ${found.length}: ${found.map((q) => q.id + " " + q.items.map((i) => Item.of(i).name)).join(" / ")}`,
       );
     }
   const needs = Object.values(p.net)
@@ -44,7 +44,7 @@ for (const g of GUIDE.blueprints) {
   for (const [q, v] of Object.entries(p.net))
     check(
       p.ports.some((o) => o.out === v > 0 && o.items.includes(q)),
-      `${name}: ${itemName(q)} has no port`,
+      `${name}: ${Item.of(q).name} has no port`,
     );
   check(!p.notes.some((n) => !/also needs it/.test(n)), `${name}: ${p.notes}`);
   check(
@@ -61,11 +61,11 @@ for (const g of EXAMPLES) {
     joined = (id, item, out) => plan.links.some((l) => l.item === item && l[out ? "from" : "to"] === id);
   check(parts.size === piece.machines.reduce((n, m) => n + m.count, piece.sinks), `${g.name}: ${parts.size} machines inside`);
   for (const [id, { name, net }] of parts)
-    for (const [item, v] of Object.entries(net)) check(joined(id, item, v > 0), `${g.name}: ${itemName(item)} of the ${name} has no connection inside`);
+    for (const [item, v] of Object.entries(net)) check(joined(id, item, v > 0), `${g.name}: ${Item.of(item).name} of the ${name} has no connection inside`);
   for (const [item, v] of Object.entries(piece.net)) {
-    check(joined(v > 0 ? "outside out" : "outside in", item, v < 0), `${g.name}: ${itemName(item)} does not come through an opening`);
+    check(joined(v > 0 ? "outside out" : "outside in", item, v < 0), `${g.name}: ${Item.of(item).name} does not come through an opening`);
     const sum = [...parts.values()].reduce((n, p) => n + (p.net[item] ?? 0), 0);
-    check(near(sum, v), `${g.name}: the machines inside make ${sum} ${itemName(item)}, and the blueprint ${v}`);
+    check(near(sum, v), `${g.name}: the machines inside make ${sum} ${Item.of(item).name}, and the blueprint ${v}`);
   }
   check(sources.size === plan.places.length, `${g.name}: a machine inside has no source`);
 }
@@ -99,7 +99,7 @@ for (const { id, name } of EXAMPLES) {
   const few = marksIn(s, stack, 0, (port) => rate(port) / 100),
     low = new Map([...innerMarks(s, (port) => port.items[0], 0.01), ...few]);
   check(
-    factory.withMarks(low, { exact: true }).buildings.every((b) => !low.has(b.id) || markOf(b) === 1),
+    factory.withMarks((b) => low.get(b.id), { exact: true }).buildings.every((b) => !low.has(b.id) || markOf(b) === 1),
     `${name}: has fast belts at a low rate`,
   );
   for (const l of lanesIn(s)) {
@@ -108,24 +108,27 @@ for (const { id, name } of EXAMPLES) {
   }
   for (const port of s.piece.ports) {
     const own = joins.filter((j) => j.port === port);
-    check(own.length === copies - 1 || touches(port), `${name}: ${port.items.map(itemName)} ${port.out ? "out" : "in"} is not joined in a row`);
+    check(own.length === copies - 1 || touches(port), `${name}: ${port.items.map((i) => Item.of(i).name)} ${port.out ? "out" : "in"} is not joined in a row`);
     const lane = lanesIn(s).find((l) => l.port === port),
       need = markFor(rate(port) * copies, port.pipe);
     if (!need || !lane.lines.size) continue;
     // The copy at the opening of the row has everything, and the one at the other end only its own.
     const at = [0, copies - 1].sort((a, b) => stack.carries(port, b) - stack.carries(port, a)),
-      [first, last] = at.map((i) => factory.withMarks(marksIn(s, stack, i, rate), { exact: true }).buildings.filter((b) => lane.lines.has(b.id)));
+      [first, last] = at.map((i) => {
+        const marks = marksIn(s, stack, i, rate);
+        return factory.withMarks((b) => marks.get(b.id), { exact: true }).buildings.filter((b) => lane.lines.has(b.id));
+      });
     check(
       first.every((b) => markOf(b) >= need),
-      `${name}: the first copy has no Mk.${need} for ${port.items.map(itemName)}`,
+      `${name}: the first copy has no Mk.${need} for ${port.items.map((i) => Item.of(i).name)}`,
     );
     check(
       last.every((b) => markOf(b) >= markFor(rate(port), port.pipe)),
-      `${name}: the last copy is too slow for ${port.items.map(itemName)}`,
+      `${name}: the last copy is too slow for ${port.items.map((i) => Item.of(i).name)}`,
     );
     const [most] = changesFor(s, lane, copies, rate(port)).parts,
       slow = factory.buildings.some((b) => lane.lines.has(b.id) && markOf(b) < need);
-    check(slow ? most?.mark === need : !most, `${name}: says Mk.${most?.mark} for ${port.items.map(itemName)}, and not Mk.${need}`);
+    check(slow ? most?.mark === need : !most, `${name}: says Mk.${most?.mark} for ${port.items.map((i) => Item.of(i).name)}, and not Mk.${need}`);
   }
   // Two copies, with what joins them.
   const moved = (i) => factory.buildings.map((b) => ({ ...b, position: stack.toWorld(b.position, stack.spot(i)) })),
@@ -510,7 +513,7 @@ for (const [rate, machines, sunk] of [
       giveWork(plan, all);
       const before = work(plan, all),
         bad = connect(plan, all, plan.places[0], plan.places[1], item);
-      check(!bad === sinkPoints(item) > 0, `${s.name}: ${itemName(item)} to a sink: ${bad}`);
+      check(!bad === Item.of(item).sinkPoints > 0, `${s.name}: ${Item.of(item).name} to a sink: ${bad}`);
       if (bad) continue;
       const r = work(plan, all),
         flow = r.flows[plan.links.find((l) => l.to === "s").id];
@@ -526,7 +529,7 @@ for (const [rate, machines, sunk] of [
       const found = waysOf(plan, all, r),
         { overflows } = found;
       check(overflows.length === (user ? 1 : 0), `${s.name}: ${overflows.length} Smart Splitters`);
-      looks(plan, all, r, `${itemName(item)} of ${s.name} to a sink`, found);
+      looks(plan, all, r, `${Item.of(item).name} of ${s.name} to a sink`, found);
       scenes++;
     }
   check(scenes > 60, `only ${scenes} products go to a sink`);
@@ -565,8 +568,8 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
       const { factory } = mineSource(mineKey(item)),
         [W, L] = factory.designer.map((v) => v * 8),
         { buildings } = mineShape(factory, 1, { first, back, front }),
-        belt = !isFluid(item),
-        name = `${itemName(item)}${back ? ", the other end" : ""}${front ? ", the front" : ""}${first ? ", first node" : ""}`,
+        belt = !Item.of(item).isFluid,
+        name = `${Item.of(item).name}${back ? ", the other end" : ""}${front ? ", the front" : ""}${first ? ", first node" : ""}`,
         joint = buildings.find((b) => /^(ConveyorAttachment|PipelineJunction)/.test(b.type)),
         miner = buildings.find((b) => b.recipe),
         lines = buildings.filter((b) => b.path).map((b) => [b.position, b.position.map((v, k) => v + b.path.at(-1)[k])]),
@@ -704,13 +707,13 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
     check(recipeOf(s.key) === recipe, `${s.name}: the key ${s.key}`);
     for (const [item, n, sign] of [...r.in.map((q) => [...q, -1]), ...r.out.map((q) => [...q, 1])]) {
       if ([...r.in, ...r.out].filter(([i]) => i === item).length > 1) continue;
-      check(near(net[item], (sign * n * 60) / r.time), `${s.name}: ${net[item]} ${itemName(item)}`);
+      check(near(net[item], (sign * n * 60) / r.time), `${s.name}: ${net[item]} ${Item.of(item).name}`);
     }
     for (const [item, v] of Object.entries(net)) {
       const own = ports.filter((p) => p.items.includes(item));
       check(
-        own.length === 1 && own[0].items.length === 1 && own[0].out === v > 0 && own[0].pipe === isFluid(item) && own[0].at[0] === (v > 0 ? max[0] : 0),
-        `${s.name}: the opening of ${itemName(item)}`,
+        own.length === 1 && own[0].items.length === 1 && own[0].out === v > 0 && own[0].pipe === Item.of(item).isFluid && own[0].at[0] === (v > 0 ? max[0] : 0),
+        `${s.name}: the opening of ${Item.of(item).name}`,
       );
     }
     check(ports.length === Object.keys(net).length && min.join() === "0,0,0" && max[0] % 8 === 0 && max[2] % 8 === 0, `${s.name}: ${ports.length} openings, ${min} to ${max}`);
@@ -721,7 +724,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
     for (const c of clashes(linesIn(row))) check(false, `${s.name}: ${c.what} in one place, at ${c.at}`);
     // Only a merger with one more machine before it stays.
     const mergers = row.filter((b) => b.type === "ConveyorAttachmentMerger").map((b) => b.id);
-    check(mergers.length === r.out.filter(([i]) => !isFluid(i)).length * 2 && !mergers.some((id) => id.startsWith("0 ")), `${s.name}: mergers ${mergers}`);
+    check(mergers.length === r.out.filter(([i]) => !Item.of(i).isFluid).length * 2 && !mergers.some((id) => id.startsWith("0 ")), `${s.name}: mergers ${mergers}`);
     // All openings of the row are free at one end only.
     const ends = row.filter((b) => / (before|after)$/.test(b.id));
     check(ends.length === (r.in.length + r.out.length) * 5, `${s.name}: ${ends.length} belts along the row`);
@@ -782,7 +785,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
     fill(plan, all, end, choose);
     for (const p of plan.places)
       for (const [i, v] of Object.entries(all.get(p.source).piece.net))
-        check(v >= 0 || open.has(i) || plan.links.some((l) => l.to === p.id && l.item === i), `${s.name}: nothing brings ${itemName(i)} for ${all.get(p.source).name}`);
+        check(v >= 0 || open.has(i) || plan.links.some((l) => l.to === p.id && l.item === i), `${s.name}: nothing brings ${Item.of(i).name} for ${all.get(p.source).name}`);
     giveWork(plan, all);
     const { reached } = work(plan, all);
     check(near(reached.end, 1), `${s.name}: makes ${reached.end} of its goal`);

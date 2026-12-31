@@ -1,6 +1,6 @@
 // What joins two outposts goes around all others. On the ground it leaves its own outpost, and a resource line begins and ends at the edges. The
 // outposts stand as the page puts them, at each step of the slider, and where a person could drag them.
-import { itemName } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { EDGE, addOutpost, keepPlaces, outpostOf, pathTo, placesIn } from "../src/outposts.ts";
@@ -53,7 +53,7 @@ function lay(f, name) {
       if (a && b) continue;
       const long = (y) => path.slice(1).reduce((sum, q, i) => sum + (path[i][1] === q[1] && y(q[1]) ? within([path[i][0], path[i][2]], [q[0], q[2]], min, max, -0.1) : 0), 0),
         through = a || b ? 0 : long(() => true);
-      check(through < 0.1, `${name}: ${itemName(l.item)} from ${l.from} to ${l.to} goes ${Math.round(through)} m through ${o.name}`);
+      check(through < 0.1, `${name}: ${Item.of(l.item).name} from ${l.from} to ${l.to} goes ${Math.round(through)} m through ${o.name}`);
     }
   }
   for (const u of found.resourceLines) {

@@ -2,7 +2,7 @@
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
 import { kindOf, withMark, type BuildingData } from "satisfactory-engine/blueprint";
 import { Factory, Machine } from "satisfactory-engine/factory";
-import { BELTS, PIPES, RECIPES, isFluid, isGenerator, itemName, type MachineType, type Port } from "satisfactory-engine/plan";
+import { Item, BELTS, PIPES, RECIPES, isGenerator, type MachineType, type Port } from "satisfactory-engine/plan";
 import { RAW, withoutLoneMergers } from "./mines.ts";
 import type { Source } from "./plan";
 import { purposeOf } from "./power.ts";
@@ -47,7 +47,7 @@ export function recipesFor(item: string, out: boolean): { recipe: string; altern
   const side = out ? "out" : "in",
     // To unpack something, somebody has to pack it first. And a Converter makes what usually comes out of the ground.
     odd = ({ machine, name }: (typeof RECIPES)[string]) => +(machine === "Converter" || name.startsWith("Unpackage")),
-    order = (r: string) => [+isAlternate(r), odd(RECIPES[r]), +(out && purposeOf(r) !== item), +(out && RECIPES[r].name !== itemName(item))];
+    order = (r: string) => [+isAlternate(r), odd(RECIPES[r]), +(out && purposeOf(r) !== item), +(out && RECIPES[r].name !== Item.of(item).name)];
   return MACHINES.flatMap((m) => m.recipes)
     .filter((r) => RECIPES[r][side].some(([i]) => i === item))
     .map((recipe) => ({ recipe, by: order(recipe) }))
@@ -73,7 +73,7 @@ export function usualRecipe(item: string): string | undefined {
     base = all.filter((r) => !r.alternate),
     list = (base.length ? base : all).map(({ recipe }) => recipe),
     only = (l: string[]) => (l.length === 1 ? l[0] : undefined);
-  return list.find((r) => RECIPES[r].name === itemName(item)) ?? only(list) ?? only(list.filter((r) => RECIPES[r].in.every(([i]) => automatic.has(i))));
+  return list.find((r) => RECIPES[r].name === Item.of(item).name) ?? only(list) ?? only(list.filter((r) => RECIPES[r].in.every(([i]) => automatic.has(i))));
 }
 
 /** An opening of the machine that its recipe uses, and the height of its line. */
@@ -97,7 +97,7 @@ function openings({ size, ports }: Machine, items: string[], out: boolean): Open
   const { length: long } = size,
     known = ports.filter((p) => p.out === out),
     all = [true, false].flatMap((pipe) => {
-      const mine = items.filter((i) => isFluid(i) === pipe),
+      const mine = items.filter((i) => Item.of(i).isFluid === pipe),
         // Without its openings in the data, they stand side by side at the edge of the machine.
         ends = known.length
           ? known.filter((c) => c.pipe === pipe).map((c) => ({ name: c.name, at: c.at }))

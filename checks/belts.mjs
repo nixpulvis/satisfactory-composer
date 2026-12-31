@@ -1,5 +1,5 @@
 // Large factories, where one belt or pipe is not enough for a connection.
-import { isFluid, itemName, markFor } from "satisfactory-engine/plan";
+import { Item, markFor } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { SPREAD } from "../src/outposts.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
@@ -48,14 +48,14 @@ import { check, finish, looks, near, tidy } from "./looks.mjs";
               own.reduce((sum, q) => sum + q.flow, 0),
               r.flows[l.id],
             ),
-            `${name}: the belts of ${itemName(l.item)} do not carry everything`,
+            `${name}: the belts of ${Item.of(l.item).name} do not carry everything`,
           );
           if (own.length > 1) more++;
           for (const q of own)
             for (const key of [`${q.from} ${q.fromPort} ${q.fromGate}`, `${q.to} ${q.toPort} ${q.toGate}`])
               used.set(key, { item: l.item, flow: (used.get(key)?.flow ?? 0) + q.flow });
         }
-        for (const { item, flow } of used.values()) check(markFor(flow - 0.1, isFluid(item)), `${name}: ${flow} of ${itemName(item)} on one belt`);
+        for (const { item, flow } of used.values()) check(markFor(flow - 0.1, Item.of(item).isFluid), `${name}: ${flow} of ${Item.of(item).name} on one belt`);
         looks(plan, all, r, name, found);
       }
   }

@@ -1,7 +1,7 @@
 // A Smart Splitter of the person. Each of its three outputs has one rule: an item, or one of the general rules of the game. The rules decide which
 // connections there are, thus the numbers need nothing of their own for it.
 import type { Factory, SmartSplitter } from "satisfactory-engine/factory";
-import { itemName, number } from "satisfactory-engine/plan";
+import { Item, number } from "satisfactory-engine/plan";
 import { junctionSource, setSides, takesAll, whyFull } from "./junctions.ts";
 import { inputPort, newId, takes, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";
@@ -11,7 +11,7 @@ import { GENERAL, PRIORITY, SMART, comesTo, isGeneral, isSink, picksSides, sunkA
 export type Output = "left" | "center" | "right";
 /** For each output, the id of an item or one of GENERAL. An output without a rule is still for any item: what is connected to it decides. */
 export type Rules = Partial<Record<Output, string>>;
-export const ruleName = (rule: string) => GENERAL[rule] ?? itemName(rule);
+export const ruleName = (rule: string) => GENERAL[rule] ?? Item.of(rule).name;
 /** The outputs from left to right, as somebody sees them who looks along the belt, with their names in the blueprint. */
 export const OUTPUTS: { side: Output; name: string; output: string }[] = [
   { side: "left", name: "Left", output: "Output3" },
@@ -59,7 +59,7 @@ export const whyClosed = (p: Place, item: string, port?: string) => {
   const side = port && sideOf(port);
   return side
     ? `The ${nameOf(side)} of the Smart Splitter only lets ${ruleName(p.rules![side]!)} through.`
-    : `No output of the Smart Splitter lets ${itemName(item)} through. Change one in its details.`;
+    : `No output of the Smart Splitter lets ${Item.of(item).name} through. Change one in its details.`;
 };
 /** The connections that go away together: a general rule sends all its items on one belt. */
 export function withBelt(plan: Plan, links: Joint[]): Joint[] {
@@ -235,7 +235,7 @@ export function smartProblems(
         const open = OUTPUTS.map((q) => q.side).filter((side) => lets(p, side, item)),
           // Overflow is only for what the others do not take.
           usual = open.filter((side) => p.rules![side] !== "overflow"),
-          name = itemName(item);
+          name = Item.of(item).name;
         if (p.sends?.[item]) continue;
         if (!open.length) return say(`No output is for ${name}. Set one to ${name} or Any Undefined.`);
         for (const side of usual.length ? usual : open) {
