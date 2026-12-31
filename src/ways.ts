@@ -335,6 +335,8 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     raised = (l: Strand) => isFluid(l.item) && !early.has(l.id) && special(l),
     /** A belt that comes back goes in at the side of the merger. */
     sideways = (l: Strand) => !isFluid(l.item) && early.has(l.id) && special(l),
+    /** Two belts that meet in a Priority Merger. Each one has an input of its own there, thus they do not come together before it. */
+    ranked = (l: Strand, o: Strand) => !isFluid(l.item) && sameEnd(l, o) && !sameStart(l, o) && early.has(l.id) !== early.has(o.id),
     place = new Map(plan.places.map((p) => [p.id, p])),
     copies = (p: Place) => result.copies[p.id].copies,
     boxes = plan.places.map((p) => space(p, sources.get(p.source)!, copies(p))),
@@ -419,17 +421,35 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         return path ? behind(path, Math.max(0, ...shared)).map(([from, to]) => ({ from, to, room: 2, over: 1.6 })) : [];
       });
     },
+    /** The part of a belt that is not in the space of its Priority Merger, where the others come in. */
+    beyond = (l: Strand, from: Vec3, to: Vec3): [Vec3, Vec3][] => {
+      const [, q] = fronts(l, ends(l)!),
+        level = from[1] === to[1],
+        k = from[0] === to[0] ? 2 : 0,
+        by = [q[0] - from[0], q[1] - from[2]];
+      // Only a part that is in line with the merger goes into it.
+      if (!level || Math.abs(from[1] - ends(l)!.to.at[1]) > 0.3 || Math.abs(by[k ? 0 : 1]) > 0.05) return [[from, to]];
+      const at = q[k / 2],
+        [a, b] = [Math.min(from[k], to[k]), Math.max(from[k], to[k])],
+        part = (v: number, w: number): [Vec3, Vec3][] => {
+          const [p, r] = [[...from], [...from]] as [Vec3, Vec3];
+          [p[k], r[k]] = [v, w];
+          return w > v + 0.05 ? [[p, r]] : [];
+        };
+      return [...part(a, Math.min(b, at - 2)), ...part(Math.max(a, at + 2), b)];
+    },
     /** What a new belt has to stay away from. A pipe is not as wide as a belt. */
     others = (l: Strand): Other[] => [
       ...laid
         .filter(({ link: o }) => o !== l && !joined(l, o))
         .map(({ link: o, from, to }) => ({ from, to, room: wide(o) + wide(l), over: isFluid(o.item) || isFluid(l.item) ? 1.6 : 2 })),
+      ...laid.filter(({ link: o, start }) => !start && ranked(l, o)).flatMap(({ link: o, from, to }) => beyond(o, from, to).map(([from, to]) => ({ from, to, room: 2, over: 2 }))),
       ...risers.filter(({ link: o }) => (joined(l, o) && !siblings(l).includes(o)) || (o !== l && sameEnd(l, o))).map(({ from, to }) => ({ from, to, room: PART, over: 1.6 })),
     ],
     /** The belts that it can share its way with, because they use the same opening. */
     trunk = (l: Strand, back = false): Shared[] =>
       laid
-        .filter(({ link: o }) => joined(l, o) && !siblings(l).includes(o) && !before(l)?.needs.includes(o))
+        .filter(({ link: o, start }) => joined(l, o) && (start || !ranked(l, o)) && !siblings(l).includes(o) && !before(l)?.needs.includes(o))
         .map(({ link: o, from, to }) => ({
           from,
           to,
@@ -573,7 +593,17 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       const k = out[0] ? 1 : 0,
         side: Vec2 = [0, 0];
       side[k] = from[k] < front[k] ? -1 : 1;
-      return [...walk(l, from, [front[0] + side[0] * ASIDE, front[1] + side[1] * ASIDE], [y, at[1]], before, [-side[0], -side[1]]), end];
+      // Not where one of the others comes in.
+      const taken = (by: number) =>
+          strands.some((o) => {
+            const path = ranked(l, o) && ways.get(o.id)?.path;
+            return path && path.slice(1).some((q, i) => meets(path[i], q, { from: beside(by), to: beside(by), room: 0.5, over: 0.5 }) > 0);
+          }),
+        beside = (by: number): Vec3 => [front[0] + (k ? 0 : by), at[1], front[1] + (k ? by : 0)];
+      if (taken(side[k] * 2) && !taken(-side[k] * 2)) side[k] *= -1;
+      const way = walk(l, from, [front[0] + side[0] * ASIDE, front[1] + side[1] * ASIDE], [y, at[1]], before, [-side[0], -side[1]]);
+      lay(l, [way.at(-1)!, end]);
+      return [...way, end];
     },
     /** The places with a straight belt along their rows, and its side. */
     beltsAlong: { to: string; out: Vec2 }[] = [],

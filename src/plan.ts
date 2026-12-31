@@ -376,6 +376,7 @@ function solved(real: Plan, past: Past, sources: Sources, flat: Flat, slow: Map<
         }),
         links,
         caps,
+        [],
         last,
       ),
     s = start(ranked ? free : new Set()),
@@ -400,6 +401,7 @@ function solved(real: Plan, past: Past, sources: Sources, flat: Flat, slow: Map<
         }),
         links,
         caps,
+        [],
         last,
       );
     Object.assign(s, { runs, flows, needs, spare });

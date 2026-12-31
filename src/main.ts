@@ -1836,7 +1836,7 @@ function build(model: Model) {
     const s = sourceOf(p);
     for (const { port, ...feed } of stackOf(p, s, result.copies[p.id].copies).feeds) {
       const rate = rateAt(plan, p, s, port, result);
-      branches(model, model.root, { ...feed, pipe: port.pipe, style: (share) => ({ mark: beltMark(rate * share, port.pipe), moving: rate * share > 0.001 }) });
+      branches(model, model.root, { ...feed, pipe: port.pipe, merges: port.out, style: (share) => ({ mark: beltMark(rate * share, port.pipe), moving: rate * share > 0.001 }) });
     }
   }
   // The belts and the pipes between the blueprints. What two connections share is one belt that carries both. They have no labels, because
@@ -1844,27 +1844,27 @@ function build(model: Model) {
   const shown = new Map(strands.flatMap((l) => (groups.has(l.from) && groups.has(l.to) && ways.has(l.id) ? [[l.id, l] as const] : []))),
     between = linesBetween(shown.values());
   for (const { path, pipe, rate, now } of between) drawLine(model, path, pipe, rate, now);
-  /** A splitter or a merger where belts meet. set gives the setting for the belt that has these connections. */
-  const drawSplitter = (at: Vec3, links: string[], set?: (links: string[]) => Pick<PortLine, "rules" | "priority">) => {
+  /** A splitter or a merger where belts meet: only the layout knows which one, not the belts. set gives the setting for the belt that has these connections. */
+  const drawSplitter = (at: Vec3, links: string[], merges: boolean, set?: (links: string[]) => Pick<PortLine, "rules" | "priority">) => {
     const lines = between.filter((l) => !l.pipe && l.links.some((id) => links.includes(id)));
-    splitter(model.root, { at: [at[0], at[1] - 1, at[2]], ports: portsAt(at, lines.map((l) => ({ path: l.path, ...set?.(l.links) }))) }); // prettier-ignore
+    splitter(model.root, { at: [at[0], at[1] - 1, at[2]], ports: portsAt(at, lines.map((l) => ({ path: l.path, ...set?.(l.links) })), { merges }) }); // prettier-ignore
   };
-  for (const { at, item, links } of splits) {
+  for (const { at, item, links, merges } of splits) {
     if (links.filter((id) => shown.has(id)).length < 2 || sorters.some((q) => sameSpot(q.at, at))) continue;
     if (isFluid(item)) pipelineJunction(model.root, { at });
-    else drawSplitter(at, links);
+    else drawSplitter(at, links, merges);
   }
   for (const j of joins) {
     const to = strands.find((l) => l.id === j.first[0])!;
     if (!groups.has(to.to)) continue;
     if (j.pipe) pipelineJunction(model.root, { at: j.at });
-    else drawSplitter(j.at, [...j.first, ...j.rest], (links) => ({ priority: links.some((id) => j.first.includes(id)) ? 2 : 0 }));
+    else drawSplitter(j.at, [...j.first, ...j.rest], true, (links) => ({ priority: links.some((id) => j.first.includes(id)) ? 2 : 0 }));
     model.label(j.pipe ? "Priority junction" : "Priority Merger", [j.at[0], j.at[1] + 2, j.at[2]]);
   }
   for (const { at, type, branches } of sorters) {
     const all = branches.flatMap((b) => b.links);
     if (all.filter((id) => shown.has(id)).length < 2) continue;
-    drawSplitter(at, all, (links) => {
+    drawSplitter(at, all, false, (links) => {
       const own = branches.find((b) => links.every((id) => b.links.includes(id)));
       // The belt that comes in has all of them.
       return own ? { rules: own.rules.map((r) => r.type) } : {};
