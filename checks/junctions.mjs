@@ -410,6 +410,33 @@ carries(
   ]);
   setPriority(at(p, "m"), "center", 2);
   carries("a loop with a priority", p, [60, 90, 30, 30, 30]);
+  // The usual reason for one in the game: silica from Alumina Solution has to go, or the refineries stop. New silica only brings the rest.
+  const [SOLUTION, SCRAP, SILICA, ALUMINUM] = ["Desc_AluminaSolution", "Desc_AluminumScrap", "Desc_Silica", "Desc_AluminumIngot"],
+    silica = (merger, old, fresh, more = {}) => {
+      const p = plan(
+        {
+          r: { of: SOLUTION, ...more },
+          p: { of: SCRAP },
+          q: { of: SILICA },
+          m: { of: merger },
+          f: { of: ALUMINUM, goal: { item: ALUMINUM, rate: 240 } },
+        },
+        [`r > p of ${SOLUTION}`, `p > f of ${SCRAP}`, `r > m of ${SILICA}`, `q > m of ${SILICA}`, `m > f of ${SILICA}`],
+      );
+      if (merger === PRIORITY) for (const [side, level] of [["left", old], ["center", fresh]]) setPriority(at(p, "m"), side, level); // prettier-ignore
+      giveWork(p, sources);
+      return p;
+    };
+  // The refineries do not grow until they make all of it: then their Alumina Solution would have no place to go.
+  for (const more of [{}, { limit: 2 }, { limit: 20 }]) {
+    p = silica(PRIORITY, 2, 0, more);
+    const { runs } = carries(`old silica first, ${JSON.stringify(more)}`, p, [240, 360, 100, 200, 300]);
+    check(Math.abs(runs.r - 2) < 1e-6, `old silica first: ${runs.r} refineries`);
+  }
+  lies("old silica first", p);
+  carries("old silica in a merger", silica(MERGER), [240, 360, 100, 200, 300]);
+  // Where new silica comes first, the old one stays, and the refineries stop.
+  carries("new silica first", silica(PRIORITY, 0, 2), [240, 360, 0, 300, 300], "give it a higher priority in the Priority Merger");
   const signs = withPriorities(s.blueprint, { left: 2, right: 1 }).buildings.find((b) => b.priorities).priorities;
   check(signs.join() === "0,1,2", `the signs: ${signs}`);
 }

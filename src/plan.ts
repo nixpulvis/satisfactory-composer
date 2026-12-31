@@ -284,6 +284,19 @@ function solved(real: Plan, past: Past, sources: Sources, flat: Flat): Result {
       if (places.some((q) => ((q.goal && !passes(q)) || q.asks || q.points) && comesAfter(plan, p.id, q.id))) return;
       return { item: p.goal.item, rate: rateOf(sources.get(p.source)!, p.goal.item), most: true };
     },
+    last = lowInputs(places, plan.links),
+    /**
+     * What stops a place that makes something else too, when nothing takes the rest. A low input of a Priority Merger is no reason to make less: if the
+     * others fill the belt, the place stops, and its details say so.
+     */
+    stuck = (p: Place) => {
+      const made = Object.entries(sources.get(p.source)!.piece.net).flatMap(([i, v]) => (v > 0 ? [i] : []));
+      if (made.length < 2) return;
+      return made.filter((item) => {
+        const own = plan.links.filter((l) => l.from === p.id && l.item === item);
+        return !isOpen(plan, p, item) && !own.some((l) => toSink(plan, sources, l) || last.some((ids) => ids.includes(l.id)));
+      });
+    },
     stops = places.map((p) => ({
       id: p.id,
       piece: pieceIn(sources.get(p.source)!),
@@ -293,6 +306,7 @@ function solved(real: Plan, past: Past, sources: Sources, flat: Flat): Result {
       // Without a limit, it is one copy at its highest speed.
       goal: aims(p),
       open: Object.keys(sources.get(p.source)!.piece.net).filter((i) => isLoose(p, i)),
+      stuck: stuck(p),
     })),
     /** What each sink or storage asks for is an end of its own, which needs all of it. */
     asks = places.flatMap((p) => Object.entries(asksOf(plan, p) ?? {}).map(([item, rate]) => ({ id: `ask ${p.id} ${item}`, place: p.id, item, rate }))),
@@ -302,7 +316,6 @@ function solved(real: Plan, past: Past, sources: Sources, flat: Flat): Result {
     /** Who gets an item that a place has left over. */
     usersOf = (p: Place, item: string) =>
       s.spare[p.id][item] > 0.01 && !leaves(p, item) ? plan.links.filter((l) => l.from === p.id && l.item === item && !toSink(plan, sources, l)).map((l) => l.to) : [],
-    last = lowInputs(places, plan.links),
     s = solve(all, links, caps, last),
     // Where a set output also goes to a sink, or out of an outpost, it makes all of that output, after the ends of the plan have what they get without that.
     toSinks = places.filter(
@@ -391,6 +404,14 @@ function solved(real: Plan, past: Past, sources: Sources, flat: Flat): Result {
     }
   }
   for (const { id, place } of asks) if (s.runs[id] > 1e-6) s.runs[place] ||= 1;
+  /** What is left over because a Priority Merger takes the same from others first. Those can bring less. */
+  const waits = new Set(
+    plan.links.flatMap((l) => {
+      const others = plan.links.filter((q) => q.to === l.to && q.item === l.item && q.from !== l.from).reduce((sum, q) => sum + (s.flows[q.id] ?? 0), 0),
+        rest = s.spare[l.from]?.[l.item] ?? 0;
+      return rest > 0.01 && others > rest - 0.01 && last.some((ids) => ids.includes(l.id)) ? [`${l.from} ${l.item}`] : [];
+    }),
+  );
   past.fill(s);
   flat.fill(s);
   // All nodes that the person has come first, and then the clock speed.
@@ -510,12 +531,13 @@ function solved(real: Plan, past: Past, sources: Sources, flat: Flat): Result {
           .filter((l) => !sinkPoints(i) && l.from === p.id && l.item === i && sources.has(plan.places.find((q) => q.id === l.to)!.source))
           .map((l) => mainItem(of(l.to)))
           .find((o) => o && sinkPoints(o)),
+        first = waits.has(`${p.id} ${i}`) ? "give it a higher priority in the Priority Merger, or " : "",
         // Without what is left over, it makes this much less of its other product.
         less = other && made.length === 2 ? `${number((left[i] / piece.net[i]) * piece.net[other])}${unit(other)}` : "some";
       problems.push({
         place: p.id,
         text:
-          `${name} has ${number(left[i])}${unit(i)} of ${itemName(i)} left over. It stops when that ${isFluid(i) ? "pipe" : "belt"} is full, so ${product ? `make more ${itemName(product)} from it and sink that` : sinkPoints(i) ? "sink the rest" : "use the rest"}` +
+          `${name} has ${number(left[i])}${unit(i)} of ${itemName(i)} left over. It stops when that ${isFluid(i) ? "pipe" : "belt"} is full, so ${first}${product ? `make more ${itemName(product)} from it and sink that` : sinkPoints(i) ? "sink the rest" : "use the rest"}` +
           (other ? `, or get ${less} of the ${itemName(other)} from another blueprint.` : ".") +
           (sinkPoints(i) || product ? "" : " " + whyNotSunk(i)),
         ...(sinkPoints(i) && { sink: i }),
