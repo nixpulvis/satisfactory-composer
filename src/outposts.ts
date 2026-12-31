@@ -143,6 +143,8 @@ export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Leve
         if (l.to === p.id && !inside.has(l.from)) add(all.in, l.item, result.flows[l.id]);
         if (l.from === p.id && !inside.has(l.to)) add(all.out, l.item, result.flows[l.id]);
       }
+      // What the person puts in a container by hand.
+      for (const [item, rate] of Object.entries(result.needs[p.id] ?? {})) if (rate > 0) add(all.in, item, rate);
       for (const item of Object.keys(p.sends ?? {}))
         if (typeof some !== "string" || outOf(plan, p, item).some((o) => o.id === some)) add(all.out, item, result.spare[p.id]?.[item]);
     }
@@ -179,7 +181,9 @@ export function endsFor(plan: Plan, sources: Sources, result: Result, id: string
   if (p) return [p];
   // A container is only an end if the person sends the item out of it.
   const sends = (q: Place) => !!q.sends?.[item] || plan.links.some((l) => l.from === q.id && l.item === item && !shownAs(plan, l.to, id)),
-    all = placesIn(plan, id).filter((q) => (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0 || (out && takesParts(q.source) && sends(q))),
+    all = placesIn(plan, id).filter(
+      (q) => (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0 || (takesParts(q.source) && (out ? sends(q) : (result.needs[q.id]?.[item] ?? 0) > 0)),
+    ),
     free = all.filter((q) => (out && outOf(plan, q, item).some((o) => o.id === id)) || !plan.links.some((l) => l.item === item && (out ? l.from : l.to) === q.id)),
     rest = all.filter((q) => (result[out ? "spare" : "needs"][q.id]?.[item] ?? 0) > 0);
   if (free.length || rest.length) return free.length ? free : rest;
@@ -329,7 +333,20 @@ export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: 
     plan.places.push(c);
     if (!p.in) top.push(c);
   }
-  for (const l of links) if (names.has(l.from) && names.has(l.to)) plan.links.push({ ...l, id: newId(plan.links), from: names.get(l.from)!, to: names.get(l.to)! });
+  const joints = new Map<string, string>();
+  for (const l of links) {
+    if (!names.has(l.from) || !names.has(l.to)) continue;
+    const id = newId(plan.links);
+    joints.set(l.id, id);
+    plan.links.push({ ...l, id, from: names.get(l.from)!, to: names.get(l.to)! });
+  }
   for (const l of belts) if (names.has(l.from) && names.has(l.to)) (plan.belts ??= []).push({ ...l, id: newId(plan.belts), from: names.get(l.from)!, to: names.get(l.to)! });
+  // The shares of a mix go with their connections.
+  for (const { id, mix } of places) {
+    if (!mix) continue;
+    const c = plan.places.find((q) => q.id === names.get(id))!,
+      renamed = (shares: Record<string, number>) => Object.entries(shares).flatMap(([l, v]): [string, number][] => (joints.has(l) ? [[joints.get(l)!, v]] : []));
+    c.mix = Object.fromEntries(Object.entries(mix).map(([item, shares]) => [item, Object.fromEntries(renamed(shares))]));
+  }
   return top;
 }

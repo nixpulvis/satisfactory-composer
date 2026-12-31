@@ -32,6 +32,7 @@ function mendPlace(p: Record<string, unknown>) {
     chosen: (v) => Array.isArray(v) && v.every((k) => ["left", "center", "right"].includes(k)),
     priorities: (v) => isRecord(v) && Object.entries(v).every(([k, n]) => ["left", "center", "right"].includes(k) && (n === 1 || n === 2)),
     fills: (v) => isRecord(v) && Object.values(v).every((n) => isNumber(n) && n > 0),
+    mix: (v) => isRecord(v) && Object.values(v).every((s) => isRecord(s) && Object.values(s).every((n) => isNumber(n, 0, 1))),
     points: (v) => isNumber(v) && v > 0,
     sends: (v) => isRecord(v) && Object.values(v).every(isId),
   };

@@ -521,6 +521,33 @@ button.icon {
   padding: 0;
   accent-color: var(--or);
 }
+.mix {
+  margin: 10px 0 4px;
+}
+.mix .sides {
+  margin-top: 6px;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.mix .sides span + span {
+  text-align: right;
+}
+.mix small {
+  display: block;
+  font-size: inherit;
+  font-weight: 400;
+}
+.mix input[type="range"] {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--or);
+}
 #spread-field:has(:disabled) {
   opacity: 0.45;
 }
@@ -1030,7 +1057,8 @@ button.open {
 .foot b {
   margin-inline-end: auto;
 }
-.card .set {
+.card .set,
+.mix .set {
   color: var(--set);
 }
 .card .held {

@@ -45,7 +45,10 @@ export function ports({ ways, splits, joins, overflows, strands }, name) {
       /** The sides with a belt. */
       sides = (all, next) => new Set(all.map(({ path }) => path.at(next).map((v, k) => Math.sign(Math.round(v - at[k]))).join())),
       into = lines.filter(({ path }) => is(path.at(-1))),
-      [ins, outs] = [sides(into, -2).size, sides(lines.filter(({ path }) => is(path[0])), 1).size]; // prettier-ignore
+      // Where something stands right in front of an opening, the belt to it has no length, and the splitter or the merger is at the opening itself.
+      opens = (n) => +[...ways.values()].some(({ path }) => is(path.at(n))),
+      ins = sides(into, -2).size + opens(0),
+      outs = sides(lines.filter(({ path }) => is(path[0])), 1).size + opens(-1); // prettier-ignore
     check(
       merges ? ins > 1 && ins < 4 && outs === 1 : ins === 1 && outs > 1 && outs < 4,
       `${name}: a ${merges ? "merger" : "splitter"} with ${ins} inputs and ${outs} outputs, at ${at}`,
