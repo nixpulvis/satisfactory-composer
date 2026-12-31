@@ -4,12 +4,13 @@
 }
 /* Fingers never zoom the page: the views have their own zoom. The zoom of a browser on a computer still works.
    In Safari only `none` stops a double tap, so only the parts that scroll have more. A new one must be in this list too.
+   The tabs scroll by a script, see tabs.ts.
    They stop it with an empty onclick: Safari does not zoom where a press can do something, if touch-action is not the default. */
 * {
   touch-action: none;
 }
-:is(.plans, .details, .choices, .sure, .sure ul, .tools, [popover]),
-:is(.plans, .details, .choices, .sure, .sure ul, .tools, [popover]) * {
+:is(.details, .choices, .sure, .sure ul, .tools, [popover]),
+:is(.details, .choices, .sure, .sure ul, .tools, [popover]) * {
   touch-action: pan-x pan-y;
 }
 /* A press on the part itself does nothing, so it does not light up. */

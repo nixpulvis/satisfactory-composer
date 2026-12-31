@@ -247,15 +247,29 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
     }
     if (now) nodes.get(now.id)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
-  /** Move a tab with the mouse, or with a finger after a short hold, because a finger that moves at once scrolls the tabs. */
+  /** The tabs go on for a moment after a finger that scrolled them. */
+  let glide = 0;
+  /**
+   * Move a tab with the mouse or a finger. If there are more tabs than fit, a finger that moves at once scrolls them, and one that holds a tab for
+   * a moment moves it. The browser can't do that scroll: Safari decides at the first move of the finger, however small, if it scrolls, and a finger
+   * that holds a tab is never quite still.
+   */
   function drag(e: PointerEvent, id: string) {
     if (moving) return;
+    cancelAnimationFrame(glide);
     moved = false;
     // In the field of a rename, a drag chooses text.
     if (e.button || (e.target as Element).closest("input")) return;
     const mouse = e.pointerType === "mouse",
-      node = nodes.get(id)!;
+      /** The finger can also scroll. */
+      scrolls = !mouse && box.scrollWidth > box.clientWidth,
+      node = nodes.get(id)!,
+      startScroll = box.scrollLeft;
     let hold = 0,
+      swiping = false,
+      /** How fast the finger goes, in pixels for each millisecond, and when it moved last. */
+      speed = 0,
+      last = e.timeStamp,
       frame = 0,
       x = e.clientX,
       /** Where each tab was at the start, from the start of the list, and the one in the hand. */
@@ -300,20 +314,44 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
         if (box.scrollLeft !== before) place();
         frame = requestAnimationFrame(scroll);
       };
-    if (!mouse) hold = window.setTimeout(lift, 400);
+    if (scrolls) hold = window.setTimeout(lift, 400);
     follow(
       e,
       (q) => {
-        clearTimeout(hold);
-        if (mouse && !moving && !moved) lift();
+        if (scrolls && !moving) {
+          // A finger that holds a tab moves a little.
+          if (!swiping && Math.hypot(q.clientX - e.clientX, q.clientY - e.clientY) < 10) return;
+          clearTimeout(hold);
+          swiping = moved = true;
+          speed = (x - q.clientX) / Math.max(1, q.timeStamp - last);
+          last = q.timeStamp;
+          x = q.clientX;
+          box.scrollLeft = startScroll + e.clientX - x;
+          return;
+        }
+        if (!moving && !moved) lift();
         if (!moving) return;
         moved = true;
         x = q.clientX;
         place();
         frame ||= requestAnimationFrame(scroll);
       },
-      (_, __, stopped) => {
+      (q, _, stopped) => {
         clearTimeout(hold);
+        // A finger that stopped before it let go throws nothing.
+        if (swiping && !stopped && q.timeStamp - last < 50) {
+          let at = box.scrollLeft,
+            then = performance.now();
+          const go = (now: number) => {
+            const time = Math.max(0, now - then);
+            then = now;
+            box.scrollLeft = at += speed * time;
+            speed *= Math.exp(-time / 325);
+            // It also ends at an end of the list.
+            if (Math.abs(speed) > 0.02 && Math.abs(box.scrollLeft - at) < 1) glide = requestAnimationFrame(go);
+          };
+          glide = requestAnimationFrame(go);
+        }
         if (!moving) return;
         cancelAnimationFrame(frame);
         moving = false;
@@ -339,8 +377,7 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
   }
   // If the text of the page is selected, the browser would drag that text instead of the tab.
   box.addEventListener("dragstart", (e) => e.preventDefault());
-  // The finger that has a tab does not scroll, and a long press opens no menu.
-  box.addEventListener("touchmove", (e) => moving && e.preventDefault(), { passive: false });
+  // A long press opens no menu.
   box.addEventListener("contextmenu", (e) => moving && e.preventDefault());
   function rename(t: Tab<Visit>) {
     if (renaming) return;

@@ -2316,6 +2316,24 @@ await Promise.all([
     check("move tabs: a press still renames", (await page.locator(".tab input").count()) === 1);
     await page.keyboard.press("Escape");
 
+    // If all tabs fit, a finger moves one at once.
+    const client = await page.context().newCDPSession(page),
+      touch = (type, x) => client.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: 20 }] }),
+      swipe = async (name, by, wait) => {
+        const q = await box(name),
+          x = q.x + q.width / 2;
+        await touch("touchStart", x);
+        // No finger is quite still while it holds something.
+        if (wait) await touch("touchMove", x + 4);
+        await page.waitForTimeout(wait);
+        for (let i = 1; i <= 10; i++) await touch("touchMove", x + (by * i) / 10);
+        await touch("touchEnd");
+        await page.waitForTimeout(100);
+      };
+    await swipe("Plan 3", 120, 0);
+    check(`move tabs: a finger moves a tab at once if all fit: ${await names()}`, (await names()) === "Plan 2,Plan 3,Plan 1");
+    await swipe("Plan 2", 120, 0);
+
     // More tabs than the window has room for.
     for (let i = 0; i < 5; i++) await page.click("#new-plan");
     const left = () => page.evaluate(() => document.querySelector("#plans").scrollLeft);
@@ -2326,18 +2344,7 @@ await Promise.all([
     check("move tabs: the list scrolls at its end", (await names()).startsWith("Plan 8,Plan 3,Plan 2"));
 
     // A finger scrolls, and after a hold it moves the tab.
-    const client = await page.context().newCDPSession(page),
-      touch = (type, x) => client.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: 20 }] }),
-      swipe = async (name, by, wait) => {
-        const q = await box(name),
-          x = q.x + q.width / 2;
-        await touch("touchStart", x);
-        await page.waitForTimeout(wait);
-        for (let i = 1; i <= 10; i++) await touch("touchMove", x + (by * i) / 10);
-        await touch("touchEnd");
-        await page.waitForTimeout(100);
-      },
-      before = await names();
+    const before = await names();
     await swipe("Plan 2", -150, 0);
     check(`move tabs: a finger scrolls the tabs: ${await left()}`, (await names()) === before && (await left()) > 50);
     // The list goes on for a moment after the finger.
@@ -2708,7 +2715,7 @@ await Promise.all([
               touch = getComputedStyle(e).touchAction;
             let part = e;
             while (part && !scrolls(part)) part = part.parentElement;
-            return part ? touch !== "pan-x pan-y" || !part.onclick : touch !== "none";
+            return part && part.id !== "plans" ? touch !== "pan-x pan-y" || !part.onclick : touch !== "none";
           })
           .map((e) => e.id || e.className || e.tagName),
       );
