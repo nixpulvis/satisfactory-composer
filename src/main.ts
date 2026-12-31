@@ -2,25 +2,23 @@
 import * as THREE from "three";
 import "satisfactory-engine/viewer.css";
 import { LAYERS, fromDrop, fromInput, kindOf, markOf, type Added } from "satisfactory-engine/blueprint";
-import { Building, Machine, type Factory } from "satisfactory-engine/factory";
+import { Belt, Building, Hypertube, Lift, Machine, PowerLine, type Factory } from "satisfactory-engine/factory";
 import {
   MATERIALS,
   Model,
-  beltLine,
   beltMaterial,
+  beltParts,
   cssColor,
   box,
   branches,
   createViewer,
   frame,
-  hypertube,
   merge,
   repeat,
   pipeMaterial,
   beltJoint,
   portsAt,
   turned,
-  wire as powerLine,
   type PortLine,
   type Vec3,
 } from "satisfactory-engine/model";
@@ -2001,7 +1999,11 @@ function build(model: Model) {
       const v = rate.get(port)! * behind;
       const mark = markOn(v, port.pipe);
       if (port.pipe) model.pipe(model.root, path, { mark });
-      else model.belt(model.root, path, { mark });
+      else
+        new Belt(
+          path.map(([x, y, z]): Vec3 => [x, y - BELT_TOP, z]),
+          { mark },
+        ).draw(model, { moving: false });
       if (!port.pipe && v > 0.001) between.push(path);
     }
     model.flow(model.root, between);
@@ -2110,8 +2112,20 @@ const sameSpot = (a: Vec3, b: Vec3) => a.every((v, k) => Math.abs(v - b[k]) < 0.
 function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number, now = rate) {
   const mark = markOn(rate, pipe);
   if (pipe) model.pipe(model.root, path, { mark });
-  else beltLine(model, model.root, path, { mark, moving: now > 0.001 });
+  else {
+    // The points of a way are on the top of the belts, and those of a building are where it joins.
+    const joint = ([x, y, z]: Vec3): Vec3 => [x, y - BELT_TOP, z],
+      turnsTo = ([x, z]: Vec2) => Math.round(Math.atan2(-z, x) / (Math.PI / 2)),
+      { level, lifts } = beltParts(path);
+    for (const part of level) new Belt(part.map(joint), { mark }).draw(model, { moving: now > 0.001 });
+    for (const { x, z, from, to, ways } of lifts) {
+      const [turns, end] = ways.map(turnsTo);
+      new Lift({ at: joint([x, from, z]), height: to - from, turns, endTurns: end - turns, mark }).draw(model, { moving: now > 0.001 });
+    }
+  }
 }
+/** How far the top of a belt is above the place where it joins. */
+const BELT_TOP = 0.1;
 /** The resource lines of the last model. Most changes leave them as they are. */
 let drawnLines = new Map<string, THREE.Object3D>();
 function drawResourceLine(model: Model, s: ResourceLine, on: boolean) {
@@ -2173,8 +2187,11 @@ function resourceLineShape(model: Model, s: ResourceLine, on: boolean) {
     pole.draw(model, { group: g });
     return pole.tip;
   });
-  hypertube(g, { points: [], path: tubeAlong(s.path, y) });
-  tops.slice(1).forEach((to, i) => powerLine(g, { from: tops[i], to }));
+  new Hypertube(
+    s.path.map(([x, z]): Vec3 => [x, y, z]),
+    { radius: 4 },
+  ).draw(model, { group: g });
+  tops.slice(1).forEach((to, i) => new PowerLine(tops[i], to).draw(model, { group: g }));
   // Also the many rings of the tube are one part then, because each part that three.js draws takes time.
   merge(g);
   return g;
@@ -2196,24 +2213,6 @@ function pointsAlong(path: Vec2[], apart: number): ResourceLine["legs"] {
       return { at: [s[0] + (e[0] - s[0]) * t, s[1] + (e[1] - s[1]) * t] as Vec2, along } as const;
     });
   });
-}
-/** The middle of the hypertube, with round corners. */
-function tubeAlong(path: Vec2[], y: number): THREE.CurvePath<THREE.Vector3> {
-  const curve = new THREE.CurvePath<THREE.Vector3>(),
-    points = path.map(([x, z]) => new THREE.Vector3(x, y, z));
-  let last = points[0];
-  points.slice(1).forEach((p, i) => {
-    const next = points[i + 2],
-      bend = next ? Math.min(4, p.distanceTo(points[i]) / 2, p.distanceTo(next) / 2) : 0,
-      end = p.clone().lerp(points[i], bend / p.distanceTo(points[i]));
-    curve.add(new THREE.LineCurve3(last, end));
-    last = end;
-    if (next) {
-      last = p.clone().lerp(next, bend / p.distanceTo(next));
-      curve.add(new THREE.QuadraticBezierCurve3(end, p, last));
-    }
-  });
-  return curve;
 }
 const percent = (v: number) => (Math.abs(v - 1) < 5e-4 ? "100%" : `${+(v * 100).toFixed(1)}%`);
 
