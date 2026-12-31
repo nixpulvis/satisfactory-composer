@@ -128,8 +128,21 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
     },
     // If no machine brings an item to a user, the person puts it in the first container by hand.
     isFed = (to: string, item: string) => into(to, item).some((l) => !isStore.has(l.from)) || users.some((u) => u.l.to === to && u.l.item === item && u.ways.length),
-    byHand = users.filter(({ l }) => !isFed(l.to, l.item)).flatMap(({ l }) => unfilled(l)),
-    hands = [...new Map(byHand.map(([{ from, item }]): [string, ByHand] => [`hand ${from} ${item}`, { id: `hand ${from} ${item}`, place: from, item }])).values()],
+    // Each source of a mix has a share of its own, thus one machine does not do the work of another one there.
+    isMixed = (l: Joint) => !!plan.places.find((p) => p.id === l.to)?.mix?.[l.item],
+    byHand = users.filter(({ l, ways }) => (isMixed(l) ? !ways.length : !isFed(l.to, l.item))).flatMap(({ l }) => unfilled(l)),
+    // A rate of a container that nothing fills is what the person puts in.
+    handRates = stores.flatMap((p) =>
+      Object.keys((passesOn(p.source) && p.asks) || {})
+        .filter((item) => !into(p.id, item).length)
+        .map((item) => ({ from: p.id, item })),
+    ),
+    handIn = handRates.map(({ from, item }): Joint => ({ id: `into ${from} ${item}`, from: `hand ${from} ${item}`, fromPort: "", to: from, toPort: "", item })),
+    hands = [
+      ...new Map(
+        [...byHand.map(([l]) => l), ...handRates].map(({ from, item }): [string, ByHand] => [`hand ${from} ${item}`, { id: `hand ${from} ${item}`, place: from, item }]),
+      ).values(),
+    ],
     vias = [...users.flatMap((u) => u.ways.map((by) => viaOf(by, by[0].from))), ...byHand.map((by) => viaOf(by, `hand ${by[0].from} ${by[0].item}`))],
     held = stores.flatMap((p) =>
       Object.entries(p.asks ?? {})
@@ -180,7 +193,7 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
           return { id, source: `hand ${item}`, x, y, z, turn, ...(level && { in: level }) };
         }),
       ],
-      links: [...plan.links.filter((l) => !isStore.has(l.from)), ...vias].filter((l) => !full.some((h) => h.place === l.to && h.item === l.item)),
+      links: [...plan.links.filter((l) => !isStore.has(l.from)), ...vias, ...handIn].filter((l) => !full.some((h) => h.place === l.to && h.item === l.item)),
     },
     /** The ones of an outpost with a rate for this item, that a connection or an output goes out of. */
     limited = (item: string, leaves: (outpost: string) => boolean) => (plan.outposts ?? []).some((o) => o.rates?.out?.[item] !== undefined && leaves(o.id)),
@@ -226,6 +239,7 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
         left = (id: string, item: string) => rest.get(id + " " + item) ?? 0,
         put = (id: string, item: string, rate: number) => rest.set(id + " " + item, left(id, item) + rate);
       for (const l of past.links) if (isStore.has(l.to) && !(l as Partial<Via>).by) put(l.to, l.item, s.flows[l.id] ?? 0);
+      for (const { id } of handIn) delete s.flows[id];
       for (const { id, by } of vias) {
         const flow = s.flows[id] ?? 0;
         delete s.flows[id];

@@ -316,6 +316,19 @@ export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: 
     plan.places.push(c);
     if (!p.in) top.push(c);
   }
-  for (const l of links) if (names.has(l.from) && names.has(l.to)) plan.links.push({ ...l, id: newId(plan.links), from: names.get(l.from)!, to: names.get(l.to)! });
+  const joints = new Map<string, string>();
+  for (const l of links) {
+    if (!names.has(l.from) || !names.has(l.to)) continue;
+    const id = newId(plan.links);
+    joints.set(l.id, id);
+    plan.links.push({ ...l, id, from: names.get(l.from)!, to: names.get(l.to)! });
+  }
+  // The shares of a mix go with their connections.
+  for (const { id, mix } of places) {
+    if (!mix) continue;
+    const c = plan.places.find((q) => q.id === names.get(id))!,
+      renamed = (shares: Record<string, number>) => Object.entries(shares).flatMap(([l, v]): [string, number][] => (joints.has(l) ? [[joints.get(l)!, v]] : []));
+    c.mix = Object.fromEntries(Object.entries(mix).map(([item, shares]) => [item, Object.fromEntries(renamed(shares))]));
+  }
   return top;
 }

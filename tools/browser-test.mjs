@@ -847,6 +847,88 @@ await Promise.all([
     check("wells: and from a node again", (await saved()).places[1].source === "mine:Desc_LiquidOil normal OilPump");
   }),
   visit(
+    "mix",
+    "",
+    {
+      before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(
+        JSON.stringify({
+          composer: 1,
+          places: [
+            { id: "p1", source: "storage", x: 0, y: 0, z: 0, turn: 0 },
+            { id: "p2", source: "storage", x: 0, y: 0, z: 32, turn: 0 },
+            { id: "p3", source: "machine:Recipe_Biomass_Wood", x: 40, y: 0, z: 0, turn: 0 },
+            { id: "p4", source: "machine:Recipe_Biomass_Leaves", x: 40, y: 0, z: 32, turn: 0 },
+            { id: "p5", source: "machine:Recipe_Biofuel", x: 80, y: 0, z: 16, turn: 0, goal: { item: "Desc_Biofuel", rate: 100 } },
+          ],
+          links: [
+            { id: "l1", from: "p1", to: "p3", item: "Desc_Wood" },
+            { id: "l2", from: "p2", to: "p4", item: "Desc_Leaves" },
+            { id: "l3", from: "p3", to: "p5", item: "Desc_GenericBiomass" },
+            { id: "l4", from: "p4", to: "p5", item: "Desc_GenericBiomass" },
+          ],
+        }),
+      )}`,
+    },
+    async (page) => {
+      const { saved } = toolsOf(page),
+        chosen = () => page.locator("#chosen").innerText(),
+        boxes = async () => (await page.locator(".card", { hasText: "Storage Container" }).locator(".foot b").allInnerTexts()).join(),
+        mix = page.locator(".mix"),
+        slider = page.locator("#mix-l4"),
+        shares = async () => (await mix.locator(".sides").innerText()).replace(/\s+/g, " ");
+      await page.locator(".card", { hasText: "Constructor: Solid Biofuel" }).locator(".name").click();
+      await openDetails(page);
+      const box = mix.locator("input[type=checkbox]");
+      check("mix: without the box, there is no slider", !(await box.isChecked()) && !(await slider.count()) && (await boxes()) === "40/min by hand,Nothing to store");
+      await box.check();
+      check(
+        `mix: the box alone moves nothing: ${await shares()}`,
+        (await shares()) === "Biomass (Wood) 100% Biomass (Leaves) 0%" && (await boxes()) === "40/min by hand,Nothing to store",
+      );
+      // The slider stays the same one while all around it changes.
+      const drag = async (to) => {
+        await slider.scrollIntoViewIfNeeded();
+        const { x, y, width, height } = await slider.boundingBox(),
+          now = +(await slider.inputValue()) / 100,
+          at = (v) => x + 8 + v * (width - 16);
+        await page.mouse.move(at(now), y + height / 2);
+        await page.mouse.down();
+        for (const part of [0.3, 0.7, 1]) await page.mouse.move(at(now + (to - now) * part), y + height / 2);
+      };
+      await drag(0.5);
+      check(`mix: the numbers follow the drag: ${await boxes()}, ${await shares()}`, (await boxes()) === "20/min by hand,200/min by hand" && /50% .* 50%/.test(await shares()));
+      await page.mouse.up();
+      check("mix: the plan has it", (await saved()).places[4].mix?.Desc_GenericBiomass.l4 === 0.5);
+      check(`mix: the list has the rates: ${(await chosen()).match(/Biomass[^]*?100\/min/)?.[0]}`, ((await chosen()).match(/100\/min/g) ?? []).length >= 2);
+      await drag(1);
+      await page.mouse.up();
+      check(`mix: all from one: ${await boxes()}`, (await boxes()) === "Nothing to store,400/min by hand");
+      await slider.focus();
+      await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("ArrowLeft");
+      check(`mix: with the keys: ${await shares()}`, /^Biomass \(Wood\) 2%/.test(await shares()) && (await page.evaluate(() => document.activeElement.id)) === "mix-l4");
+      for (let i = 0; i < 3; i++) await page.click("#undo");
+      check(`mix: one drag is one step back: ${await shares()}`, /50% .* 50%/.test(await shares()));
+      await page.reload();
+      await page.waitForSelector(".card");
+      check("mix: a reload keeps it", (await boxes()) === "20/min by hand,200/min by hand");
+      await page.locator(".card", { hasText: "Constructor: Solid Biofuel" }).locator(".name").click();
+      await openDetails(page);
+      await box.uncheck();
+      check("mix: without the box, the page chooses again", !(await slider.count()) && !(await saved()).places[4].mix && (await boxes()) === "40/min by hand,Nothing to store");
+      // What the person can put in by hand is a rate of the container.
+      await page.locator(".card", { hasText: "Storage Container" }).first().locator(".name").click();
+      await openDetails(page);
+      await page.fill("#ask-Desc_Wood", "10");
+      await page.press("#ask-Desc_Wood", "Tab");
+      await drawn(page, 50);
+      check(
+        `mix: with less wood, leaves bring the rest: ${await boxes()}`,
+        (await boxes()) === "10/min by hand,300/min by hand" && (await page.inputValue("#ask-Desc_Wood")) === "10",
+      );
+    },
+  ),
+  visit(
     "overlap",
     "",
     {

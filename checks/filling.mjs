@@ -2,6 +2,7 @@
 // uploads, and what fills a container takes nothing from the rates that are set. For more of them: COUNT=10000 SEED=2 node checks/filling.mjs
 import { sendOut } from "../src/outposts.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
+import { mixable } from "../src/mix.ts";
 import { connect, giveWork, work } from "../src/plan.ts";
 import { DEPOT, SINK, STORAGE, UPLOADS, sinkSource, storageSource } from "../src/sinks.ts";
 import { check, finish } from "./looks.mjs";
@@ -63,6 +64,13 @@ function factory() {
     for (const d of rests) if (d.source === DEPOT && maybe(0.2)) (d.asks ??= {})[item] = pick([5, 20, 45]);
   }
   giveWork(p, sources);
+  // Some have a mix of their sources.
+  for (const q of p.places)
+    for (const item of items) {
+      const links = maybe(0.3) ? mixable(p, sources, q, item) : [];
+      if (links.length) q.mix = { [item]: Object.fromEntries(links.map((l) => [l.id, 1 / links.length])) };
+    }
+  giveWork(p, sources);
   return { p, items };
 }
 for (let n = 0; n < COUNT; n++) {
@@ -93,6 +101,8 @@ for (let n = 0; n < COUNT; n++) {
       say(Math.abs(sum("to", q.id) + sources.get(q.source).piece.net[item] * r.runs[q.id]) < 0.01, `${q.id} uses something else than what comes in`);
       say(!(r.needs[q.id][item] > 0.01), `${q.id} needs more from outside`);
     }
+    for (const shares of Object.values(q.mix ?? {}))
+      for (const [id, share] of Object.entries(shares)) say(Math.abs(r.flows[id] - share * sum("to", q.id)) < 0.01, `${q.id} does not keep its mix`);
     if (q.source === STORAGE) for (const i of items) say(!(r.needs[q.id]?.[i] > 0.01) || !isFed(q.id, i), `${q.id} is filled by hand, too`);
     if (q.source === DEPOT) say(sum("to", q.id) < p.upload + 1e-3, `${q.id} takes too much`);
     if (items.includes(q.source)) {
