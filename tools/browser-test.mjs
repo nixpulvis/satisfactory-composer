@@ -824,7 +824,7 @@ await Promise.all([
     check("wells: draws one", await drawsModel(page));
     await page.fill("#nodes-pure", "4");
     await page.press("#nodes-pure", "Tab");
-    await page.waitForFunction(() => /840 m³/.test(document.getElementById("chosen").innerText));
+    await page.waitForFunction(() => document.getElementById("goal").placeholder === "840");
     check("wells: the nodes stay in the plan", (await saved()).places[0].source === "mine:Desc_NitrogenGas 0-6-4 FrackingSmasher");
     await page.fill("#nodes-normal", "0.5");
     await page.press("#nodes-normal", "Tab");
@@ -1592,7 +1592,7 @@ await Promise.all([
       "impossible: a new factory starts with an empty rate",
       (await page.inputValue("#goal")) === "" &&
         (await page.getAttribute("#goal", "placeholder")) === "10" &&
-        /^Output/.test(await page.locator("label", { has: page.locator("#goal") }).innerText()),
+        /^Motor/.test(await page.locator("label", { has: page.locator("#goal") }).innerText()),
     );
     const before = await saved();
     for (const [id, v, text] of [
@@ -1645,21 +1645,21 @@ await Promise.all([
     await put("#goal", "");
     check(
       `impossible: an empty rate is as much as possible: ${await rate()}`,
-      (await rate()) === "|4.8|Output|As much as possible." && !(await page.locator("#details .error").count()),
+      (await rate()) === "|4.8|Motor|As much as possible." && !(await page.locator("#details .error").count()),
     );
     await open("Rotor Assembler");
     await put("#limit", 8);
     await open("Motor Assembler");
-    check(`impossible: it follows the limit: ${await rate()}`, (await rate()) === "|9.6|Output|As much as possible.");
+    check(`impossible: it follows the limit: ${await rate()}`, (await rate()) === "|9.6|Motor|As much as possible.");
     await page.reload();
     await page.waitForSelector(".card");
     await open("Rotor Assembler");
     await put("#limit", "");
     await open("Motor Assembler");
-    check(`impossible: its own limit counts too: ${await rate()}`, (await rate()) === "|30|Output|As much as possible.");
+    check(`impossible: its own limit counts too: ${await rate()}`, (await rate()) === "|30|Motor|As much as possible.");
     await put("#limit", "");
     // Its highest clock is still 150%.
-    check(`impossible: without a limit, it is one copy at its highest clock: ${await rate()}`, (await rate()) === "|15|Output|One copy, because no count is set.");
+    check(`impossible: without a limit, it is one copy at its highest clock: ${await rate()}`, (await rate()) === "|15|Motor|One copy, because no count is set.");
     await put("#clock", 250);
     check(`impossible: one copy follows the clock: ${await rate()}`, (await rate()).startsWith("|25|") && (await page.getAttribute("#limit", "placeholder")) === "1");
     // A clock speed in the middle makes the end grow, if nothing else says how large the factory is.
@@ -2766,7 +2766,7 @@ await Promise.all([
     check("storage: takes what is left over", /Iron Ingot\s+180\/min\s+Any item\s+Iron Ingot\s+180\/min/.test(await box.innerText()));
     await box.locator(".name").click({ button: "right" });
     const text = await page.locator("#chosen").innerText();
-    check("storage: has no points and no power", /1 item/.test(text) && !/points|MW/.test(text));
+    check("storage: has no points and no power", /Iron Ingot/.test(text) && !/points|MW/.test(text));
     await page.keyboard.press("Escape");
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
@@ -3358,6 +3358,57 @@ await Promise.all([
     await page.getByRole("button", { name: "Take apart" }).click();
     check(`inside: without the open outpost, the one around it shows: ${await where()}`, (await where()) === "Plan 1 Outer" && (await card("Motor Assembler").count()) === 1);
   }),
+  visit("sections", "", { width: 1600, height: 1000 }, async (page) => {
+    const chosen = page.locator("#chosen"),
+      choice = (name) => page.locator(".choices button:visible", { hasText: name }).first(),
+      add = async (search, name) => {
+        await page.click("#add");
+        await page.fill(".chooser [type=search]", search);
+        await choice(name).click();
+        await placed(page);
+      },
+      // All kinds of details have their sections in this order. Those of the tab Build are not visible.
+      ORDER = ["Outputs", "Storage", "Inputs", "Constraints", "To AWESOME Sinks", "Resources", "Layout"],
+      look = async (what, want, where = chosen) => {
+        const all = (await where.locator("h3").allInnerTexts()).filter((t) => t && ORDER.includes(t));
+        check(`sections: ${what}: ${all}`, all.join() === want.join() && want.join() === ORDER.filter((t) => want.includes(t)).join());
+        const labels = (await where.locator("label > span:first-child").allInnerTexts()).filter(Boolean);
+        check(`sections: ${what}: no field is there twice: ${labels}`, new Set(labels).size === labels.length && !labels.includes("Output"));
+      };
+    await add("smelter", /^Iron Ingot/);
+    await openDetails(page);
+    await look("a machine", ["Outputs", "Inputs", "Layout"]);
+    check(
+      "sections: the output has one rate",
+      (await page.locator("#makes").innerText()).match(/Iron Ingot/g).length === 1 && !/\d/.test(await page.locator("#makes .items").innerText()),
+    );
+    await page.locator("[id='connect-Desc_IronIngot']").click();
+    await choice(/^Storage Container/).click();
+    await placed(page);
+    await look("a container", ["Outputs", "Inputs", "Layout"]);
+    await page.selectOption("#where", "new");
+    await placed(page);
+    await page.locator(".card.outpost .name").click({ button: "right" });
+    await look("an outpost", ["Storage", "Inputs", "Layout"]);
+    await page.click("#way [aria-current]");
+    await look("the plan", ["Storage", "Inputs"], page.locator("#total"));
+    // Each of two outputs has its field, and one number sets both.
+    await page.click("#new-plan");
+    await add("alumina solution", /^Alumina Solution/);
+    await openDetails(page);
+    await look("two outputs", ["Outputs", "Inputs", "Layout"]);
+    const fields = page.locator("#makes input");
+    check("sections: a field for each output", (await fields.count()) === 2);
+    const was = await fields.nth(0).getAttribute("placeholder");
+    await fields.nth(1).fill("100");
+    await fields.nth(1).press("Tab");
+    await page.waitForFunction((was) => document.querySelector("#goal").placeholder !== was, was);
+    check("sections: the other output follows", (await fields.nth(0).inputValue()) === "" && (await fields.nth(1).inputValue()) === "100");
+    await fields.nth(0).fill("480");
+    await fields.nth(0).press("Tab");
+    await page.waitForFunction(() => document.querySelectorAll("#makes input")[1].value === "");
+    check("sections: the last number counts", (await fields.nth(0).inputValue()) === "480" && (await fields.nth(1).getAttribute("placeholder")) !== "100");
+  }),
   visit("power", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       card = (name) => page.locator(".card", { hasText: name }),
@@ -3561,7 +3612,7 @@ await Promise.all([
     // Another recipe keeps the connections for its items.
     await card("Constructor: Iron Plate").locator(".name").click({ button: "right" });
     await page.selectOption("#recipe", { label: "Iron Rod" });
-    check("machines: another recipe keeps what fits", (await saved()).links.length === 2 && /Iron Rod\s[^/]*\s15\/min/.test(await chosen()));
+    check("machines: another recipe keeps what fits", (await saved()).links.length === 2 && (await page.getAttribute("#goal", "placeholder")) === "15");
     await page.selectOption("#recipe", { label: "Wire" });
     check("machines: another recipe lets go of the rest", (await saved()).links.length === 1);
     await page.click("#undo");
