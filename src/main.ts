@@ -85,6 +85,7 @@ import {
 import { gatesIn, setRate } from "./gates";
 import { INSIDE, insideOf, type Inside } from "./inside";
 import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } from "./loaders";
+import { mixable, withShare } from "./mix";
 import { mendParts, readPlan } from "./mend";
 import { MINERS, RAW, groundOf, inWells, mineKey, mineName, mineOf, mineShape, mineSource, purities, wellKey, type Mine } from "./mines";
 import { MOST_NODES, wellBlueprint } from "./wells";
@@ -538,7 +539,7 @@ function change(f: () => void, undo = true) {
   if (known) use(known);
   else {
     // Where it still has to put them, it does not matter if two stand in the same space.
-    if (!isPlaced(plan)) result.problems = result.problems.filter((q) => !q.tight);
+    if (!isPlaced(plan) || sliding) result.problems = result.problems.filter((q) => !q.tight);
     inBackground(ask);
   }
   tabs.save();
@@ -589,6 +590,9 @@ function runLater() {
 }
 /** What a sink gets in a minute: of one item, or of all. */
 const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + (l.to === id && (!item || l.item === item) ? (result.flows[l.id] ?? 0) : 0), 0),
+  /** What the person has to put in a container by hand in a minute, because nothing brings it: of one item, or of all. */
+  handed = (id: string, item?: string) =>
+    isStorage(byId(id).source) ? Object.entries(result.needs[id] ?? {}).reduce((sum, [i, rate]) => sum + (!item || i === item ? rate : 0), 0) : 0,
   /** What a container sends on in a minute, also out of its outpost. */
   sentFrom = (id: string, item: string) => plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item ? (result.flows[l.id] ?? 0) : 0), result.spare[id]?.[item] ?? 0),
   /** The items of a sink, a depot or a container. */
@@ -597,6 +601,8 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
   sinkText = (id: string) => {
     const stores = isStorage(byId(id).source);
     if (!stores && sunk(id) <= 0.001 && plan.links.some((l) => l.to === id && result.full[l.id] > 0.001)) return "Only overflow";
+    const hand = handed(id);
+    if (hand > 0.001) return (sunk(id) > 0.001 ? `${number(sunk(id))}/min, ` : "") + `${number(hand)}/min by hand`;
     return sunk(id) > 0.001 ? (stores ? `${number(sunk(id))}/min` : `${number(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
   };
 /** What a container keeps to fill it, of all items with a rate for that. */
@@ -1970,6 +1976,19 @@ function show() {
   showDetails();
   graph.follow();
 }
+/** The slider that the person drags. The page draws all around it again, but the slider itself has to stay, or the drag ends. */
+let sliding: HTMLInputElement | undefined;
+function renewAround(slider: HTMLInputElement, old: Element, parts: Node[]) {
+  const has = (n: Node) => n instanceof Element && (n.id === slider.id || !!n.querySelector(`#${CSS.escape(slider.id)}`)),
+    at = parts.findIndex(has),
+    kept = [...old.childNodes].find((n) => n.contains(slider));
+  if (at < 0 || !kept) return old.replaceChildren(...parts);
+  for (const n of [...old.childNodes]) if (n !== kept) n.remove();
+  kept.before(...parts.slice(0, at));
+  kept.after(...parts.slice(at + 1));
+  if (kept !== slider) renewAround(slider, kept as Element, [...parts[at].childNodes]);
+  else slider.ariaValueText = (parts[at] as HTMLInputElement).ariaValueText;
+}
 /** What the open details are about. */
 let about = "";
 /** What the person chose, in a few words. */
@@ -1990,7 +2009,8 @@ function showDetails() {
     empty = isEmpty();
   // One takes the place of the other: the numbers do not come back when the person closes the details.
   if (empty || parts.length) summary = false;
-  $("chosen").replaceChildren(...parts);
+  if (sliding?.isConnected) renewAround(sliding, $("chosen"), parts);
+  else $("chosen").replaceChildren(...parts);
   $("total").replaceChildren(...(summary ? total() : []));
   // The next thing that the person chooses must not open them.
   detailed &&= !!parts.length || summary;
@@ -2243,6 +2263,7 @@ function showGraph() {
           itemsAt(c).map((item) => [item, sunk(c.id, item)]),
         )
           .map((q) => {
+            if (handed(c.id, q.item) > 0.001) return { ...q, rate: "By hand" };
             const rate = c.asks?.[q.item],
               full = rate !== undefined && sunk(c.id, q.item) > rate * 0.9995;
             return rate === undefined ? q : { ...q, set: full || rateText(q.item, rate), ...(!full && { rate: number(sunk(c.id, q.item)), held: `Only ${q.rate} is possible.` }) };
@@ -3386,6 +3407,73 @@ function itemEnds(p: Place, i: string, out: boolean) {
   return { ends, connect, rest: rest ? [rest] : [] };
 }
 /** An item of a blueprint, with the blueprints at the other end. One connection is on the line of the item, and more of them are below it. */
+/** A checkbox for a mix of several sources, and then the sliders for their shares: one for two of them, or one for each if there are more. */
+function mixFields(p: Place, item: string): Node[] {
+  const links = mixable(plan, sources, p, item),
+    set = p.mix?.[item],
+    all = links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0);
+  if (!links.length) return [];
+  // It starts with what the page chose, thus the box alone moves nothing.
+  const shares = set ?? Object.fromEntries(links.map((l) => [l.id, all > 1e-6 ? (result.flows[l.id] ?? 0) / all : 1 / links.length])),
+    name = (l: Plan["links"][number]) => {
+      const { source } = byId(l.from),
+        recipe = recipeOf(source);
+      return recipe ? shortName(recipe) : sourceOf(byId(l.from)).name;
+    },
+    part = (l: Plan["links"][number]) => el("span", {}, name(l), el("small", { className: "set" }, percent(shares[l.id]))),
+    slider = (l: Plan["links"][number]) => {
+      const before = p.mix,
+        input = el("input", {
+          type: "range",
+          id: `mix-${l.id}`,
+          min: "0",
+          max: "100",
+          step: "1",
+          value: String(shares[l.id] * 100),
+          ariaLabel: `Share of ${name(l)}`,
+          ariaValueText: percent(shares[l.id]),
+        }),
+        put = (mix: Place["mix"]) => {
+          const q = byId(p.id);
+          if (mix) q.mix = mix;
+          else delete q.mix;
+        },
+        mixed = () => ({ ...before, [item]: withShare(shares, l.id, +input.value / 100) });
+      input.oninput = () => {
+        sliding = input;
+        change(() => put(mixed()), false);
+      };
+      // One drag is one change to undo. It starts again from the mix before, so that the others make room for what is new.
+      input.onchange = () => {
+        sliding = undefined;
+        change(() => put(before), false);
+        change(() => put(mixed()));
+      };
+      return input;
+    };
+  const box = el("input", {
+    type: "checkbox",
+    id: `mix-${item}`,
+    checked: !!set,
+    onchange: () =>
+      change(() => {
+        const { [item]: _, ...rest } = byId(p.id).mix ?? {};
+        byId(p.id).mix = box.checked ? { ...rest, [item]: shares } : rest;
+      }),
+  });
+  return [
+    el(
+      "div",
+      { className: "mix", role: "group", ariaLabel: `Mix of ${itemName(item)}` },
+      el("label", { className: "check", title: "Choose how much comes from each. Without this, it is the way with the fewest machines" }, box, "Custom mix"),
+      ...(!set
+        ? []
+        : links.length === 2
+          ? [el("div", { className: "sides" }, ...links.map(part)), slider(links[1])]
+          : links.flatMap((l) => [el("div", { className: "sides" }, part(l)), slider(l)])),
+    ),
+  ];
+}
 function itemRow(p: Place, i: string, out: boolean, rate: number) {
   const { ends, connect, rest } = itemEnds(p, i, out),
     row = (left: Child[], right: string) => el("div", { className: "pair" }, el("span", { className: "goes" }, ...left), el("span", {}, right));
@@ -3394,6 +3482,7 @@ function itemRow(p: Place, i: string, out: boolean, rate: number) {
     {},
     row([el("span", {}, itemName(i)), ...(ends.length === 1 ? [ends[0].show] : ends.length ? [] : [connect])], rateText(i, rate)),
     ...(ends.length > 1 ? ends.map((e) => row([e.show], rateText(i, e.rate))) : []),
+    ...(out ? [] : mixFields(p, i)),
     // An output can go to as many others as the person wants.
     ...(out && ends.length ? [connect] : []),
     ...rest,
@@ -3470,7 +3559,8 @@ function sinkInputs(p: Place, items: string[]): Node[] {
   if (!items.length) return [];
   const fields = el("div", { className: "fields", id: "asks" });
   for (const item of items) {
-    const now = sunk(p.id, item),
+    const hand = handed(p.id, item) > 0.001,
+      now = hand ? handed(p.id, item) : sunk(p.id, item),
       set = p.asks?.[item],
       input = numberInput(
         `ask-${item}`,
@@ -3492,7 +3582,11 @@ function sinkInputs(p: Place, items: string[]): Node[] {
         const rate = result.flows[l.id] ?? 0;
         return { show: linkJoint(l, false), rate: rateText(item, rate), points: isStorage(p.source) || !rate || (single && links.length === 1) ? undefined : points(item, rate) };
       });
-    fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true), endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)])));
+    fields.append(
+      field(itemName(item), withUnit(input, unit(item).trim()), true),
+      ...(hand ? [el("p", { className: "soft" }, "Nothing brings it here, so put it in by hand.")] : []),
+      endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)])),
+    );
     if (set !== undefined && now < set * 0.9995)
       showError(
         input,

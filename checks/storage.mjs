@@ -118,6 +118,43 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
   const p = readPlan(JSON.stringify({ composer: 1, ...plan({ m: { of: INGOT }, c: box(), u: plates(40) }, lines) }));
   check(p.places[1].fills[INGOT] === 15, "a saved plan keeps what fills a container");
 }
+// Where nothing fills a container, the person does that by hand. Both ends of the connection then have the same rate.
+{
+  const byHand = (name, p, want, hand) => {
+    const s = carries(name, p, want);
+    for (const [id, rate] of Object.entries(hand)) check(Math.abs((s.needs[id]?.[INGOT] ?? 0) - rate) < 1e-3, `${name}: ${id} has ${s.needs[id]?.[INGOT]} by hand and not ${rate}`);
+    check(!Object.keys(s.runs).some((id) => id.startsWith("hand")), `${name}: a place that nobody made`);
+    return s;
+  };
+  const u = plates(40),
+    c = { of: STORAGE },
+    d = { of: STORAGE };
+  r = byHand("by hand", plan({ c, u }, ["c > u"]), [60], { c: 60, u: 0 });
+  check(!r.problems.some((q) => !q.tight), `by hand: ${r.problems.map((q) => q.text)}`);
+  byHand("by hand, through two", plan({ c, d, u }, ["c > d", "d > u"]), [60, 60], { c: 60, d: 0 });
+  byHand("by hand, in a circle", plan({ c, d, u }, ["c > d", "d > c", "d > u"]), [60, 0, 60], { c: 60, d: 0 });
+  byHand("a machine comes before the hand", plan({ m: { of: INGOT }, c, u }, ["c > u", "m > u"]), [0, 60], { c: 0 });
+  byHand("by hand, for one of two users", plan({ m: { of: INGOT }, c, u, v: plates(20) }, ["c > u", "c > v", "m > v"]), [60, 0, 30], { c: 60 });
+  // What comes by hand is no machine: the plan takes the same way as if nothing were connected there.
+  const BASIC = machineKey("Recipe_Alternate_IronIngot_Basic");
+  sources.set(BASIC, machineSource(BASIC));
+  const ore = plan({ c, a: { of: BASIC }, b: { of: INGOT }, u: plates(40) }, ["c > a of Desc_OreIron", "c > a of Desc_Stone", "c > b of Desc_OreIron", "a > u", "b > u"]);
+  check(Math.abs(work(ore, sources).runs.a - 1.2) < 1e-3, "by hand, the plan takes the fewest machines");
+  byHand("a depot asks for nothing by hand", plan({ c, d: { of: DEPOT } }, ["c > d"]), [0], { c: 0 });
+  byHand("a rate by hand", plan({ c, d: { of: DEPOT, asks: { [INGOT]: 45 } } }, ["c > d"]), [45], { c: 45 });
+  // An outpost with a rate lets no more in.
+  const site = plan({ c, u: { ...plates(40), in: "o" } }, ["c > u"], [{ id: "o", name: "Site", rates: { in: { [INGOT]: 30 } } }]);
+  byHand("by hand, into an outpost with a rate", site, [30], { c: 30 });
+  // Inside an outpost, it is what comes in.
+  const box = plan({ c: { ...c, in: "o" }, u: { ...u, in: "o" } }, ["c > u"], [{ id: "o", name: "Site" }]);
+  check(tradeOf(box, sources, work(box, sources), "o").in.get(INGOT) === 60, "an outpost says what it needs by hand");
+  // The other items in the container are in the way of what the person puts in.
+  r = byHand("by hand, beside another item", plan({ w: { of: "Desc_CopperIngot" }, c, u }, ["w > c of Desc_CopperIngot", "c > u"]), [30, 60], { c: 60 });
+  check(
+    r.problems.some((q) => q.place === "c" && q.text.includes("this one stops the others")),
+    `by hand, beside another item: ${r.problems.map((q) => q.text)}`,
+  );
+}
 // A depot takes no more than it uploads.
 {
   const slow = (rate, ...rest) => Object.assign(plan(...rest), { upload: rate }),
@@ -180,9 +217,6 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
   carries("two that fill it", p, [30, 30, 60]);
 }
 carries("beside it", plan({ m: { of: INGOT }, c: { of: STORAGE }, u: plates(20), v: plates(20) }, ["m > c", "m > u", "c > v"]), [30, 30, 30], { m: 2 });
-// Without anything that fills it, what comes out is from outside the plan.
-r = carries("nothing fills it", plan({ c: { of: STORAGE }, u: plates(20) }, ["c > u"]), [0]);
-check(Math.abs(r.needs.u[INGOT] - 30) < 0.01, "what nothing brings comes from outside");
 // A loop of containers does not stop the page.
 carries("a loop", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: STORAGE }, u: plates(20) }, ["m > c", "c > d", "d > c", "d > u"]), [30, 30, 0, 30]);
 {

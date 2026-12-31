@@ -21,7 +21,8 @@ import {
 } from "satisfactory-blueprint-viewer/plan";
 import { gatesIn, hasRate, solverGates, type Gate } from "./gates.ts";
 import { recipeOf } from "./machines.ts";
-import { pastStorage, type Held, type Past } from "./through.ts";
+import { mendMixes, mixesOf } from "./mix.ts";
+import { HANDFUL, pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
 import { pipesFor } from "./wells.ts";
 import { DEPOT_NAME, asksOf, isSink, isStorage, passesOn, sinkWithRoom, sinksIt, storedAt, sunkAt, uploadOf, whyNotSunk } from "./sinks.ts";
@@ -90,6 +91,8 @@ export interface Place {
   asks?: Record<string, number>;
   /** Only for a container: how much of an item it keeps in a minute to fill up, on top of what goes on. */
   fills?: Record<string, number>;
+  /** For an input with several connections: the share that each one brings, by its id. All shares of an item together are 1 (mix.ts). */
+  mix?: Record<string, Record<string, number>>;
   /** Only for a sink: how many points it asks for in a minute (asksOf in sinks.ts). */
   points?: number;
 }
@@ -221,11 +224,11 @@ export function work(real: Plan, sources: Sources): Result {
   // What a container asks for is all that comes to it. Thus the part that it keeps is known only after the others have theirs.
   const slow = new Map<string, Goal>(),
     solveIt = () => {
-      const r = solved(real, first, sources, slow);
+      const r = solved(real, first, slow);
       if (!first.held.length) return r;
       // What fills another container can bring a user its items on another way. A container keeps nothing for that.
-      const bare = first.fills.length ? solved(real, first, sources, slow, false).flows : r.flows;
-      return solved(real, pastStorage(real, sources, r.flows, bare), sources, slow);
+      const bare = first.fills.length ? solved(real, first, slow, false).flows : r.flows;
+      return solved(real, pastStorage(real, sources, r.flows, bare), slow);
     };
   let r = solveIt();
   // A machine that only a depot takes from makes no more than that uploads, if the person set no output.
@@ -236,11 +239,18 @@ export function work(real: Plan, sources: Sources): Result {
   }
   if (slow.size) r = solveIt();
   for (const id of first.fills) (delete r.flows[id], delete r.full[id]);
+  // What the person puts in a container comes from outside the plan.
+  for (const { id, place, item } of first.hands) {
+    const rate = r.runs[id] * HANDFUL;
+    if (rate > 1e-6) r.needs[place] = { ...r.needs[place], [item]: rate };
+    for (const all of [r.runs, r.copies, r.load, r.spare, r.needs, r.reached]) delete all[id];
+  }
   return r;
 }
 /** Solve a plan where the containers are only at the ends, and put what goes through them back. */
-function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal>, filling = true): Result & { over: ReturnType<typeof limitDepots> } {
+function solved(real: Plan, past: Past, slow: Map<string, Goal>, filling = true): Result & { over: ReturnType<typeof limitDepots> } {
   let { plan } = past;
+  const sources = past.sources;
   const places = plan.places.filter((p) => sources.has(p.source)),
     gates = gatesIn(plan),
     /** If a connection goes out of the outpost of a rate. */
@@ -299,6 +309,7 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
     /** What each sink or storage asks for is an end of its own, which needs all of it. */
     asks = places.flatMap((p) => Object.entries(asksOf(plan, p) ?? {}).map(([item, rate]) => ({ id: `ask ${p.id} ${item}`, place: p.id, item, rate }))),
     caps = [...extra.caps, ...past.caps],
+    mixes = mixesOf(places, plan.links),
     links = [...plan.links.map((l) => ({ ...l, to: asks.find((q) => q.place === l.to && q.item === l.item)?.id ?? l.to, first: early.has(l.id) })), ...extra.links],
     all = [...stops, ...extra.stops, ...asks.map(({ id, item, rate }) => ({ id, piece: { net: { [item]: -rate, [id]: rate } }, goal: { item: id, rate } }))],
     /** Who gets an item that a place has left over. */
@@ -321,6 +332,7 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
         }),
         links,
         caps,
+        mixes,
       ),
     s = start(ranked ? free : new Set()),
     // Where a set output also goes to a sink, or out of an outpost, it makes all of that output, after the ends of the plan have what they get without that.
@@ -344,6 +356,7 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
         }),
         links,
         caps,
+        mixes,
       );
     Object.assign(s, { runs, flows, needs, spare });
   };
@@ -442,7 +455,7 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
   // All nodes that the person has come first, and then the clock speed.
   const copies = Object.fromEntries(places.map((p) => [p.id, copiesOf(s.runs[p.id], { clock: clock(p), have: p.limit })])),
     asked = new Map(all.map((q) => [q.id, q.goal?.rate ?? 0])),
-    low = shortfalls(all, links, s, caps).map(({ id, by }): Short & { needs: Map<string, number> } => {
+    low = shortfalls(all, links, s, caps, mixes).map(({ id, by }): Short & { needs: Map<string, number> } => {
       const rate = asked.get(id)!;
       return {
         id,
@@ -582,7 +595,8 @@ function solved(real: Plan, past: Past, sources: Sources, slow: Map<string, Goal
   /** What already stops its belt, as "place item". */
   const stuck = new Set<string>();
   for (const { place, item, rate } of past.held) {
-    const comes = plan.links.reduce((sum, l) => sum + (l.to === place && l.item === item ? (s.flows[l.id] ?? 0) : 0), 0);
+    const byHand = past.hands.find((h) => h.place === place && h.item === item),
+      comes = plan.links.reduce((sum, l) => sum + (l.to === place && l.item === item ? (s.flows[l.id] ?? 0) : 0), (byHand ? s.runs[byHand.id] : 0) * HANDFUL);
     if (comes > rate * 0.999) continue;
     const it = low.find((q) => q.id === asks.find((a) => a.place === place && a.item === item)?.id),
       why = it ? reasons(it) : [];
@@ -835,11 +849,14 @@ export function giveWork(plan: Plan, sources: Sources) {
   for (const p of plan.places) {
     if (p.points && !plan.links.some((l) => l.to === p.id)) delete p.points;
     for (const key of ["asks", "fills"] as const) {
-      const some = Object.entries(p[key] ?? {}).filter(([i]) => plan.links.some((l) => l.to === p.id && l.item === i));
+      // What nothing brings to a container, the person puts in by hand. That can have a rate too.
+      const byHand = key === "asks" && passesOn(p.source),
+        some = Object.entries(p[key] ?? {}).filter(([i]) => plan.links.some((l) => l.item === i && (l.to === p.id || (byHand && l.from === p.id))));
       if (some.length) p[key] = Object.fromEntries(some);
       else delete p[key];
     }
   }
+  mendMixes(plan, sources);
   const old = new Map(plan.places.map((p) => [p.id, p.goal])),
     /** The page keeps the item, if the blueprint still makes it. A number in a plan from before stays only where the factory would change without it. */
     workOf = (p: Place, s: Source, item: string): Place["goal"] => {

@@ -1,0 +1,41 @@
+// How several sources share what one input takes. Without a mix, the solver takes those that need the fewest machines.
+import type { Mix } from "satisfactory-blueprint-viewer/plan";
+import { goesFirst, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
+import { isSink } from "./sinks.ts";
+import { stepsOf } from "./through.ts";
+
+/** The connections that a person can mix at an input. Where one of them has to go first, such as water that comes back, there is nothing to choose. */
+export function mixable(plan: Plan, sources: Sources, p: Place, item: string): Joint[] {
+  const links = plan.links.filter((l) => l.to === p.id && l.item === item);
+  if (links.length < 2 || isSink(sources.get(p.source))) return [];
+  const first = goesFirst(plan, sources);
+  return links.some((l) => first.has(l.id)) ? [] : links;
+}
+const sumOf = (shares: Record<string, number>) => Object.values(shares).reduce((a, b) => a + b, 0);
+
+/** Set the share of one connection. The others keep their shares of the rest. */
+export function withShare(now: Record<string, number>, id: string, share: number): Record<string, number> {
+  const { [id]: _, ...others } = now,
+    all = sumOf(others),
+    count = Object.keys(others).length;
+  return { ...Object.fromEntries(Object.entries(others).map(([k, v]) => [k, (1 - share) * (all > 0 ? v / all : 1 / count)])), [id]: share };
+}
+/** Keep only the mixes that the connections still permit. A new connection brings nothing until the person gives it a share. */
+export function mendMixes(plan: Plan, sources: Sources) {
+  for (const p of plan.places) {
+    const mixes = Object.entries(p.mix ?? {}).flatMap(([item, shares]) => {
+      const now = Object.fromEntries(mixable(plan, sources, p, item).map((l) => [l.id, shares[l.id] ?? 0])),
+        all = sumOf(now);
+      return all > 0 ? [[item, Object.fromEntries(Object.entries(now).map(([id, v]) => [id, v / all]))]] : [];
+    });
+    if (mixes.length) p.mix = Object.fromEntries(mixes);
+    else delete p.mix;
+  }
+}
+/** The mixes for the solver. links are its own connections: one of the person can be several there, through containers. */
+export const mixesOf = (places: Place[], links: Joint[]): Mix[] =>
+  places.flatMap((p) =>
+    Object.values(p.mix ?? {}).map((shares) => ({
+      parts: Object.entries(shares).map(([id, share]) => ({ share, links: links.filter((l) => l.to === p.id && stepsOf(l).at(-1)!.id === id).map((l) => l.id) })),
+    })),
+  );
