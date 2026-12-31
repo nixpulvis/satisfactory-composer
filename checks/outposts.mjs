@@ -27,7 +27,8 @@ import {
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { connect, dropRates, fill, giveWork, makersOf, newId, work } from "../src/plan.ts";
 import { setRate } from "../src/gates.ts";
-import { DEPOT, SINK, STORAGE, isSink, sinkSource, storageSource } from "../src/sinks.ts";
+import { junctionSource } from "../src/junctions.ts";
+import { DEPOT, MERGER, SINK, SPLITTER, STORAGE, isSink, sinkSource, storageSource } from "../src/sinks.ts";
 import { space } from "../src/stack.ts";
 import { reflow } from "../src/reflow.ts";
 import { check, finish, looks } from "./looks.mjs";
@@ -323,6 +324,40 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   delete smelter.goal;
   connect(p, sources, smelter, put(kind, { id: "twin", in: o.id }), INGOT);
   look("two share it", [10, 10], 20);
+}
+// The same past containers, mergers and splitters: the sink gets the rate, and nothing makes more than that.
+{
+  const INGOT = "Desc_IronIngot",
+    sources = new Map([...all, [SINK, sinkSource()], [STORAGE, storageSource()], ...[MERGER, SPLITTER].map((key) => [key, junctionSource(key)])]),
+    smelter = makersOf(INGOT, all.values())[0].key,
+    makes = sources.get(smelter).piece.net[INGOT],
+    IN = "o",
+    look = (what, places, links, outposts = [{ id: IN, name: "Site", rates: { in: { [INGOT]: 15 } } }], rate = 15) => {
+      const p = {
+        outposts,
+        places: Object.entries(places).map(([id, [source, level]]) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...(level && { in: level }) })),
+        links: links.map((l) => ({ id: l, from: l.split(" ")[0], fromPort: "", to: l.split(" ")[1], toPort: "", item: INGOT })),
+      };
+      giveWork(p, sources);
+      const r = work(p, sources),
+        made = p.places.reduce((sum, q) => sum + (q.source === smelter ? r.runs[q.id] * makes : 0), 0),
+        got = p.links.reduce((sum, l) => sum + (places[l.to][0] === SINK ? r.flows[l.id] : 0), 0);
+      check(
+        Math.abs(made - rate) < 1e-3 && Math.abs(got - rate) < 1e-3 && !r.problems.some((q) => !q.tight),
+        `${what}: ${made} made and ${got} sunk, and not ${rate}: ${r.problems.map((q) => q.text)}`,
+      );
+    };
+  look("a merger in the outpost", { a: [smelter], b: [smelter], m: [MERGER, IN], s: [SINK, IN] }, ["a m", "b m", "m s"]);
+  look("a merger outside", { a: [smelter], b: [smelter], m: [MERGER], s: [SINK, IN] }, ["a m", "b m", "m s"]);
+  look("a splitter", { a: [smelter], m: [SPLITTER, IN], s: [SINK, IN], t: [SINK, IN] }, ["a m", "m s", "m t"]);
+  look("a container", { a: [smelter], c: [STORAGE, IN], s: [SINK, IN] }, ["a c", "c s"]);
+  look("a container outside", { a: [smelter], c: [STORAGE], s: [SINK, IN] }, ["a c", "c s"]);
+  look("a container for a sink outside", { a: [smelter], c: [STORAGE, IN], s: [SINK] }, ["a c", "c s"]);
+  const nested = [
+    { id: "out", name: "Outer", rates: { in: { [INGOT]: 10 } } },
+    { id: IN, name: "Site", in: "out", rates: { in: { [INGOT]: 15 } } },
+  ];
+  look("an outpost in another one", { a: [smelter], s: [SINK, IN] }, ["a s"], nested, 10);
 }
 // The rates of what goes in and out of an outpost.
 {

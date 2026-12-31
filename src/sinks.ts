@@ -202,31 +202,52 @@ function holds(plan: Pick<Plan, "outposts">, outpost: string, level: Place["in"]
   return false;
 }
 /**
- * What the input rates of the outposts around a sink bring to it. Where all that comes in of an item goes to sinks, they ask for the rate, as a machine
- * there would use all of it, and those without a rate of their own share it. Nothing for an item that a machine in the outpost takes too.
+ * What the input rates of outposts bring to a sink. Where all that comes in of an item goes to sinks, also past containers, mergers and splitters, they
+ * ask for the rate, as a machine there would use all of it, and those without a rate of their own share it. Nothing for an item that a machine takes too.
  */
 function broughtIn(plan: Plan, p: Place): Record<string, number> {
-  const rated = (plan.outposts ?? []).filter((o) => o.rates?.in && holds(plan, o.id, p.in)),
-    levelOf = (id: string) => plan.places.find((q) => q.id === id)?.in,
-    isEnd = (id: string) => {
-      const source = plan.places.find((q) => q.id === id)?.source;
-      return (source === SINK || isStorage(source)) && !plan.links.some((l) => l.from === id);
+  const rated = (plan.outposts ?? []).filter((o) => o.rates?.in);
+  if (!rated.length || plan.asked) return {};
+  const placeOf = (id: string) => plan.places.find((q) => q.id === id),
+    isEnd = (q?: Place) => !!q && (q.source === SINK || isStorage(q.source)),
+    /** The sinks that get all of an item that comes in, or nothing if something else has a part in it. */
+    endsIn = (outpost: string, item: string): Place[] | undefined => {
+      const own = plan.links.filter((l) => l.item === item),
+        enters = (l: Plan["links"][number]) => !holds(plan, outpost, placeOf(l.from)?.in) && holds(plan, outpost, placeOf(l.to)?.in),
+        reached = new Set(own.filter(enters).map((l) => l.to)),
+        ends: Place[] = [];
+      for (const id of reached) {
+        const q = placeOf(id),
+          on = own.filter((l) => l.from === id);
+        if (!q || (on.length ? !passesOn(q.source) || q.asks?.[item] || q.fills?.[item] : !isEnd(q)) || q.sends?.[item]) return;
+        if (!on.length) ends.push(q);
+        for (const l of on) reached.add(l.to);
+      }
+      // What something else brings there too is not in the rate.
+      return own.every((l) => !reached.has(l.to) || reached.has(l.from) || enters(l)) ? ends : undefined;
     };
   return Object.fromEntries(
-    (rated.length ? sunkAt(plan, p.id) : []).flatMap((item) => {
+    sunkAt(plan, p.id).flatMap((item) => {
       const parts = rated.flatMap((o) => {
         const rate = o.rates!.in![item],
-          into = plan.links.filter((l) => l.item === item && holds(plan, o.id, levelOf(l.to)));
-        // Something in the outpost that brings the item too is not in the rate.
-        if (!rate || into.some((l) => holds(plan, o.id, levelOf(l.from)) || !isEnd(l.to))) return [];
-        const ends = [...new Set(into.map((l) => l.to))].map((id) => plan.places.find((q) => q.id === id)!),
-          free = ends.filter((q) => !q.asks?.[item] && !q.points),
+          ends = rate ? endsIn(o.id, item) : undefined;
+        if (!ends) return [];
+        const free = ends.filter((q) => !q.asks?.[item] && !q.points),
           left = rate - ends.reduce((sum, q) => sum + (q.asks?.[item] ?? 0), 0);
-        return free.includes(p) && left > 1e-6 ? [left / free.length] : [];
+        return free.some((q) => q.id === p.id) && left > 1e-6 ? [left / free.length] : [];
       });
       return parts.length ? [[item, Math.min(...parts)]] : [];
     }),
   );
+}
+/** The same plan, where the sinks have what the input rates bring to them as rates of their own. The solver takes containers away, and then nobody can tell. */
+export function withBroughtIn(plan: Plan): Plan {
+  if (!plan.outposts?.some((o) => o.rates?.in)) return plan;
+  const placed = plan.places.map((p) => {
+    const more = p.points ? {} : broughtIn(plan, p);
+    return Object.keys(more).length ? { ...p, asks: { ...more, ...p.asks } } : p;
+  });
+  return { ...plan, places: placed, asked: true };
 }
 /**
  * How much of each item a sink or a storage asks for in a minute: the rates that the person set. If the person set points, the items without a rate

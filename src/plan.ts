@@ -29,6 +29,7 @@ import { mineOf } from "./mines.ts";
 import {
   DEPOT_NAME,
   asksOf,
+  withBroughtIn,
   isJunction,
   isSink,
   isStorage,
@@ -179,6 +180,8 @@ export interface Plan {
   spread?: number;
   /** How much each Dimensional Depot uploads in a minute: a step of UPLOADS in sinks.ts, by the research of the person. */
   upload?: number;
+  /** Only in the solver: the sinks have what the input rates of the outposts bring as rates of their own (withBroughtIn in sinks.ts). */
+  asked?: boolean;
 }
 export type Sources = Map<string, Source>;
 
@@ -261,8 +264,9 @@ export const rateOf = ({ piece }: Source, item: string): number => tradeIn(piece
 
 /** For the solver, power is an item as each other. */
 const pieceIn = ({ piece }: Source): Piece => (piece.production > 0 ? { ...piece, net: tradeIn(piece) } : piece);
-export function work(real: Plan, sources: Sources): Result {
-  const flat = pastJunctions(real, sources),
+export function work(plan: Plan, sources: Sources): Result {
+  const real = withBroughtIn(plan),
+    flat = pastJunctions(real, sources),
     first = pastStorage(flat.plan, sources);
   // What a container asks for is all that comes to it. Thus the part that it keeps is known only after the others have theirs.
   const slow = new Map<string, Goal>(),
