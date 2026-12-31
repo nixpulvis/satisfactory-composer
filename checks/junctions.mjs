@@ -453,14 +453,14 @@ carries(
   }
   lies("old silica first", p);
   // In a merger, or with the same priority, new silica can fill the belt. One press puts the old one first.
-  const alone = /^Refinery: Alumina Solution has Silica left over\..*Priority/i;
+  const alone = /^Other Silica can block/;
   for (const [text, p] of [
     ["a merger", silica(MERGER)],
     ["the same priority", silica(PRIORITY, 0, 0)],
     ["both high", silica(PRIORITY, 2, 2)],
   ]) {
     // prettier-ignore
-    const { problems } = carries(`old silica in ${text}`, p, [240, 360, 100, 200, 300], "Refinery: Alumina Solution has Silica left over"),
+    const { problems } = carries(`old silica in ${text}`, p, [240, 360, 100, 200, 300], "Other Silica can block Refinery: Alumina Solution."),
       { first } = problems.find((q) => alone.test(q.text)) ?? {};
     check(first?.join() === p.links.find((l) => l.from === "r" && l.to === "m").id, `old silica in ${text}: ${first}`);
     putFirst(p, at(p, "m"), first ?? []);

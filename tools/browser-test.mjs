@@ -2981,19 +2981,19 @@ await Promise.all([
         .locator(".name")
         .click({ button: "right" });
       if (!merged) {
-        check("priority: the page says what goes in first", /A Priority Merger joins them, and what comes from Refinery: Alumina Solution goes in first/.test(await details()));
+        check("priority: the page says what goes in first", /Refinery: Alumina Solution has priority\./.test(await details()));
         const space = await page
-          .locator("#chosen p", { hasText: "joins them" })
+          .locator("#chosen p", { hasText: "has priority" })
           .evaluate((e) => e.getBoundingClientRect().top - e.previousElementSibling.getBoundingClientRect().bottom);
         return check(`priority: the text has room above it: ${space} px`, space >= 6);
       }
-      check("priority: a merger where something left over can wait", /Refinery: Alumina Solution has Silica left over/.test(await details()));
+      check("priority: a merger where something left over can wait", /Other Silica can block Refinery: Alumina Solution/.test(await details()));
       await page.locator("#chosen").getByRole("button", { name: "Use a Priority Merger" }).click();
       await placed(page);
       const { places, links } = await saved(),
         { source, priorities } = places.find((p) => p.id === "merger");
       check("priority: one press puts it first", source === "priority merger" && Object.values(priorities).join() === "2" && links.length === 5);
-      check("priority: then nothing waits", /High/.test(await page.locator(".card", { hasText: "Priority Merger" }).innerText()) && !/left over/.test(await details()));
+      check("priority: then nothing waits", /High/.test(await page.locator(".card", { hasText: "Priority Merger" }).innerText()) && !/can block/.test(await details()));
     });
   }),
   // The splitters and containers first, and what comes there later.

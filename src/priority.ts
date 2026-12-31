@@ -109,9 +109,7 @@ export function mergerProblems(plan: Plan, sources: Sources, flows: Record<strin
         return [
           {
             place: p.id,
-            text: `${name} has ${itemName(item)} left over. If the other ${itemName(item)} fills the belt, this has to wait, and then ${name} stops. ${
-              p.source === PRIORITY ? "Give it a higher priority than the others." : "A Priority Merger can let it in first."
-            }`,
+            text: `Other ${itemName(item)} can block ${name}.`,
             first: into.filter((b) => b.onlyLeft).flatMap((b) => b.links.map((l) => l.id)),
           },
         ];

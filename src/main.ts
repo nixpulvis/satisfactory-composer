@@ -3184,7 +3184,7 @@ const warnings = (l: Result["problems"]) =>
     if (place && first)
       w.append(
         " ",
-        button(byId(place).source === PRIORITY ? "Let it in first" : "Use a Priority Merger", () => change(() => void (storage(PRIORITY) && putFirst(plan, byId(place), first)))),
+        button(byId(place).source === PRIORITY ? "Give it priority" : "Use a Priority Merger", () => change(() => void (storage(PRIORITY) && putFirst(plan, byId(place), first)))),
       );
     return w;
   });
@@ -3668,7 +3668,7 @@ function firstNote(p: Place, i: string): Node[] {
     meet = joins.find((j) => own.some((l) => j.first.includes(l.id)) && own.some((l) => j.rest.includes(l.id)));
   if (!meet) return [];
   const names = [...new Set(own.filter((l) => meet.first.includes(l.id)).map((l) => nameOf(l.from)))];
-  return [el("p", { className: "soft" }, `A ${meet.pipe ? "priority junction" : "Priority Merger"} joins them, and what comes from ${names.join(" and ")} goes in first.`)];
+  return [el("p", { className: "soft" }, `${names.join(" and ")} ${names.length > 1 ? "have" : "has"} priority.`)];
 }
 function itemRow(p: Place, i: string, out: boolean, rate: number) {
   const { ends, connect, rest } = itemEnds(p, i, out),
