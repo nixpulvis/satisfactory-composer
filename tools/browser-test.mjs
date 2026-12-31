@@ -1243,6 +1243,36 @@ await Promise.all([
     await page.click("#close");
     check("choose: no button after the numbers of the plan", !(await shows()) && !(await more.isVisible()));
   }),
+  visit("choose all", "", { width: 1400, height: 900 }, async (page) => {
+    await page.click("#example");
+    await placed(page);
+    const on = () => page.locator(".card.on").count(),
+      all = () => page.locator(".card:not(.gate)").count(),
+      marked = () => page.evaluate(() => getSelection().toString()),
+      saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.length),
+      cards = await all(),
+      places = await saved();
+    await page.keyboard.press("Control+a");
+    check(`choose all: Ctrl+A chooses all ${cards} cards`, cards === 9 && (await on()) === cards && (await page.locator("#more").innerText()).includes(`${cards} chosen`));
+    check("choose all: it marks no text and opens no details", !(await marked()) && !(await showsDetails(page)));
+    // In a field, the keys are for the text.
+    await page.keyboard.press("Escape");
+    await page.click("#add");
+    await page.keyboard.type("cpt");
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("x");
+    check("choose all: a field takes the keys itself", (await page.locator(".chooser input").first().inputValue()) === "x" && !(await on()));
+    await page.keyboard.press("Escape");
+    // An open outpost: only what is in it, and not its input and output.
+    await page.locator(".card.outpost .name").dblclick();
+    await page.locator(".card.gate").first().waitFor();
+    const inside = await all();
+    await page.keyboard.press("Control+a");
+    check(`choose all: only the ${inside} in an open outpost`, inside > 1 && inside < cards && (await on()) === inside && !(await page.locator(".card.gate.on").count()));
+    await page.keyboard.press("Delete");
+    await placed(page);
+    check("choose all: Del removes them, and nothing else", !(await all()) && (await saved()) === places - inside);
+  }),
   visit("choose in 3D", "", { width: 1400, height: 900 }, async (page) => {
     await page.click("#example");
     await placed(page);
