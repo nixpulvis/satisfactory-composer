@@ -2807,8 +2807,9 @@ function wayDetails(): Node[] {
         : [el("p", { className: "soft" }, `${title(b.from)} to ${title(b.to)}`)]),
       // It has no belt before something outside takes it.
       ...(links.length ? [el("div", { className: "fields" }, field("Goes on", select, true))] : []),
-      ...partLists([], own),
     ];
+  if (now === "resource" && all.some((w) => !w.resourceLine))
+    parts.push(el("p", { className: "warn" }, "The two are too near for a resource line. Drag one of them away in the 3D view."));
   const meet = joins.find((j) => own.some((l) => j.first.includes(l.id) || j.rest.includes(l.id)));
   if (meet) {
     const first = own.some((l) => meet.first.includes(l.id));
@@ -2826,9 +2827,9 @@ function wayDetails(): Node[] {
   const passed = sorters.filter((q) => q.branches.some((o) => own.some((l) => o.links.includes(l.id))));
   // The settings of each splitter that this connection goes through, from its start to its end.
   for (const { type, branches } of passed) parts.push(el("h3", {}, type), ul(branches.map((o) => [endsOf(o), rulesText(o)])));
+  // As in the other details, what to build comes after what the person decides.
+  parts.push(...partLists([], own));
   for (const s of linesUsed) parts.push(fold("Resource line parts", ul(resourceLineParts(s))));
-  if (now === "resource" && all.some((w) => !w.resourceLine))
-    parts.push(el("p", { className: "warn" }, "The two are too near for a resource line. Drag one of them away in the 3D view."));
   parts.push(
     el(
       "div",
@@ -3109,8 +3110,7 @@ function severalDetails(): Node[] {
     ...(places.length ? [sizeText(places)] : []),
     ...tabbed(
       [
-        ...sharedClock(places),
-        ...tradeLists(tradeOf(plan, sources, result, new Set(places.map((p) => p.id))), places),
+        ...tradeLists(tradeOf(plan, sources, result, new Set(places.map((p) => p.id))), places, sharedClock(places)),
         ...constraints(
           places,
           many.flatMap((id) => (outpostOf(plan, id) ? [outpostOf(plan, id)!, ...outpostsIn(plan, id)] : [])),
@@ -3226,6 +3226,7 @@ function outpostDetails(o: Outpost): Node[] {
         ...rateFields(o, false),
         // Its own rates are above.
         ...constraints(places, outpostsIn(plan, o.id)),
+        el("div", { id: "layout" }, el("h3", {}, "Layout"), el("div", { className: "fields" }, whereSelect([o.id], o.in))),
         el(
           "div",
           { className: "actions" },
@@ -3234,7 +3235,6 @@ function outpostDetails(o: Outpost): Node[] {
           copyButton(),
           keyed("Remove", "Del", () => removeAll([o.id]), { title: "This removes the blueprints in it too." }),
         ),
-        el("div", { className: "fields" }, whereSelect([o.id], o.in)),
         button("Take apart", () => change(() => dissolve(plan, o.id)), { className: "quiet", title: "Remove the outpost, but keep the blueprints" }),
       ],
       buildFor(places),
@@ -3304,10 +3304,9 @@ function outpostEnds(o: Outpost, item: string, out: boolean) {
     ...(out || !all.length ? [connectButton({ id: o.id, item, out }, all.length > 0)] : []),
   );
 }
-/** An item of a blueprint, with the blueprints at the other end. One connection is on the line of the item, and more of them are below it. */
-function itemRow(p: Place, i: string, out: boolean, rate: number) {
+/** What an item of a blueprint is connected to, the button for one more, and the button that sinks what is left. */
+function itemEnds(p: Place, i: string, out: boolean) {
   const links = plan.links.filter((l) => (out ? l.from : l.to) === p.id && l.item === i),
-    row = (left: Child[], right: string) => el("div", { className: "pair" }, el("span", { className: "goes" }, ...left), el("span", {}, right)),
     connect = connectButton({ id: p.id, item: i, out }, links.length > 0),
     // Something is left, and it is not what the blueprint is for.
     // What goes to the output of an outpost where nothing is connected yet.
@@ -3336,14 +3335,20 @@ function itemRow(p: Place, i: string, out: boolean, rate: number) {
       sinkPoints(i) &&
       (links.length || i !== mainItem(sourceOf(p))) &&
       button(`Sink the ${links.length ? `other ${number(left)}${unit(i)}` : "rest"}`, () => sinkRest(p, i, left), { className: "quiet" });
+  return { ends, connect, rest: rest ? [rest] : [] };
+}
+/** An item of a blueprint, with the blueprints at the other end. One connection is on the line of the item, and more of them are below it. */
+function itemRow(p: Place, i: string, out: boolean, rate: number) {
+  const { ends, connect, rest } = itemEnds(p, i, out),
+    row = (left: Child[], right: string) => el("div", { className: "pair" }, el("span", { className: "goes" }, ...left), el("span", {}, right));
   return el(
     "li",
     {},
-    row([el("span", {}, itemName(i)), ...(ends.length === 1 ? [ends[0].show] : ends.length || i === POWER ? [] : [connect])], rateText(i, rate)),
+    row([el("span", {}, itemName(i)), ...(ends.length === 1 ? [ends[0].show] : ends.length ? [] : [connect])], rateText(i, rate)),
     ...(ends.length > 1 ? ends.map((e) => row([e.show], rateText(i, e.rate))) : []),
     // An output can go to as many others as the person wants.
     ...(out && ends.length ? [connect] : []),
-    ...(rest ? [rest] : []),
+    ...rest,
   );
 }
 /** The person puts a place somewhere. All others stay where they are, thus they need their places first. */
@@ -3419,11 +3424,12 @@ function sinkInputs(p: Place, items: string[]): Node[] {
           props: { placeholder: number(now), title: "How much it asks for. Leave it empty to take only what the others leave over." },
         },
       );
-    const ends = plan.links
-      .filter((l) => l.to === p.id && l.item === item)
-      .map((l) => {
+    const links = plan.links.filter((l) => l.to === p.id && l.item === item),
+      // The field of the points has them already.
+      single = items.length === 1,
+      ends = links.map((l) => {
         const rate = result.flows[l.id] ?? 0;
-        return { show: linkJoint(l, false), rate: rateText(item, rate), points: isStorage(p.source) || !rate ? undefined : points(item, rate) };
+        return { show: linkJoint(l, false), rate: rateText(item, rate), points: isStorage(p.source) || !rate || (single && links.length === 1) ? undefined : points(item, rate) };
       });
     fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true), endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)])));
     if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is possible.`);
@@ -3497,20 +3503,21 @@ function industrialBox(p: Place): Node {
 function sinkDetails(p: Place): Node[] {
   const s = sourceOf(p),
     items = itemsAt(p),
-    stores = isStorage(p.source);
+    stores = isStorage(p.source),
+    all = sunk(p.id),
+    // The fields below have the points, and the rate of a single item.
+    size = [
+      ...(items.length && all > 0.001 ? [] : [sinkText(p.id)]),
+      ...(items.length > 1 ? [counted(items.length, "item"), ...(all > 0.001 ? [`${number(all)}/min`] : [])] : []),
+      ...(items.length && !stores ? [`${number(result.load[p.id].power)} MW`] : []),
+    ].join(", ");
   return [
     el("h2", {}, s.name),
-    el("p", { className: "soft" }, sinkText(p.id)),
-    el(
-      "p",
-      { className: "soft" },
-      items.length
-        ? `${stores ? counted(items.length, "item") : `${number(sunk(p.id))}/min, ${number(result.load[p.id].power)} MW`}`
-        : `Drag an output here. It takes what the other connections leave over, or a rate that you set.`,
-    ),
+    ...(size ? [el("p", { className: "soft" }, size)] : []),
+    ...(items.length ? [] : [el("p", { className: "soft" }, "Drag an output here. It takes what the other connections leave over, or a rate that you set.")]),
+    ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(p.source === DEPOT ? [depotSpeed(items)] : []),
     ...(passesOn(p.source) ? [industrialBox(p)] : []),
-    ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(passesOn(p.source) && items.length
       ? [el("h3", {}, "Outputs"), el("ul", { className: "items", id: "sent" }, ...items.map((item) => itemRow(p, item, true, sentFrom(p.id, item))))]
       : []),
@@ -3723,38 +3730,26 @@ function placeDetails(p: Place): Node[] {
     made = Object.keys(tradeIn(s.piece)).filter((i) => rateOf(s, i) > 0),
     fuels = raw.has(baseOf(p.source)) ? fuelsOf(raw.get(baseOf(p.source))!) : [],
     needed = Object.keys(s.piece.net).filter((i) => s.piece.net[i] < 0),
-    { machines, power, makes } = result.load[p.id],
-    size = [...(m || recipe || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${number(power)} MW`] : []), ...(makes ? [`makes ${number(makes)} MW`] : [])].join(
-      ", ",
-    ),
+    { machines, power } = result.load[p.id],
+    // What generators make is at Outputs.
+    size = [...(m || recipe || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${number(power)} MW`] : [])].join(", "),
+    text = copies ? size : made.length ? "Not used" : "Makes nothing",
     head: Node[] = [
       placeTitle(p),
-      el(
-        "p",
-        { className: "soft" },
-        // The count and the clock speed are in the fields.
-        copies ? size : made.length ? "Not used" : "Makes nothing",
-      ),
+      // The count and the clock speed are in the fields.
+      ...(text ? [el("p", { className: "soft" }, text)] : []),
       // What a limit holds back shows at the fields.
       ...warnings(result.problems.filter((q) => q.place === p.id && !q.short)),
     ];
   if (!copies && !made.length) head.push(el("p", { className: "soft" }, "It has no machine with a recipe, thus it does not count in the numbers."));
 
-  // What it must make, and how many there can be.
+  // What it is, what it must make, and how many there can be.
   const item = p.goal?.item ?? made[0],
-    fields = el("div", { className: "fields" }, ...(recipe ? [recipeField(p, recipe)] : []), ...(fuels.length > 1 ? [fuelField(p, fuels)] : []));
-  let which: HTMLSelectElement | undefined;
-  if (made.length > 1) {
-    which = el(
-      "select",
-      { id: "goal-item", onchange: () => p.goal && change(() => Object.assign(p.goal!, { item: which!.value, ...(p.goal!.auto && { rate: rateOf(s, which!.value) }) })) },
-      ...made.map((i) => el("option", { value: i, selected: i === item }, itemName(i))),
-    );
-    fields.append(field("Item", which, true));
-  }
+    kind = [...(recipe ? [recipeField(p, recipe)] : []), ...(fuels.length > 1 ? [fuelField(p, fuels)] : []), ...(m ? mineFields(p, m) : [])];
   // Without a number of the person, the field shows what it makes for the others.
   const feeds = feedsOthers(plan, sources, p.id),
-    amount = rateOf(s, item) * (result.runs[p.id] ?? 0),
+    rateNow = (i: string) => Math.abs(rateOf(s, i)) * (result.runs[p.id] ?? 0),
+    amount = rateNow(item),
     leave = `Leave it empty to make as much as ${feeds ? "the others need" : "possible"}`,
     // What an empty field means.
     // If a clock speed sets the size, the green numbers in the graph say enough.
@@ -3765,31 +3760,34 @@ function placeDetails(p: Place): Node[] {
         : p.id in result.most
           ? "As much as possible."
           : `One ${copyWord(p, 1)}, because no count is set.`,
-    goal =
-      made.length &&
+    // One number sets them all, because a machine makes its items together.
+    outputs = made.map((i, k) =>
       field(
-        "Output",
+        itemName(i),
         withUnit(
           numberInput(
-            "goal",
-            p.goal?.most ? undefined : p.goal?.rate,
+            k ? `goal-${i}` : "goal",
+            i !== item || p.goal?.most ? undefined : p.goal?.rate,
             (v) => {
-              const i = which?.value ?? item;
+              // An empty field of another item changes nothing.
+              if (!v && i !== item) return;
               // At the end of a line, no other blueprint says how much is needed (giveWork takes this away in the middle of one).
               p.goal = v ? { item: i, rate: v } : { item: i, rate: rateOf(s, i), auto: true, most: true };
             },
             {
               check: (v) => (v > 0 || Number.isNaN(v) ? undefined : `This must be more than 0. ${leave}.`),
               props: {
-                placeholder: number(amount),
+                placeholder: number(rateNow(i)),
                 title: `The most that it makes in all. ${leave}.`,
               },
             },
           ),
-          unit(item).trim(),
+          unit(i).trim(),
         ),
         true,
       ),
+    ),
+    goal = outputs[made.indexOf(item)],
     limit = field(
       "Count",
       withUnit(
@@ -3816,13 +3814,35 @@ function placeDetails(p: Place): Node[] {
         "%",
       ),
     );
-  fields.append(...(goal ? [goal] : []), ...(goal && note ? [el("p", { id: "goal-note", className: "note all" }, note)] : []), limit, ...(made.length ? [clock] : []));
-  const settings: Node[] = [fields],
+  const making = el(
+      "div",
+      { className: "fields", id: "makes" },
+      ...outputs.flatMap((e, k) => {
+        const { ends, connect, rest } = itemEnds(p, made[k], true),
+          more = [...(made[k] === POWER ? [] : [connect]), ...rest];
+        return [
+          e,
+          ...(ends.length || more.length
+            ? [
+                endsBelow(
+                  ends.map((q) => ({ show: q.show, rate: rateText(made[k], q.rate) })),
+                  ...more,
+                ),
+              ]
+            : []),
+        ];
+      }),
+    ),
+    settings: Node[] = [...(kind.length ? [el("div", { className: "fields" }, ...kind)] : [])],
+    // The output comes first, and then how it is made.
+    amounts: Node[] = [el("div", { className: "fields" }, limit, ...(made.length ? [clock] : []))],
     short = result.short.find((q) => q.id === p.id),
     // The goals that this limit holds back, of this place or of others.
     holds = result.short.flatMap((q) => q.by.filter((b) => b.id === p.id).map((b) => ({ ...b, goal: q.id }))),
     held = holds.filter((b) => b.rate === undefined),
     low = holds.filter((b) => b.rate !== undefined).sort((a, b) => b.rate! - a.rate!)[0];
+  // One output has the note at its field. It is about all of them if there are more.
+  if (note && !low) (made.length > 1 ? making.lastElementChild! : (goal ?? making.lastElementChild))?.after(el("p", { id: "goal-note", className: "note all" }, note));
   if (goal && low)
     showError(
       goal.querySelector("input")!,
@@ -3887,7 +3907,7 @@ function placeDetails(p: Place): Node[] {
       ),
     );
   if (slow) {
-    settings.push(
+    amounts.push(
       el(
         "p",
         { className: "note", id: "unused" },
@@ -3904,12 +3924,14 @@ function placeDetails(p: Place): Node[] {
       ),
     );
   }
-  if (speed > 1.00001) settings.push(el("p", { className: "soft", id: "shards" }, counted(pieceShards(s.piece, speed) * copies, "Power Shard")));
-  if (m) settings.push(el("div", { className: "fields" }, ...mineFields(p, m)));
+  if (speed > 1.00001) amounts.push(el("p", { className: "soft", id: "shards" }, counted(pieceShards(s.piece, speed) * copies, "Power Shard")));
 
-  const row = (i: string, out: boolean) => itemRow(p, i, out, Math.abs(rateOf(s, i)) * (result.runs[p.id] ?? 0)),
-    rows = (title: string, l: string[], out: boolean) => (l.length ? [el("h3", {}, title), el("ul", { className: "items" }, ...l.map((i) => row(i, out)))] : []);
-  const parts: Node[] = [...settings, ...rows("Outputs", made, true), ...rows("Inputs", needed, false)];
+  const parts: Node[] = [
+    ...settings,
+    ...(made.length ? [el("h3", {}, "Outputs"), making] : []),
+    ...amounts,
+    ...(needed.length ? [el("h3", {}, "Inputs"), el("ul", { className: "items" }, ...needed.map((i) => itemRow(p, i, false, rateNow(i))))] : []),
+  ];
   if (needed.some((i) => !plan.links.some((l) => l.to === p.id && l.item === i) && standardFor(p)(i)))
     parts.push(
       el(
@@ -3995,12 +4017,12 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
       ].join(", "),
     );
   };
-function tradeLists(t: ReturnType<typeof tradeOf>, places: Place[]): Node[] {
+function tradeLists(t: ReturnType<typeof tradeOf>, places: Place[], amounts: Node[] = []): Node[] {
   const list = (title: string, m: Map<string, number>) => {
     const some = [...m].filter(([, v]) => v > 1e-6);
     return some.length ? [el("h3", {}, title), ul(rates(Object.fromEntries(some)))] : [];
   };
-  return [...list("Outputs", t.out), ...storageList(places), ...list("Inputs", t.in)];
+  return [...list("Outputs", t.out), ...amounts, ...storageList(places), ...list("Inputs", t.in)];
 }
 /** What the person has to build, and how many: the blueprints, and the machines that are in none. */
 function toBuild(places: Place[]): Node[] {

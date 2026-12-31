@@ -1402,6 +1402,9 @@ button.open {
   min-height: 0;
   font-size: 15px;
 }
+.items .quiet + .quiet {
+  margin-inline-start: 12px;
+}
 .items .pair {
   gap: 6px;
 }
