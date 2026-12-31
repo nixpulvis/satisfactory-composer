@@ -3607,6 +3607,37 @@ await Promise.all([
         !/The rates that are set/.test(await page.locator("#chosen").innerText()),
     );
   }),
+  visit("constraints of a sink", "", { width: 1600, height: 900 }, async (page) => {
+    const { saved } = toolsOf(page),
+      rows = () => page.locator("#constraints li > *").evaluateAll((l) => l.map((e) => [...e.children].map((c) => c.textContent).join(" "))),
+      looks = () => page.locator("#constraints .rate > :last-child").evaluateAll((l) => l.map((e) => e.className)),
+      piece = (key) => ({ source: machineKey(usualRecipe(key)) }),
+      items = ["Desc_IronIngot", "Desc_Wire", "Desc_CopperIngot"],
+      load = async (asks) => {
+        const plan = {
+          composer: 1,
+          places: [...items.map((item, n) => ({ id: item, ...piece(item), x: 0, y: 0, z: n * 40, turn: 0 })), { id: "sink", source: "sink", x: 60, y: 0, z: 0, turn: 0, ...asks }],
+          links: items.map((item) => ({ id: `to ${item}`, from: item, to: "sink", item })),
+        };
+        await page.evaluate((p) => (localStorage["satisfactory-composer"] = JSON.stringify(p)), plan);
+        await page.reload();
+        await placed(page);
+        await page.click("#way [aria-current]");
+      };
+    await load({ asks: { Desc_IronIngot: 20, Desc_CopperIngot: 25 } });
+    const all = await rows();
+    check(
+      `constraints: a sink has all its items: ${all}`,
+      all.length === 4 && /^Iron Ingot 20\/min$/.test(all[1]) && /^Wire [\d.]+\/min$/.test(all[2]) && /^Copper Ingot 25\/min$/.test(all[3]),
+    );
+    check(`constraints: only the rates that are set are green: ${await looks()}`, (await looks()).join() === "set,soft,set");
+    const total = await page.locator("#total").innerText();
+    check("constraints: the plan lists all that goes to sinks", /To AWESOME Sinks[^]*Iron Ingot\s+20\/min[^]*Wire\s[^]*Copper Ingot\s+25\/min/.test(total));
+    await page.getByLabel("Clear AWESOME Sink").click();
+    check("constraints: clears the rates of a sink", !(await saved()).places.some((p) => Object.keys(p.asks ?? {}).length) && !(await page.locator("#constraints").count()));
+    await load({ points: 300 });
+    check(`constraints: points alone have no rates: ${await rows()}`, (await rows()).length === 1);
+  }),
   visit("any item", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card, clear, shut } = toolsOf(page),
       any = card("Dimensional Depot").locator(".end", { hasText: "Any item" }).locator(".dot"),

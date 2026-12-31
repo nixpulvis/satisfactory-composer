@@ -186,7 +186,6 @@ import {
   putCards,
   toFree,
   turnOf,
-  toSink,
   useBeside,
   work,
   type Outpost,
@@ -3356,6 +3355,22 @@ function free(p: Place) {
 }
 /** Why a rate of an outpost is too low. */
 const heldRate = ({ item, now, need }: Result["tight"][number]) => (need === undefined ? `Only ${rateText(item, now)} is possible.` : `${rateText(item, need)} is needed.`);
+/** Each item of a sink or a storage with several, if the person set the rate of one. An item without a rate has the one that comes to it. */
+function ratesAt(p: Place): { item: string; text: string; className: string }[] {
+  const items = isSink(sourceOf(p)) ? itemsAt(p) : [];
+  if (items.length < 2 || ![...Object.keys(p.asks ?? {}), ...Object.keys(p.fills ?? {})].length) return [];
+  return items.map((item) => {
+    const now = sunk(p.id, item) || handed(p.id, item),
+      set = p.asks?.[item],
+      fill = p.fills?.[item],
+      low = (set ?? 0) * 0.9995 > now || (fill ?? 0) * 0.9995 > now - sentFrom(p.id, item);
+    return {
+      item,
+      text: rateText(item, set ?? now) + (fill ? `, ${rateText(item, fill)} to fill` : ""),
+      className: low ? "held" : set || fill ? "set" : "soft",
+    };
+  });
+}
 /** The outputs, the counts and the clock speeds that the person set, and the rates of some outposts. */
 function constraints(places: Place[], outposts: Outpost[]): Node[] {
   const { short, tight } = result,
@@ -3366,21 +3381,24 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       name: `${outpostOf(plan, g.outpost)!.name} ${g.out ? "output" : "input"}`,
       text: rateText(g.item, g.rate),
       held: tight.some((q) => q.id === g.id),
+      rates: [] as ReturnType<typeof ratesAt>,
       go: () => goTo(g.outpost),
       clear: () => setRate(plan, g.outpost, g.item, g.out),
     }));
   const ofPlaces = places.flatMap((p) => {
+    const rates = ratesAt(p);
     const texts = [
       ...(p.goal && !p.goal.auto ? [rateText(p.goal.item, p.goal.rate)] : []),
       ...(p.limit !== undefined ? [`${number(p.limit)} ${copyWord(p, p.limit)}`] : []),
       ...(p.clock !== undefined ? [percent(p.clock)] : []),
-      ...Object.entries(p.asks ?? {}).map(([item, rate]) => rateText(item, rate)),
-      ...Object.entries(p.fills ?? {}).map(([item, rate]) => `${rateText(item, rate)} to fill`),
+      ...(rates.length
+        ? []
+        : [...Object.entries(p.asks ?? {}).map(([item, rate]) => rateText(item, rate)), ...Object.entries(p.fills ?? {}).map(([item, rate]) => `${rateText(item, rate)} to fill`)]),
       ...(p.points ? [`${number(p.points)} points/min`] : []),
     ];
-    if (!texts.length) return [];
+    if (!texts.length && !rates.length) return [];
     const held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id));
-    return [{ name: sourceOf(p).name, text: texts.join(", "), held, go: () => goTo(p.id), clear: () => free(p) }];
+    return [{ name: sourceOf(p).name, text: texts.join(", "), held, rates, go: () => goTo(p.id), clear: () => free(p) }];
   });
   const some = [...ofGates, ...ofPlaces];
   if (!some.length) return [];
@@ -3389,19 +3407,24 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
     el(
       "ul",
       { id: "constraints" },
-      ...some.map(({ name, text, held, go, clear }) => {
-        return el(
+      ...some.map(({ name, text, held, rates, go, clear }) =>
+        el(
           "li",
-          { className: "pair" },
-          button(name, go),
+          {},
           el(
-            "span",
-            { className: held ? "held" : "set" },
-            text,
-            button("×", () => change(clear), { className: "off", ariaLabel: `Clear ${name}`, title: "Clear" }),
+            "div",
+            { className: "pair" },
+            button(name, go),
+            el(
+              "span",
+              { className: held ? "held" : "set" },
+              text,
+              button("×", () => change(clear), { className: "off", ariaLabel: `Clear ${name}`, title: "Clear" }),
+            ),
           ),
-        );
-      }),
+          ...rates.map((q) => el("div", { className: "pair rate" }, el("span", {}, itemName(q.item)), el("span", { className: q.className }, q.text))),
+        ),
+      ),
     ),
     ...(some.length > 1 ? [button("Clear all", () => change(() => some.forEach((q) => q.clear())), { id: "clear-all", className: "quiet" })] : []),
   ];
@@ -4670,7 +4693,7 @@ function total(): Node[] {
     mined = new Map<string, number>(),
     n = result.problems.length;
   for (const l of plan.links) {
-    if (toSink(plan, sources, l) && !takesParts(byId(l.to).source) && result.flows[l.id] > 0.001) gone.set(l.item, (gone.get(l.item) ?? 0) + result.flows[l.id]);
+    if (isSink(sourceOf(byId(l.to))) && !takesParts(byId(l.to).source) && result.flows[l.id] > 0.001) gone.set(l.item, (gone.get(l.item) ?? 0) + result.flows[l.id]);
   }
   for (const p of plan.places) for (const [i, v] of mineOf(p.source) ? Object.entries(sourceOf(p).piece.net) : []) mined.set(i, (mined.get(i) ?? 0) + v * (result.runs[p.id] ?? 0));
   const problems = warnings(result.problems).map((w, i) => {
