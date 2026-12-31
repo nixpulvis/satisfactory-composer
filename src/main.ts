@@ -4288,6 +4288,13 @@ addEventListener("keydown", (e) => {
     if (b) e.preventDefault();
     b?.click();
   }
+  // All cards of the open level, but not the text of the page. In an open blueprint, there is only one to choose at a time.
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "a") {
+    e.preventDefault();
+    // A marked text would keep Copy from taking the cards.
+    getSelection()?.removeAllRanges();
+    if (!inside && !document.querySelector(".chooser, :popover-open")) pressOn(cards.filter((c) => c.kind !== "gate").map((c) => c.id));
+  }
   if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
     e.preventDefault();
     $(key === "y" || e.shiftKey ? "redo" : "undo").click();
