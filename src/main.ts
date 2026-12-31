@@ -125,6 +125,7 @@ import {
   stackPart,
   storageSource,
   storedAt,
+  waitingAt,
   sunkAt,
   takesParts,
   uploadOf,
@@ -136,6 +137,7 @@ import { putOnTop, stacked } from "./stacked";
 import { rulesText, sortersOf, type Sorter } from "./mixed";
 import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
+import { orderRows } from "./rows";
 import { beltMark, maxBelt, mostOn } from "./belts";
 import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf, withMarks } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type ResourceLine, type Split, type Way } from "./ways";
@@ -161,6 +163,7 @@ import {
   rateOf,
   connect,
   fill,
+  dropRates,
   giveWork,
   itemAt,
   knownItems,
@@ -179,7 +182,6 @@ import {
   rateAt,
   remove,
   rowsHeight,
-  rowsOf,
   rotate,
   snap,
   MOST_COUNT,
@@ -187,7 +189,6 @@ import {
   putCards,
   toFree,
   turnOf,
-  toSink,
   useBeside,
   work,
   type Outpost,
@@ -523,6 +524,7 @@ const byId = (id: string) => plan.places.find((p) => p.id === id)!,
 function change(f: () => void, undo = true) {
   const before = JSON.stringify(plan),
     old = plan,
+    oldLinks = plan.links.map((l) => ({ ...l })),
     levels = pathTo(plan, open).map((o) => o.id),
     was = inside ?? open,
     [sizes, heights] = undo && result ? [spacesOf(plan, sources, result.copies), heightsOf(plan, sources, result)] : [],
@@ -537,6 +539,7 @@ function change(f: () => void, undo = true) {
   }
   sortSmart(plan, sources);
   putOnTop(plan);
+  if (plan === old) dropRates(plan, oldLinks);
   giveWork(plan, sources);
   giveHues(plan);
   if (undo && JSON.stringify(plan) !== before) {
@@ -635,7 +638,8 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
   /** What a container sends on in a minute, also out of its outpost. */
   sentFrom = (id: string, item: string) => plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item ? (result.flows[l.id] ?? 0) : 0), result.spare[id]?.[item] ?? 0),
   /** The items of a sink, a depot or a container. */
-  itemsAt = (p: Place) => (passesOn(p.source) ? storedAt(plan, p) : sunkAt(plan, p.id)),
+  /** What a sink or a storage has, and then what it has only a rate for. */
+  itemsAt = (p: Place) => [...(passesOn(p.source) ? storedAt(plan, p) : sunkAt(plan, p.id)), ...waitingAt(plan, p)],
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
   sinkText = (id: string) => {
     if (isJunction(byId(id).source)) return sunk(id) > 0.001 ? `${number(sunk(id))}/min` : "Empty";
@@ -2348,7 +2352,8 @@ function addGates(side: (id: string, out: boolean) => Side[], fixed?: boolean) {
 function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeof openBlueprint>>) {
   bundles = bundlesAt(own, INSIDE);
   const side = (id: string, out: boolean, net: Record<string, number>): Side[] =>
-      rowsOf(own, bundles, id, out, Object.keys(net).filter((i) => (out ? net[i] > 0 : net[i] <= 0))) // prettier-ignore
+      Object.keys(net)
+        .filter((i) => (out ? net[i] > 0 : net[i] <= 0))
         .map((item) => ({
           item,
           name: itemName(item),
@@ -2380,6 +2385,7 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
     const items = Object.entries(net).filter(([i, v]) => v < 0 === out && bundles.some((b) => b.item === i && b[out ? "from" : "to"] === id));
     return side(id, out, Object.fromEntries(items.map(([i, v]) => [i, -v])));
   }, true);
+  orderRows(cards, bundles);
   // The cards have all rates. How the machines share a belt is not known for each pair of them.
   graph.show(cards, bundles.map((b): Wire => ({ id: b.id, from: b.from, to: b.to, item: b.item, text: "", idle: !speed })), part ? [part] : [], []); // prettier-ignore
   $("bare-outpost").hidden = cards.length > 0;
@@ -2396,11 +2402,10 @@ function showGraph() {
   if (one) return showInside(one);
   bundles = bundlesAt(plan, open);
   const side = (id: string, out: boolean, all: Iterable<[item: string, rate: number]>): Side[] => {
-      const rates = new Map(all);
-      return rowsOf(plan, bundles, id, out, [...rates.keys()]).map((item) => ({
+      return [...all].map(([item, rate]) => ({
         item,
         name: itemName(item),
-        rate: rateText(item, rates.get(item)!),
+        rate: rateText(item, rate),
         fluid: isFluid(item),
         free: item === POWER,
         joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
@@ -2563,6 +2568,7 @@ function showGraph() {
       ...(byId(l.to).source === PRIORITY && to === l.to && { toPort: l.toPort }),
     });
   }
+  orderRows(cards, lines);
   // A blueprint can be in an outpost that does not show its content here.
   const on = [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []);
   graph.show(cards, lines, on, wires);
@@ -3356,11 +3362,39 @@ function free(p: Place) {
   delete p.asks;
   delete p.fills;
   delete p.points;
+  delete p.mix;
   if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: rateOf(sourceOf(p), p.goal.item), auto: true, most: true };
 }
 /** Why a rate of an outpost is too low. */
 const heldRate = ({ item, now, need }: Result["tight"][number]) => (need === undefined ? `Only ${rateText(item, now)} is possible.` : `${rateText(item, need)} is needed.`);
-/** The outputs, the counts and the clock speeds that the person set, and the rates of some outposts. */
+/** A number that the person set, on a line of its own that says what it is for. */
+interface Row {
+  label: string;
+  text: string;
+  held: boolean;
+}
+/** The rates that the person set at a sink or a storage with several items, each with its item. */
+function ratesAt(p: Place): Row[] {
+  const items = isSink(sourceOf(p)) ? itemsAt(p) : [];
+  if (items.length < 2) return [];
+  return items.flatMap((item) => {
+    const now = sunk(p.id, item) || handed(p.id, item),
+      set = p.asks?.[item],
+      fill = p.fills?.[item];
+    if (!set && !fill) return [];
+    const texts = [...(set ? [rateText(item, set)] : []), ...(fill ? [`${rateText(item, fill)} to fill`] : [])];
+    return [{ label: itemName(item), text: texts.join(", "), held: (set ?? 0) * 0.9995 > now || (fill ?? 0) * 0.9995 > now - sentFrom(p.id, item) }];
+  });
+}
+/** The shares of a custom mix, each with its source. */
+const sharesAt = (p: Place): Row[] =>
+  Object.values(p.mix ?? {}).flatMap((shares) =>
+    Object.entries(shares).flatMap(([id, share]) => {
+      const l = plan.links.find((q) => q.id === id);
+      return l ? [{ label: shortNameOf(byId(l.from)), text: percent(share), held: false }] : [];
+    }),
+  );
+/** The outputs, the counts, the clock speeds, the rates and the mixes that the person set, and the rates of some outposts. */
 function constraints(places: Place[], outposts: Outpost[]): Node[] {
   const { short, tight } = result,
     ofGates = gatesIn(
@@ -3368,23 +3402,29 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       outposts.map((o) => o.id),
     ).map((g) => ({
       name: `${outpostOf(plan, g.outpost)!.name} ${g.out ? "output" : "input"}`,
-      text: rateText(g.item, g.rate),
-      held: tight.some((q) => q.id === g.id),
+      text: "",
+      held: false,
+      rows: [{ label: itemName(g.item), text: rateText(g.item, g.rate), held: tight.some((q) => q.id === g.id) }],
       go: () => goTo(g.outpost),
       clear: () => setRate(plan, g.outpost, g.item, g.out),
     }));
   const ofPlaces = places.flatMap((p) => {
+    const held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)),
+      goal = p.goal && !p.goal.auto ? p.goal : undefined,
+      several = Object.values(tradeIn(sourceOf(p).piece)).filter((v) => v > 0).length > 1,
+      rates = ratesAt(p),
+      rows = [...(goal && several ? [{ label: itemName(goal.item), text: rateText(goal.item, goal.rate), held }] : []), ...rates, ...sharesAt(p)];
     const texts = [
-      ...(p.goal && !p.goal.auto ? [rateText(p.goal.item, p.goal.rate)] : []),
+      ...(goal && !several ? [rateText(goal.item, goal.rate)] : []),
       ...(p.limit !== undefined ? [`${number(p.limit)} ${copyWord(p, p.limit)}`] : []),
       ...(p.clock !== undefined ? [percent(p.clock)] : []),
-      ...Object.entries(p.asks ?? {}).map(([item, rate]) => rateText(item, rate)),
-      ...Object.entries(p.fills ?? {}).map(([item, rate]) => `${rateText(item, rate)} to fill`),
+      ...(rates.length
+        ? []
+        : [...Object.entries(p.asks ?? {}).map(([item, rate]) => rateText(item, rate)), ...Object.entries(p.fills ?? {}).map(([item, rate]) => `${rateText(item, rate)} to fill`)]),
       ...(p.points ? [`${number(p.points)} points/min`] : []),
     ];
-    if (!texts.length) return [];
-    const held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id));
-    return [{ name: sourceOf(p).name, text: texts.join(", "), held, go: () => goTo(p.id), clear: () => free(p) }];
+    if (!texts.length && !rows.length) return [];
+    return [{ name: sourceOf(p).name, text: texts.join(", "), held, rows, go: () => goTo(p.id), clear: () => free(p) }];
   });
   const some = [...ofGates, ...ofPlaces];
   if (!some.length) return [];
@@ -3393,19 +3433,24 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
     el(
       "ul",
       { id: "constraints" },
-      ...some.map(({ name, text, held, go, clear }) => {
-        return el(
+      ...some.map(({ name, text, held, rows, go, clear }) =>
+        el(
           "li",
-          { className: "pair" },
-          button(name, go),
+          {},
           el(
-            "span",
-            { className: held ? "held" : "set" },
-            text,
-            button("×", () => change(clear), { className: "off", ariaLabel: `Clear ${name}`, title: "Clear" }),
+            "div",
+            { className: "pair" },
+            button(name, go),
+            el(
+              "span",
+              { className: held ? "held" : "set" },
+              text,
+              button("×", () => change(clear), { className: "off", ariaLabel: `Clear ${name}${rows.length === 1 ? ` ${rows[0].label}` : ""}`, title: "Clear" }),
+            ),
           ),
-        );
-      }),
+          ...rows.map((q) => el("div", { className: "pair rate" }, el("span", {}, q.label), el("span", { className: q.held ? "held" : "set" }, q.text))),
+        ),
+      ),
     ),
     ...(some.length > 1 ? [button("Clear all", () => change(() => some.forEach((q) => q.clear())), { id: "clear-all", className: "quiet" })] : []),
   ];
@@ -3462,6 +3507,7 @@ function severalDetails(): Node[] {
           places,
           many.flatMap((id) => (outpostOf(plan, id) ? [outpostOf(plan, id)!, ...outpostsIn(plan, id)] : [])),
         ),
+        ...goneLists(places),
         el(
           "div",
           { className: "files" },
@@ -3572,6 +3618,7 @@ function outpostDetails(o: Outpost): Node[] {
         ...rateFields(o, false),
         // Its own rates are above.
         ...constraints(places, outpostsIn(plan, o.id)),
+        ...goneLists(places),
         el("div", { id: "layout" }, el("h3", {}, "Layout"), el("div", { className: "fields" }, whereSelect([o.id], o.in))),
         el(
           "div",
@@ -3703,6 +3750,11 @@ function firstNote(p: Place, i: string): Node[] {
   const names = [...new Set(own.filter((l) => meet.first.includes(l.id)).map((l) => nameOf(l.from)))];
   return [el("p", { className: "soft" }, `${names.join(" and ")} ${names.length > 1 ? "have" : "has"} priority.`)];
 }
+/** The name of a source in a mix: of a machine, only its recipe. */
+function shortNameOf(p: Place) {
+  const recipe = recipeOf(p.source);
+  return recipe ? shortName(recipe) : sourceOf(p).name;
+}
 /** A checkbox for a mix of several sources, and then the sliders for their shares: one for two of them, or one for each if there are more. */
 function mixFields(p: Place, item: string): Node[] {
   const links = mixable(plan, sources, p, item),
@@ -3711,11 +3763,7 @@ function mixFields(p: Place, item: string): Node[] {
   if (!links.length) return [];
   // It starts with what the page chose, thus the box alone moves nothing.
   const shares = set ?? Object.fromEntries(links.map((l) => [l.id, all > 1e-6 ? (result.flows[l.id] ?? 0) / all : 1 / links.length])),
-    name = (l: Plan["links"][number]) => {
-      const { source } = byId(l.from),
-        recipe = recipeOf(source);
-      return recipe ? shortName(recipe) : sourceOf(byId(l.from)).name;
-    },
+    name = (l: Plan["links"][number]) => shortNameOf(byId(l.from)),
     part = (l: Plan["links"][number]) => el("span", {}, name(l), el("small", { className: "set" }, percent(shares[l.id]))),
     slider = (l: Plan["links"][number]) => {
       const before = p.mix,
@@ -3869,8 +3917,11 @@ function heldPoints(p: Place): string | undefined {
   const now = pointsAt(p.id),
     own = Object.entries(p.asks ?? {}).reduce((sum, [i, rate]) => sum + rate * sinkPoints(i), 0);
   if (!p.points || Math.abs(now - p.points) < p.points * 0.0005) return;
+  const items = sunkAt(plan, p.id);
   // Then no item is there that can bring more or less.
-  return own > p.points || sunkAt(plan, p.id).every((i) => p.asks?.[i]) ? `The rates that are set give ${number(own)} points/min.` : `Only ${number(now)} points/min is possible.`;
+  return items.length && (own > p.points || items.every((i) => p.asks?.[i]))
+    ? `The rates that are set give ${number(own)} points/min.`
+    : `Only ${number(now)} points/min is possible.`;
 }
 /** What comes to a sink or a storage: how much of each item it asks for, and from where. */
 function sinkInputs(p: Place, items: string[]): Node[] {
@@ -4146,7 +4197,7 @@ function sinkDetails(p: Place): Node[] {
     ...(passesOn(p.source) && items.length
       ? [el("h3", {}, "Outputs"), el("ul", { className: "items", id: "sent" }, ...items.map((item) => itemRow(p, item, true, sentFrom(p.id, item))))]
       : []),
-    ...(stores || !items.length ? [] : [pointsField(p)]),
+    ...(stores || !(items.length || p.points) ? [] : [pointsField(p)]),
     ...sinkInputs(p, items),
     layoutPart(p),
     placeButtons(p),
@@ -4502,6 +4553,11 @@ function placeDetails(p: Place): Node[] {
   const why = sizedBy(p),
     // An output and a count decide before all clock speeds.
     byClock = why && why.limit === undefined && !why.asks && !why.fills && !why.points && !makesAll(why),
+    ratesOf = (some: Record<string, number>) => Object.entries(some).map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`),
+    // A sink can ask for points and for rates, and a container for a rate that has a part to fill it.
+    asks = [...(why?.points ? [`${number(why.points)} points/min`] : []), ...ratesOf(why?.asks ?? {})],
+    fills = ratesOf(why?.fills ?? {}),
+    asked = [...(asks.length ? [`asks for ${asks.join(" and ")}`] : []), ...(fills.length ? [`fills with ${fills.join(" and ")}`] : [])],
     because = why
       ? [
           ", because ",
@@ -4510,17 +4566,9 @@ function placeDetails(p: Place): Node[] {
             ? ` has an output of ${rateText(why.goal!.item, why.goal!.rate)}.`
             : byClock
               ? ` at ${percent(why.clock!)} sets the size of the plan. `
-              : why.points
-                ? ` asks for ${number(why.points)} points/min.`
-                : why.asks
-                  ? ` asks for ${Object.entries(why.asks)
-                      .map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`)
-                      .join(" and ")}.`
-                  : why.fills
-                    ? ` fills with ${Object.entries(why.fills)
-                        .map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`)
-                        .join(" and ")}.`
-                    : ` has a count of ${number(why.limit!)}.`,
+              : asked.length
+                ? ` ${asked.join(" and ")}.`
+                : ` has a count of ${number(why.limit!)}.`,
         ]
       : ["."],
     slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,
@@ -4689,14 +4737,22 @@ function toBuild(places: Place[]): Node[] {
   };
   return [...list("Blueprints", places.filter((p) => !isSingle(p))), ...list("Machines", places.filter(isSingle))]; // prettier-ignore
 }
-function total(): Node[] {
+/** What some places bring to AWESOME Sinks, and what they take from the ground. */
+function goneLists(places: Place[]): Node[] {
   const gone = new Map<string, number>(),
     mined = new Map<string, number>(),
-    n = result.problems.length;
-  for (const l of plan.links) {
-    if (toSink(plan, sources, l) && !takesParts(byId(l.to).source) && result.flows[l.id] > 0.001) gone.set(l.item, (gone.get(l.item) ?? 0) + result.flows[l.id]);
+    add = (to: Map<string, number>, item: string, rate: number) => rate > 0.001 && to.set(item, (to.get(item) ?? 0) + rate);
+  for (const p of places) {
+    if (isSink(sourceOf(p)) && !takesParts(p.source)) for (const item of sunkAt(plan, p.id)) add(gone, item, sunk(p.id, item));
+    if (mineOf(p.source)) for (const [item, v] of Object.entries(sourceOf(p).piece.net)) add(mined, item, v * (result.runs[p.id] ?? 0));
   }
-  for (const p of plan.places) for (const [i, v] of mineOf(p.source) ? Object.entries(sourceOf(p).piece.net) : []) mined.set(i, (mined.get(i) ?? 0) + v * (result.runs[p.id] ?? 0));
+  return [
+    ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
+    ...(mined.size ? [el("h3", {}, "Resources"), ul(rates(Object.fromEntries(mined)))] : []),
+  ];
+}
+function total(): Node[] {
+  const n = result.problems.length;
   const problems = warnings(result.problems).map((w, i) => {
     const { place } = result.problems[i];
     if (place)
@@ -4715,8 +4771,7 @@ function total(): Node[] {
         ...tradeLists(tradeOf(plan, sources, result, undefined), plan.places),
         ...(missing().length ? [el("div", { className: "files" }, button("Add extractors for these", addMines, { id: "add-mines", className: "primary" }))] : []),
         ...constraints(plan.places, plan.outposts ?? []),
-        ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
-        ...(mined.size ? [el("h3", {}, "Resources"), ul(rates(Object.fromEntries(mined)))] : []),
+        ...goneLists(plan.places),
         el("div", { id: "layout" }, el("h3", {}, "Layout"), el("div", { className: "fields" }, beltField())),
       ],
       [

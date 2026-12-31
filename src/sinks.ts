@@ -192,11 +192,19 @@ export function storedAt(plan: Plan, { id, source, sends, rules }: Place): strin
     ]),
   ];
 }
+/** If an item comes to a sink or a storage. What nothing brings to a container, the person puts in by hand, if it goes on from there. */
+export const isJoined = ({ links }: Pick<Plan, "links">, { id, source }: Pick<Place, "id" | "source">, item: string, byHand = false) =>
+  links.some((l) => l.item === item && (l.to === id || (byHand && passesOn(source) && l.from === id)));
+/** The items with a rate that nothing is connected for, such as those of a copy. The rates wait for a connection. */
+export const waitingAt = (plan: Pick<Plan, "links">, p: Place) => [...new Set(Object.keys({ ...p.asks, ...p.fills }))].filter((i) => !isJoined(plan, p, i, true));
 /**
  * How much of each item a sink or a storage asks for in a minute: the rates that the person set. If the person set points, the items without a rate
- * bring the rest of them, all with the same rate.
+ * bring the rest of them, all with the same rate. A rate counts only with a connection.
  */
-export function asksOf(plan: Plan, { id, source, asks, points }: Place): Record<string, number> | undefined {
+export function asksOf(plan: Plan, p: Place): Record<string, number> | undefined {
+  const { id, source, points } = p,
+    some = Object.entries(p.asks ?? {}).filter(([i]) => isJoined(plan, p, i, true)),
+    asks = some.length ? Object.fromEntries(some) : undefined;
   // It can't ask for more than it uploads.
   if (source === DEPOT && asks) return shareOf(asks, uploadOf(plan));
   if (!points) return asks;

@@ -723,6 +723,13 @@ button.icon {
 .pull path {
   stroke: var(--or);
 }
+/* What comes into a chosen card, and what goes out of it. Not blue, because that is for blueprints, and not orange, because that is for what is chosen. */
+.wires .in {
+  stroke: #4fd65a;
+}
+.wires .out {
+  stroke: #f2484b;
+}
 .wires .hit {
   stroke: transparent;
   stroke-width: 18;
@@ -1094,6 +1101,10 @@ button.open {
 }
 #constraints .held {
   color: var(--bad);
+}
+/* The numbers end where those with a button end. */
+#constraints .rate {
+  padding-inline: 12px 18px;
 }
 #constraints button.off {
   display: inline-flex;
