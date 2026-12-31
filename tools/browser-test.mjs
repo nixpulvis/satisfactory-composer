@@ -2347,12 +2347,11 @@ await Promise.all([
     const before = await names();
     await swipe("Plan 2", -150, 0);
     check(`move tabs: a finger scrolls the tabs: ${await left()}`, (await names()) === before && (await left()) > 50);
-    // The list goes on for a moment after the finger.
-    for (let last = -1; last !== (await left());) {
-      last = await left();
-      await page.waitForTimeout(200);
-    }
-    await page.evaluate(() => (document.querySelector("#plans").scrollLeft = 0));
+    // The list goes on for a moment after the finger, until the next touch. This one brings it back to the start.
+    await touch("touchStart", 200);
+    for (let x = 200; x <= 580; x += 20) await touch("touchMove", x);
+    await touch("touchEnd");
+    await page.waitForFunction(() => !document.querySelector("#plans").scrollLeft);
     await swipe("Plan 3", 100, 600);
     check(`move tabs: a finger moves a tab after a hold: ${await names()}`, (await names()).startsWith("Plan 8,Plan 2,Plan 3") && !(await left()));
   }),
