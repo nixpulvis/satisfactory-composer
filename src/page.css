@@ -393,6 +393,13 @@ button.icon {
 .details h2 input:focus {
   background: var(--bg);
 }
+/* Every text has room above and below it, whatever it stands next to. The title has its own. */
+:where(.details) p {
+  margin: 6px 0;
+}
+:where(.details) h2 + p {
+  margin-top: 0;
+}
 /* Each heading has a line below it, whatever comes next. */
 .details h3 {
   margin: 14px 0 0;

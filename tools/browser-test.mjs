@@ -2980,7 +2980,13 @@ await Promise.all([
         .locator(".card", { hasText: merged ? "Conveyor Merger" : "Foundry" })
         .locator(".name")
         .click({ button: "right" });
-      if (!merged) return check("priority: the page says what goes in first", /A Priority Merger joins them, and what comes from Refinery: Alumina Solution goes in first/.test(await details())); // prettier-ignore
+      if (!merged) {
+        check("priority: the page says what goes in first", /A Priority Merger joins them, and what comes from Refinery: Alumina Solution goes in first/.test(await details()));
+        const space = await page
+          .locator("#chosen p", { hasText: "joins them" })
+          .evaluate((e) => e.getBoundingClientRect().top - e.previousElementSibling.getBoundingClientRect().bottom);
+        return check(`priority: the text has room above it: ${space} px`, space >= 6);
+      }
       check("priority: a merger where something left over can wait", /Refinery: Alumina Solution has Silica left over/.test(await details()));
       await page.locator("#chosen").getByRole("button", { name: "Use a Priority Merger" }).click();
       await placed(page);
