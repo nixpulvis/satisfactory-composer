@@ -179,6 +179,15 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
     slow(30, { m, n: { of: "Desc_CopperIngot", goal: { item: "Desc_CopperIngot", rate: 90 } }, d }, ["m > d", "n > d of Desc_CopperIngot"]),
     [15, 15],
   );
+  // An extractor without a number has nothing for a depot beside its machine. That must not break the shares.
+  {
+    const [iron, copper] = ["Desc_OreIron", "Desc_OreCopper"].map((i) => mineKey(i, "pure", "MinerMk2"));
+    for (const k of [iron, copper]) sources.set(k, mineSource(k));
+    const lines = ["i > m of Desc_OreIron", "i > d of Desc_OreIron", "u > d of Desc_OreCopper"];
+    const p = slow(15, { i: { of: iron }, u: { of: copper, limit: 1 }, m: { of: INGOT }, d }, lines),
+      { flows } = work(p, sources);
+    check(p.links.map((l) => flows[l.id] ?? 0).join() === "30,0,15", `a depot with an item that does not come: ${JSON.stringify(flows)}`);
+  }
   // Each item gets the same, and what one of them leaves goes to the others.
   {
     const COPPER = "Desc_CopperIngot",

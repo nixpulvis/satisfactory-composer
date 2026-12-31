@@ -2,11 +2,11 @@
 // connections there are, thus the numbers need nothing of their own for it.
 import type { Blueprint } from "satisfactory-blueprint-viewer/blueprint";
 import { itemName, number } from "satisfactory-blueprint-viewer/plan";
-import { junctionSource, setSides, whyFull } from "./junctions.ts";
-import { inputPort, newId, takes, toSink, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
+import { junctionSource, setSides, takesAll, whyFull } from "./junctions.ts";
+import { inputPort, newId, takes, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";
 import { inputFor } from "./priority.ts";
-import { GENERAL, PRIORITY, SMART, isGeneral, isJunction, isSink, picksSides, sunkAt } from "./sinks.ts";
+import { GENERAL, PRIORITY, SMART, isGeneral, isSink, picksSides, sunkAt } from "./sinks.ts";
 
 export type Output = "left" | "center" | "right";
 /** For each output, the id of an item or one of GENERAL. An output without a rule is still for any item: what is connected to it decides. */
@@ -224,16 +224,10 @@ export function smartProblems(
   short: Set<string>,
   placeName: (id: string) => string,
 ): { place: string; text: string }[] {
-  const takesAll = (l: Joint, seen: string[] = []): boolean =>
-    toSink(plan, sources, l) ||
-    (!seen.includes(l.to) &&
-      isJunction(plan.places.find((p) => p.id === l.to)?.source) &&
-      plan.links.some((q) => q.from === l.to && q.item === l.item && takesAll(q, [...seen, l.to])));
   return plan.places
     .filter((p) => p.source === SMART)
     .flatMap((p) => {
       const came = sunkAt(plan, p.id),
-        stops = came.length > 1 ? ", so it stops the others" : "",
         linksOf = (side: Output, item?: string) => plan.links.filter((l) => l.from === p.id && l.fromPort === portOf(side) && (!item || l.item === item)),
         say = (text: string) => [{ place: p.id, text }];
       if (!plan.links.some((l) => l.from === p.id)) return [];
@@ -243,21 +237,19 @@ export function smartProblems(
           usual = open.filter((side) => p.rules![side] !== "overflow"),
           name = itemName(item);
         if (p.sends?.[item]) continue;
-        if (!open.length) return say(`No output lets ${name} through${stops}. Set one to ${name}, or to Any Undefined.`);
+        if (!open.length) return say(`No output is for ${name}. Set one to ${name} or Any Undefined.`);
         for (const side of usual.length ? usual : open) {
           const to = [...new Set(linksOf(side).map((l) => l.to))].find((id) => !linksOf(side, item).some((l) => l.to === id));
-          if (to) return say(`The ${nameOf(side)} also lets ${name} through, but ${placeName(to)} does not take it, so that stops its belt.`);
+          if (to) return say(`${name} can block the ${nameOf(side)}, because ${placeName(to)} does not take it.`);
         }
-        if (!open.some((side) => linksOf(side, item).length)) return say(`The ${nameOf(open[0])} lets ${name} through, but nothing is connected there${stops}.`);
+        if (!open.some((side) => linksOf(side, item).length)) return say(`The ${nameOf(open[0])} for ${name} is not connected.`);
         const flow = (side: Output) => linksOf(side, item).reduce((sum, l) => sum + (flows[l.id] ?? 0), 0),
-          greedy = usual.filter((side) => linksOf(side, item).some((l) => takesAll(l))).sort((a, b) => flow(a) - flow(b))[0],
-          less = greedy && short.has(`${p.id} ${item}`) && open.find((side) => side !== greedy && !linksOf(side, item).some((l) => takesAll(l)) && flow(side) > (usual.includes(side) ? flow(greedy) : 0) + 0.01); // prettier-ignore
+          greedy = usual.filter((side) => linksOf(side, item).some((l) => takesAll(plan, sources, l))).sort((a, b) => flow(a) - flow(b))[0],
+          less = greedy && short.has(`${p.id} ${item}`) && open.find((side) => side !== greedy && !linksOf(side, item).some((l) => takesAll(plan, sources, l)) && flow(side) > (usual.includes(side) ? flow(greedy) : 0) + 0.01); // prettier-ignore
         if (less)
           return say(
-            `The ${nameOf(greedy)} takes all the ${name} that it gets, so the ${nameOf(less)} does not get its ${number(flow(less))}${unit(item)}. ` +
-              (usual.includes(less)
-                ? `Set the ${nameOf(greedy)} to Overflow. Then it gets only the rest.`
-                : `Set the ${nameOf(less)} to ${name}, and the ${nameOf(greedy)} to Overflow.`),
+            `The ${nameOf(greedy)} takes too much ${name}, so the ${nameOf(less)} does not get its ${number(flow(less))}${unit(item)}. ` +
+              (usual.includes(less) ? `Set the ${nameOf(greedy)} to Overflow.` : `Set the ${nameOf(less)} to ${name}, and the ${nameOf(greedy)} to Overflow.`),
           );
       }
       return [];

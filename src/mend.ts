@@ -1,6 +1,6 @@
 // Makes a plan from outside safe to use. A link or a file can be damaged, or somebody changed it by hand, and one bad number must not stop the page.
 import type { OwnFile } from "./loaders.ts";
-import { DEPOT, STACK, STORAGE, UPLOADS, sunkAt } from "./sinks.ts";
+import { DEPOT, STACK, STORAGE, UPLOADS, passesOn, sunkAt } from "./sinks.ts";
 import { HUES, SPREAD } from "./outposts.ts";
 import { CARD, MOST_COUNT, newId, type Belt, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
 
@@ -90,7 +90,7 @@ export function mendParts(data: Partial<Record<keyof Parts, unknown>>): Parts {
       }),
     ...(Array.isArray(data.belts) && {
       belts: listOf(data.belts)
-        .filter((l) => [l.from, l.to].every(isId) && isNew(l, belts))
+        .filter((l) => [l.from, l.to].every(isId) && listOf(data.places).some((p) => p.id === l.from && passesOn(p.source as string)) && isNew(l, belts))
         .map((l) => ({ id: l.id, from: l.from, fromPort: port(l.fromPort), to: l.to, ...(isId(l.toPort) && { toPort: l.toPort }) }) as Belt),
     }),
     outposts: listOf(data.outposts)

@@ -60,8 +60,10 @@ export function limitDepots(plan: Plan, sources: Sources, s: Solution): { from: 
     for (const l of rests) comes[l.item] = (comes[l.item] ?? 0) + (s.flows[l.id] ?? 0);
     const gets = shareOf(comes, speed - (into(p.id) - sum(Object.values(comes))));
     for (const l of rests) {
-      const part = comes[l.item] > 0 ? s.flows[l.id] * (1 - gets[l.item] / comes[l.item]) : 0;
-      s.flows[l.id] -= part;
+      // One that carries nothing can be without a flow.
+      if (!(comes[l.item] > 0)) continue;
+      const part = (s.flows[l.id] ?? 0) * (1 - gets[l.item] / comes[l.item]);
+      add(l, -part);
       if (part > 1e-6) more.push([l.from, l.item, part]);
     }
   }

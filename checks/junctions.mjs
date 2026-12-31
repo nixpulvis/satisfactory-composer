@@ -196,9 +196,9 @@ work(plan({ m: { of: MERGER }, n: { of: MERGER } }, ["m > n", "n > m"]), sources
 
   // What can stop it.
   const stops = (name, { p }, text) => check(texts(work(p, sources)).some((q) => q.includes(text)), `${name}: ${texts(work(p, sources))}`); // prettier-ignore
-  stops("no output", made(["t > x"]), "No output lets Copper Ore through, so it stops the others");
-  stops("nothing there", made(["t > x"], { right: COPPER }), "The right output lets Copper Ore through, but nothing is connected there");
-  stops("not for it", made(["t > x"], { left: "any" }), "but Iron Ingot does not take it".replace("Iron Ingot", sources.get(INGOT).name));
+  stops("no output", made(["t > x"]), "No output is for Copper Ore");
+  stops("nothing there", made(["t > x"], { right: COPPER }), "The right output for Copper Ore is not connected");
+  stops("not for it", made(["t > x"], { left: "any" }), `Copper Ore can block the left output, because ${sources.get(INGOT).name} does not take it`);
   const full = { a: mine("normal", "MinerMk2", { goal: { item: ORE, rate: 120 } }), x: smelter(makes(90)) };
   {
     const { p, t } = made(["t > x", `t > y of ${COPPER}`], {}, full);
@@ -252,7 +252,7 @@ for (const [need, bad] of [
   [90, true],
 ]) {
   const p = plan({ a: mine("normal", "MinerMk2", { goal: { item: ORE, rate: 120 } }), t: { of: SPLITTER }, x: smelter(makes(need)), k: { of: SINK } }, ["a > t", "t > x", "t > k"]);
-  carries(`a sink beside ${need}`, p, [120, need, 120 - need], bad && "takes all that it gets");
+  carries(`a sink beside ${need}`, p, [120, need, 120 - need], bad && "takes too much");
 }
 // More than one belt can carry.
 carries(
@@ -507,6 +507,32 @@ carries(
     // Where more than two belts share one opening, their splitters can still be too near to each other. That was so before there were mergers of a person.
     const shared = joints.some((id) => p.links.filter((l) => ([MERGER, PRIORITY].includes(places[id].of) ? l.from : l.to) === id).length > 2);
     if (n < LOOKS && !shared) lies(`any plan ${n}`, p);
+  }
+}
+// Any network: what comes in at a merger or a splitter goes out again, if there is a way out for it.
+{
+  let seed = 1;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647,
+    pick = (l) => l[Math.floor(random() * l.length)],
+    KINDS = [MERGER, PRIORITY, SPLITTER, SMART];
+  for (let n = 0; n < 300; n++) {
+    const joints = Array.from({ length: 2 + Math.floor(random() * 5) }, (_, i) => [`j${i}`, { of: pick(KINDS) }]),
+      ends = Array.from({ length: 3 }, (_, i) => [`e${i}`, pick([smelter(), smelter(makes(pick([15, 30, 60]))), { of: SINK }, { of: DEPOT }])]),
+      p = plan({ a: mine("pure", "MinerMk1", { limit: 1 }), b: mine("normal", "MinerMk2"), ...Object.fromEntries([...joints, ...ends]) }, []),
+      ids = joints.map(([id]) => id);
+    for (const q of p.places) if (q.source === PRIORITY) for (const { side } of INPUTS) setPriority(q, side, Math.floor(random() * 3));
+    join(p, `a > ${pick(ids)}`);
+    join(p, `b > ${pick(ids)}`);
+    for (let k = 0; k < 5 * ids.length; k++) {
+      const [from, to] = [pick(ids), pick([...ids, ...ends.map(([id]) => id)])];
+      if (from !== to && p.links.some((l) => l.to === from)) join(p, `${from} > ${to}`);
+    }
+    giveWork(p, sources);
+    const { flows } = work(p, sources),
+      leads = (id, seen = new Set()) => !seen.has(id) && !!seen.add(id) && p.links.some((l) => l.from === id && (!ids.includes(l.to) || leads(l.to, seen))),
+      sum = (id, end) => p.links.reduce((all, l) => all + (l[end] === id ? flows[l.id] : 0), 0);
+    check(Object.values(flows).every((v) => v > -1e-6), `network ${n}: ${JSON.stringify(flows)}`); // prettier-ignore
+    for (const id of ids) if (leads(id)) check(Math.abs(sum(id, "to") - sum(id, "from")) < 0.01, `network ${n}: ${sum(id, "to")} come to ${id}, and ${sum(id, "from")} leave it`);
   }
 }
 finish("Mergers and splitters change no number, and their belts have room.");

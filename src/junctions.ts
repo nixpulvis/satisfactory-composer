@@ -193,8 +193,7 @@ export function pastJunctions(plan: Plan, sources: Sources): Flat {
     const all = Object.fromEntries(plan.links.map((l) => [l.id, 0]));
     for (const l of links) for (const q of "by" in l ? l.by : [l]) all[q.id] += flows[l.id] ?? 0;
     flat.short.clear();
-    for (const item of new Set(plan.links.filter((l) => joints.has(l.from) && joints.has(l.to)).map((l) => l.item))) settleItem(item, all);
-    for (const item of new Set(plan.links.filter((l) => joints.has(l.from) && toSink(plan, sources, l)).map((l) => l.item))) settleItem(item, all);
+    for (const item of new Set(plan.links.filter((l) => joints.has(l.from) && (joints.has(l.to) || toSink(plan, sources, l))).map((l) => l.item))) settleItem(item, all);
     return all;
   };
   flat.fill = (s) => {
@@ -205,6 +204,12 @@ export function pastJunctions(plan: Plan, sources: Sources): Flat {
   return flat;
 }
 
+/** If a connection takes all that it can get, also behind other mergers and splitters. */
+export const takesAll = (plan: Plan, sources: Sources, l: Joint, seen: string[] = []): boolean =>
+  toSink(plan, sources, l) ||
+  (!seen.includes(l.to) &&
+    isJunction(plan.places.find((p) => p.id === l.to)?.source) &&
+    plan.links.some((q) => q.from === l.to && q.item === l.item && takesAll(plan, sources, q, [...seen, l.to])));
 /** What a splitter can't do, because it sends all its items to each output, and the same to each until one has enough. */
 export function splitterProblems(
   plan: Plan,
@@ -213,10 +218,6 @@ export function splitterProblems(
   short: Flat["short"],
   nameOf: (id: string) => string,
 ): { place: string; text: string }[] {
-  /** If a connection takes all that it can get, also behind other splitters and mergers. */
-  const takesAll = (l: Joint, seen: string[] = []): boolean =>
-      toSink(plan, sources, l) || (!seen.includes(l.to) && joinedAt(l.to) && plan.links.some((q) => q.from === l.to && q.item === l.item && takesAll(q, [...seen, l.to]))),
-    joinedAt = (id: string) => isJunction(plan.places.find((p) => p.id === id)?.source);
   return plan.places
     .filter((p) => p.source === SPLITTER)
     .flatMap((p) => {
@@ -229,18 +230,18 @@ export function splitterProblems(
           return [
             {
               place: p.id,
-              text: `A ${NAMES[SPLITTER]} sends all its items to each output, but ${nameOf(to)} does not get ${itemName(other)} here, so that stops its belt. Use a Smart Splitter to sort them.`,
+              text: `${itemName(other)} can block ${nameOf(to)}. Use a Smart Splitter.`,
             },
           ];
       }
-      const greedy = belts.filter((b) => b.links.some((l) => takesAll(l))).sort((a, b) => a.flow - b.flow)[0],
+      const greedy = belts.filter((b) => b.links.some((l) => takesAll(plan, sources, l))).sort((a, b) => a.flow - b.flow)[0],
         most = [...belts].sort((a, b) => b.flow - a.flow)[0];
       if (!greedy || most.flow <= greedy.flow + 0.01 || !items.some((i) => short.has(`${p.id} ${i}`))) return [];
       const rate = (v: number) => `${number(v)}${unit(items[0])}`;
       return [
         {
           place: p.id,
-          text: `A ${NAMES[SPLITTER]} sends the same to each output, until one has enough. ${nameOf(greedy.to)} takes all that it gets, so ${nameOf(most.to)} does not get its ${rate(most.flow)}. Use a Smart Splitter, with Overflow for ${nameOf(greedy.to)}. Then that gets only the rest.`,
+          text: `${nameOf(greedy.to)} takes too much, so ${nameOf(most.to)} does not get its ${rate(most.flow)}. Use a Smart Splitter with Overflow to ${nameOf(greedy.to)}.`,
         },
       ];
     });

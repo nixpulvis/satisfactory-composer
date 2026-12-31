@@ -148,6 +148,7 @@ import {
   makeRoom,
   makeRoomForCards,
   spacesOf,
+  bareAt,
   cardHeight,
   cardsAt,
   goesAround,
@@ -666,7 +667,7 @@ function sinkRest(p: Place, item: string | string[], rate = result.spare[p.id]?.
 /** Put a new card beside one that it joins, or in the middle of the view. */
 function newCard(c: Place | Outpost) {
   const node = (id: string) => (byId(id) ?? outpostOf(plan, id))?.node,
-    l = bundlesAt(plan, c.in).find((q) => (q.from === c.id && node(q.to)) || (q.to === c.id && node(q.from))),
+    l = [...bundlesAt(plan, c.in), ...bareAt(plan, c.in)].find((q) => (q.from === c.id && node(q.to)) || (q.to === c.id && node(q.from))),
     put = (x: number, y: number) => putCard(plan, sources, result, c, x, y);
   if (l) {
     const before = l.from === c.id,
@@ -3033,7 +3034,7 @@ function wayDetails(): Node[] {
     return [
       el("h2", {}, ANY.name),
       el("p", { className: "soft" }, `${nameOf(all.from)} → ${nameOf(all.to)}`),
-      el("p", { className: "soft" }, "All that comes there goes on. Nothing comes yet."),
+      el("p", { className: "soft" }, "Nothing comes yet."),
       el(
         "div",
         { className: "files" },
@@ -4049,7 +4050,7 @@ function smartDetails(p: Place): Node[] {
               return { show: linkJoint(those[0], true), rate: `${number(rateOfAll(those))}/min` };
             })
             .concat(allAt(port, links)),
-          ...(rule ? [connectButton({ id: p.id, item: isGeneral(rule) ? "" : rule, out: true, port }, links.length > 0)] : []),
+          connectButton({ id: p.id, item: !rule || isGeneral(rule) ? "" : rule, out: true, port }, links.length > 0),
         ),
       ];
     });

@@ -3096,6 +3096,17 @@ await Promise.all([
     await smart.locator(".end.out .dot").last().click();
     check("empty: a sink and a depot can come after it", /AWESOME Sink/.test((await names()).join()) && /Dimensional Depot/.test((await names()).join()));
     await choose(/^Storage Container/);
+    // The details can connect too, and the new card goes to the right of this one.
+    await smart.locator(".name").click({ button: "right" });
+    await page.locator("#connect-left-").click();
+    await choose(/^Conveyor Splitter/);
+    {
+      const [a, b] = [await smart.boundingBox(), await card("Conveyor Splitter").boundingBox()];
+      check("empty: a card that the details connect comes after it", b.x >= a.x + a.width);
+    }
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+z");
+    await placed(page);
     const state = await saved();
     check("empty: two lines that carry nothing yet", state.belts.length === 2 && !state.links.length && (await page.locator(".hit").count()) === 2);
     check("empty: the output lets all through", state.places.find((p) => p.source === "smart splitter").rules.right === "any");

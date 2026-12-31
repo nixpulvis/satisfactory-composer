@@ -1521,6 +1521,12 @@ function byName(plan: Plan, sources: Sources, level: Level): (Place | Outpost)[]
   }
   return cards.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
 }
+/** The cards of a level that a belt joins which can carry nothing yet. */
+export const bareAt = (plan: Plan, level: Level): { from: string; to: string }[] =>
+  (plan.belts ?? []).flatMap((l) => {
+    const [from, to] = [shownAs(plan, l.from, level), shownAs(plan, l.to, level)];
+    return from && to && from !== to ? [{ from, to }] : [];
+  });
 /** Put all cards of a level in columns, all that needs nothing in the first one on the left. */
 export function layout(plan: Plan, sources: Sources, result: Result, level: Level) {
   const back = goesAround(plan, sources),
@@ -1542,10 +1548,7 @@ export function layout(plan: Plan, sources: Sources, result: Result, level: Leve
   const turn = new Map(cards.map((c, i) => [c.id, i])),
     // The Input and the Output of an open outpost are no cards.
     at = (id: string) => turn.get(id) ?? -1,
-    shown = (plan.belts ?? []).map((l) => ({ from: shownAs(plan, l.from, level), to: shownAs(plan, l.to, level) })),
-    ahead = [...forward(plan, sources)(level), ...shown.flatMap(({ from, to }) => (from && to && from !== to ? [{ from, to }] : []))].sort(
-      (a, b) => at(a.from) - at(b.from) || at(a.to) - at(b.to),
-    ),
+    ahead = [...forward(plan, sources)(level), ...bareAt(plan, level)].sort((a, b) => at(a.from) - at(b.from) || at(a.to) - at(b.to)),
     pairs = pairsOf(bundlesAt(plan, level)),
     goesOn = (id: string) => ahead.some((l) => l.from === id && l.to !== pairs.get(id)),
     // The one that brings something to the rest of the factory is above, and stands for both.
