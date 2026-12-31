@@ -3272,6 +3272,39 @@ await Promise.all([
     await placed(page);
     check("empty: Delete takes the line away", (await saved()).belts.length === 1);
   }),
+  visit("max belt", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, shut } = toolsOf(page),
+      settings = async () => {
+        await shut();
+        await page.click("#way [aria-current]");
+      },
+      /** How the copies stand, from the Build list. */
+      build = async () => {
+        await half(page, "Build");
+        const t = await page.locator("#total").innerText();
+        await half(page, "Plan");
+        return t;
+      };
+    await add("Iron Ingot Smelter");
+    await page.fill("#goal", "600");
+    await page.press("#goal", "Tab");
+    await placed(page);
+    await settings();
+    check("max belt: at first, it is the fastest one of the game", (await page.inputValue("#max-belt")) === "6" && !("belt" in (await saved())));
+    const before = await build();
+    check("max belt: a row can use a fast one", /Belt Mk\.5/.test(before));
+    await page.selectOption("#max-belt", "3");
+    await placed(page);
+    const after = await build();
+    check("max belt: no belt is faster than that", (await saved()).belt === 3 && /Belt Mk\.3/.test(after) && !/Belt Mk\.[456]/.test(after));
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
+    await settings();
+    check("max belt: a reload keeps it", (await page.inputValue("#max-belt")) === "3");
+    await page.selectOption("#max-belt", "6");
+    await placed(page);
+    check("max belt: the fastest one is as before", !("belt" in (await saved())) && (await build()) === before);
+  }),
   visit("storage", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card, shut } = toolsOf(page);
     await add("Iron Ingot Smelter");
@@ -3914,7 +3947,7 @@ await Promise.all([
     await page.locator(".card.outpost .name").click({ button: "right" });
     await look("an outpost", ["Storage", "Inputs", "Layout"]);
     await page.click("#way [aria-current]");
-    await look("the plan", ["Storage", "Inputs"], page.locator("#total"));
+    await look("the plan", ["Storage", "Inputs", "Layout"], page.locator("#total"));
     // Each of two outputs has its field, and one number sets both.
     await page.click("#new-plan");
     await add("alumina solution", /^Alumina Solution/);
