@@ -3192,13 +3192,12 @@ function rateFields(o: Outpost, out: boolean): Node[] {
   return [el("h3", {}, out ? "Outputs" : "Inputs"), fields];
 }
 function outpostDetails(o: Outpost): Node[] {
-  // The title is the field for the name.
+  // The title is the field for the name. Its own texts and id leave out the word "name", see chooser.ts.
   const name = el("input", {
-    id: "outpost-name",
+    id: "outpost-title",
     className: "kind",
     value: o.name,
-    ariaLabel: "Name of the outpost",
-    title: "Rename",
+    ariaLabel: "Title of the outpost",
     autocomplete: "off",
     onchange() {
       const text = name.value.trim();
@@ -3217,7 +3216,7 @@ function outpostDetails(o: Outpost): Node[] {
   name.style.setProperty("--tone", colorOf(plan, o.id));
   const places = placesIn(plan, o.id);
   return [
-    el("h2", {}, name),
+    el("h2", { title: "Rename" }, name),
     places.length ? sizeText(places) : el("p", { className: "soft" }, "It is empty. Drag cards onto it, or open it and add some."),
     ...tabbed(
       [

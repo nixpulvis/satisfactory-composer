@@ -50,7 +50,8 @@ let shut: (() => void) | undefined;
 export function openChooser(title: string, x: number, y: number, find: (text: string) => Group[], closed: () => void = () => {}, tabs?: Tabs) {
   shut?.();
   const back = document.activeElement as HTMLElement | null,
-    input = el("input", { type: "search", placeholder: "Name or item", ariaLabel: "Find a blueprint or a machine", autocomplete: "off" }),
+    // Safari offers the contacts of the person in a field with the word "name" in its texts or its id, whatever autocomplete says.
+    input = el("input", { type: "search", placeholder: "Blueprint, machine or item", ariaLabel: "Find a blueprint or a machine", autocomplete: "off" }),
     // Without an onclick, a double tap zooms the page on an iPhone. See touch-action in page.css.
     list = el("div", { className: "choices", onclick: () => {} }),
     rest = el("div", { className: "choices rest", onclick: () => {} }),
