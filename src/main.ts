@@ -35,6 +35,7 @@ import {
   isFluid,
   isGenerator,
   linkTo,
+  minutesFor,
   perMinute,
   pieceOf,
   piecePower,
@@ -90,7 +91,21 @@ import { mixable, withShare } from "./mix";
 import { mendParts, readPlan } from "./mend";
 import { MINERS, RAW, groundOf, inWells, mineKey, mineName, mineOf, mineShape, mineSource, purities, wellKey, type Mine } from "./mines";
 import { MOST_NODES, wellBlueprint } from "./wells";
-import { ELEVATOR_NAME, elevatorKey, elevatorSource, isElevator, itemsOf, neededOf, phaseFor, phaseName, phaseNumber, phaseOf, phaseText, timeText } from "./elevator";
+import {
+  ELEVATOR_NAME,
+  elevatorKey,
+  elevatorSource,
+  isElevator,
+  itemsOf,
+  neededOf,
+  phaseFor,
+  phaseName,
+  phaseNumber,
+  phaseOf,
+  phaseText,
+  timeText,
+  wholeMinutes,
+} from "./elevator";
 import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
 import { POWER, itemName, madeBy, purposeOf, rateText, tradeIn, unit } from "./power";
@@ -131,6 +146,7 @@ import {
   sunkAt,
   takesParts,
   uploadOf,
+  asksForSome,
 } from "./sinks";
 import { beltsAt, junctionSource } from "./junctions";
 import { INPUTS, LEVELS, inputOf, portOfInput, putFirst, setPriority, withPriorities } from "./priority";
@@ -2493,6 +2509,7 @@ function showGraph() {
         count: sinkText(c.id),
         fill: fillText(c),
         ...(c.points && { set: { count: true, speed: false }, held: heldPoints(c) }),
+        ...(c.minutes && { set: { count: true, speed: false }, held: heldTime(c) }),
         warn: problems([c.id]),
         inputs:
           c.source === PRIORITY
@@ -3374,7 +3391,7 @@ function sizedBy(p: Place): Place | undefined {
     return q !== p && (makesAll(q) || (q.limit && at?.speed > (q.clock ?? 1) * 0.9995)) && ends.some((e) => e.id in result.most && comesAfter(plan, q.id, e.id));
   });
   // If no end is open, an output at the end of the line decides, or a sink or a storage that asks for a rate.
-  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || q.asks || q.fills || q.points) && comesAfter(plan, p.id, q.id));
+  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || asksForSome(q) || q.fills) && comesAfter(plan, p.id, q.id));
 }
 /** Change what a mine is. All of them have the same opening, thus the connections stay. */
 function remake(p: Place, key: string) {
@@ -3388,6 +3405,7 @@ function free(p: Place) {
   delete p.asks;
   delete p.fills;
   delete p.points;
+  delete p.minutes;
   delete p.mix;
   if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: rateOf(sourceOf(p), p.goal.item), auto: true, most: true };
 }
@@ -3435,7 +3453,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       clear: () => setRate(plan, g.outpost, g.item, g.out),
     }));
   const ofPlaces = places.flatMap((p) => {
-    const held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)),
+    const held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)) || !!heldTime(p),
       goal = p.goal && !p.goal.auto ? p.goal : undefined,
       several = Object.values(tradeIn(sourceOf(p).piece)).filter((v) => v > 0).length > 1,
       rates = ratesAt(p),
@@ -3448,6 +3466,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
         ? []
         : [...Object.entries(p.asks ?? {}).map(([item, rate]) => rateText(item, rate)), ...Object.entries(p.fills ?? {}).map(([item, rate]) => `${rateText(item, rate)} to fill`)]),
       ...(p.points ? [`${number(p.points)} points/min`] : []),
+      ...(p.minutes ? [timeText(p.minutes)] : []),
     ];
     if (!texts.length && !rows.length) return [];
     return [{ name: sourceOf(p).name, text: texts.join(", "), held, rows, go: () => goTo(p.id), clear: () => free(p) }];
@@ -3956,6 +3975,55 @@ function neededRow(p: Place, item: string): Node {
     rate = sunk(p.id, item);
   return pair(`${number(count)} needed`, rate > 0 ? timeText(count / rate) : "");
 }
+/** How long the phase of a Space Elevator takes with what comes in. */
+const minutesAt = (p: Place) => minutesFor(phaseOf(p.source), partsAt(p));
+/** Why a Space Elevator does not complete its phase in the time that the person set. While a part is not connected, the card says that. */
+function heldTime(p: Place): string | undefined {
+  if (!p.minutes) return;
+  const now = minutesAt(p);
+  if (now === Infinity || now < p.minutes * 1.0005) return;
+  const own = Math.max(...phaseOf(p.source).needs.map(([item, count]) => (p.asks?.[item] ? count / p.asks[item] : 0)));
+  return own > p.minutes * 1.0005 ? `With the rates that are set, it takes ${timeText(Math.max(own, now))}.` : `It takes at least ${timeText(now)}.`;
+}
+/** In how much time a Space Elevator must complete its phase, in hours and minutes. */
+function timeField(p: Place): Node {
+  const parts = (minutes: number) => [Math.floor(minutes / 60), Math.round((minutes % 60) * 1000) / 1000],
+    now = minutesAt(p),
+    set = p.minutes ? parts(p.minutes) : [],
+    found = now < Infinity ? parts(wholeMinutes(now)) : [],
+    all = (hours = 0, minutes = 0) => hours * 60 + minutes,
+    input = (id: string, i: number, whole: (v?: number) => number, props = {}) =>
+      numberInput(
+        id,
+        set[i],
+        (v) => {
+          const minutes = whole(v);
+          if (minutes) p.minutes = minutes;
+          else delete p.minutes;
+        },
+        {
+          check: (v) => (v >= 0 && !whole(v) ? "This must be more than 0." : undefined),
+          props: {
+            placeholder: found[i] === undefined ? "" : number(found[i]),
+            title: "In how much time the phase must be complete. The parts without a rate come just fast enough for it.",
+            ...props,
+          },
+        },
+      ),
+    hours = input("phase-hours", 0, (v) => all(v, set[1])),
+    minutes = input("phase-minutes", 1, (v) => all(set[0], v), { ariaLabel: "Time to complete, minutes" }),
+    label = field("Time to complete", el("span", { className: "time" }, withUnit(hours, "h"), withUnit(minutes, "min")), true),
+    fields = el("div", { id: "phase-time" }, label),
+    held = heldTime(p);
+  if (held) showError(hours, held);
+  return fields;
+}
+/** What the field of the time does not say. */
+function timeNote(p: Place): Node[] {
+  const now = minutesAt(p),
+    text = now === Infinity ? phaseText(p.source, partsAt(p)) : p.minutes && now < p.minutes * 0.9995 ? `Only ${timeText(now)} is needed.` : "";
+  return text ? [el("p", { className: "note all", id: now === Infinity ? "phase-note" : "less" }, text)] : [];
+}
 /** The phase of a Space Elevator, and how long it takes with what comes in. */
 const phaseFields = (p: Place): Node =>
   el(
@@ -3977,7 +4045,8 @@ const phaseFields = (p: Place): Node =>
       ),
       true,
     ),
-    el("div", { className: "items all", id: "phase-time" }, pair("Time to complete", phaseText(p.source, partsAt(p)))),
+    timeField(p),
+    ...timeNote(p),
   );
 /** What comes to a sink or a storage: how much of each item it asks for, and from where. */
 function sinkInputs(p: Place, items: string[]): Node[] {
@@ -4639,12 +4708,16 @@ function placeDetails(p: Place): Node[] {
   }
   const why = sizedBy(p),
     // An output and a count decide before all clock speeds.
-    byClock = why && why.limit === undefined && !why.asks && !why.fills && !why.points && !makesAll(why),
+    byClock = why && why.limit === undefined && !asksForSome(why) && !why.fills && !makesAll(why),
     ratesOf = (some: Record<string, number>) => Object.entries(some).map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`),
     // A sink can ask for points and for rates, and a container for a rate that has a part to fill it.
     asks = [...(why?.points ? [`${number(why.points)} points/min`] : []), ...ratesOf(why?.asks ?? {})],
     fills = ratesOf(why?.fills ?? {}),
-    asked = [...(asks.length ? [`asks for ${asks.join(" and ")}`] : []), ...(fills.length ? [`fills with ${fills.join(" and ")}`] : [])],
+    asked = [
+      ...(why?.minutes ? [`completes its phase in ${timeText(why.minutes)}`] : []),
+      ...(asks.length ? [`asks for ${asks.join(" and ")}`] : []),
+      ...(fills.length ? [`fills with ${fills.join(" and ")}`] : []),
+    ],
     because = why
       ? [
           ", because ",

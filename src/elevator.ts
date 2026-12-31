@@ -20,9 +20,10 @@ export const neededOf = (key: string, item: string) => phaseOf(key).needs.find((
 /** The Project Parts of its phase. */
 export const itemsOf = (key: string) => phaseOf(key).needs.map(([item]) => item);
 
+export const wholeMinutes = (minutes: number) => Math.max(1, Math.ceil(minutes - 1e-6));
 /** How long something takes, in whole minutes. */
 export function timeText(minutes: number): string {
-  const all = Math.max(1, Math.ceil(minutes - 1e-6)),
+  const all = wholeMinutes(minutes),
     hours = Math.floor(all / 60);
   return [...(hours ? [`${number(hours)} h`] : []), ...(all % 60 ? [`${all % 60} min`] : [])].join(" ");
 }

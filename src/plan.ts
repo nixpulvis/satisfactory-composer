@@ -27,6 +27,7 @@ import { HANDFUL, pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
 import {
   DEPOT_NAME,
+  asksForSome,
   asksOf,
   isJunction,
   isSink,
@@ -116,6 +117,8 @@ export interface Place {
   mix?: Record<string, Record<string, number>>;
   /** Only for a sink: how many points it asks for in a minute (asksOf in sinks.ts). */
   points?: number;
+  /** Only for a Space Elevator: in how many minutes its phase must be complete (asksOf in sinks.ts). */
+  minutes?: number;
   /** Only for a Smart Splitter: what each output lets through. */
   rules?: Rules;
   /** At a Priority Merger, the priority of each input that is not low. */
@@ -253,7 +256,7 @@ export function topSpeed({ key, blueprint, piece }: Source, max?: number): numbe
  */
 function mostClock(plan: Plan, p: Place, s: Source) {
   const needed = () =>
-      plan.places.some((q) => ((q.goal && !q.goal.most) || Object.keys(s.piece.net).some((i) => hasRate(plan, q, i)) || q.asks || q.points) && comesAfter(plan, p.id, q.id)),
+      plan.places.some((q) => ((q.goal && !q.goal.most) || Object.keys(s.piece.net).some((i) => hasRate(plan, q, i)) || asksForSome(q)) && comesAfter(plan, p.id, q.id)),
     clock = p.clock ?? (mineOf(p.source) && p.limit !== undefined && needed() ? topSpeed(s, maxBelt(plan)) : 1);
   return clock > 1 ? Math.min(clock, topSpeed(s)) : clock;
 }
@@ -352,7 +355,7 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
       if (slow.has(p.id)) return slow.get(p.id);
       if (p.goal?.most) return { ...p.goal, rate: p.goal.rate * clock(p) };
       if (!p.goal || !passes(p)) return p.goal;
-      if (places.some((q) => ((q.goal && !passes(q)) || q.asks || q.points) && comesAfter(plan, p.id, q.id))) return;
+      if (places.some((q) => ((q.goal && !passes(q)) || asksForSome(q)) && comesAfter(plan, p.id, q.id))) return;
       return { item: p.goal.item, rate: rateOf(sources.get(p.source)!, p.goal.item), most: true };
     },
     last = lowInputs(places, plan.links),
@@ -1031,7 +1034,7 @@ export function giveWork(plan: Plan, sources: Sources) {
   for (const p of plan.places) {
     const s = sources.get(p.source),
       item = s && mainItem(s);
-    if (item && !plan.places.some((q) => (q.goal || q.asks || q.fills || q.points) && comesAfter(plan, p.id, q.id))) p.goal = workOf(p, s, item);
+    if (item && !plan.places.some((q) => (q.goal || asksForSome(q) || q.fills) && comesAfter(plan, p.id, q.id))) p.goal = workOf(p, s, item);
   }
 }
 /** The places that only feed this one, directly or through others. One that also sends something out of its outpost is not one of them. */

@@ -1604,6 +1604,14 @@ input[aria-invalid="true"] {
 .unit:has(#limit) input {
   padding-inline-end: 80px;
 }
+#phase-time {
+  display: contents;
+}
+.time {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
 .unit > span {
   position: absolute;
   top: 0;

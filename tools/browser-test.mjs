@@ -891,7 +891,9 @@ await Promise.all([
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       card = page.locator(".card", { hasText: "Space Elevator" }),
       text = async () => (await card.innerText()).replace(/\s+/g, " "),
-      time = async () => (await page.locator("#phase-time").innerText()).replace(/\s+/g, " ");
+      time = async () =>
+        (await page.locator("#phase-time input").evaluateAll((all) => all.map((i) => i.value || i.placeholder))).filter(Boolean).join(":") ||
+        (await page.locator("#phase-note").innerText());
     await page.click("#add");
     await page.fill(".chooser [type=search]", "Smart Plating");
     await page.locator(".choices button:visible", { hasText: /^Smart Plating/ }).first().click(); // prettier-ignore
@@ -901,10 +903,10 @@ await Promise.all([
     await placed(page);
     check(`elevator: a card says how long its phase takes: ${await text()}`, /Smart Plating 2\/min.*Phase 1: 25 min/.test(await text()));
     await card.locator(".name").click({ button: "right" });
-    check(`elevator: the details have the time too: ${await time()}`, (await time()) === "Time to complete 25 min");
+    check(`elevator: the details have the time too: ${await time()}`, (await time()) === "0:25");
     await page.selectOption("#phase", "2");
     await placed(page);
-    check(`elevator: another phase needs more parts: ${await time()}`, (await time()) === "Time to complete 1 of 3 parts come in");
+    check(`elevator: another phase needs more parts: ${await time()}`, (await time()) === "1 of 3 parts come in");
     check("elevator: its card has all of them", /Smart Plating.*Versatile Framework.*Automated Wiring/.test(await text()) && !/Any item/.test(await text()));
     for (const name of ["Versatile Framework", "Automated Wiring"]) {
       await page.click(`[aria-label="Connect ${name}"]`);
@@ -913,8 +915,33 @@ await Promise.all([
       await card.locator(".name").click({ button: "right" });
     }
     // 1,000 Smart Plating at 2/min take the longest.
-    check(`elevator: the slowest part decides: ${await time()}`, (await time()) === "Time to complete 8 h 20 min");
+    check(`elevator: the slowest part decides: ${await time()}`, (await time()) === "8:20");
     check("elevator: all three are connected", (await saved()).links.length === 3 && (await drawsModel(page)));
+    const setTime = async (id, v) => {
+      await page.fill(id, v);
+      await page.press(id, "Tab");
+      await placed(page);
+    };
+    await setTime("#phase-hours", "2.5");
+    check(
+      `elevator: a set time decides the rates: ${await time()}, ${await text()}`,
+      (await time()) === "2:30" && /Smart Plating 6\.67\/min.*Phase 2: 2 h 30 min/.test(await text()),
+    );
+    // A count that is too low for it.
+    const plating = page.locator(".card", { hasText: "Assembler: Smart Plating" });
+    await plating.locator(".name").click({ button: "right" });
+    await setTime("#limit", "1");
+    await card.locator(".name").click({ button: "right" });
+    check("elevator: it says if a time is not possible", /It takes at least 8 h 20 min\./.test(await page.locator("#phase-time").innerText()));
+    await plating.locator(".name").click({ button: "right" });
+    await setTime("#limit", "");
+    await page.click("#way button");
+    const list = async () => (await page.locator("#constraints").innerText()).replace(/\s+/g, " ");
+    check(`elevator: the time is one of the constraints: ${await list()}`, /Space Elevator 2 h 30 min/.test(await list()));
+    await page.click('[aria-label="Clear Space Elevator"]');
+    await placed(page);
+    await card.locator(".name").click({ button: "right" });
+    check(`elevator: without it, the machines decide again: ${await time()}`, (await time()) === "8:20");
     await page.selectOption("#phase", "3");
     await placed(page);
     check(

@@ -3,7 +3,7 @@
 import type { Blueprint, Building } from "satisfactory-engine/blueprint";
 import { BELTS, RECIPES, isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-engine/plan";
 import { maxBelt, mostOn } from "./belts.ts";
-import { isElevator, neededOf, whyNotInPhase } from "./elevator.ts";
+import { isElevator, neededOf, phaseOf, whyNotInPhase } from "./elevator.ts";
 import type { Place, Plan, Source } from "./plan";
 
 export const SINK = "sink";
@@ -199,9 +199,12 @@ export const isJoined = ({ links }: Pick<Plan, "links">, { id, source }: Pick<Pl
   links.some((l) => l.item === item && (l.to === id || (byHand && passesOn(source) && l.from === id)));
 /** The items with a rate that nothing is connected for, such as those of a copy. The rates wait for a connection. */
 export const waitingAt = (plan: Pick<Plan, "links">, p: Place) => [...new Set(Object.keys({ ...p.asks, ...p.fills }))].filter((i) => !isJoined(plan, p, i, true));
+/** If the person set what a sink or a storage asks for, in any way. */
+export const asksForSome = (p: Place) => !!(p.asks || p.points || p.minutes);
 /**
  * How much of each item a sink or a storage asks for in a minute: the rates that the person set. If the person set points, the items without a rate
- * bring the rest of them, all with the same rate. A rate counts only with a connection.
+ * bring the rest of them, all with the same rate. If the person set a time for a Space Elevator, the parts without a rate come just fast enough for it.
+ * A rate counts only with a connection.
  */
 export function asksOf(plan: Plan, p: Place): Record<string, number> | undefined {
   const { id, source, points } = p,
@@ -209,6 +212,10 @@ export function asksOf(plan: Plan, p: Place): Record<string, number> | undefined
     asks = some.length ? Object.fromEntries(some) : undefined;
   // It can't ask for more than it uploads.
   if (source === DEPOT && asks) return shareOf(asks, uploadOf(plan));
+  if (p.minutes && isElevator(source)) {
+    const parts = phaseOf(source).needs.filter(([i]) => !asks?.[i] && isJoined(plan, p, i));
+    return parts.length ? { ...asks, ...Object.fromEntries(parts.map(([i, count]) => [i, count / p.minutes!])) } : asks;
+  }
   if (!points) return asks;
   const free = sunkAt(plan, id).filter((i) => !asks?.[i] && sinkPoints(i) > 0),
     rest = points - Object.entries(asks ?? {}).reduce((sum, [i, rate]) => sum + rate * sinkPoints(i), 0),

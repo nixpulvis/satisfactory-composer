@@ -77,6 +77,33 @@ for (const [i, { needs }] of PHASES.entries()) {
   same(Math.round(rates(plan, r)[PLATING] * 1e6) / 1e6, 20, "a rate that it asks for");
   same(readPlan(JSON.stringify({ composer: 1, ...plan })).places.find((p) => p.id === "e").source, elevatorKey(2), "a saved plan keeps the phase");
 }
+// The person sets the time, and the machines get the size for it.
+{
+  const ITEMS = PHASES[1].needs.map(([item]) => item),
+    plan = { places: [...ITEMS.map((item) => maker(item)), place("e", elevatorKey(2), { minutes: 100 })], links: [] },
+    e = plan.places.at(-1),
+    now = () => (giveWork(plan, sources), work(plan, sources)),
+    near = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v * 1e6) / 1e6])),
+    [first, second, third] = ITEMS;
+  now();
+  same(e.minutes, 100, "the time stays while nothing is connected");
+  for (const item of ITEMS) join(plan, item, "e", item);
+  let r = now();
+  same(near(rates(plan, r)), { [first]: 10, [second]: 10, [third]: 1 }, "each part comes just fast enough");
+  same(phaseText(e.source, rates(plan, r)), "1 h 40 min", "the time that it takes");
+  tidy(plan, sources, r);
+  looks(plan, sources, work(plan, sources), "a set time");
+  // A rate of the person comes first, and the others keep the time.
+  e.asks = { [first]: 5 };
+  r = now();
+  same(near(rates(plan, r)), { [first]: 5, [second]: 10, [third]: 1 }, "a rate beside the time");
+  delete e.asks;
+  // A machine with a limit can be too slow.
+  plan.places[0].limit = 1;
+  r = now();
+  check(rates(plan, r)[first] < 10 && r.short.length > 0, `a limit is too low for the time: ${JSON.stringify(rates(plan, r))}`);
+  same(readPlan(JSON.stringify({ composer: 1, ...plan })).places.find((p) => p.id === "e").minutes, 100, "a saved plan keeps the time");
+}
 // Several parts on one belt go into one input, and the page says that one of them can stop the others.
 {
   const plan = { places: [maker(PLATING, 10), maker(FRAMEWORK, 5), place("m", MERGER), place("e", elevatorKey(2))], links: [] };
