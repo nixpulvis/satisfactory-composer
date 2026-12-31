@@ -47,7 +47,7 @@ import {
   type Port,
 } from "satisfactory-blueprint-viewer/plan";
 import { createBackground } from "./background";
-import { openChooser, type Choice, type Facts } from "./chooser";
+import { closeChooser, openChooser, type Choice, type Facts } from "./chooser";
 import { $, el, follow, hoverPanel, isRight, MAC, openDialog, pullLine, selectFields, splitButton, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
@@ -1048,7 +1048,7 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
   openChooser(
     out ? `Send ${names} to` : `Get ${names} from`,
     ...at,
-    (text) => {
+    () => {
       const here: Choice[] = [],
         offers: (Offer & { end: End })[] = [];
       for (const e of ends) {
@@ -1075,11 +1075,10 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           )
             continue;
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
-          if (card.title.toLowerCase().includes(text))
-            here.push({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
+          here.push({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
         }
       }
-      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, text, (o) => addAt(o.source(), o.end, drop))];
+      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, (o) => addAt(o.source(), o.end, drop))];
     },
     closed,
   );
@@ -1099,24 +1098,23 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
   openChooser(
     `Send to ${to.name}`,
     ...at,
-    (text) => {
+    (searching) => {
       const here = cards.flatMap((card) =>
           from && card.id !== from
             ? []
             : card.outputs
                 .filter(({ item }) => sinksIt(to, item) && !bundles.some((l) => l.item === item && l.from === card.id && l.to === id))
-                .filter(({ name }) => `${card.title}\n${name}`.toLowerCase().includes(text))
-                .map(({ item, name }): Choice => ({ name: card.title, facts: () => ({ makes: name }), run: () => joinCards({ id, item, out: false }, card.id) })),
+                .map(({ item, name }): Choice => ({ name: card.title, words: name, facts: () => ({ makes: name }), run: () => joinCards({ id, item, out: false }, card.id) })),
         ),
         offers = from
           ? []
-          : allOffers(!!text)
+          : allOffers(searching)
               .filter((o) => o.kind !== "sink" && feeds(o, to))
               // A person can find a blueprint by all of its items too.
               .map((o) => (o.makes ? o : { ...o, words: [o.words, ...Object.keys(o.source().piece.net).map(itemName)].join("\n") }));
       return [
         { title: "Connect to", choices: here },
-        ...groupsOf(offers, text, (o) => {
+        ...groupsOf(offers, (o) => {
           addAt(o.source(), { id, item: feeds(o, to)!, out: false }, drop);
         }),
       ];
@@ -1131,16 +1129,16 @@ function askForUser(id: string, at: [number, number], drop: Drop, closed?: () =>
   openChooser(
     `Send from ${sourceOf(byId(id)).name} to`,
     ...at,
-    (text) => {
+    (searching) => {
       const here = cards.flatMap((card) =>
           card.id === id || (to && card.id !== to)
             ? []
             : card.inputs
-                .filter(({ item, name }) => item && !isFluid(item) && `${card.title}\n${name}`.toLowerCase().includes(text))
-                .map(({ item, name }): Choice => ({ name: card.title, facts: () => ({ needs: name }), run: () => joinCards({ id, item, out: true }, card.id) })),
+                .filter(({ item }) => item && !isFluid(item))
+                .map(({ item, name }): Choice => ({ name: card.title, words: name, facts: () => ({ needs: name }), run: () => joinCards({ id, item, out: true }, card.id) })),
         ),
-        offers = to ? [] : allOffers(!!text).filter((o) => o.kind !== "sink" && wants(o));
-      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, text, (o) => addAt(o.source(), { id, item: wants(o)!, out: true }, drop))];
+        offers = to ? [] : allOffers(searching).filter((o) => o.kind !== "sink" && wants(o));
+      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, (o) => addAt(o.source(), { id, item: wants(o)!, out: true }, drop))];
     },
     closed,
   );
@@ -1154,36 +1152,32 @@ const copiedText = (text: string) => {
 const ADD_TAB = KEY + " add";
 let addTab = [MACHINERY, ALTERNATES, BLUEPRINTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
 /** Ask what to add where the person pressed, or with no place for its card. */
-function askAny(at: [number, number], node?: [number, number]) {
+function askAny(at: [number, number], node?: [number, number], button?: HTMLElement) {
   // Nobody can add something to a blueprint.
   if (inside) enter(open);
   openChooser(
     "Add to the plan",
     ...at,
-    (text) => {
+    (searching) => {
       const corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)];
       return [
-        ...(copied && "paste".includes(text)
-          ? [{ part: "Copied", title: "", choices: [{ name: "Paste", facts: () => ({ needs: copiedText(copied!) }), run: () => void pasteText(copied!, node) }] }]
-          : []),
-        ...groupsOf(allOffers(!!text), text, (o) => place(o.source(), corner(65))),
+        ...(copied ? [{ part: "Copied", title: "", choices: [{ name: "Paste", facts: () => ({ needs: copiedText(copied!) }), run: () => void pasteText(copied!, node) }] }] : []),
+        ...groupsOf(allOffers(searching), (o) => place(o.source(), corner(65))),
         {
           part: "Outposts",
           title: "",
-          choices: "new outpost".includes(text)
-            ? [
-                {
-                  name: "New outpost",
-                  facts: () => ({ needs: "A group with a name, for a part of the plan" }),
-                  run() {
-                    change(() => {
-                      pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
-                      if (node) drawn();
-                    });
-                  },
-                },
-              ]
-            : [],
+          choices: [
+            {
+              name: "Outpost",
+              facts: () => ({ needs: "A group with a name, for a part of the plan" }),
+              run() {
+                change(() => {
+                  pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
+                  if (node) drawn();
+                });
+              },
+            },
+          ],
         },
       ];
     },
@@ -1202,13 +1196,12 @@ function askAny(at: [number, number], node?: [number, number]) {
       open: addTab,
       opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
       head: { part: BLUEPRINTS, element: $("load") },
+      button,
     },
   );
 }
 function addFromList() {
-  const { left, top } = $("add").getBoundingClientRect();
-  // The list stands above the button, thus a double-click on the button adds nothing.
-  askAny([left, top - 548]);
+  askAny([0, 0], undefined, $("add"));
 }
 function removePlace(id: string, feeders: boolean) {
   change(() => remove(plan, [id, ...(feeders ? onlyFor(plan, sources, id).map((p) => p.id) : [])]));
@@ -3248,13 +3241,12 @@ function rateFields(o: Outpost, out: boolean): Node[] {
   return [el("h3", {}, out ? "Outputs" : "Inputs"), fields];
 }
 function outpostDetails(o: Outpost): Node[] {
-  // The title is the field for the name.
+  // The title is the field for the name. Its own texts and id leave out the word "name", see chooser.ts.
   const name = el("input", {
-    id: "outpost-name",
+    id: "outpost-title",
     className: "kind",
     value: o.name,
-    ariaLabel: "Name of the outpost",
-    title: "Rename",
+    ariaLabel: "Title of the outpost",
     autocomplete: "off",
     onchange() {
       const text = name.value.trim();
@@ -3273,7 +3265,7 @@ function outpostDetails(o: Outpost): Node[] {
   name.style.setProperty("--tone", colorOf(plan, o.id));
   const places = placesIn(plan, o.id);
   return [
-    el("h2", {}, name),
+    el("h2", { title: "Rename" }, name),
     places.length ? sizeText(places) : el("p", { className: "soft" }, "It is empty. Drag cards onto it, or open it and add some."),
     ...tabbed(
       [
@@ -4203,7 +4195,12 @@ for (const id of ["file", "folder"])
     addFiles(fromInput(input.files!));
     input.value = "";
   };
-$("add").onclick = $("first").onclick = addFromList;
+$("first").onclick = addFromList;
+$("add").onclick = (e) => {
+  if (!$("add").ariaExpanded) addFromList();
+  // The second press of a double-click does not close the list again.
+  else if (e.detail < 2) closeChooser();
+};
 $("error").onclick = () => fail();
 $("close").onclick = closeDetails;
 $("more").onclick = () => {
