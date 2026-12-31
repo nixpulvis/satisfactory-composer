@@ -48,7 +48,7 @@ import {
 import { disconnect, firstRule, OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
 import { pipesFor } from "./wells.ts";
 import { limitDepots } from "./uploads.ts";
-import { elevatorKey, isElevator, itemsOf, neededOf, phaseOf, wholeMinutes } from "./elevator.ts";
+import { elevatorKey, isElevator, itemsOf, neededOf, phaseOf } from "./elevator.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
@@ -1214,7 +1214,7 @@ export function giveTime(plan: Plan, sources: Sources, p: Place) {
       .needs.filter(([item]) => isJoined(plan, p, item))
       .map(([item, count]) => count / plan.links.reduce((sum, l) => sum + (l.to === p.id && l.item === item ? (flows[l.id] ?? 0) : 0), 0)),
     some = times.filter((t) => t < Infinity);
-  if (some.length && some.length < times.length) p.minutes = wholeMinutes(Math.max(...some));
+  if (some.length && some.length < times.length) p.minutes = Math.ceil(Math.max(...some) - 1e-6);
 }
 /** Leave out what fill brought and nothing needs, because another place has enough left over. old has the places from before, which all stay. */
 export function leaveIdle(plan: Plan, sources: Sources, old: Set<string>) {

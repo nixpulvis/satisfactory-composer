@@ -97,14 +97,15 @@ import {
   elevatorSource,
   isElevator,
   itemsOf,
+  minutesIn,
   neededOf,
   phaseFor,
   phaseName,
   phaseNumber,
   phaseOf,
   phaseText,
+  timeInput,
   timeText,
-  wholeMinutes,
 } from "./elevator";
 import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
@@ -3986,37 +3987,35 @@ function heldTime(p: Place): string | undefined {
   const own = Math.max(...phaseOf(p.source).needs.map(([item, count]) => (p.asks?.[item] ? count / p.asks[item] : 0)));
   return own > p.minutes * 1.0005 ? `With the rates that are set, it takes ${timeText(Math.max(own, now))}.` : `It takes at least ${timeText(now)}.`;
 }
-/** In how much time a Space Elevator must complete its phase, in hours and minutes. */
+/** In how much time a Space Elevator must complete its phase. */
 function timeField(p: Place): Node {
-  const parts = (minutes: number) => [Math.floor(minutes / 60), Math.round((minutes % 60) * 1000) / 1000],
-    now = minutesAt(p),
-    set = p.minutes ? parts(p.minutes) : [],
-    found = now < Infinity ? parts(wholeMinutes(now)) : [],
-    all = (hours = 0, minutes = 0) => hours * 60 + minutes,
-    input = (id: string, i: number, whole: (v?: number) => number, props = {}) =>
-      numberInput(
-        id,
-        set[i],
-        (v) => {
-          const minutes = whole(v);
-          if (minutes) p.minutes = minutes;
-          else delete p.minutes;
-        },
-        {
-          check: (v) => (v >= 0 && !whole(v) ? "This must be more than 0." : undefined),
-          props: {
-            placeholder: found[i] === undefined ? "" : number(found[i]),
-            title: "In how much time the phase must be complete. The parts without a rate come just fast enough for it.",
-            ...props,
-          },
-        },
-      ),
-    hours = input("phase-hours", 0, (v) => all(v, set[1])),
-    minutes = input("phase-minutes", 1, (v) => all(set[0], v), { ariaLabel: "Time to complete, minutes" }),
-    label = field("Time to complete", el("span", { className: "time" }, withUnit(hours, "h"), withUnit(minutes, "min")), true),
-    fields = el("div", { id: "phase-time" }, label),
+  const now = minutesAt(p),
+    input = el("input", {
+      id: "phase-time",
+      autocomplete: "off",
+      value: p.minutes ? timeInput(p.minutes) : "",
+      placeholder: now < Infinity ? timeInput(now) : "",
+      title:
+        "In how much time the phase must be complete: hours and minutes such as 8:30, also with seconds such as 8:30:15, or hours such as 8.5. The parts without a rate come just fast enough for it.",
+      onchange() {
+        const text = input.value.trim(),
+          minutes = minutesIn(text);
+        if (text && !minutes) {
+          input.dataset.wrong = "";
+          return showError(input, minutes === 0 ? "This must be more than 0." : "Write hours and minutes, such as 8:30, or hours, such as 8.5.");
+        }
+        // As at a number: the next field must have the focus first.
+        setTimeout(() =>
+          change(() => {
+            if (minutes) p.minutes = minutes;
+            else delete p.minutes;
+          }),
+        );
+      },
+    }),
+    fields = el("div", { className: "together" }, field("Time to complete", withUnit(input, "h"), true)),
     held = heldTime(p);
-  if (held) showError(hours, held);
+  if (held) showError(input, held);
   return fields;
 }
 /** What the field of the time does not say. */

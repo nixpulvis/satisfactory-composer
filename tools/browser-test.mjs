@@ -891,9 +891,7 @@ await Promise.all([
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       card = page.locator(".card", { hasText: "Space Elevator" }),
       text = async () => (await card.innerText()).replace(/\s+/g, " "),
-      time = async () =>
-        (await page.locator("#phase-time input").evaluateAll((all) => all.map((i) => i.value || i.placeholder))).filter(Boolean).join(":") ||
-        (await page.locator("#phase-note").innerText());
+      time = async () => (await page.locator("#phase-time").evaluate((i) => i.value || i.placeholder)) || (await page.locator("#phase-note").innerText());
     await page.click("#add");
     await page.fill(".chooser [type=search]", "Smart Plating");
     await page.locator(".choices button:visible", { hasText: /^Smart Plating/ }).first().click(); // prettier-ignore
@@ -922,7 +920,17 @@ await Promise.all([
       await page.press(id, "Tab");
       await placed(page);
     };
-    await setTime("#phase-hours", "2.5");
+    await setTime("#phase-time", "8:75");
+    check(
+      "elevator: a text that is no time changes nothing",
+      /Write hours and minutes/.test(await page.locator("#phase-time-error").innerText()) && !(await saved()).places.some((p) => p.minutes),
+    );
+    await setTime("#phase-time", "2:30");
+    const written = (await saved()).places.find((p) => p.minutes)?.minutes;
+    await setTime("#phase-time", "2:30:15");
+    check(`elevator: a time can have seconds: ${await text()}`, (await time()) === "2:30:15" && /Phase 2: 2 h 30 min 15 s/.test(await text()));
+    await setTime("#phase-time", "2.5");
+    check(`elevator: 2:30 and 2.5 are the same: ${written}`, written === 150 && (await saved()).places.some((p) => p.minutes === 150));
     check(
       `elevator: a set time decides the rates: ${await time()}, ${await text()}`,
       (await time()) === "2:30" && /Smart Plating 6\.67\/min.*Phase 2: 2 h 30 min/.test(await text()),
@@ -932,7 +940,7 @@ await Promise.all([
     await plating.locator(".name").click({ button: "right" });
     await setTime("#limit", "1");
     await card.locator(".name").click({ button: "right" });
-    check("elevator: it says if a time is not possible", /It takes at least 8 h 20 min\./.test(await page.locator("#phase-time").innerText()));
+    check("elevator: it says if a time is not possible", /It takes at least 8 h 20 min\./.test(await page.locator("#phase-time-error").innerText()));
     await plating.locator(".name").click({ button: "right" });
     await setTime("#limit", "");
     await page.click("#way button");

@@ -20,12 +20,27 @@ export const neededOf = (key: string, item: string) => phaseOf(key).needs.find((
 /** The Project Parts of its phase. */
 export const itemsOf = (key: string) => phaseOf(key).needs.map(([item]) => item);
 
-export const wholeMinutes = (minutes: number) => Math.max(1, Math.ceil(minutes - 1e-6));
-/** How long something takes, in whole minutes. */
-export function timeText(minutes: number): string {
-  const all = wholeMinutes(minutes),
-    hours = Math.floor(all / 60);
-  return [...(hours ? [`${number(hours)} h`] : []), ...(all % 60 ? [`${all % 60} min`] : [])].join(" ");
+/** The hours, minutes and seconds of a time in minutes. A part of a second counts as a whole one. */
+function partsOf(minutes: number) {
+  const all = Math.max(1, Math.ceil(minutes * 60 - 1e-4));
+  return [Math.floor(all / 3600), Math.floor(all / 60) % 60, all % 60];
+}
+/** How long something takes, such as "8 h 20 min". */
+export const timeText = (minutes: number) =>
+  partsOf(minutes)
+    .flatMap((n, i) => (n ? [`${number(n)} ${["h", "min", "s"][i]}`] : []))
+    .join(" ");
+/** The same as a person writes it in the field: 8:05, or 8:05:30 with seconds. */
+export function timeInput(minutes: number): string {
+  const [hours, ...rest] = partsOf(minutes),
+    two = rest.map((n) => String(n).padStart(2, "0"));
+  return [hours, two[0], ...(rest[1] ? [two[1]] : [])].join(":");
+}
+/** The minutes in a text that a person wrote: 8:30, 8:30:15 with seconds, or hours such as 8.5. It gives nothing if the text is none of these. */
+export function minutesIn(text: string): number | undefined {
+  const [, hours, minutes, seconds = 0] = text.match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/) ?? [];
+  if (minutes) return +hours * 60 + +minutes + +seconds / 60;
+  return /^(\d+\.?\d*|\.\d+)$/.test(text) ? Math.round(+text * 3600) / 60 : undefined;
 }
 /** How long the phase takes, or how many of its parts come in, if that is not all of them. */
 export function phaseText(key: string, rates: Record<string, number>): string {

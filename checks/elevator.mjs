@@ -1,6 +1,6 @@
 // The Space Elevator: what it takes in each phase, how long that takes, and the belts to its inputs.
 import { PHASES } from "satisfactory-engine/plan";
-import { elevatorKey, elevatorSource, phaseFor, phaseText, timeText } from "../src/elevator.ts";
+import { timeInput, elevatorKey, elevatorSource, minutesIn, phaseFor, phaseText, timeText } from "../src/elevator.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
@@ -23,7 +23,9 @@ const PLATING = "Desc_SpaceElevatorPart_1",
   same = (have, want, what) => check(JSON.stringify(have) === JSON.stringify(want), `${what}: ${JSON.stringify(have)} and not ${JSON.stringify(want)}`),
   rates = (plan, r) => Object.fromEntries(plan.links.filter((l) => l.to === "e").map((l) => [l.item, r.flows[l.id]]));
 
-same([0.2, 25, 60, 999.5, 1000, 6000].map(timeText), ["1 min", "25 min", "1 h", "16 h 40 min", "16 h 40 min", "100 h"], "the text of a time");
+same([0.2, 25, 60, 999.5, 1000, 6000].map(timeText), ["12 s", "25 min", "1 h", "16 h 39 min 30 s", "16 h 40 min", "100 h"], "the text of a time");
+same([25, 485, 485.5, 6000].map(timeInput), ["0:25", "8:05", "8:05:30", "100:00"], "the time in its field");
+same(["8:20:30", "0:00:30", "8:20:60", "8:20", "0:05", "8", "2.5", ".5", "0", "0:00", "8:60", "8:5", "8 h", "-1", ""].map((t) => minutesIn(t) ?? null), [500.5, 0.5, null, 500, 5, 480, 150, 30, 0, 0, null, null, null, null, null], "the times that a person writes"); // prettier-ignore
 same([PLATING, FRAMEWORK, "Desc_SpaceElevatorPart_9", "Desc_IronPlate"].map(phaseFor), [1, 2, 4, undefined], "the first phase of an item");
 
 // Each part of a phase has an input of its own, and the belts to all of them have room.

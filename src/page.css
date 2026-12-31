@@ -1168,7 +1168,7 @@ button.open {
   accent-color: var(--or);
 }
 /* A field with a worked out number has it as the placeholder. */
-.fields:not(.stack) input[type="number"][placeholder]:not([placeholder=""], :placeholder-shown, [aria-invalid="true"]) {
+.fields:not(.stack) input:is([type="number"], #phase-time)[placeholder]:not([placeholder=""], :placeholder-shown, [aria-invalid="true"]) {
   color: var(--set);
 }
 
@@ -1604,13 +1604,8 @@ input[aria-invalid="true"] {
 .unit:has(#limit) input {
   padding-inline-end: 80px;
 }
-#phase-time {
+.together {
   display: contents;
-}
-.time {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
 }
 .unit > span {
   position: absolute;
