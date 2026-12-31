@@ -720,13 +720,15 @@ button.icon {
   stroke: #fff;
 }
 .wires .on,
-.wires .out,
 .pull path {
   stroke: var(--or);
 }
-/* What comes into a chosen card. Not blue, because that is for blueprints. */
+/* What comes into a chosen card, and what goes out of it. Not blue, because that is for blueprints, and not orange, because that is for what is chosen. */
 .wires .in {
   stroke: #4fd65a;
+}
+.wires .out {
+  stroke: #f2484b;
 }
 .wires .hit {
   stroke: transparent;
