@@ -1,6 +1,6 @@
 // Makes a plan from outside safe to use. A link or a file can be damaged, or somebody changed it by hand, and one bad number must not stop the page.
 import type { OwnFile } from "./loaders.ts";
-import { DEPOT, STACK, STORAGE, sunkAt } from "./sinks.ts";
+import { DEPOT, STACK, STORAGE, UPLOADS, sunkAt } from "./sinks.ts";
 import { HUES, SPREAD } from "./outposts.ts";
 import { CARD, MOST_COUNT, newId, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
 
@@ -28,6 +28,7 @@ function mendPlace(p: Record<string, unknown>) {
     node: isPoint,
     in: isId,
     asks: (v) => isRecord(v) && Object.values(v).every((n) => isNumber(n) && n > 0),
+    fills: (v) => isRecord(v) && Object.values(v).every((n) => isNumber(n) && n > 0),
     points: (v) => isNumber(v) && v > 0,
     sends: (v) => isRecord(v) && Object.values(v).every(isId),
   };
@@ -129,5 +130,6 @@ export function readPlan(text: string): Plan & Parts {
     ...(data.fixed === true && { fixed: true }),
     drawn: !!data.drawn,
     ...(isNumber(data.spread) && { spread: data.spread }),
+    ...(UPLOADS.includes(data.upload as number) && { upload: data.upload as number }),
   };
 }

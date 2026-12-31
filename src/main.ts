@@ -107,6 +107,7 @@ import {
   SINK_NAME,
   STORAGE,
   STORAGE_NAME,
+  UPLOADS,
   isSink,
   isStorage,
   passesOn,
@@ -117,6 +118,7 @@ import {
   storageSource,
   storedAt,
   sunkAt,
+  uploadOf,
 } from "./sinks";
 import { putOnTop, stacked } from "./stacked";
 import { rulesText, sortersOf, type Sorter } from "./mixed";
@@ -597,8 +599,16 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
     if (!stores && sunk(id) <= 0.001 && plan.links.some((l) => l.to === id && result.full[l.id] > 0.001)) return "Only overflow";
     return sunk(id) > 0.001 ? (stores ? `${number(sunk(id))}/min` : `${number(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
   };
+/** What a container keeps to fill it, of all items with a rate for that. */
+function fillText({ id, fills }: Place): { rate: string; set?: string } | undefined {
+  const some = Object.entries(fills ?? {});
+  if (!some.length) return;
+  const set = some.reduce((sum, [, rate]) => sum + rate, 0),
+    now = some.reduce((sum, [item, rate]) => sum + Math.min(rate, Math.max(0, sunk(id, item) - sentFrom(id, item))), 0);
+  return now > set * 0.9995 ? { rate: `${number(set)}/min` } : { rate: number(now), set: `${number(set)}/min` };
+}
 /** Send what is left of an item to a sink near its blueprint: one that has room, or a new one. */
-function sinkRest(p: Place, item: string, rate = result.spare[p.id]?.[item] ?? 0) {
+function sinkRest(p: Place, item: string | string[], rate = result.spare[p.id]?.[String(item)] ?? 0) {
   let bad: string | undefined;
   change(() => {
     const old = idsNow();
@@ -607,7 +617,7 @@ function sinkRest(p: Place, item: string, rate = result.spare[p.id]?.[item] ?? 0
       to = { id: newId(plan.places), source: sink().key, x: p.x, y: 0, z: p.z, turn: 0, ...(p.in && { in: p.in }) };
       plan.places.push(to);
     }
-    bad = connect(plan, sources, p, to, item);
+    for (const i of [item].flat()) bad ??= connect(plan, sources, p, to, i);
     giveWork(plan, sources);
     settle(old, p, 1);
   });
@@ -662,6 +672,7 @@ async function fromFile(text: string) {
       ...(data.reflow && { reflow: data.reflow }),
       ...(data.spread !== undefined && { spread: data.spread }),
       ...(data.fixed && { fixed: true }),
+      ...(data.upload && { upload: data.upload }),
       drawn: data.drawn || places.some((p) => p.node),
       outposts: data.outposts,
     };
@@ -2230,6 +2241,7 @@ function showGraph() {
         title: s.name,
         h: cardHeight(plan, sources, result, c.id),
         count: sinkText(c.id),
+        fill: fillText(c),
         ...(c.points && { set: { count: true, speed: false }, held: heldPoints(c) }),
         warn: problems([c.id]),
         inputs: side(
@@ -3038,7 +3050,7 @@ function sizedBy(p: Place): Place | undefined {
     return q !== p && (makesAll(q) || (q.limit && at?.speed > (q.clock ?? 1) * 0.9995)) && ends.some((e) => e.id in result.most && comesAfter(plan, q.id, e.id));
   });
   // If no end is open, an output at the end of the line decides, or a sink or a storage that asks for a rate.
-  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || q.asks || q.points) && comesAfter(plan, p.id, q.id));
+  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || q.asks || q.fills || q.points) && comesAfter(plan, p.id, q.id));
 }
 /** Change what a mine is. All of them have the same opening, thus the connections stay. */
 function remake(p: Place, key: string) {
@@ -3050,6 +3062,7 @@ function free(p: Place) {
   delete p.limit;
   delete p.clock;
   delete p.asks;
+  delete p.fills;
   delete p.points;
   if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: rateOf(sourceOf(p), p.goal.item), auto: true, most: true };
 }
@@ -3074,6 +3087,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       ...(p.limit !== undefined ? [`${number(p.limit)} ${copyWord(p, p.limit)}`] : []),
       ...(p.clock !== undefined ? [percent(p.clock)] : []),
       ...Object.entries(p.asks ?? {}).map(([item, rate]) => rateText(item, rate)),
+      ...Object.entries(p.fills ?? {}).map(([item, rate]) => `${rateText(item, rate)} to fill`),
       ...(p.points ? [`${number(p.points)} points/min`] : []),
     ];
     if (!texts.length) return [];
@@ -3431,9 +3445,21 @@ const missingDetails = (p: Place): Node[] => [
   layoutPart(p),
   placeButtons(p),
 ];
-/** How fast a Dimensional Depot is. From the wiki: 15/min, and twice as much with each of four upgrades. */
-const depotSpeed = (items: string[]): Node =>
-  el("p", { className: "soft" }, `It uploads 15 to 240/min, by your research.${items.length > 1 ? " It has one input, so it works best with one item." : ""}`);
+/** How fast the Dimensional Depots are, by the research of the person. */
+const depotSpeed = (): Node =>
+  el(
+    "div",
+    { className: "fields" },
+    field(
+      "Upload speed of all depots",
+      el(
+        "select",
+        { id: "upload", title: "What you unlocked in the MAM", onchange: (e: Event) => change(() => (plan.upload = +(e.target as HTMLSelectElement).value)) },
+        ...UPLOADS.map((n, i) => el("option", { value: String(n), selected: n === uploadOf(plan) }, `${n}/min` + (i ? "" : " (no upgrade)"))),
+      ),
+      true,
+    ),
+  );
 /** Why a sink does not get the points that the person set. */
 function heldPoints(p: Place): string | undefined {
   const now = pointsAt(p.id),
@@ -3457,7 +3483,8 @@ function sinkInputs(p: Place, items: string[]): Node[] {
           p.asks = v ? { ...rest, [item]: v } : rest;
         },
         {
-          check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
+          check: (v) =>
+            !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v < (p.fills?.[item] ?? 0) ? `${rateText(item, p.fills![item])} of it is to fill.` : undefined,
           props: { placeholder: number(now), title: "How much it asks for. Leave it empty to take only what the others leave over." },
         },
       );
@@ -3468,9 +3495,38 @@ function sinkInputs(p: Place, items: string[]): Node[] {
         return { show: linkJoint(l, false), rate: rateText(item, rate), points: isStorage(p.source) || !rate ? undefined : points(item, rate) };
       });
     fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true), endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)])));
-    if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is possible.`);
+    if (set !== undefined && now < set * 0.9995)
+      showError(
+        input,
+        p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${number(uploadOf(plan))}/min.` : `Only ${rateText(item, now)} is possible.`,
+      );
+    // Where nothing goes on, all that comes in fills it.
+    if (p.fills?.[item] || (passesOn(p.source) && ends.length && (p.sends?.[item] || plan.links.some((l) => l.from === p.id && l.item === item)))) addFill(fields, p, item);
   }
   return [el("h3", {}, "Inputs"), fields];
+}
+/** How much of an item a container keeps to fill up, on top of what goes on. */
+function addFill(fields: Element, p: Place, item: string) {
+  const now = Math.max(0, sunk(p.id, item) - sentFrom(p.id, item)),
+    set = p.fills?.[item],
+    input = numberInput(
+      `fill-${item}`,
+      set,
+      (v) => {
+        const { [item]: _, ...rest } = p.fills ?? {};
+        p.fills = v ? { ...rest, [item]: v } : rest;
+      },
+      {
+        check: (v) =>
+          !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v > (p.asks?.[item] ?? Infinity) ? `Only ${rateText(item, p.asks![item])} comes in.` : undefined,
+        props: {
+          placeholder: number(now),
+          title: "How much stays here to fill it, on top of what goes on. The rates that you set after it come first. Leave it empty to keep only what is left over.",
+        },
+      },
+    );
+  fields.append(field("Fill", withUnit(input, unit(item).trim()), true));
+  if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is left after what goes on.`);
 }
 /** How many points a sink asks for, from all its items. */
 function pointsField(p: Place): Node {
@@ -3550,7 +3606,7 @@ function sinkDetails(p: Place): Node[] {
         ? `${stores ? counted(items.length, "item") : `${number(sunk(p.id))}/min, ${number(result.load[p.id].power)} MW`}`
         : `Drag an output here. It takes what the other connections leave over, or a rate that you set.`,
     ),
-    ...(p.source === DEPOT ? [depotSpeed(items)] : []),
+    ...(p.source === DEPOT ? [depotSpeed()] : []),
     ...(passesOn(p.source) ? [industrialBox(p)] : []),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(passesOn(p.source) && items.length
@@ -3898,7 +3954,7 @@ function placeDetails(p: Place): Node[] {
   }
   const why = sizedBy(p),
     // An output and a count decide before all clock speeds.
-    byClock = why && why.limit === undefined && !why.asks && !why.points && !makesAll(why),
+    byClock = why && why.limit === undefined && !why.asks && !why.fills && !why.points && !makesAll(why),
     because = why
       ? [
           ", because ",
@@ -3913,7 +3969,11 @@ function placeDetails(p: Place): Node[] {
                   ? ` asks for ${Object.entries(why.asks)
                       .map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`)
                       .join(" and ")}.`
-                  : ` has a count of ${number(why.limit!)}.`,
+                  : why.fills
+                    ? ` fills with ${Object.entries(why.fills)
+                        .map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`)
+                        .join(" and ")}.`
+                    : ` has a count of ${number(why.limit!)}.`,
         ]
       : ["."],
     slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,

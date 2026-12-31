@@ -374,7 +374,7 @@ for (const o of [inner, other, outer, inner])
 }
 // What a storage asks for is made, and it gets no more than that. Another storage gets what is left over.
 {
-  const p = { places: [], links: [] },
+  const p = { places: [], links: [], upload: 240 },
     INGOT = "Desc_IronIngot",
     ROD = "Desc_IronRod",
     sources = new Map([...all, ...[STORAGE, DEPOT].map((key) => [key, storageSource(key)])]),
