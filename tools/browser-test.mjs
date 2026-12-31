@@ -3381,6 +3381,19 @@ await Promise.all([
         .first()
         .evaluate((l) => l.scrollTop)) === 0,
     );
+    // A typo, and the first letters of a name.
+    for (const [typed, name] of [
+      ["iorn plate", /^Iron Plate/],
+      ["rip", /^Reinforced Iron Plate/],
+    ]) {
+      await page.fill(".chooser [type=search]", typed);
+      check(
+        `machines: "${typed}" finds what is close, in the same order`,
+        (await choice(name).count()) > 0 && /These are close/.test(await page.locator(".choices").first().innerText()) && order.startsWith((await parts()).split(",")[0]),
+      );
+    }
+    await page.fill(".chooser [type=search]", "iron plate");
+    check("machines: what has the text shows without that note", !/These are close/.test(await page.locator(".choices").first().innerText()));
     await page.fill(".chooser [type=search]", "awesome sink");
     check("machines: a tab without results says so", await tab("Blueprints").isDisabled());
     await page.fill(".chooser [type=search]", "");

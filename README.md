@@ -58,6 +58,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/reflow.ts`, `src/worker.ts`, `src/background.ts` | All that takes long after a change. It runs in a worker, so that the page never waits for it                        |
 | `src/ways.ts`, `src/router.ts`                        | The belts, pipes and resource lines between the blueprints                                                          |
 | `src/strands.ts`                                      | How many belts or pipes a connection has, and which rows they join                                                  |
+| `src/search.ts`                                       | The search of these lists, also with typos and short forms |
 | `src/offers.ts`                                       | What a person can add, with one order and the same headings for all lists                                           |
 | `src/machines.ts`                                     | The single machines, each with the belts and pipes for its recipe                                                   |
 | `src/mixed.ts`                                        | The settings of the splitters on belts with several items                                                           |

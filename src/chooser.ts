@@ -1,5 +1,6 @@
 // The list that opens where a person lets go of a connection: the blueprints and the machines that fit there.
 import { el, splitButton, svg } from "./dom";
+import { search } from "./search";
 
 /** What a row says about its choice, in as few words as possible. */
 export interface Facts {
@@ -45,13 +46,13 @@ export interface Tabs {
 let shut: (() => void) | undefined;
 /**
  * Open the list at a point of the window. On a phone, it comes up from the bottom of the window.
- * find gives the groups for what the person typed. With tabs, a group whose part has no tab stays below the list.
+ * all gives the groups with all their choices, and the list searches in them. It hears if there is a search. With tabs, a group whose part has no tab stays below the list.
  */
-export function openChooser(title: string, x: number, y: number, find: (text: string) => Group[], closed: () => void = () => {}, tabs?: Tabs) {
+export function openChooser(title: string, x: number, y: number, all: (searching: boolean) => Group[], closed: () => void = () => {}, tabs?: Tabs) {
   shut?.();
   const back = document.activeElement as HTMLElement | null,
     // Safari offers the contacts of the person in a field with the word "name" in its texts or its id, whatever autocomplete says.
-    input = el("input", { type: "search", placeholder: "Blueprint, machine or item", ariaLabel: "Find a blueprint or a machine", autocomplete: "off" }),
+    input = el("input", { type: "search", placeholder: "Machine, blueprint or item", ariaLabel: "Find a machine or a blueprint", autocomplete: "off" }),
     // Without an onclick, a double tap zooms the page on an iPhone. See touch-action in page.css.
     list = el("div", { className: "choices", onclick: () => {} }),
     rest = el("div", { className: "choices rest", onclick: () => {} }),
@@ -129,8 +130,15 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
       return [...(g.title ? [el("h3", {}, g.title)] : []), ...choices];
     },
     fill = () => {
-      const text = input.value.trim().toLowerCase(),
-        groups = find(text).filter((g) => g.choices.length),
+      const text = input.value.trim(),
+        every = all(!!text),
+        { found, close } = search(
+          every.flatMap((g) => g.choices),
+          text,
+        ),
+        place = new Map(found.map((c, i) => [c, i])),
+        // The groups keep their order. In each of them, the best ones are first.
+        groups = every.map((g) => ({ ...g, choices: g.choices.filter((c) => place.has(c)).sort((a, b) => place.get(a)! - place.get(b)!) })).filter((g) => g.choices.length),
         tabbed = (g: Group) => known.includes(g.part!),
         /** The order of the tabs, and then what has no tab. */
         rank = (g: Group) => (tabbed(g) ? known.indexOf(g.part!) : known.length),
@@ -145,6 +153,7 @@ export function openChooser(title: string, x: number, y: number, find: (text: st
           return [heading, ...show(g)];
         }),
       );
+      if (close) list.prepend(el("p", { className: "soft" }, "Nothing has this text. These are close."));
       if (!shown.length) list.append(el("p", { className: "soft" }, text ? "Nothing with this name." : "Nothing here fits."));
       if (!tabs) return;
       rest.replaceChildren(...(text ? [] : groups.filter((g) => !tabbed(g)).flatMap(show)));

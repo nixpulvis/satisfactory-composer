@@ -1035,7 +1035,7 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
   openChooser(
     out ? `Send ${names} to` : `Get ${names} from`,
     ...at,
-    (text) => {
+    () => {
       const here: Choice[] = [],
         offers: (Offer & { end: End })[] = [];
       for (const e of ends) {
@@ -1062,11 +1062,10 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           )
             continue;
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
-          if (card.title.toLowerCase().includes(text))
-            here.push({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
+          here.push({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
         }
       }
-      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, text, (o) => addAt(o.source(), o.end, drop))];
+      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, (o) => addAt(o.source(), o.end, drop))];
     },
     closed,
   );
@@ -1086,24 +1085,23 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
   openChooser(
     `Send to ${to.name}`,
     ...at,
-    (text) => {
+    (searching) => {
       const here = cards.flatMap((card) =>
           from && card.id !== from
             ? []
             : card.outputs
                 .filter(({ item }) => sinksIt(to, item) && !bundles.some((l) => l.item === item && l.from === card.id && l.to === id))
-                .filter(({ name }) => `${card.title}\n${name}`.toLowerCase().includes(text))
-                .map(({ item, name }): Choice => ({ name: card.title, facts: () => ({ makes: name }), run: () => joinCards({ id, item, out: false }, card.id) })),
+                .map(({ item, name }): Choice => ({ name: card.title, words: name, facts: () => ({ makes: name }), run: () => joinCards({ id, item, out: false }, card.id) })),
         ),
         offers = from
           ? []
-          : allOffers(!!text)
+          : allOffers(searching)
               .filter((o) => o.kind !== "sink" && feeds(o, to))
               // A person can find a blueprint by all of its items too.
               .map((o) => (o.makes ? o : { ...o, words: [o.words, ...Object.keys(o.source().piece.net).map(itemName)].join("\n") }));
       return [
         { title: "Connect to", choices: here },
-        ...groupsOf(offers, text, (o) => {
+        ...groupsOf(offers, (o) => {
           addAt(o.source(), { id, item: feeds(o, to)!, out: false }, drop);
         }),
       ];
@@ -1118,16 +1116,16 @@ function askForUser(id: string, at: [number, number], drop: Drop, closed?: () =>
   openChooser(
     `Send from ${sourceOf(byId(id)).name} to`,
     ...at,
-    (text) => {
+    (searching) => {
       const here = cards.flatMap((card) =>
           card.id === id || (to && card.id !== to)
             ? []
             : card.inputs
-                .filter(({ item, name }) => item && !isFluid(item) && `${card.title}\n${name}`.toLowerCase().includes(text))
-                .map(({ item, name }): Choice => ({ name: card.title, facts: () => ({ needs: name }), run: () => joinCards({ id, item, out: true }, card.id) })),
+                .filter(({ item }) => item && !isFluid(item))
+                .map(({ item, name }): Choice => ({ name: card.title, words: name, facts: () => ({ needs: name }), run: () => joinCards({ id, item, out: true }, card.id) })),
         ),
-        offers = to ? [] : allOffers(!!text).filter((o) => o.kind !== "sink" && wants(o));
-      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, text, (o) => addAt(o.source(), { id, item: wants(o)!, out: true }, drop))];
+        offers = to ? [] : allOffers(searching).filter((o) => o.kind !== "sink" && wants(o));
+      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, (o) => addAt(o.source(), { id, item: wants(o)!, out: true }, drop))];
     },
     closed,
   );
@@ -1147,30 +1145,26 @@ function askAny(at: [number, number], node?: [number, number]) {
   openChooser(
     "Add to the plan",
     ...at,
-    (text) => {
+    (searching) => {
       const corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)];
       return [
-        ...(copied && "paste".includes(text)
-          ? [{ part: "Copied", title: "", choices: [{ name: "Paste", facts: () => ({ needs: copiedText(copied!) }), run: () => void pasteText(copied!, node) }] }]
-          : []),
-        ...groupsOf(allOffers(!!text), text, (o) => place(o.source(), corner(65))),
+        ...(copied ? [{ part: "Copied", title: "", choices: [{ name: "Paste", facts: () => ({ needs: copiedText(copied!) }), run: () => void pasteText(copied!, node) }] }] : []),
+        ...groupsOf(allOffers(searching), (o) => place(o.source(), corner(65))),
         {
           part: "Outposts",
           title: "",
-          choices: "new outpost".includes(text)
-            ? [
-                {
-                  name: "New outpost",
-                  facts: () => ({ needs: "A group with a name, for a part of the plan" }),
-                  run() {
-                    change(() => {
-                      pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
-                      if (node) drawn();
-                    });
-                  },
-                },
-              ]
-            : [],
+          choices: [
+            {
+              name: "New outpost",
+              facts: () => ({ needs: "A group with a name, for a part of the plan" }),
+              run() {
+                change(() => {
+                  pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
+                  if (node) drawn();
+                });
+              },
+            },
+          ],
         },
       ];
     },
