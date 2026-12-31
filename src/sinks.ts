@@ -211,8 +211,11 @@ function broughtIn(plan: Plan, p: Place): Record<string, number> {
   if (!rated.length || plan.asked) return {};
   const placeOf = (id: string) => plan.places.find((q) => q.id === id),
     isEnd = (q?: Place) => !!q && (q.source === SINK || isStorage(q.source)),
-    /** The sinks that get all of an item that comes in, or nothing if something else has a part in it. */
-    endsIn = (outpost: string, item: string): Place[] | undefined => {
+    /**
+     * The sinks that get all of an item that comes in, and how many times it comes in on the way there: past a container outside, that can be twice.
+     * Nothing if something else has a part in it.
+     */
+    endsIn = (outpost: string, item: string): Map<Place, number> | undefined => {
       const own = plan.links.filter((l) => l.item === item),
         enters = (l: Plan["links"][number]) => !holds(plan, outpost, placeOf(l.from)?.in) && holds(plan, outpost, placeOf(l.to)?.in),
         reached = new Set(own.filter(enters).map((l) => l.to)),
@@ -225,7 +228,15 @@ function broughtIn(plan: Plan, p: Place): Record<string, number> {
         for (const l of on) reached.add(l.to);
       }
       // What something else brings there too is not in the rate.
-      return own.every((l) => !reached.has(l.to) || reached.has(l.from) || enters(l)) ? ends : undefined;
+      if (!own.every((l) => !reached.has(l.to) || reached.has(l.from) || enters(l))) return;
+      /** Not a number if there are ways that differ, or a loop. */
+      const timesTo = (id: string, seen: string[] = []): number => {
+        if (seen.includes(id)) return NaN;
+        const ways = own.filter((l) => l.to === id).map((l) => +enters(l) + (reached.has(l.from) ? timesTo(l.from, [...seen, id]) : 0));
+        return ways.every((n) => n === ways[0]) ? ways[0] : NaN;
+      };
+      const times = new Map(ends.map((q) => [q, timesTo(q.id)]));
+      return [...times.values()].every((n) => n > 0) ? times : undefined;
     };
   return Object.fromEntries(
     sunkAt(plan, p.id).flatMap((item) => {
@@ -233,9 +244,10 @@ function broughtIn(plan: Plan, p: Place): Record<string, number> {
         const rate = o.rates!.in![item],
           ends = rate ? endsIn(o.id, item) : undefined;
         if (!ends) return [];
-        const free = ends.filter((q) => !q.asks?.[item] && !q.points),
-          left = rate - ends.reduce((sum, q) => sum + (q.asks?.[item] ?? 0), 0);
-        return free.some((q) => q.id === p.id) && left > 1e-6 ? [left / free.length] : [];
+        const all = [...ends],
+          free = all.filter(([q]) => !q.asks?.[item] && !q.points),
+          left = rate - all.reduce((sum, [q, times]) => sum + times * (q.asks?.[item] ?? 0), 0);
+        return free.some(([q]) => q.id === p.id) && left > 1e-6 ? [left / free.reduce((sum, [, times]) => sum + times, 0)] : [];
       });
       return parts.length ? [[item, Math.min(...parts)]] : [];
     }),

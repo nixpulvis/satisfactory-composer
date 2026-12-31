@@ -586,4 +586,31 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   plates.limit = 0.01;
   look("points, and a limit", undefined, 200, 0.01 * sources.get(plates.source).piece.net[PLATE], 20);
 }
+// A line that leaves an outpost and comes back in counts each time, and a machine for a depot makes only what can leave it.
+{
+  const INGOT = "Desc_IronIngot",
+    sources = new Map([...all, [SINK, sinkSource()], ...[STORAGE, DEPOT].map((key) => [key, storageSource(key)])]),
+    smelter = makersOf(INGOT, all.values())[0].key,
+    IN = "o",
+    look = (what, rates, upload, places, links, flows) => {
+      const p = {
+        upload,
+        outposts: [{ id: IN, name: "Site", rates }],
+        places: Object.entries(places).map(([id, [source, level, more]]) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...(level && { in: level }), ...more })),
+        links: links.map((l) => ({ id: l, from: l.split(" ")[0], fromPort: "", to: l.split(" ")[1], toPort: "", item: INGOT })),
+      };
+      giveWork(p, sources);
+      const r = work(p, sources),
+        now = links.map((l) => r.flows[l]);
+      check(now.every((v, i) => Math.abs(v - flows[i]) < 0.01) && !(r.spare.a[INGOT] > 0.01), `${what}: ${now} and not ${flows}, with ${r.spare.a[INGOT] ?? 0} left over`);
+    };
+  const back = { a: [smelter], b: [STORAGE, IN], c: [STORAGE] };
+  look("in, out and in", { in: { [INGOT]: 40 } }, 120, { ...back, d: [DEPOT, IN] }, ["a b", "b c", "c d"], [20, 20, 20]);
+  look("in, out and in, to a machine", { in: { [INGOT]: 100 } }, 120, { ...back, d: [makersOf("Desc_IronPlate", all.values())[0].key, IN] }, ["a b", "b c", "c d"], [50, 50, 50]);
+  look("out, in and out", { out: { [INGOT]: 20 } }, 120, { a: [smelter, IN], b: [STORAGE], c: [STORAGE, IN], d: [SINK] }, ["a b", "b c", "c d"], [10, 10, 10]);
+  const fills = { a: [smelter], b: [STORAGE, IN], c: [smelter, undefined, { goal: { item: INGOT, rate: 90 } }], d: [STORAGE, undefined, { fills: { [INGOT]: 20 } }], e: [DEPOT] };
+  look("a depot after a rate", { in: { [INGOT]: 15 } }, 240, fills, ["a b", "b e", "c d", "d e"], [15, 15, 90, 90]);
+  // The container takes all that the rate lets in, and keeps what the depot does not upload.
+  look("a depot on two ways", { in: { [INGOT]: 40 } }, 15, { a: [smelter], b: [STORAGE, IN], c: [DEPOT] }, ["a b", "a c", "b c"], [40, 7.5, 7.5]);
+}
 finish("Outposts: Reflow in one moves nothing else.");

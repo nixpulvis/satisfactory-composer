@@ -18,12 +18,12 @@ import {
   type Solution,
 } from "satisfactory-engine/plan";
 import { isEnough, maxBelt, mostOn } from "./belts.ts";
-import { gatesIn, hasRate, solverGates, type Gate } from "./gates.ts";
+import { gatesIn, hasRate, solverGates, timesThrough, type Gate } from "./gates.ts";
 import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
 import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from "./junctions.ts";
 import { recipeOf } from "./machines.ts";
 import { mendMixes, mixesOf } from "./mix.ts";
-import { HANDFUL, pastStorage, stepsOf, type Held, type Past } from "./through.ts";
+import { HANDFUL, pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
 import {
   DEPOT_NAME,
@@ -296,15 +296,24 @@ export function work(plan: Plan, sources: Sources): Result {
     };
   let r = solveIt();
   // A machine that only a depot takes from makes no more than that uploads, and one for a sink in an outpost no more than comes in there, if the
-  // person set no output.
-  for (const p of real.places) {
-    const own = r.over.filter((q) => q.from === p.id && q.item === p.goal?.item);
-    if (!p.goal?.auto || !own.length) continue;
-    const { item } = p.goal,
-      rate = rateOf(sources.get(p.source)!, item) * r.runs[p.id] - own.reduce((sum, q) => sum + q.rate, 0);
-    slow.set(p.id, { item, rate: Math.max(0, rate) });
+  // person set no output. Where a depot gets its items on several ways, less on one of them leaves room on the others, thus it takes some turns.
+  for (let turn = 0, more = true; more && turn < 10; turn++) {
+    more = false;
+    for (const p of real.places) {
+      if (!p.goal?.auto) continue;
+      const { item } = p.goal,
+        over = r.over.reduce((sum, q) => sum + (q.from === p.id && q.item === item ? q.rate : 0), 0),
+        // All that nobody takes, if it can't go out. An end of the plan is there for what it has left.
+        goesOut = !real.links.some((l) => l.from === p.id && l.item === item) || isOpen(real, p, item) || hasRate(real, p, item),
+        left = goesOut ? over : Math.max(over, r.spare[p.id]?.[item] ?? 0);
+      if (!(left > 1e-3)) continue;
+      // The goal does not count what ends with a rate of their own take beside it. What is too much for that reason is gone after the next turn.
+      const goal = slow.get(p.id)?.rate ?? rateOf(sources.get(p.source)!, item) * r.runs[p.id];
+      slow.set(p.id, { item, rate: Math.max(0, goal - left) });
+      more = true;
+    }
+    if (more) r = solveIt();
   }
-  if (slow.size) r = solveIt();
   for (const id of first.fills) (delete r.flows[id], delete r.full[id]);
   // What the person puts in a container comes from outside the plan.
   for (const { id, place, item } of first.hands) {
@@ -332,6 +341,12 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
     // What comes back is not enough. If nothing else brings the item, the rest comes from outside the plan.
     isLoose = (p: Place, item: string) => plan.links.some((l) => l.to === p.id && l.item === item && comesBack(plan, sources, l) && !fresh(l)),
     extra = solverGates(plan, sources, (l) => toSink(plan, sources, l), isLoose),
+    /** What goes out of an outpost two times fills its rate with half as much. */
+    ends = extra.stops.map((q) => {
+      const g = gates.find((g) => g.id === q.id)!,
+        times = Math.max(1, ...extra.links.filter((l) => l.to === q.id).map((l) => past.timesOut(l.from, g)));
+      return { ...q, piece: { net: { ...q.piece.net, [g.item]: -g.rate / times } } };
+    }),
     /** If an output with a rate says how much of its item it makes. */
     isAsked = (p: Place, item: string) => extra.links.some((l) => l.from === p.id && l.item === item),
     /** If the outpost whose rate asks for this item has a sink for what the place makes more. */
@@ -392,7 +407,7 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
     caps = [...extra.caps, ...past.caps],
     mixes = mixesOf(places, plan.links),
     links = [...plan.links.map((l) => ({ ...l, to: asks.find((q) => q.place === l.to && q.item === l.item)?.id ?? l.to, first: early.has(l.id) })), ...extra.links],
-    all = [...stops, ...extra.stops, ...asks.map(({ id, item, rate }) => ({ id, piece: { net: { [item]: -rate, [id]: rate } }, goal: { item: id, rate } }))],
+    all = [...stops, ...ends, ...asks.map(({ id, item, rate }) => ({ id, piece: { net: { [item]: -rate, [id]: rate } }, goal: { item: id, rate } }))],
     /** Who gets an item that a place has left over. */
     usersOf = (p: Place, item: string) =>
       s.spare[p.id][item] > 0.01 && !leaves(p, item) ? plan.links.filter((l) => l.from === p.id && l.item === item && !toSink(plan, sources, l)).map((l) => l.to) : [],
@@ -517,14 +532,9 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
   // to the sinks at this side of it, or it is left over.
   const kept: ReturnType<typeof limitDepots> = [];
   for (const g of gates) {
-    const crosses = (l: Joint) =>
-        l.item === g.item &&
-        stepsOf(l).some((q) => {
-          const [from, to] = g.out ? [q.from, q.to] : [q.to, q.from];
-          return !!shownAs(plan, from, g.outpost) && !shownAs(plan, to, g.outpost);
-        }),
-      crossing = plan.links.filter(crosses),
-      total = (some: Joint[]) => some.reduce((sum, l) => sum + (s.flows[l.id] ?? 0), 0),
+    const times = (l: Joint) => timesThrough(plan, g, l),
+      crossing = plan.links.filter(times),
+      total = (some: Joint[]) => some.reduce((sum, l) => sum + times(l) * (s.flows[l.id] ?? 0), 0),
       sinks = crossing.filter((l) => toSink(plan, sources, l)),
       over = total(crossing) - Math.max(g.rate, total(crossing) - total(sinks)),
       // The machines that make less for this already keep what they have.
@@ -536,7 +546,7 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
       const part = ((s.flows[l.id] ?? 0) * over) / all,
         others = storageFirst(
           plan,
-          restsBeside(plan, sources, l).filter((q) => !crosses(q)),
+          restsBeside(plan, sources, l).filter((q) => !times(q)),
         );
       if (!part) continue;
       s.flows[l.id] -= part;
