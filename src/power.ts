@@ -12,4 +12,4 @@ export const tradeIn = ({ net, makes }: Pick<Piece, "net" | "makes">): Record<st
 /** The power that a machine with this recipe makes. */
 export const madeBy = ({ machine }: Recipe) => generatorPower(machine);
 /** What a recipe is for: its first product, or the power. The waste of a power plant is not what it is for. */
-export const purposeOf = (recipe: string): string => (isGenerator(RECIPES[recipe].machine) ? POWER : RECIPES[recipe].out[0][0]);
+export const purposeOf = (recipe: string): string => (isGenerator(RECIPES[recipe].machine) ? POWER : (RECIPES[recipe].out[0]?.[0] ?? ""));
