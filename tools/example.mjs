@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readBlueprint, usualPaint } from "satisfactory-engine/blueprint";
-import { pieceOf } from "satisfactory-engine/plan";
+import { Factory } from "satisfactory-engine/factory";
 
 const GUIDE_DIR = path.resolve(process.argv[2] ?? "../satisfactory-guide"),
   load = (f) => import(pathToFileURL(path.join(GUIDE_DIR, f)).href),
@@ -121,10 +121,11 @@ const idOf = (k) => {
 };
 /** What one blueprint makes and uses. */
 const netOf = ({ name, size }) =>
-  pieceOf({
-    ...{ name, description: "", designer: [size, size, size], cost: [], gameBuild: 0 },
+  new Factory({
+    name,
+    designer: [size, size, size],
     buildings: files[name].map((i) => ({ rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...buildings[i] })),
-  }).net;
+  }).analysis.net;
 const designs = Object.entries(DESIGNS).flatMap(([id, list]) =>
   list.map((step) => {
     const want = needs(id, step),

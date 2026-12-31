@@ -1,7 +1,8 @@
 // A splitter or a merger that a person puts between others. In a plan it is a container that keeps nothing: what comes in goes on, and what can't go
 // on stays where it comes from. A merger has three inputs and one output, and a splitter has one input and three outputs.
-import type { Blueprint, Building } from "satisfactory-engine/blueprint";
-import { BELTS, itemName, number, pieceOf } from "satisfactory-engine/plan";
+import type { Building } from "satisfactory-engine/blueprint";
+import { Factory } from "satisfactory-engine/factory";
+import { BELTS, itemName, number } from "satisfactory-engine/plan";
 import { isOverflow, toSink, type Belt, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";
 import { DEPOT, MERGER, PRIORITY, SMART, SPLITTER, isJunction, isMerger, picksSides, storedAt, uploadOf } from "./sinks.ts";
@@ -60,9 +61,9 @@ export function junctionSource(key: string): Source {
     for (const [name, , x, z] of SIDES) belt(name, x, z, true);
   }
   add("Foundation_8x1_01", [4, 0.5, 4]);
-  const blueprint: Blueprint = { name: NAMES[key], description: "", designer: [1, 1, 1], cost: [], buildings, gameBuild: 0 },
-    piece = pieceOf(blueprint);
-  return { key, name: blueprint.name, blueprint, piece: { ...piece, ports: piece.ports.map(({ turns: _, ...q }) => (q.out ? q : { ...q, sink: true, stores: true })) } };
+  const factory = new Factory({ name: NAMES[key], designer: [1, 1, 1], buildings }),
+    { piece } = factory.analysis;
+  return { key, name: factory.name, factory, piece: { ...piece, ports: piece.ports.map(({ turns: _, ...q }) => (q.out ? q : { ...q, sink: true, stores: true })) } };
 }
 
 /** The openings at the side with three of them, by the kind of the building. */

@@ -1,6 +1,6 @@
 // A Smart Splitter of the person. Each of its three outputs has one rule: an item, or one of the general rules of the game. The rules decide which
 // connections there are, thus the numbers need nothing of their own for it.
-import type { Blueprint } from "satisfactory-engine/blueprint";
+import type { Factory } from "satisfactory-engine/factory";
 import { itemName, number } from "satisfactory-engine/plan";
 import { junctionSource, setSides, takesAll, whyFull } from "./junctions.ts";
 import { inputPort, newId, takes, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
@@ -201,20 +201,20 @@ export function sortSmart(plan: Plan, sources: Sources) {
   setSides(plan);
 }
 /** The blueprint with the rules, which the model shows as signs at the outputs. */
-export const withRules = (blueprint: Blueprint, rules: Rules = {}): Blueprint => ({
-  ...blueprint,
-  buildings: blueprint.buildings.map((b) =>
-    b.type !== "ConveyorAttachmentSplitterSmart"
-      ? b
-      : {
-          ...b,
-          rules: OUTPUTS.map(({ side, output }) => {
-            const rule = rules[side];
-            return !rule ? { output, rule: "none" } : isGeneral(rule) ? { output, rule } : { output, rule: "item", item: rule };
-          }) as typeof b.rules,
-        },
-  ),
-});
+export const withRules = (factory: Factory, rules: Rules = {}) =>
+  factory.with({
+    buildings: factory.buildings.map((b) =>
+      b.type !== "ConveyorAttachmentSplitterSmart"
+        ? b
+        : {
+            ...b,
+            rules: OUTPUTS.map(({ side, output }) => {
+              const rule = rules[side];
+              return !rule ? { output, rule: "none" } : isGeneral(rule) ? { output, rule } : { output, rule: "item", item: rule };
+            }) as typeof b.rules,
+          },
+    ),
+  });
 
 /** What stops a Smart Splitter, or sends too much to one of its outputs. */
 export function smartProblems(

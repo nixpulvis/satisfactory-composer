@@ -1,17 +1,13 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
-import type { Blueprint } from "satisfactory-engine/blueprint";
+import { Network, type Factory } from "satisfactory-engine/factory";
 import {
   MOST_CLOCK,
   copiesOf,
   isFluid,
-  mostSpeed,
-  numbersOf,
+  markFor,
   number,
   piecePower,
-  shortfalls,
   sinkPoints,
-  solve,
-  throughCap,
   type Goal,
   type Piece,
   type Port,
@@ -68,7 +64,7 @@ import { anyInputs, bundlesAt, isOpen, outpostOf, pathTo, shownAs, tradeOf, type
 export interface Source {
   key: string;
   name: string;
-  blueprint: Blueprint;
+  factory: Factory;
   piece: Piece;
   /** The mark of all belts and pipes in the file that a person builds it from, if the blueprint here has others. */
   built?: number;
@@ -259,15 +255,9 @@ export interface Short {
   by: { id: string; copies: number; speed: number; rate?: number }[];
 }
 
-const speeds = new WeakMap<Blueprint, { speed: number; belt: number }>();
-/** The highest clock speed of a blueprint with the fastest belts of the game, and the most that one of its belts carries at the speed of the file. */
-function limitsOf(blueprint: Blueprint) {
-  if (!speeds.has(blueprint)) {
-    const belts = new Set(blueprint.buildings.filter((b) => b.type.startsWith("Conveyor")).map((b) => b.id)),
-      flows = [...numbersOf(blueprint).flows].filter(([id]) => belts.has(id)).map(([, f]) => Math.abs(f.perMinute));
-    speeds.set(blueprint, { speed: mostSpeed(blueprint), belt: Math.max(0, ...flows) });
-  }
-  return speeds.get(blueprint)!;
+/** The highest clock speed of a source, before one of its machines, belts or pipes is at its end. A mine is one machine. */
+export function topSpeed({ key, factory }: Source): number {
+  return mineOf(key) ? MOST_CLOCK : Math.floor(factory.analysis.mostSpeed * 1e4 + 1e-6) / 1e4;
 }
 /** The highest clock speed of a source, before one of its machines, belts or pipes is at its end. A mine is one machine. max is the fastest belt. */
 export function topSpeed({ key, blueprint, piece }: Source, max?: number): number {
@@ -507,35 +497,12 @@ function solved(
     /** What each sink or storage asks for is an end of its own, which needs all of it. */
     asks = places.flatMap((p) => Object.entries(asksOf(plan, p) ?? {}).map(([item, rate]) => ({ id: `ask ${p.id} ${item}`, place: p.id, item, rate }))),
     caps = [...extra.caps, ...past.caps],
-    // The others share what one on standby would bring.
-    mixes = mixesOf(
-      places,
-      plan.links.filter((l) => !off.has(l.from)),
-    ),
-    /** What takes what is left over, beside the rate that it asks for, or because of what goes through the rate of an outpost at least. */
-    rests = plan.links.flatMap((l) => {
-      const asked = asks.some((q) => q.place === l.to && q.item === l.item);
-      return asked && takesRest(plan, sources, l) ? [{ ...l, id: `rest ${l.id}`, own: l }] : [];
-    }),
-    isRest = new Set([...rests, ...extra.rests].map((l) => l.id)),
-    links = [
-      ...plan.links.map((l) => ({ ...l, to: asks.find((q) => q.place === l.to && q.item === l.item)?.id ?? l.to, first: early.has(l.id) })),
-      ...extra.links,
-      ...rests,
-      ...extra.rests,
-    ],
-    all: Stop[] = [
-      ...stops,
-      ...ends,
-      ...extra.takers,
-      ...asks.map(({ id, item, rate }) => ({
-        id,
-        piece: { net: { [item]: -rate, [id]: rate } },
-        goal: { item: id, rate },
-        // What something must do at least does not make it take more.
-        ...((extra.caps.some((c) => c.least) || Object.keys(least).length > 0) && { limit: 1 }),
-      })),
-    ],
+    mixes = mixesOf(places, plan.links),
+    links = [...plan.links.map((l) => ({ ...l, to: asks.find((q) => q.place === l.to && q.item === l.item)?.id ?? l.to, first: early.has(l.id) })), ...extra.links],
+    all = [...stops, ...extra.stops, ...asks.map(({ id, item, rate }) => ({ id, piece: { net: { [item]: -rate, [id]: rate } }, goal: { item: id, rate } }))],
+    network = new Network({ nodes: all.map(({ id, piece }) => ({ id, ...piece })), links }),
+    /** The goals and the limits for the network. Each step below solves with others. */
+    asked = (some: Omit<Stop, "piece">[]) => ({ stops: Object.fromEntries(some.map((q) => [q.id, q])), caps, mixes, last }),
     /** Who gets an item that a place has left over. */
     usersOf = (p: Place, item: string) =>
       s.spare[p.id][item] > 0.01 && !leaves(p, item) ? plan.links.filter((l) => l.from === p.id && l.item === item && !toSink(plan, sources, l)).map((l) => l.to) : [],
@@ -564,16 +531,14 @@ function solved(
   }
   const /** Solve without the ends that come later. Those in filled get what they have there. */
     start = (later: Set<string>, filled = new Map<string, number>()) =>
-      solve(
-        all.map((q) => {
-          const run = filled.get(q.id) ?? 0;
-          if (run > 1e-6) return { ...q, goal: { item: q.id, rate: q.piece.net[q.id] * run } };
-          return fillers.has(q.id) || depots.has(q.id) || later.has(q.id) ? { ...q, goal: undefined } : q;
-        }),
-        links,
-        caps,
-        mixes,
-        last,
+      network.solve(
+        asked(
+          all.map((q) => {
+            const run = filled.get(q.id) ?? 0;
+            if (run > 1e-6) return { ...q, goal: { item: q.id, rate: q.piece.net[q.id] * run } };
+            return fillers.has(q.id) || depots.has(q.id) || later.has(q.id) ? { ...q, goal: undefined } : q;
+          }),
+        ),
       ),
     s = start(ranked ? free : new Set()),
     // Where a set output also goes to a sink, or out of an outpost, it makes all of that output, after the ends of the plan have what they get without that.
@@ -588,18 +553,16 @@ function solved(
   /** Solve again with some goals that are as large as possible. All others stay as they are, also those in kept, and so do the runs in most. */
   const again = (large: Map<string, string>, kept: Map<string, string>, most: Map<string, number>) => {
     const left = ({ id, piece }: (typeof all)[number], item: string) =>
-        piece.net[item] * s.runs[id] - links.reduce((sum, l) => sum + (l.from === id && l.item === item && !isRest.has(l.id) && !toSink(plan, sources, l) ? s.flows[l.id] : 0), 0),
-      { runs, flows, needs, spare } = solve(
-        all.map((q) => {
-          const own = large.get(q.id),
-            item = own ?? q.goal?.item ?? kept.get(q.id),
-            limit = most.has(q.id) ? { limit: most.get(q.id) } : {};
-          return !item ? { ...q, ...limit } : { ...q, ...limit, goal: own ? { item, rate: q.piece.net[item], most: true } : { item, rate: left(q, item) } };
-        }),
-        links,
-        caps,
-        mixes,
-        last,
+        piece.net[item] * s.runs[id] - links.reduce((sum, l) => sum + (l.from === id && l.item === item && !toSink(plan, sources, l) ? s.flows[l.id] : 0), 0),
+      { runs, flows, needs, spare } = network.solve(
+        asked(
+          all.map((q) => {
+            const own = large.get(q.id),
+              item = own ?? q.goal?.item ?? kept.get(q.id),
+              limit = most.has(q.id) ? { limit: most.get(q.id) } : {};
+            return !item ? { ...q, ...limit } : { ...q, ...limit, goal: own ? { item, rate: q.piece.net[item], most: true } : { item, rate: left(q, item) } };
+          }),
+        ),
       );
     Object.assign(s, { runs, flows, needs, spare });
   };
@@ -647,7 +610,7 @@ function solved(
   if (sunk.size) againInTurn(new Map([...sunk, ...set]), new Map(over.map((p) => [p.id, s.runs[p.id]])));
   const through = (id: string) => {
       const cap = extra.caps.find((c) => c.id === id);
-      return cap ? Math.min(cap.rate, throughCap(cap, s)) : (s.reached[id] ?? 0) * gates.find((g) => g.id === id)!.rate;
+      return cap ? Math.min(cap.rate, s.through(cap)) : (s.reached[id] ?? 0) * gates.find((g) => g.id === id)!.rate;
     },
     now = new Map(gates.map((g) => [g.id, through(g.id)]));
   /** How much of what comes to a sink with a rate of its own is over that. */
@@ -732,23 +695,10 @@ function solved(
   const unsent = limitSinks(flat.plan, sources, s);
   flat.fill(s);
   // All nodes that the person has come first, and then the clock speed.
-  const copiesAt = (p: Place, run: number) => {
-      const sign = signOf(p, "limit"),
-        have = p.limit;
-      if (have === undefined || sign === "=") return copiesOf(run, { clock: clock(p), have });
-      if (sign === ">") {
-        const now = copiesOf(run, { clock: clock(p) });
-        return now.copies && now.copies < have ? copiesOf(run, { clock: clock(p), have }) : now;
-      }
-      // With at most, they go faster than usual only if they are too few.
-      const usual = p.clock === undefined || signOf(p, "clock") === ">" ? Math.max(p.clock ?? 1, 1) : p.clock,
-        now = copiesOf(run, { clock: Math.min(usual, clock(p)) });
-      return now.copies > have ? copiesOf(run, { clock: clock(p), have }) : now;
-    },
-    copies = Object.fromEntries(places.map((p) => [p.id, copiesAt(p, s.runs[p.id])])),
-    asked = new Map(all.map((q) => [q.id, q.goal?.rate ?? 0])),
-    low = shortfalls(all, links, s, caps, mixes).map(({ id, by }): Short & { needs: Map<string, number> } => {
-      const rate = asked.get(id)!;
+  const copies = Object.fromEntries(places.map((p) => [p.id, s.copies(p.id, { clock: clock(p), have: p.limit })])),
+    rates = new Map(all.map((q) => [q.id, q.goal?.rate ?? 0])),
+    low = network.shortfalls(asked(all), s).map(({ id, by }): Short & { needs: Map<string, number> } => {
+      const rate = rates.get(id)!;
       return {
         id,
         can: s.reached[id] * rate,

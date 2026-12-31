@@ -1,7 +1,8 @@
 // A resource well: a pressurizer in the middle, and an extractor on each of its sub-nodes. All extractors have the clock speed of the pressurizer,
 // which has all of the power. The places of the sub-nodes are different for each well of the game, thus here they stand in a row. A large well
 // makes more than one pipe can carry, and has more pipes then.
-import { withMark, type Blueprint, type Building } from "satisfactory-engine/blueprint";
+import { withMark, type Building } from "satisfactory-engine/blueprint";
+import { Factory } from "satisfactory-engine/factory";
 import { PIPES, PRESSURIZE, PURITIES, Stack, extraction, markFor, type Gate, type Purity } from "satisfactory-engine/plan";
 import type { Vec3 } from "./router.ts";
 
@@ -57,13 +58,13 @@ export const outletOf = ([W]: Vec3): Vec3 => [W, Y, LINE];
 const lineOf = (i: number, pipes: number[], back: boolean) => LINE + BESIDE * (back ? i : pipes.length - 1 - i);
 
 /** The buildings of a well. pipes is how many extractors share each pipe. With a speed, each part of a pipe has the mark that it needs. back is for outlets at the other end. */
-export function wellBlueprint(
+export function wellFactory(
   name: string,
   item: string,
   nodes: Nodes,
   [W, , L]: Vec3,
   { pipes, speed = 0, back = false }: { pipes?: number[]; speed?: number; back?: boolean } = {},
-): Blueprint {
+): Factory {
   const buildings: Building[] = [],
     add = (type: string, position: Vec3, more: Partial<Building> = {}) => {
       const b: Building = { id: type + " " + buildings.length, type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more };
@@ -113,7 +114,7 @@ export function wellBlueprint(
     }
     last!.ends!.push({ name: END, pipe: true });
   }
-  return { name, description: "", designer: [W / 8, L / 8, 3], cost: [], buildings, gameBuild: 0 };
+  return new Factory({ name, designer: [W / 8, L / 8, 3], buildings });
 }
 
 /** Wells one behind the other. Each one has pipes of its own. */

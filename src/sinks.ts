@@ -1,9 +1,8 @@
 // AWESOME Sinks, and the storage, which works the same way in a plan. The app has one of its own, and a blueprint of the person can have one too. A sink gets only what the other connections leave
 // over, thus it changes no other number.
-import type { Blueprint, Building } from "satisfactory-engine/blueprint";
-import { BELTS, RECIPES, isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-engine/plan";
-import { maxBelt, mostOn } from "./belts.ts";
-import { isElevator, neededOf, phaseOf, whyNotInPhase } from "./elevator.ts";
+import type { Building } from "satisfactory-engine/blueprint";
+import { Factory } from "satisfactory-engine/factory";
+import { BELTS, RECIPES, isFluid, itemName, sinkPoints } from "satisfactory-engine/plan";
 import type { Place, Plan, Source } from "./plan";
 import { ownSign, setSign, signOf, type Sign } from "./signs.ts";
 
@@ -86,8 +85,8 @@ export function sinkSource(): Source {
   add("PowerPoleMk1", [1, 1, 1]);
   add("PowerLine", [0, 0, 0], { wire: ["2", "0"] });
   for (const x of [4, 12]) for (const z of [4, 12]) add("Foundation_8x1_01", [x, 0.5, z]);
-  const blueprint: Blueprint = { name: SINK_NAME, description: "", designer: [2, 2, 3], cost: [], buildings, gameBuild: 0 };
-  return { key: SINK, name: SINK_NAME, blueprint, piece: pieceOf(blueprint) };
+  const factory = new Factory({ name: SINK_NAME, designer: [2, 2, 3], buildings });
+  return { key: SINK, name: SINK_NAME, factory, piece: factory.analysis.piece };
 }
 
 /**
@@ -144,28 +143,28 @@ export function storageSource(key = STORAGE): Source {
     });
   for (const x of [4, 12]) add("Foundation_8x1_01", [x, 0.5, 4]);
   const name = key === DEPOT ? DEPOT_NAME : industrial ? INDUSTRIAL_NAME : STORAGE_NAME,
-    blueprint: Blueprint = { name, description: "", designer: [2, 1, 1 + Number(industrial) + Number(withDepot)], cost: [], buildings, gameBuild: 0 },
-    piece = pieceOf(blueprint),
+    factory = new Factory({ name, designer: [2, 1, 1 + Number(industrial) + Number(withDepot)], buildings }),
+    { piece } = factory.analysis,
     // The library does not know how high these are.
     tall: Record<string, number> = { CentralStorage: 4.4, StorageContainerMk2: 8 },
     top = Math.max(piece.max[1], ...buildings.map((b) => b.position[1] + (tall[b.type] ?? 0))),
     raised = ([x, , z]: Source["piece"]["max"]): Source["piece"]["max"] => [x, top, z],
     max = raised(piece.max),
     tight = { ...piece.tight, max: raised(piece.tight.max) };
-  return { key, name, blueprint, piece: { ...piece, max, tight, ports: piece.ports.map((q) => (q.out ? q : { ...q, sink: true, stores: true })) } };
+  return { key, name, factory, piece: { ...piece, max, tight, ports: piece.ports.map((q) => (q.out ? q : { ...q, sink: true, stores: true })) } };
 }
 /** The container of a stack, with the lift to what is on it, or the uploader on it. All openings of the container are still there. */
 export function stackPart(key: typeof BELOW | typeof INDUSTRIAL_BELOW | typeof ONTOP): Source {
-  const { blueprint, piece } = storageSource(key === INDUSTRIAL_BELOW ? INDUSTRIAL_STACK : STACK),
+  const { factory, piece } = storageSource(key === INDUSTRIAL_BELOW ? INDUSTRIAL_STACK : STACK),
     { name, piece: own } = storageSource(key === BELOW ? STORAGE : key === ONTOP ? DEPOT : INDUSTRIAL),
     isTop = (b: Building) => b.type === "CentralStorage",
-    buildings = blueprint.buildings
+    buildings = factory.buildings
       .filter((b) => isTop(b) === (key === ONTOP))
       .map((b) => (isTop(b) ? { ...b, position: [b.position[0], 0, b.position[2]] as Building["position"] } : b));
   return {
     key,
     name,
-    blueprint: { ...blueprint, name, buildings },
+    factory: factory.with({ name, buildings }),
     piece:
       key !== ONTOP
         ? { ...own, max: [own.max[0], key === BELOW ? ON_TOP : ON_INDUSTRIAL, own.max[2]] }

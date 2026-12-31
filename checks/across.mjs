@@ -1,7 +1,6 @@
 // A resource line to or from an outpost ends at the edge that is best for the blueprint that it is for. It never goes past that one to the far edge,
 // with a belt all the way back. The outpost is on each side of the others, and turned each way.
-import { pieceOf } from "satisfactory-engine/plan";
-import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
+import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { addOutpost, keepPlaces, moveInto, placesIn } from "../src/outposts.ts";
 import { fill, giveWork, makersOf, onlyFor, rotate, work } from "../src/plan.ts";
@@ -10,7 +9,7 @@ import { check, finish, looks } from "./looks.mjs";
 
 /** The most that a belt can be longer than the straight way, in metres: its lifts, and the way around blueprints and outposts. */
 const MOST = 140;
-const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }]));
+const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: exampleFactory(g.id).analysis.piece }]));
 for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
 const end = { id: "end", source: makersOf("Desc_Motor", all.values())[0].key, x: 0, y: 0, z: 0, turn: 0 },
   plan = { places: [end], links: [], spread: 1 };

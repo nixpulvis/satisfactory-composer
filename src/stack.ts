@@ -1,7 +1,7 @@
 // The copies of a place, as a stack of the library. A place without rows and floors is one row on the ground.
-import { markOf, withMark, type Blueprint, type Building } from "satisfactory-engine/blueprint";
-import { Stack, canHaveRows as fitsRows, clashes, flowsOf, lanesOf, turnLanes, type Gate, type Lane, type Port, type Spot } from "satisfactory-engine/plan";
-import { beltMark } from "./belts.ts";
+import { markOf, type Building } from "satisfactory-engine/blueprint";
+import type { Factory } from "satisfactory-engine/factory";
+import { BELTS, Stack, canHaveRows as fitsRows, clashes, markFor, type Gate, type Lane, type Port, type Spot } from "satisfactory-engine/plan";
 import { mineOf } from "./mines.ts";
 import { WellStack, pipesFor, sharesOf } from "./wells.ts";
 import type { Vec3 } from "./router.ts";
@@ -65,47 +65,35 @@ export const filled = (p: Place, s: Source, copies: number) => stackOf(p, s, cop
 /** The place of an opening. out is the direction away from the blueprint. The opening of a stack is at the edge of its space. It is the first one, if there are more. */
 export const portAt = (p: Place, s: Source, port: Port, copies: number) => stackOf(p, s, copies).gate(port);
 
-const found = new WeakMap<Blueprint, Lane[]>();
+/** The mark that a rate needs. If none is fast enough, it is the fastest one. */
+export const beltMark = (rate: number, fluid: boolean) => markFor(rate, fluid) || (fluid ? 2 : BELTS.length);
+
+const found = new WeakMap<Factory, Lane[]>();
 /** The belts and the pipes that go through a blueprint, which the copies of a row share. */
-export function lanesIn({ blueprint, piece, missing }: Source): Lane[] {
+export function lanesIn({ factory, piece, missing }: Source): Lane[] {
   if (missing) return [];
-  if (!found.has(blueprint)) found.set(blueprint, lanesOf(blueprint, piece.ports));
-  return found.get(blueprint)!;
+  // A machine and a mine have openings with names of their own.
+  if (!found.has(factory)) found.set(factory, factory.analysis.lanesAt(piece.ports));
+  return found.get(factory)!;
 }
 /** The blueprint as this place needs it, with the lanes of its turned inputs the other way round. */
-export const turnedOf = (p: Place, s: Source): Blueprint =>
-  p.turned
-    ? turnLanes(
-        s.blueprint,
-        lanesIn(s).filter(({ port }) => p.turned!.includes(port.id)),
-      )
-    : s.blueprint;
+export const turnedOf = (p: Place, s: Source): Factory => (p.turned ? s.factory.withTurnedLanes(lanesIn(s).filter(({ port }) => p.turned!.includes(port.id))) : s.factory);
 /** The mark of a belt, a lift or a pipe in the file that a person builds the blueprint from. */
 export const builtMark = (s: Source, b: Building) => s.built ?? markOf(b);
-/** The blueprint with exactly these marks, faster or slower than in its file. Where nothing tells the rate, it stays as it is. */
-export const withMarks = (blueprint: Blueprint, marks: Map<string, number>): Blueprint => ({
-  ...blueprint,
-  buildings: blueprint.buildings.map((b) => (marks.has(b.id) ? { ...b, type: withMark(b.type, marks.get(b.id)!) } : b)),
-});
-/** The marks that the lanes need in one copy, by the id of the belt, lift or pipe. rate is what one copy takes or gives at an opening, and max the fastest belt. */
-export const marksIn = (s: Source, stack: Stack, copy: number, rate: (port: Port) => number, max?: number) =>
+/** The marks that the lanes need in one copy, by the id of the belt, lift or pipe. rate is what one copy takes or gives at an opening. */
+export const marksIn = (s: Source, stack: Stack, copy: number, rate: (port: Port) => number) =>
   new Map(
     lanesIn(s).flatMap(({ port, lines }) =>
       rate(port) > 0 ? [...lines].map((id): [string, number] => [id, beltMark(rate(port) * stack.carries(port, copy), port.pipe, max)]) : [],
     ),
   );
-const inside = new WeakMap<Blueprint, Map<string, Map<string, number>>>();
 /** The marks that the belts and the pipes between the lanes and the machines need. All copies have the same. */
-export function innerMarks(s: Source, itemAt: (port: Port) => string | undefined, speed: number, max?: number): Map<string, number> {
-  const items = new Map(s.piece.ports.map((port) => [port.id, itemAt(port)])),
-    key = [...items.values()].join(),
-    known = inside.get(s.blueprint) ?? new Map<string, Map<string, number>>(),
-    flows = known.get(key) ?? flowsOf(s.blueprint, (port) => items.get(port.id)),
+export function innerMarks(s: Source, itemAt: (port: Port) => string | undefined, speed: number): Map<string, number> {
+  const flows = s.factory.analysis.ratesWith(itemAt),
     lanes = new Set(lanesIn(s).flatMap(({ lines }) => [...lines]));
-  inside.set(s.blueprint, known.set(key, flows));
   return new Map(
-    s.blueprint.buildings.flatMap((b) =>
-      flows.get(b.id) && speed > 0 && !lanes.has(b.id) ? [[b.id, beltMark(Math.abs(flows.get(b.id)!) * speed, b.type.startsWith("Pipeline"), max)] as const] : [],
+    s.factory.buildings.flatMap((b) =>
+      flows.get(b.id) && speed > 0 && !lanes.has(b.id) ? [[b.id, beltMark(Math.abs(flows.get(b.id)!) * speed, b.type.startsWith("Pipeline"))] as const] : [],
     ),
   );
 }
@@ -121,7 +109,7 @@ export interface Change {
  */
 export function changesFor(s: Source, { port, lines }: Lane, columns: number, rate: number, max?: number) {
   const isNew = !lines.size,
-    own = isNew ? [1] : s.blueprint.buildings.filter((b) => lines.has(b.id)).map((b) => builtMark(s, b)),
+    own = isNew ? [1] : s.factory.buildings.filter((b) => lines.has(b.id)).map((b) => builtMark(s, b)),
     parts: (Change & { same: boolean })[] = [];
   for (let copies = isNew ? columns - 1 : columns; copies > 0 && rate > 0; copies--) {
     const mark = beltMark(rate * copies, port.pipe, max),

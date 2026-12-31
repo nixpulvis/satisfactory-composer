@@ -12,7 +12,7 @@ export interface Ask {
   key: string;
   plan: Plan;
   /** The blueprints without their buildings, which nothing here needs. */
-  sources: Map<string, Omit<Source, "blueprint">>;
+  sources: Map<string, Omit<Source, "factory">>;
   result: Pick<Result, "copies" | "flows">;
 }
 export type Spot = Pick<Place, "id" | "x" | "y" | "z" | "turn" | "stack" | "back" | "front" | "turned">;

@@ -176,7 +176,7 @@ work(plan({ m: { of: MERGER }, n: { of: MERGER } }, ["m > n", "n > m"]), sources
   setRule(again.p, sources, again.t, "center", "any", true);
   check(JSON.stringify(again.t.rules) === JSON.stringify({ right: "overflow" }), `smart: for any item again: ${JSON.stringify(again.t.rules)}`);
   // The signs of the model.
-  const [body] = withRules(junctionSource(SMART).blueprint, { left: ORE, right: "overflow" }).buildings;
+  const [body] = withRules(junctionSource(SMART).factory, { left: ORE, right: "overflow" }).buildings;
   check(body.rules.map((r) => `${r.output} ${r.rule} ${r.item ?? ""}`.trim()).join() === `Output3 item ${ORE},Output1 none,Output2 overflow`, "smart: the signs");
 
   // The rest goes to a sink, with each item that comes in, also a later one.
@@ -469,7 +469,7 @@ carries(
   }
   // Where new silica comes first, the old one stays, and the refineries stop.
   carries("new silica first", silica(PRIORITY, 0, 2), [240, 360, 0, 300, 300], "give it a higher priority in the Priority Merger");
-  const signs = withPriorities(s.blueprint, { left: 2, right: 1 }).buildings.find((b) => b.priorities).priorities;
+  const signs = withPriorities(s.factory, { left: 2, right: 1 }).buildings.find((b) => b.priorities).priorities;
   check(signs.join() === "0,1,2", `the signs: ${signs}`);
 }
 

@@ -273,14 +273,11 @@ carries("a loop", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: STORAGE 
   space();
   check(!work(p, sources).problems.some((q) => q.tight) && d.x === c.x && d.z === c.z, "the depot moves with its container");
   // Both are where they are together, and nothing stands in something else.
-  const all = storageSource(STACK).blueprint.buildings,
+  const all = storageSource(STACK).factory.buildings,
     [below, above] = [stackPart(BELOW), stackPart(ONTOP)];
-  check(below.blueprint.buildings.length + above.blueprint.buildings.length === all.length, "the two parts are the whole");
+  check(below.factory.buildings.length + above.factory.buildings.length === all.length, "the two parts are the whole");
   const top = (b) => b.type === "CentralStorage";
-  check(
-    above.blueprint.buildings[0].position[1] + ON_TOP === all.find(top).position[1] && above.piece.max[1] + ON_TOP === storageSource(STACK).piece.max[1],
-    "the depot is on top",
-  );
+  check(above.factory.buildings[0].position[1] + ON_TOP === all.find(top).position[1] && above.piece.max[1] + ON_TOP === storageSource(STACK).piece.max[1], "the depot is on top");
   // With another connection, both stand on the ground.
   for (const [a, b, name] of [
     [p.places[0], d, "another one fills the depot"],
@@ -323,11 +320,11 @@ const COPPER = "Desc_CopperIngot",
   const single = plan({ m: { of: INGOT }, n: { of: COPPER }, c: { of: STORAGE }, d: { of: DEPOT } }, ["m > c", `n > c of ${COPPER}`, "c > d"]);
   check(!stackedIn(single), "a container with two items has no depot on top");
   const top = (b) => b.type === "CentralStorage",
-    all = storageSource("storage industrial depot").blueprint.buildings;
+    all = storageSource("storage industrial depot").factory.buildings;
   check(
     stackPart(INDUSTRIAL_BELOW).piece.max[1] === ON_INDUSTRIAL &&
       all.find(top).position[1] === ON_INDUSTRIAL &&
-      stackPart(INDUSTRIAL_BELOW).blueprint.buildings.length === all.length - 1,
+      stackPart(INDUSTRIAL_BELOW).factory.buildings.length === all.length - 1,
     "the depot is on top of the industrial container",
   );
 }

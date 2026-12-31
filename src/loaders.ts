@@ -1,5 +1,6 @@
 // The ways that blueprint files come into the page. Each one is a loader, and the page does the same with what any of them brings.
-import { BlueprintError, readBlueprint, type Added, type Blueprint } from "satisfactory-engine/blueprint";
+import { BlueprintError, type Added } from "satisfactory-engine/blueprint";
+import { Factory } from "satisfactory-engine/factory";
 
 /** A blueprint file as text, as a plan has it. */
 export interface OwnFile {
@@ -8,7 +9,7 @@ export interface OwnFile {
   config?: string;
 }
 export interface Loaded {
-  blueprints: { file: OwnFile; blueprint: Blueprint }[];
+  blueprints: { file: OwnFile; factory: Factory }[];
   /** What the page could not read, for the person. */
   problems: string[];
   /** The files with these problems. */
@@ -30,7 +31,7 @@ function readAll(files: OwnFile[]): Loaded {
   const all: Loaded = { blueprints: [], problems: [], bad: [] };
   for (const file of files)
     try {
-      all.blueprints.push({ file, blueprint: readBlueprint(file.name, toBuffer(file.main), file.config ? toBuffer(file.config) : undefined) });
+      all.blueprints.push({ file, factory: Factory.read(file.name, toBuffer(file.main), file.config ? toBuffer(file.config) : undefined) });
     } catch (e) {
       // One bad file must not stop the others.
       if (!(e instanceof BlueprintError)) console.error(e);

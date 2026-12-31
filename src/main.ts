@@ -1,7 +1,8 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-engine/viewer.css";
-import { LAYERS, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added, type Blueprint } from "satisfactory-engine/blueprint";
+import { LAYERS, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added } from "satisfactory-engine/blueprint";
+import type { Factory } from "satisfactory-engine/factory";
 import {
   MAT,
   Model,
@@ -17,9 +18,9 @@ import {
   repeat,
   pipeMaterial,
   pipelineJunction,
+  beltJoint,
   portsAt,
   powerPole,
-  splitter,
   turned,
   wire as powerLine,
   type PortLine,
@@ -37,7 +38,6 @@ import {
   linkTo,
   minutesFor,
   perMinute,
-  pieceOf,
   piecePower,
   pieceShards,
   planIn,
@@ -100,23 +100,7 @@ import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } 
 import { mixable, withShare } from "./mix";
 import { mendParts, readPlan } from "./mend";
 import { MINERS, RAW, groundOf, inWells, mineKey, mineName, mineOf, mineShape, mineSource, purities, wellKey, type Mine } from "./mines";
-import { MOST_NODES, wellBlueprint } from "./wells";
-import {
-  ELEVATOR_NAME,
-  elevatorKey,
-  elevatorSource,
-  isElevator,
-  itemsOf,
-  minutesIn,
-  neededOf,
-  phaseFor,
-  phaseName,
-  phaseNumber,
-  phaseOf,
-  phaseText,
-  timeInput,
-  timeText,
-} from "./elevator";
+import { MOST_NODES, wellFactory } from "./wells";
 import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
 import { POWER, itemName, madeBy, purposeOf, rateText, tradeIn, unit } from "./power";
@@ -173,9 +157,7 @@ import { putOnTop, stacked } from "./stacked";
 import { rulesText, sortersOf, type Sorter } from "./mixed";
 import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
-import { orderRows } from "./rows";
-import { beltMark, maxBelt, mostOn } from "./belts";
-import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf, withMarks } from "./stack";
+import { beltMark, canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type ResourceLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import type { Strand } from "./strands";
@@ -324,23 +306,23 @@ const sources = new Map<string, Source>(),
   files = new Map<string, OwnFile>();
 /** Another file with the same name came in. What the page knows about the old one does not count for it. */
 let edition = 0;
-const addSource = (key: string, name: string, file: Blueprint, built?: number) => {
-  const blueprint = fuelled(file);
-  putSource({ key, name, blueprint, piece: pieceOf(blueprint), built });
+const addSource = (key: string, name: string, file: Factory, built?: number) => {
+  const factory = fuelled(file);
+  putSource({ key, name, factory, piece: factory.analysis.piece, built });
   raw.set(key, file);
   // It is new, thus the ones with another fuel are new too.
   for (const k of [...sources.keys()]) if (k !== key && baseOf(k) === key) burningSource(k);
 };
 /** Each blueprint as it is in its file, which does not say what its generators burn. */
-const raw = new Map<string, Blueprint>();
+const raw = new Map<string, Factory>();
 /** A blueprint whose generators burn another fuel than the usual one. */
 function burningSource(key: string) {
   const s = sources.get(baseOf(key)),
     fuel = fuelIn(key),
     file = raw.get(baseOf(key));
   if (!s || s.missing || !file || !fuel || !fuelsOf(file).includes(fuel)) return;
-  const blueprint = fuelled(file, fuel);
-  putSource({ ...s, key, blueprint, piece: pieceOf(blueprint) });
+  const factory = fuelled(file, fuel);
+  putSource({ ...s, key, factory, piece: factory.analysis.piece });
   return sources.get(key);
 }
 /** The same blueprint for a fuel that its generators can burn. */
@@ -360,11 +342,11 @@ function putSource(s: Source) {
 async function bring(loader: BlueprintLoader, keysFor: (name: string) => string[]) {
   const { blueprints, problems, bad } = await loader.load();
   let found = 0;
-  for (const { file, blueprint } of blueprints)
+  for (const { file, factory } of blueprints)
     for (const key of keysFor(file.name)) {
       const name = key.slice(5);
       if (sources.get(key)?.missing && plan.places.some((p) => baseOf(p.source) === key)) found++;
-      addSource(key, name, blueprint);
+      addSource(key, name, factory);
       files.set(key, { ...file, name });
     }
   return { count: blueprints.length, found, problems, bad };
@@ -415,7 +397,7 @@ function fromExample(id: string) {
   const key = "example:" + id;
   if (!sources.has(key)) {
     const e = example!.EXAMPLES.find((g) => g.id === id),
-      b = example!.exampleBlueprint(id);
+      b = example!.exampleFactory(id);
     if (e && b) addSource(key, e.name, b, example!.BUILT);
   }
   return sources.get(key);
@@ -1654,22 +1636,22 @@ const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === 
 /** The model of a blueprint, for all copies with the same belts. */
 const shapeOf = (p: Place, s: Source, marks: Map<string, number>) =>
   shapeAs([s.key, ...marks, ...(p.turned ?? []), ...((p.rules ?? p.priorities) ? [JSON.stringify(p.rules ?? p.priorities)] : [])].join(" "), () =>
-    withPriorities(withRules(withMarks(turnedOf(p, s), marks), p.rules), p.priorities),
+    withPriorities(withRules(turnedOf(p, s).withMarks(marks, { exact: true }), p.rules), p.priorities),
   );
 /** A mine has the belt that its row needs, and nothing comes from before its first node. */
 const mineShapeOf = (s: Source, mark: number, ends: { first: boolean; back: boolean; front: boolean }) =>
-  shapeAs([s.key, mark, ...Object.values(ends)].join(" "), () => mineShape(s.blueprint, mark, ends));
+  shapeAs([s.key, mark, ...Object.values(ends)].join(" "), () => mineShape(s.factory, mark, ends));
 /** Each opening of a machine has the belt or the pipe that its row needs. */
 const machineShapeOf = (p: Place, s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
   shapeAs([s.key, ...Object.values(marks), first, last, ...(p.turned ?? [])].join(" "), () => machineShape(turnedOf(p, s), marks, first, last, p.turned));
-function shapeAs(key: string, blueprint: () => Blueprint) {
+function shapeAs(key: string, make: () => Factory) {
   let g = shapes.get(key)!;
   if (!g) {
     const m = new Model(document.createElement("div"));
-    const file = blueprint(),
+    const factory = make(),
       own: Parts = new Map();
-    drawBlueprint(m, file);
-    for (const b of file.buildings) {
+    drawBlueprint(m, factory.toBlueprint());
+    for (const b of factory.buildings) {
       const path = b.path ?? (b.top && [[0, 0, 0] as Vec3, b.top]);
       if (path && /^(Conveyor|Pipeline)/.test(b.type)) addPart(own, lineKey(b.type.startsWith("Pipeline"), markOf(b)), lengthOf(path));
       else if (kindOf(b.type).shape.is !== "wire") addBuilding(own, b.type);
@@ -1697,7 +1679,7 @@ function shapesOf(p: Place, s: Source) {
     const { item, nodes } = mine,
       { pipes, back } = p,
       size = s.piece.max,
-      shape = shapeAs([s.key, pipes, speed, !!back].join(" "), () => wellBlueprint(s.name, item, nodes, size, { pipes, speed, back }));
+      shape = shapeAs([s.key, pipes, speed, !!back].join(" "), () => wellFactory(s.name, item, nodes, size, { pipes, speed, back }));
     return () => shape;
   }
   if (mine) {
@@ -1717,8 +1699,8 @@ function shapesOf(p: Place, s: Source) {
         p,
         s,
         new Map(
-          s.blueprint.buildings.flatMap((b): [string, number][] => {
-            if (b.top) return [[b.id, markOn(up, false)]];
+          s.factory.buildings.flatMap((b): [string, number][] => {
+            if (b.top) return [[b.id, beltMark(up, false)]];
             // One of the ends of the belt is at the opening.
             const ends = b.path && [b.path[0], b.path.at(-1)!].map((q) => q.map((v, k) => v + b.position[k]).join());
             return ends ? [[b.id, markOn(rates.find((q) => ends.includes(q.at.join()))?.rate ?? 0, false)]] : [];
@@ -1733,8 +1715,8 @@ function shapesOf(p: Place, s: Source) {
   }
   if (s.key === SINK || takesParts(s.key)) {
     const most = Math.max(...[result.flows, result.full].map((flows) => plan.links.reduce((sum, l) => sum + (l.to === p.id ? (flows[l.id] ?? 0) : 0), 0))),
-      mark = markOn((most / n) * stack.columns, false),
-      shape = shapeOf(p, s, new Map(s.blueprint.buildings.flatMap((b) => (b.path || b.top ? [[b.id, mark]] : []))));
+      mark = beltMark((most / n) * stack.columns, false),
+      shape = shapeOf(p, s, new Map(s.factory.buildings.flatMap((b) => (b.path || b.top ? [[b.id, mark]] : []))));
     return () => shape;
   }
   const machine = !!recipeOf(s.key),
@@ -2081,7 +2063,7 @@ function build(model: Model) {
   /** A splitter or a merger where belts meet: only the layout knows which one, not the belts. set gives the setting for the belt that has these connections. */
   const drawSplitter = (at: Vec3, links: string[], merges: boolean, set?: (links: string[]) => Pick<PortLine, "rules" | "priority">) => {
     const lines = between.filter((l) => !l.pipe && l.links.some((id) => links.includes(id)));
-    splitter(model.root, { at: [at[0], at[1] - 1, at[2]], ports: portsAt(at, lines.map((l) => ({ path: l.path, ...set?.(l.links) })), { merges }) }); // prettier-ignore
+    beltJoint(model.root, { at: [at[0], at[1] - 1, at[2]], ports: portsAt(at, lines.map((l) => ({ path: l.path, ...set?.(l.links) })), { merges }) }); // prettier-ignore
   };
   for (const { at, item, links, merges } of splits) {
     if (links.filter((id) => shown.has(id)).length < 2 || sorters.some((q) => sameSpot(q.at, at))) continue;
@@ -4818,9 +4800,9 @@ function inMachines(places: Place[]): [Child, string][] {
     sloops = 0;
   for (const p of places) {
     const { copies, speed } = result.copies[p.id],
-      { piece, blueprint } = sourceOf(p);
+      { piece, factory } = sourceOf(p);
     shards += pieceShards(piece, speed) * copies;
-    sloops += blueprint.buildings.reduce((sum, b) => sum + somersloopsOf(b), 0) * copies;
+    sloops += factory.buildings.reduce((sum, b) => sum + somersloopsOf(b), 0) * copies;
   }
   return [...(shards ? [["Power Shards", number(shards)] as [Child, string]] : []), ...(sloops ? [["Somersloops", number(sloops)] as [Child, string]] : [])];
 }

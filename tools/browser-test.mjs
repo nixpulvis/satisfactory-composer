@@ -4,8 +4,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readBlueprint, writeBlueprint } from "satisfactory-engine/blueprint";
-import { linkTo, withSettings } from "satisfactory-engine/plan";
+import { Factory } from "satisfactory-engine/factory";
+import { linkTo } from "satisfactory-engine/plan";
 import { folder, launch, open } from "./browser.mjs";
 import { machineKey, usualRecipe } from "../src/machines.ts";
 import { mineKey } from "../src/mines.ts";
@@ -1573,9 +1573,9 @@ await Promise.all([
       name = "Rotor Assembler Mk.2",
       file = fs.readFileSync(fixture(name + ".sbp")),
       original = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
-      blueprint = readBlueprint(name, original),
-      machines = blueprint.buildings.filter((b) => b.type === "AssemblerMk1"),
-      { sbp } = writeBlueprint(withSettings(blueprint, new Map(machines.map((b) => [b.id, { somersloops: 2 }]))), original);
+      factory = Factory.read(name, original),
+      machines = factory.buildings.filter((b) => b.type === "AssemblerMk1"),
+      { sbp } = factory.withSettings(new Map(machines.map((b) => [b.id, { somersloops: 2 }]))).toFiles({ original });
     await page.setInputFiles("#file", { name: name + ".sbp", mimeType: "", buffer: Buffer.from(sbp) });
     await page.locator(".choices button", { hasText: name }).first().click();
     await placed(page);

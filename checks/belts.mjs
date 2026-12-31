@@ -1,6 +1,6 @@
 // Large factories, where one belt or pipe is not enough for a connection.
-import { isFluid, itemName, markFor, pieceOf } from "satisfactory-engine/plan";
-import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
+import { isFluid, itemName, markFor } from "satisfactory-engine/plan";
+import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { SPREAD } from "../src/outposts.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
@@ -11,7 +11,7 @@ import { check, finish, looks, near, tidy } from "./looks.mjs";
 
 // More than one belt can carry: the copies stand in more rows or floors, and each part has a belt of its own to what it joins.
 {
-  const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }]));
+  const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: exampleFactory(g.id).analysis.piece }]));
   for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
   let more = 0;
   for (const [start, rate] of [

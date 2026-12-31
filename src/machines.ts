@@ -1,7 +1,8 @@
 // Single machines, to think a production line through before there is a blueprint for it. Each one stands on its own foundations. Its belts and
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
-import { connectorsOf, kindOf, withMark, type Blueprint, type Building } from "satisfactory-engine/blueprint";
-import { BELTS, PIPES, RECIPES, isFluid, isGenerator, itemName, pieceOf, recipesOf, type Port } from "satisfactory-engine/plan";
+import { connectorsOf, kindOf, withMark, type Building } from "satisfactory-engine/blueprint";
+import { Factory } from "satisfactory-engine/factory";
+import { BELTS, PIPES, RECIPES, isFluid, isGenerator, itemName, recipesOf, type Port } from "satisfactory-engine/plan";
 import { RAW, withoutLoneMergers } from "./mines.ts";
 import type { Source } from "./plan";
 import { purposeOf } from "./power.ts";
@@ -232,14 +233,14 @@ export function machineSource(key: string): Source | undefined {
     }
   });
   const name = machineName(recipe),
-    blueprint: Blueprint = { name, description: "", designer: [W / 8, L / 8, 4], cost: [], buildings, gameBuild: 0 },
-    piece = pieceOf(blueprint),
+    factory = new Factory({ name, designer: [W / 8, L / 8, 4], buildings }),
+    { piece } = factory.analysis,
     // An item that goes in and comes out again: the machine only needs or makes the difference.
     used = ports.filter((p) => (p.out ? piece.net[p.items[0]] > 0 : piece.net[p.items[0]] < 0));
   return {
     key,
     name,
-    blueprint,
+    factory,
     piece: {
       ...piece,
       ports: used,
@@ -256,16 +257,15 @@ export function machineSource(key: string): Source | undefined {
  * The model of one machine of a row. marks has the belt or the pipe of each opening, and turned the inputs that come in at the other end. No
  * belt goes past the ends of the row, and the first machine needs no merger.
  */
-export function machineShape(blueprint: Blueprint, marks: Record<string, number>, first: boolean, last: boolean, turned: string[] = []): Blueprint {
+export function machineShape(factory: Factory, marks: Record<string, number>, first: boolean, last: boolean, turned: string[] = []): Factory {
   const markOf = (b: Building) => Object.entries(marks).find(([id]) => b.id.startsWith(id + " "))?.[1],
     isTurned = (b: Building) => turned.some((id) => b.id.startsWith(id + " ")),
     /** The end of a line that leads nowhere. */
     isLoose = (b: Building) => (first && /^out .* before$/.test(b.id)) || (isTurned(b) ? first && / before$/.test(b.id) : last && /^in .* after$/.test(b.id)),
-    gone = new Set(blueprint.buildings.filter(isLoose).map((b) => b.id));
-  return {
-    ...blueprint,
+    gone = new Set(factory.buildings.filter(isLoose).map((b) => b.id));
+  return factory.with({
     buildings: withoutLoneMergers(
-      blueprint.buildings
+      factory.buildings
         .filter((b) => !gone.has(b.id))
         .map((b) => {
           const mark = markOf(b),
@@ -273,5 +273,5 @@ export function machineShape(blueprint: Blueprint, marks: Record<string, number>
           return { ...b, type, ends: b.ends?.map((e) => (e.to && gone.has(e.to[0]) ? { name: e.name, pipe: e.pipe } : e)) };
         }),
     ),
-  };
+  });
 }

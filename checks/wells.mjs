@@ -5,7 +5,7 @@ import { RAW, mineKey, mineOf, mineSource, wellKey } from "../src/mines.ts";
 import { SPREAD } from "../src/outposts.ts";
 import { fill, giveWork, topSpeed, work } from "../src/plan.ts";
 import { stackOf } from "../src/stack.ts";
-import { pipesFor, wellBlueprint } from "../src/wells.ts";
+import { pipesFor, wellFactory } from "../src/wells.ts";
 import { check, finish, looks, near, tidy } from "./looks.mjs";
 
 const GAS = "Desc_NitrogenGas",
@@ -43,7 +43,7 @@ for (const nodes of [
       const s = mineSource(wellKey(GAS, nodes)),
         pipes = pipesFor(nodes, speed),
         name = `well ${nodes} at ${speed}${back ? ", back" : ""}`,
-        shape = wellBlueprint(s.name, GAS, nodes, s.piece.max, { pipes, speed, back }),
+        shape = wellFactory(s.name, GAS, nodes, s.piece.max, { pipes, speed, back }),
         p = { id: "a", source: s.key, x: 0, y: 0, z: 0, turn: 0, back, pipes },
         gates = stackOf(p, s, 2).gates(s.piece.ports[0]),
         open = shape.buildings.filter((b) => b.ends?.some((e) => !e.to));

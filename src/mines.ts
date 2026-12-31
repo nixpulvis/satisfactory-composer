@@ -1,9 +1,10 @@
 // The start of a factory: a miner on a node, an oil well, a water pump or a resource well (wells.ts). The game does not permit these in a blueprint, thus Composer has
 // its own. One copy is one node. The copies stand in a row, and one belt or pipe takes everything to the end of the row.
-import { kindOf, withMark, type Blueprint, type Building } from "satisfactory-engine/blueprint";
-import { BELTS, MOST_CLOCK, ORES, PIPES, PURITIES, extraction, itemName, pieceOf, type Purity } from "satisfactory-engine/plan";
+import { kindOf, withMark, type Building } from "satisfactory-engine/blueprint";
+import { Factory } from "satisfactory-engine/factory";
+import { BELTS, MOST_CLOCK, ORES, PIPES, PURITIES, extraction, itemName, type Purity } from "satisfactory-engine/plan";
 import type { Source } from "./plan";
-import { PRESSURIZER, USUAL, isNodes, nodesText, outletOf, sizeOfWell, wellBlueprint, type Nodes } from "./wells.ts";
+import { PRESSURIZER, USUAL, isNodes, nodesText, outletOf, sizeOfWell, wellFactory, type Nodes } from "./wells.ts";
 
 type Vec3 = Building["position"];
 
@@ -48,11 +49,11 @@ export const groundOf = (m: Mine) => kindOf(m.machine).name + (m.nodes ? `, ${no
 function wellSource(key: string, { item, nodes }: Mine): Source {
   const max = sizeOfWell(nodes!, MOST_CLOCK),
     name = mineName({ item, nodes }),
-    blueprint = wellBlueprint(name, item, nodes!, max),
-    piece = pieceOf(blueprint),
+    factory = wellFactory(name, item, nodes!, max),
+    { piece } = factory.analysis,
     min: Vec3 = [0, 0, 0],
     [port] = piece.ports;
-  return { key, name, blueprint, piece: { ...piece, min, max, tight: { min, max }, ports: [{ ...port, id: "out", at: outletOf(max), most: PIPES.at(-1)! }] } };
+  return { key, name, factory, piece: { ...piece, min, max, tight: { min, max }, ports: [{ ...port, id: "out", at: outletOf(max), most: PIPES.at(-1)! }] } };
 }
 
 export function mineSource(key: string): Source | undefined {
@@ -99,12 +100,12 @@ export function mineSource(key: string): Source | undefined {
   end(joint, into[2], [after, a]);
   end(after, a, [joint, into[2]]);
   end(after, z);
-  const blueprint: Blueprint = { name: mineName(m), description: "", designer: [W / 8, L / 8, 3], cost: [], buildings, gameBuild: 0 },
-    piece = pieceOf(blueprint);
+  const factory = new Factory({ name: mineName(m), designer: [W / 8, L / 8, 3], buildings }),
+    { piece } = factory.analysis;
   return {
     key,
-    name: blueprint.name,
-    blueprint,
+    name: factory.name,
+    factory,
     piece: {
       ...piece,
       min: [0, 0, 0],
@@ -140,12 +141,12 @@ export function withoutLoneMergers(buildings: Building[]): Building[] {
  * The model of a mine with the belts or the pipes of this mark. The first node of the row has no belt from one before it, and no merger. back is
  * for a row that sends its items out at the other end, and front for the last node of a row that sends them out in front of it.
  */
-export function mineShape(blueprint: Blueprint, mark: number, { first = false, back = false, front = false } = {}): Blueprint {
-  const [W, L] = blueprint.designer.map((v) => v * 8),
-    joint = blueprint.buildings.find((b) => /^(ConveyorAttachmentMerger|PipelineJunction)/.test(b.type))!,
+export function mineShape(factory: Factory, mark: number, { first = false, back = false, front = false } = {}): Factory {
+  const [W, L] = factory.designer!.map((v) => v * 8),
+    joint = factory.buildings.find((b) => /^(ConveyorAttachmentMerger|PipelineJunction)/.test(b.type))!,
     [x, y, z] = joint.position,
     /** The belts or the pipes along the row: to the merger or the junction, and from there. */
-    [before, after] = [true, false].map((is) => blueprint.buildings.find((b) => b.path?.at(-1)![2] === 0 && b.position[0] < x === is)!),
+    [before, after] = [true, false].map((is) => factory.buildings.find((b) => b.path?.at(-1)![2] === 0 && b.position[0] < x === is)!),
     [enter, exit]: Vec3[] = [[back ? W : 0, y, z], front ? [x, y, L] : [back ? 0 : W, y, z]],
     /** Where they touch the merger, on the side of a point. */
     side = (p: Vec3) => joint.position.map((v, k) => v + Math.sign(p[k] - v) * (after.position[0] - x)) as Vec3,
@@ -153,13 +154,12 @@ export function mineShape(blueprint: Blueprint, mark: number, { first = false, b
     // The output of a merger is at its +x. All other sides are inputs, so the belt of the miner always goes into one.
     rotation: Building["rotation"] = front ? [0, -Math.SQRT1_2, 0, Math.SQRT1_2] : back ? [0, 1, 0, 0] : joint.rotation,
     place = (b: Building) => (b === joint ? { ...b, rotation } : b === before ? line(b, enter, side(enter)) : b === after ? line(b, side(exit), exit) : b);
-  return {
-    ...blueprint,
+  return factory.with({
     buildings: withoutLoneMergers(
-      blueprint.buildings
+      factory.buildings
         .filter((b) => !(first && b === before))
         .map(place)
         .map((b) => (b.path ? { ...b, type: withMark(b.type, mark) } : b)),
     ),
-  };
+  });
 }
