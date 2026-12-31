@@ -2120,7 +2120,7 @@ function show() {
   showWay();
   showUndo();
   $("redo").hidden = !next.length;
-  $("reflow").hidden = !!inside || placesIn(plan, open).length < 2;
+  $("reflow").hidden = !!inside || !hasOrder();
   if ($("reflow").hidden) $("reflow-settings").hidePopover();
   // Without outposts, there is nothing more than what is here.
   const parted = withOutposts();
@@ -4743,6 +4743,12 @@ $("redo").onclick = () => {
 };
 /** If the open level has an outpost with something in it. */
 const withOutposts = () => placesIn(plan, open).some((p) => p.in !== open);
+/** If Reflow can change something at the open level: how several things stand, or the rows of the copies of only one. */
+const hasOrder = () => {
+  const places = placesIn(plan, open),
+    [p] = places;
+  return places.length > 1 || (!!p && result.copies[p.id]?.copies > 1 && sources.has(p.source) && canStack(sourceOf(p)));
+};
 /** Put what is in the open outpost in order, or the factory. */
 const inOrder = (what: Reflow) => {
   const o = outpostOf(plan, open);
