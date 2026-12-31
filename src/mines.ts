@@ -1,8 +1,9 @@
-// The start of a factory: a miner on a node, an oil well or a water pump. The game does not permit these in a blueprint, thus Composer has
+// The start of a factory: a miner on a node, an oil well, a water pump or a resource well (wells.ts). The game does not permit these in a blueprint, thus Composer has
 // its own. One copy is one node. The copies stand in a row, and one belt or pipe takes everything to the end of the row.
-import { withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
-import { BELTS, ORES, PIPES, PURITIES, extraction, itemName, pieceOf, type Purity } from "satisfactory-blueprint-viewer/plan";
+import { kindOf, withMark, type Blueprint, type Building } from "satisfactory-blueprint-viewer/blueprint";
+import { BELTS, MOST_CLOCK, ORES, PIPES, PURITIES, extraction, itemName, pieceOf, type Purity } from "satisfactory-blueprint-viewer/plan";
 import type { Source } from "./plan";
+import { PRESSURIZER, USUAL, isNodes, nodesText, outletOf, sizeOfWell, wellBlueprint, type Nodes } from "./wells.ts";
 
 type Vec3 = Building["position"];
 
@@ -10,29 +11,54 @@ export interface Mine {
   item: string;
   machine: string;
   purity: Purity;
+  /** Only for a resource well: its sub-nodes. */
+  nodes?: Nodes;
 }
 const OIL = "Desc_LiquidOil",
-  WATER = "Desc_Water";
+  WATER = "Desc_Water",
+  GAS = "Desc_NitrogenGas";
 /** Everything that comes out of the ground. */
-export const RAW = [...ORES, OIL, WATER];
+export const RAW = [...ORES, OIL, WATER, GAS];
+/** What a resource well gives. Gas comes from nothing else. */
+export const inWells = (item: string) => [OIL, WATER, GAS].includes(item);
 export const MINERS = ["MinerMk1", "MinerMk2", "MinerMk3"];
-export const purities = (item: string) => (item === WATER ? (["normal"] as Purity[]) : (Object.keys(PURITIES) as Purity[]));
+export const purities = ({ item }: Pick<Mine, "item">) => (item === WATER ? (["normal"] as Purity[]) : (Object.keys(PURITIES) as Purity[]));
 
+export const wellKey = (item: string, nodes: Nodes = USUAL) => ["mine:" + item, nodes.join("-"), PRESSURIZER].join(" ");
+/** The key of a mine as a list offers it. */
 export const mineKey = (item: string, purity: Purity = "normal", machine = "MinerMk2") =>
-  ["mine:" + item, purity, item === OIL ? "OilPump" : item === WATER ? "WaterPump" : machine].join(" ");
+  item === GAS ? wellKey(item) : ["mine:" + item, purity, item === OIL ? "OilPump" : item === WATER ? "WaterPump" : machine].join(" ");
 /** What the key of a source says, if it is a mine. */
 export function mineOf(key: string): Mine | undefined {
   if (!key.startsWith("mine:")) return;
   const [item, purity, machine] = key.slice(5).split(" ");
-  return RAW.includes(item) && purity in PURITIES && key === mineKey(item, purity as Purity, machine) && /^(MinerMk[123]|OilPump|WaterPump)$/.test(machine)
+  if (machine === PRESSURIZER) {
+    const nodes = purity.split("-").map(Number);
+    return inWells(item) && isNodes(nodes) && key === wellKey(item, nodes) ? { item, purity: "normal", machine, nodes } : undefined;
+  }
+  return item !== GAS && RAW.includes(item) && purity in PURITIES && key === mineKey(item, purity as Purity, machine) && /^(MinerMk[123]|OilPump|WaterPump)$/.test(machine)
     ? { item, purity: purity as Purity, machine }
     : undefined;
 }
-export const mineName = (item: string) => itemName(item) + (item === OIL ? " Well" : item === WATER ? " Pump" : " Mine");
+export const mineName = ({ item, nodes }: Pick<Mine, "item" | "nodes">) =>
+  itemName(item) + (nodes ? " Resource Well" : item === OIL ? " Well" : item === WATER ? " Pump" : " Mine");
+/** What stands on the ground, such as "Miner Mk.2, normal node". */
+export const groundOf = (m: Mine) => kindOf(m.machine).name + (m.nodes ? `, ${nodesText(m.nodes)}` : m.item === WATER ? "" : `, ${m.purity} node`);
+
+function wellSource(key: string, { item, nodes }: Mine): Source {
+  const max = sizeOfWell(nodes!, MOST_CLOCK),
+    name = mineName({ item, nodes }),
+    blueprint = wellBlueprint(name, item, nodes!, max),
+    piece = pieceOf(blueprint),
+    min: Vec3 = [0, 0, 0],
+    [port] = piece.ports;
+  return { key, name, blueprint, piece: { ...piece, min, max, tight: { min, max }, ports: [{ ...port, id: "out", at: outletOf(max), most: PIPES.at(-1)! }] } };
+}
 
 export function mineSource(key: string): Source | undefined {
   const m = mineOf(key);
   if (!m) return;
+  if (m.nodes) return wellSource(key, m);
   const pipe = !ORES.includes(m.item),
     // The size of the place, and the line where the belt or the pipe goes along the row.
     [W, L, line] = { OilPump: [16, 24, 20], WaterPump: [24, 24, 21] }[m.machine] ?? [16, 32, 26],
@@ -73,7 +99,7 @@ export function mineSource(key: string): Source | undefined {
   end(joint, into[2], [after, a]);
   end(after, a, [joint, into[2]]);
   end(after, z);
-  const blueprint: Blueprint = { name: mineName(m.item), description: "", designer: [W / 8, L / 8, 3], cost: [], buildings, gameBuild: 0 },
+  const blueprint: Blueprint = { name: mineName(m), description: "", designer: [W / 8, L / 8, 3], cost: [], buildings, gameBuild: 0 },
     piece = pieceOf(blueprint);
   return {
     key,
