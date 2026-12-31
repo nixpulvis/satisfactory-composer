@@ -280,11 +280,14 @@ export function work(plan: Plan, sources: Sources): Result {
       return solved(real, pastStorage(flat.plan, sources, flows, flat.flows), flat, slow);
     };
   let r = solveIt();
-  // A machine that only a depot takes from makes no more than that uploads, if the person set no output.
-  for (const { from, item, rate } of r.over) {
-    const p = real.places.find((q) => q.id === from)!,
-      made = rateOf(sources.get(p.source)!, item) * r.runs[from];
-    if (p.goal?.auto && p.goal.item === item && made - rate > 1e-6) slow.set(from, { item, rate: made - rate });
+  // A machine that only a depot takes from makes no more than that uploads, and one for a sink in an outpost no more than comes in there, if the
+  // person set no output.
+  for (const p of real.places) {
+    const own = r.over.filter((q) => q.from === p.id && q.item === p.goal?.item);
+    if (!p.goal?.auto || !own.length) continue;
+    const { item } = p.goal,
+      rate = rateOf(sources.get(p.source)!, item) * r.runs[p.id] - own.reduce((sum, q) => sum + q.rate, 0);
+    if (rate > 1e-6) slow.set(p.id, { item, rate });
   }
   if (slow.size) r = solveIt();
   for (const id of first.fills) (delete r.flows[id], delete r.full[id]);
@@ -515,6 +518,7 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
     }
   }
   // The same for what comes in: the sinks there get no more than the rate, beside what the machines there take.
+  const kept: ReturnType<typeof limitDepots> = [];
   for (const g of gates.filter((g) => !g.out)) {
     const enters = (l: Joint) => l.item === g.item && !shownAs(plan, l.from, g.outpost) && !!shownAs(plan, l.to, g.outpost),
       crossing = plan.links.filter(enters),
@@ -532,7 +536,9 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
       if (!part) continue;
       s.flows[l.id] -= part;
       for (const q of others) s.flows[q.id] = (s.flows[q.id] ?? 0) + part / others.length;
-      if (!others.length) s.spare[l.from][l.item] = (s.spare[l.from][l.item] ?? 0) + part;
+      if (others.length) continue;
+      s.spare[l.from][l.item] = (s.spare[l.from][l.item] ?? 0) + part;
+      kept.push({ from: l.from, item: l.item, rate: part });
     }
   }
   for (const { id, place } of asks) if (s.runs[id] > 1e-6) s.runs[place] ||= 1;
@@ -816,7 +822,7 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
       problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} stand in the same space. One of them must move.`, tight: true });
   return {
     ...s,
-    over: unsent,
+    over: [...unsent, ...kept],
     full: flat.spread(whenFull(flat.plan, sources, flat.flows)),
     copies,
     power,

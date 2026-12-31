@@ -358,6 +358,12 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
     { id: IN, name: "Site", in: "out", rates: { in: { [INGOT]: 15 } } },
   ];
   look("an outpost in another one", { a: [smelter], s: [SINK, IN] }, ["a s"], nested, 10);
+  // One in the outpost brings all that it makes, and those outside make only what may come in.
+  const both = 15 + makes;
+  look("a machine on both sides", { a: [smelter], b: [smelter, IN], s: [SINK, IN] }, ["a s", "b s"], undefined, both);
+  look("two outside and one inside", { a: [smelter], c: [smelter], b: [smelter, IN], s: [SINK, IN] }, ["a s", "c s", "b s"], undefined, both);
+  look("both sides with a merger", { a: [smelter], b: [smelter, IN], m: [MERGER, IN], s: [SINK, IN] }, ["a m", "b m", "m s"], undefined, both);
+  look("both sides with a container", { a: [smelter], b: [smelter, IN], c: [STORAGE, IN], s: [SINK, IN] }, ["a c", "b c", "c s"], undefined, both);
 }
 // The rates of what goes in and out of an outpost.
 {
