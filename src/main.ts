@@ -340,7 +340,7 @@ const OFFER_TEXT: Record<string, string> = {
   [MERGER]: "Three inputs, one output",
   [PRIORITY]: "Three inputs, a priority for each",
   [SPLITTER]: "One input, three outputs",
-  [SMART]: "One input, an item for each output",
+  [SMART]: "One input, a setting for each output",
 };
 /** The same for each kind of storage, and for the mergers and the splitters. */
 function storage(key = STORAGE) {
