@@ -356,10 +356,10 @@ function sink() {
   return sources.get(SINK)!;
 }
 const OFFER_TEXT: Record<string, string> = {
-  [MERGER]: "Three belts, one output",
-  [PRIORITY]: "Three belts, a priority for each",
-  [SPLITTER]: "One belt, three outputs",
-  [SMART]: "One belt, an item for each output",
+  [MERGER]: "Three inputs, one output",
+  [PRIORITY]: "Three inputs, a priority for each",
+  [SPLITTER]: "One input, three outputs",
+  [SMART]: "One input, a setting for each output",
 };
 /** The same for each kind of storage, for the mergers and the splitters, and for the Space Elevator. */
 function storage(key = STORAGE) {
