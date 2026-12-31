@@ -1,7 +1,7 @@
 // The start of a factory: a miner on a node, an oil well, a water pump or a resource well (wells.ts). The game does not permit these in a blueprint, thus Composer has
 // its own. One copy is one node. The copies stand in a row, and one belt or pipe takes everything to the end of the row.
 import { kindOf, withMark, type BuildingData } from "satisfactory-engine/blueprint";
-import { Factory } from "satisfactory-engine/factory";
+import { Factory, Line } from "satisfactory-engine/factory";
 import { BELTS, MOST_CLOCK, ORES, PIPES, PURITIES, extraction, itemName, type Purity } from "satisfactory-engine/plan";
 import type { Source } from "./plan";
 import { PRESSURIZER, USUAL, isNodes, nodesText, outletOf, sizeOfWell, wellFactory, type Nodes } from "./wells.ts";
@@ -146,7 +146,7 @@ export function mineShape(factory: Factory, mark: number, { first = false, back 
     joint = factory.buildings.find((b) => /^(ConveyorAttachmentMerger|PipelineJunction)/.test(b.type))!,
     [x, y, z] = joint.position,
     /** The belts or the pipes along the row: to the merger or the junction, and from there. */
-    [before, after] = [true, false].map((is) => factory.buildings.find((b) => b.path?.at(-1)![2] === 0 && b.position[0] < x === is)!),
+    [before, after] = [true, false].map((is) => factory.buildings.find((b) => b instanceof Line && b.path.at(-1)![2] === 0 && b.position[0] < x === is)!),
     [enter, exit]: Vec3[] = [[back ? W : 0, y, z], front ? [x, y, L] : [back ? 0 : W, y, z]],
     /** Where they touch the merger, on the side of a point. */
     side = (p: Vec3) => joint.position.map((v, k) => v + Math.sign(p[k] - v) * (after.position[0] - x)) as Vec3,

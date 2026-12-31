@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import "satisfactory-engine/viewer.css";
 import { LAYERS, fromDrop, fromInput, kindOf, markOf, type Added } from "satisfactory-engine/blueprint";
-import { Belt, Building, Hypertube, Lift, Machine, PowerLine, type Factory } from "satisfactory-engine/factory";
+import { Belt, Building, Hypertube, Lift, Line, PowerLine, type Factory } from "satisfactory-engine/factory";
 import {
   MATERIALS,
   Model,
@@ -1645,7 +1645,7 @@ function shapeAs(key: string, make: () => Factory) {
       own: Parts = new Map();
     factory.draw(m);
     for (const b of factory.buildings) {
-      const path = b.path ?? (b.top && [[0, 0, 0] as Vec3, b.top]);
+      const path = b instanceof Line ? b.path : b instanceof Lift ? [[0, 0, 0] as Vec3, b.top] : undefined;
       if (path && /^(Conveyor|Pipeline)/.test(b.type)) addPart(own, lineKey(b.type.startsWith("Pipeline"), markOf(b)), lengthOf(path));
       else if (kindOf(b.type).shape.is !== "wire") addBuilding(own, b.type);
     }
@@ -1693,10 +1693,10 @@ function shapesOf(p: Place, s: Source) {
         s,
         new Map(
           s.factory.buildings.flatMap((b): [string, number][] => {
-            if (b.top) return [[b.id, beltMark(up, false)]];
+            if (b instanceof Lift) return [[b.id, beltMark(up, false)]];
             // One of the ends of the belt is at the opening.
-            const ends = b.path && [b.path[0], b.path.at(-1)!].map((q) => q.map((v, k) => v + b.position[k]).join());
-            return ends ? [[b.id, markOn(rates.find((q) => ends.includes(q.at.join()))?.rate ?? 0, false)]] : [];
+            const ends = b instanceof Line && [b.path[0], b.path.at(-1)!].map((q) => q.map((v, k) => v + b.position[k]).join());
+            return ends ? [[b.id, beltMark(rates.find((q) => ends.includes(q.at.join()))?.rate ?? 0, false)]] : [];
           }),
         ),
       );
@@ -1709,7 +1709,7 @@ function shapesOf(p: Place, s: Source) {
   if (s.key === SINK || takesParts(s.key)) {
     const most = Math.max(...[result.flows, result.full].map((flows) => plan.links.reduce((sum, l) => sum + (l.to === p.id ? (flows[l.id] ?? 0) : 0), 0))),
       mark = beltMark((most / n) * stack.columns, false),
-      shape = shapeOf(p, s, new Map(s.factory.buildings.flatMap((b) => (b.path || b.top ? [[b.id, mark]] : []))));
+      shape = shapeOf(p, s, new Map(s.factory.buildings.flatMap((b) => (b instanceof Line || b instanceof Lift ? [[b.id, mark]] : []))));
     return () => shape;
   }
   const machine = !!recipeOf(s.key),
@@ -4800,7 +4800,7 @@ function inMachines(places: Place[]): [Child, string][] {
     const { copies, speed } = result.copies[p.id],
       { piece, factory } = sourceOf(p);
     shards += pieceShards(piece, speed) * copies;
-    sloops += factory.buildings.reduce((sum, b) => sum + (b instanceof Machine ? b.somersloops : 0), 0) * copies;
+    sloops += factory.machines.reduce((sum, m) => sum + m.somersloops, 0) * copies;
   }
   return [...(shards ? [["Power Shards", number(shards)] as [Child, string]] : []), ...(sloops ? [["Somersloops", number(sloops)] as [Child, string]] : [])];
 }

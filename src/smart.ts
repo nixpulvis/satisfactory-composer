@@ -1,6 +1,6 @@
 // A Smart Splitter of the person. Each of its three outputs has one rule: an item, or one of the general rules of the game. The rules decide which
 // connections there are, thus the numbers need nothing of their own for it.
-import type { Factory } from "satisfactory-engine/factory";
+import type { Factory, SmartSplitter } from "satisfactory-engine/factory";
 import { itemName, number } from "satisfactory-engine/plan";
 import { junctionSource, setSides, takesAll, whyFull } from "./junctions.ts";
 import { inputPort, newId, takes, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
@@ -211,7 +211,7 @@ export const withRules = (factory: Factory, rules: Rules = {}) =>
             rules: OUTPUTS.map(({ side, output }) => {
               const rule = rules[side];
               return !rule ? { output, rule: "none" } : isGeneral(rule) ? { output, rule } : { output, rule: "item", item: rule };
-            }) as typeof b.rules,
+            }) as SmartSplitter["rules"],
           },
     ),
   });

@@ -49,11 +49,12 @@ function look({ factory }: Source): Inside {
     for (const [item, v] of work?.in ?? []) net[item] = (net[item] ?? 0) - v;
     // One belt can bring more than one item to a sink. Then only their sum is known.
     if (sink) for (const { out, items, perMinute = 0 } of branches.get(b.id) ?? []) if (!out) for (const item of items) net[item] = -(items.length > 1 ? 0 : perMinute);
-    const made = recipe?.name ?? (b.recipe && RECIPES[b.recipe]?.name);
+    const machine = b instanceof Machine ? b : undefined,
+      made = recipe?.name ?? (machine?.recipe && RECIPES[machine.recipe]?.name);
     parts.set(b.id, {
       building: b,
       name: made ? `${name}: ${made}` : name,
-      ...(work && !sink && Object.keys(net).length && { speed: (b.clock ?? 1) * work.efficiency }),
+      ...(work && !sink && Object.keys(net).length && { speed: (machine?.clock ?? 1) * work.efficiency }),
       needs: work?.consumption ?? 0,
       makes: work?.production ?? 0,
       net,
