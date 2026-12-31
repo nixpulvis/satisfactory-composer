@@ -720,8 +720,13 @@ button.icon {
   stroke: #fff;
 }
 .wires .on,
+.wires .out,
 .pull path {
   stroke: var(--or);
+}
+/* What comes into a chosen card, in the color of the squares of its inputs. */
+.wires .in {
+  stroke: #6fb1ff;
 }
 .wires .hit {
   stroke: transparent;

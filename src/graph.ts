@@ -295,6 +295,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   let paths = new Map<string, [number, number][]>(),
     /** What the paths are for. */
     drawn = "";
+  /** A chosen connection is on. The others of a chosen card have the color of its input or its output. Between two chosen cards, that is the output. */
+  const markOf = ({ id, from, to }: Wire) => (chosenWires.includes(id) ? "on" : chosen.includes(from) ? "out" : chosen.includes(to) ? "in" : "");
   function drawWires() {
     wires.replaceChildren();
     layer.querySelectorAll(".flow").forEach((e) => e.remove());
@@ -313,9 +315,10 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     if (key !== drawn) paths = wiresOf(runs, boxes);
     drawn = key;
     const labels = labelsOf(paths, new Map(links.filter((l) => l.text).map((l) => [l.id, wideOf(l.text)])), boxes);
-    for (const l of links) {
+    const marks = new Map(links.map((l) => [l.id, markOf(l)]));
+    // Those with a mark come last, thus no other line hides them.
+    for (const l of links.toSorted((a, b) => Number(!!marks.get(a.id)) - Number(!!marks.get(b.id)))) {
       const d = bent(paths.get(l.id)!),
-        on = chosenWires.includes(l.id),
         hit = svg("path", { d, class: "hit" });
       hit.onpointerdown = (e) => {
         if (isRight(e)) return rightClick(e, () => act.cut(l.id));
@@ -324,7 +327,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         act.chooseWire(l.id);
       };
       hit.dataset.wire = l.id;
-      wires.append(svg("path", { d, class: ["wire", on ? "on" : "", l.idle ? "idle" : ""].join(" ") }), hit);
+      wires.append(svg("path", { d, class: ["wire", marks.get(l.id), l.idle ? "idle" : ""].join(" ") }), hit);
       if (l.text) {
         const t = el("span", { className: "flow" }, l.text);
         const [x, y] = labels.get(l.id)!;
