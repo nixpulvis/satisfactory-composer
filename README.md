@@ -65,7 +65,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/offers.ts`                                       | What a person can add, with one order and the same headings for all lists                                           |
 | `src/machines.ts`                                     | The single machines, each with the belts and pipes for its recipe                                                   |
 | `src/mixed.ts`                                        | The settings of the splitters on belts with several items                                                           |
-| `src/mix.ts`                                          | The shares of several sources at one input                                                                         |
+| `src/mix.ts`                                          | The shares of several sources at one input                                                                          |
 | `src/through.ts`, `src/stacked.ts`                    | What goes through a container, and the depot that stands on one                                                     |
 | `src/power.ts`, `src/fuels.ts`                        | The power of generators as an output, and what the generators in a blueprint burn                                   |
 | `src/junctions.ts`                                    | The mergers and splitters that a person puts between others                                                         |
@@ -74,7 +74,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/settle.ts`                                       | What each belt between mergers and splitters carries, also in balancers and loops                                   |
 | `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts`     | What else is not a blueprint of the game                                                                            |
 | `src/inside.ts`                                       | The machines in a blueprint, for when it is open                                                                    |
-| `src/graph.ts`, `src/wires.ts`                        | The graph                                                                                                           |
+| `src/graph.ts`, `src/wires.ts`, `src/rows.ts`         | The graph, its lines, and the order of the inputs and outputs on its cards                                          |
 | `src/tabs.ts`                                         | The tabs with the plans, and where the browser keeps them                                                           |
 | `src/loaders.ts`                                      | The ways that blueprint files come in: from a plan, or from the person. Each one is a `BlueprintLoader`             |
 | `src/missing.ts`                                      | What stands for a blueprint that a plan has only by its name                                                        |

@@ -136,6 +136,7 @@ import { putOnTop, stacked } from "./stacked";
 import { rulesText, sortersOf, type Sorter } from "./mixed";
 import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
+import { orderRows } from "./rows";
 import { beltMark, canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf, withMarks } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type ResourceLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
@@ -178,7 +179,6 @@ import {
   rateAt,
   remove,
   rowsHeight,
-  rowsOf,
   rotate,
   snap,
   MOST_COUNT,
@@ -2344,7 +2344,8 @@ function addGates(side: (id: string, out: boolean) => Side[], fixed?: boolean) {
 function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeof openBlueprint>>) {
   bundles = bundlesAt(own, INSIDE);
   const side = (id: string, out: boolean, net: Record<string, number>): Side[] =>
-      rowsOf(own, bundles, id, out, Object.keys(net).filter((i) => (out ? net[i] > 0 : net[i] <= 0))) // prettier-ignore
+      Object.keys(net)
+        .filter((i) => (out ? net[i] > 0 : net[i] <= 0))
         .map((item) => ({
           item,
           name: itemName(item),
@@ -2376,6 +2377,7 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
     const items = Object.entries(net).filter(([i, v]) => v < 0 === out && bundles.some((b) => b.item === i && b[out ? "from" : "to"] === id));
     return side(id, out, Object.fromEntries(items.map(([i, v]) => [i, -v])));
   }, true);
+  orderRows(cards, bundles);
   // The cards have all rates. How the machines share a belt is not known for each pair of them.
   graph.show(cards, bundles.map((b): Wire => ({ id: b.id, from: b.from, to: b.to, item: b.item, text: "", idle: !speed })), part ? [part] : [], []); // prettier-ignore
   $("bare-outpost").hidden = cards.length > 0;
@@ -2392,11 +2394,10 @@ function showGraph() {
   if (one) return showInside(one);
   bundles = bundlesAt(plan, open);
   const side = (id: string, out: boolean, all: Iterable<[item: string, rate: number]>): Side[] => {
-      const rates = new Map(all);
-      return rowsOf(plan, bundles, id, out, [...rates.keys()]).map((item) => ({
+      return [...all].map(([item, rate]) => ({
         item,
         name: itemName(item),
-        rate: rateText(item, rates.get(item)!),
+        rate: rateText(item, rate),
         fluid: isFluid(item),
         free: item === POWER,
         joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
@@ -2559,6 +2560,7 @@ function showGraph() {
       ...(byId(l.to).source === PRIORITY && to === l.to && { toPort: l.toPort }),
     });
   }
+  orderRows(cards, lines);
   // A blueprint can be in an outpost that does not show its content here.
   const on = [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []);
   graph.show(cards, lines, on, wires);
