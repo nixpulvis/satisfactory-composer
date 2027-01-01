@@ -2125,7 +2125,11 @@ await Promise.all([
   }),
   // What asks for the items is the rate of the outpost, and nothing in it has a number.
   visit("rate", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(ratePlan))}` }, async (page) => {
-    const smelter = page.locator(".card .name", { hasText: "Smelter" });
+    const smelter = page.locator(".card .name", { hasText: "Smelter" }),
+      comes = async () => (await page.locator(".card", { has: page.locator(".name", { hasText: "Store" }) }).locator(".end.in small").innerText()).replace(/\s+/g, " ").trim(); // prettier-ignore
+    await page.waitForSelector(".card .end.in small");
+    // At least leaves open how much comes in, thus the card says that too, also if it is just the rate.
+    check(`rate: the card says how much comes in: ${await comes()}`, (await comes()) === "1 of ≥ 1/min");
     await smelter.click({ button: "right" });
     check("rate: the details say who needs it", (await page.locator("#details").innerText()).includes("Store asks for 1/min of Iron Ingot at its Input."));
     await smelter.click();
@@ -2141,6 +2145,7 @@ await Promise.all([
           .innerText()
       ).includes("100%") && !(await page.locator("#unused").count()),
     );
+    check(`rate: and the card says how much: ${await comes()}`, (await comes()) === "60 of ≥ 1/min");
     await page.keyboard.press("l");
     check("rate: and it unlocks", !(await page.locator("#locked").count()) && (await page.locator("#unused").count()) === 1);
   }),

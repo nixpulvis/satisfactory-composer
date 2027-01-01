@@ -333,6 +333,11 @@ const markFor = (q: Place | Outpost, key: Key) => {
 };
 /** If a number is just what the person set. With at least, it can also be more. */
 const isMet = (now: number, set: number, sign: Sign) => now > set * 0.9995 && (sign !== ">" || now < set * 1.0005);
+/**
+ * If a card shows only the number that the person set, because that is just what it gets. Not with at least or at most in its text: these leave open
+ * how much it is, thus the card says that too, as in "1 of ≥ 1/min".
+ */
+const showsOne = (met: boolean, mark: string) => met && (!mark || mark.startsWith(symbolOf("=")));
 const field = (label: Child, input: HTMLElement, all = false) => el("label", { className: all ? "all" : "" }, el("span", {}, label), input);
 const pair = (a: Child, b: string) => el("div", { className: "pair" }, el("span", {}, a), el("span", {}, b));
 const rates = (o: Record<string, number>) => Object.entries(o).map(([i, v]): [string, string] => [itemName(i), rateText(i, v)]);
@@ -2696,9 +2701,9 @@ function showGraph() {
         const o = outpostOf(plan, id)!,
           key: Key = `${out ? "out" : "in"} ${q.item}`,
           now = tradeOf(plan, sources, result, id)[out ? "out" : "in"].get(q.item) ?? 0,
-          full = isMet(now, rate, usualOr(o, key)),
-          low = result.tight.find((g) => g.outpost === id && g.item === q.item && g.out === out),
-          mark = markFor(o, key);
+          mark = markFor(o, key),
+          full = showsOne(isMet(now, rate, usualOr(o, key)), mark),
+          low = result.tight.find((g) => g.outpost === id && g.item === q.item && g.out === out);
         return {
           ...q,
           held: low ? heldRate(low) : unmetAt(id, key),
@@ -2789,8 +2794,8 @@ function showGraph() {
                   if (rate === undefined || standby) return q;
                   const now = sunk(c.id, q.item),
                     sign = signOf(c, `asks ${q.item}`),
-                    full = isMet(now, rate, sign),
-                    mark = markFor(c, `asks ${q.item}`);
+                    mark = markFor(c, `asks ${q.item}`),
+                    full = showsOne(isMet(now, rate, sign), mark);
                   return {
                     ...q,
                     set: full || mark + rateText(q.item, rate),
@@ -2848,8 +2853,8 @@ function showGraph() {
         if (!all || standby || o.item !== c.goal!.item) return o;
         // The output is the most that it makes, thus the card shows both numbers if it makes less.
         const run = result.runs[c.id] ?? 0,
-          full = isMet(run, all, usualOr(c, "goal")),
-          mark = markFor(c, "goal");
+          mark = markFor(c, "goal"),
+          full = showsOne(isMet(run, all, usualOr(c, "goal")), mark);
         return {
           ...o,
           held: heldText(c.id, true) || unmetAt(c.id, "goal"),
