@@ -1,10 +1,10 @@
 // Large factories, where one belt or pipe is not enough for a connection.
-import { pieceOf } from "../src/keyed.ts";
+import { pieceOf } from "../src/piece.ts";
 import { Belt, Pipe } from "satisfactory-engine/factory";
 import { Item } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { SPREAD } from "../src/outposts.ts";
-import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
+import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { fill, makersOf, work } from "../src/plan.ts";
 import { space } from "../src/stack.ts";
@@ -29,7 +29,7 @@ import { check, finish, looks, near, tidy } from "./looks.mjs";
     // For one part: node checks/belts.mjs Screws
     if (process.argv[2] && process.argv[2] !== start) continue;
     const s = [...all.values()].find((q) => q.name.startsWith(start)),
-      item = Object.keys(s?.piece.net ?? {}).find((i) => s.piece.net[i] > 0),
+      item = [...(s?.piece.net?.keys() ?? [])].find((i) => s.piece.net.get(i) > 0),
       end = { id: "end", source: s?.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
       plan = { places: [end], links: [] };
     check(s, `${start}: not in the example`);
@@ -59,7 +59,7 @@ import { check, finish, looks, near, tidy } from "./looks.mjs";
             for (const key of [`${q.from} ${q.fromPort} ${q.fromGate}`, `${q.to} ${q.toPort} ${q.toGate}`])
               used.set(key, { item: l.item, flow: (used.get(key)?.flow ?? 0) + q.flow });
         }
-        for (const { item, flow } of used.values()) check((Item.of(item).isFluid ? Pipe : Belt).markFor(flow - 0.1), `${name}: ${flow} of ${Item.of(item).name} on one belt`);
+        for (const { item, flow } of used.values()) check((item.isFluid ? Pipe : Belt).markFor(flow - 0.1), `${name}: ${flow} of ${item.name} on one belt`);
         looks(plan, all, r, name, found);
       }
   }
@@ -70,11 +70,11 @@ import { check, finish, looks, near, tidy } from "./looks.mjs";
 if (!process.argv[2] || process.argv[2] === "machines") {
   const all = new Map(RAW.map((i) => [mineKey(i), mineSource(mineKey(i))])),
     machine = (item) => {
-      const key = machineKey(usualRecipe(item));
+      const key = machineKey(usualMachine(item));
       if (!all.has(key)) all.set(key, machineSource(key));
       return all.get(key);
     },
-    item = "Desc_IronPlateReinforced",
+    item = Item.of("Desc_IronPlateReinforced"),
     end = { id: "end", source: machine(item).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 500 } },
     plan = { places: [end], links: [] };
   fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : machine(i)));

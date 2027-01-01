@@ -1,11 +1,12 @@
 // How several sources share what one input takes. Without a mix, the solver takes those that need the fewest machines.
-import type { Mix } from "./keyed.ts";
+import { ItemMap, Item } from "satisfactory-engine/plan";
+import { type Mix } from "satisfactory-engine/factory";
 import { goesFirst, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { isSink } from "./sinks.ts";
 import { stepsOf } from "./through.ts";
 
 /** The connections that a person can mix at an input. Where one of them has to go first, such as water that comes back, there is nothing to choose. */
-export function mixable(plan: Plan, sources: Sources, p: Place, item: string): Joint[] {
+export function mixable(plan: Plan, sources: Sources, p: Place, item: Item): Joint[] {
   const links = plan.links.filter((l) => l.to === p.id && l.item === item);
   if (links.length < 2 || isSink(sources.get(p.source))) return [];
   const first = goesFirst(plan, sources);
@@ -23,12 +24,12 @@ export function withShare(now: Record<string, number>, id: string, share: number
 /** Keep only the mixes that the connections still permit. A new connection brings nothing until the person gives it a share. */
 export function mendMixes(plan: Plan, sources: Sources) {
   for (const p of plan.places) {
-    const mixes = Object.entries(p.mix ?? {}).flatMap(([item, shares]) => {
+    const mixes = [...(p.mix ?? [])].flatMap(([item, shares]) => {
       const now = Object.fromEntries(mixable(plan, sources, p, item).map((l) => [l.id, shares[l.id] ?? 0])),
         all = sumOf(now);
-      return all > 0 ? [[item, Object.fromEntries(Object.entries(now).map(([id, v]) => [id, v / all]))]] : [];
+      return all > 0 ? [[item, Object.fromEntries(Object.entries(now).map(([id, v]) => [id, v / all]))] as const] : [];
     });
-    if (mixes.length) p.mix = Object.fromEntries(mixes);
+    if (mixes.length) p.mix = new ItemMap(mixes);
     else delete p.mix;
   }
 }
@@ -38,7 +39,7 @@ export function mendMixes(plan: Plan, sources: Sources) {
  */
 export const mixesOf = (places: Place[], links: Joint[]): Mix[] =>
   places.flatMap((p) =>
-    Object.values(p.mix ?? {}).flatMap((shares) => {
+    [...(p.mix?.values() ?? [])].flatMap((shares) => {
       const parts = Object.entries(shares)
           .map(([id, share]) => ({ share, links: links.filter((l) => l.to === p.id && stepsOf(l).at(-1)!.id === id).map((l) => l.id) }))
           .filter((q) => q.links.length),

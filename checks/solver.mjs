@@ -1,8 +1,7 @@
 // Random factories with random outputs, counts and clock speeds. What the app works out must keep to the rules that a person sees:
 // a number that is set is never passed, one of them is used in full, and each other one says why it is not.
-import { Item } from "satisfactory-engine/plan";
-import { RECIPES } from "../src/keyed.ts";
-import { machineKey, machineSource, recipesFor, usualRecipe } from "../src/machines.ts";
+import { Item, ItemMap } from "satisfactory-engine/plan";
+import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { comesAfter, connect, fill, giveWork, outputRun, work } from "../src/plan.ts";
 import { STORAGE, sinksIt, storageSource } from "../src/sinks.ts";
 import { check, finish } from "./looks.mjs";
@@ -11,11 +10,11 @@ let seed = 1;
 /** The same numbers in each run, thus a problem comes back. */
 const random = () => ((seed = (seed * 48271) % 2147483647) - 1) / 2147483646,
   one = (list) => list[Math.floor(random() * list.length)],
-  source = (recipe) => machineSource(machineKey(recipe)),
-  ENDS = ["Desc_Motor", "Desc_Computer", "Desc_ModularFrame", "Desc_SteelPlateReinforced", "Desc_IronPlateReinforced", "Desc_Plastic", "Desc_CircuitBoard", "Desc_AluminumPlate", "Desc_Cable", "Desc_Rotor"], // prettier-ignore
+  source = (machine) => machineSource(machineKey(machine)),
+  ENDS = [Item.of("Desc_Motor"), Item.of("Desc_Computer"), Item.of("Desc_ModularFrame"), Item.of("Desc_SteelPlateReinforced"), Item.of("Desc_IronPlateReinforced"), Item.of("Desc_Plastic"), Item.of("Desc_CircuitBoard"), Item.of("Desc_AluminumPlate"), Item.of("Desc_Cable"), Item.of("Desc_Rotor")], // prettier-ignore
   FULL = 0.9995;
 
-/** Some ends with all that they need, and often a second source for an item. */
+/** Some ends with what they need. */
 function factory() {
   const sources = new Map(),
     plan = { places: [], links: [] },
@@ -27,31 +26,16 @@ function factory() {
       return p;
     },
     choose = (item) => {
-      const r = random() < 0.3 ? one(recipesFor(item)) : usualRecipe(item);
-      if (!r) return;
-      const s = source(r);
+      // Sometimes nothing brings it.
+      const machine = random() < 0.7 && usualMachine(item),
+        s = machine && source(machine);
       if (!s) return;
       sources.set(s.key, s);
       return s;
     };
   for (let n = 1 + Math.floor(random() * 2); n; n--) {
     const item = one(ENDS);
-    fill(plan, sources, add(usualRecipe(item)), choose);
-  }
-  if (random() < 0.5) {
-    const l = one(plan.links),
-      other = l && one(recipesFor(l.item));
-    if (other && source(other)) {
-      const p = add(other);
-      connect(
-        plan,
-        sources,
-        p,
-        plan.places.find((q) => q.id === l.to),
-        l.item,
-      );
-      if (random() < 0.5) fill(plan, sources, p, choose);
-    }
+    fill(plan, sources, add(usualMachine(item)), choose);
   }
   return { plan, sources };
 }
@@ -61,8 +45,8 @@ function limits({ plan, sources }) {
     const p = one(plan.places),
       { net } = sources.get(p.source).piece,
       what = one(["output", "count", "clock"]),
-      item = Object.keys(net).find((i) => net[i] > 0);
-    if (what === "output") p.output = { item, rate: Math.round(net[item] * (0.2 + random() * 8) * 10) / 10 };
+      item = [...net.keys()].find((i) => net.get(i) > 0);
+    if (what === "output") p.output = { item, rate: Math.round(net.get(item) * (0.2 + random() * 8) * 10) / 10 };
     if (what === "count") p.limit = 1 + Math.floor(random() * 6);
     if (what === "clock") p.clock = one([0.5, 0.75, 1, 1.5, 2, 2.5]);
     set.push(p);
@@ -77,7 +61,7 @@ const tell = ({ plan, sources }, r) =>
     )
     .join("; ") +
   " | " +
-  plan.links.map((l) => `${l.from}>${l.to} ${l.item.slice(5)}=${+r.flows[l.id].toFixed(2)}`).join(", ");
+  plan.links.map((l) => `${l.from}>${l.to} ${l.item.key.slice(5)}=${+r.flows[l.id].toFixed(2)}`).join(", ");
 
 /** All that a place is connected with, in any direction. */
 function joined(plan, id) {
@@ -121,7 +105,7 @@ for (let k = 0; k < COUNT; k++) {
     rule(p.limit === undefined || !copies || copies === p.limit, "a count is not what is built", say);
     rule(!out || r.runs[p.id] <= out * 1.0001, "an output is passed", say);
     // What goes in and out agrees.
-    for (const [item, v] of Object.entries(of(p).piece.net)) {
+    for (const [item, v] of of(p).piece.net) {
       const moved = plan.links.filter((l) => (v > 0 ? l.from : l.to) === p.id && l.item === item),
         sum = moved.reduce((a, l) => a + r.flows[l.id], 0),
         all = Math.abs(v) * r.runs[p.id];
@@ -188,19 +172,29 @@ for (let k = 0; k < COUNT; k++) {
     plan = { places: [{ id: "s", source: STORAGE, x: 0, y: 0, z: 0, turn: 0 }], links: [] },
     [store] = plan.places,
     add = (item, rate) => {
-      const s = source(usualRecipe(item)),
-        p = { id: item, source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } };
+      const s = source(usualMachine(item)),
+        p = { id: item.key, source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } };
       sources.set(s.key, s);
       plan.places.push(p);
       connect(plan, sources, p, store, item);
       return p;
     },
-    [pipe, wire, stator] = [add("Desc_SteelPipe", 40), add("Desc_Wire", 60), add("Desc_Stator", 5)];
-  connect(plan, sources, pipe, stator, "Desc_SteelPipe");
-  connect(plan, sources, wire, stator, "Desc_Wire");
+    [pipe, wire, stator] = [add(Item.of("Desc_SteelPipe"), 40), add(Item.of("Desc_Wire"), 60), add(Item.of("Desc_Stator"), 5)];
+  connect(plan, sources, pipe, stator, Item.of("Desc_SteelPipe"));
+  connect(plan, sources, wire, stator, Item.of("Desc_Wire"));
   const { flows } = work(plan, sources),
     stored = Object.fromEntries(plan.links.filter((l) => l.to === "s").map((l) => [l.item, Math.round(flows[l.id] * 100) / 100]));
-  check(JSON.stringify(stored) === JSON.stringify({ Desc_SteelPipe: 25, Desc_Wire: 20, Desc_Stator: 5 }), `what goes to the storage: ${JSON.stringify(stored)}`);
+  check(
+    JSON.stringify(stored) ===
+      JSON.stringify(
+        new ItemMap([
+          [Item.of("Desc_SteelPipe"), 25],
+          [Item.of("Desc_Wire"), 20],
+          [Item.of("Desc_Stator"), 5],
+        ]),
+      ),
+    `what goes to the storage: ${JSON.stringify(stored)}`,
+  );
   // It takes parts that a sink refuses, but no fluids.
   {
     const maker = {
@@ -208,8 +202,8 @@ for (let k = 0; k < COUNT; k++) {
         key: "waste",
         piece: {
           ...storageSource().piece,
-          net: { Desc_NuclearWaste: 50 },
-          ports: [{ id: "o", out: true, pipe: false, at: [0, 1, 0], end: ["", ""], items: ["Desc_NuclearWaste"], most: 60 }],
+          net: new ItemMap([[Item.of("Desc_NuclearWaste"), 50]]),
+          ports: [{ id: "o", out: true, pipe: false, at: [0, 1, 0], end: ["", ""], items: [Item.of("Desc_NuclearWaste")], most: 60 }],
         },
       },
       some = new Map([
@@ -223,12 +217,12 @@ for (let k = 0; k < COUNT; k++) {
         ],
         links: [],
       };
-    connect(plan, some, ...plan.places, "Desc_NuclearWaste");
+    connect(plan, some, ...plan.places, Item.of("Desc_NuclearWaste"));
     giveWork(plan, some);
     const { flows } = work(plan, some);
     check(plan.links.length === 1 && Math.abs(flows[plan.links[0].id] - 50) < 0.01, `waste that goes to the storage: ${JSON.stringify(flows)}`);
   }
-  check(sinksIt(sources.get(STORAGE), "Desc_NuclearWaste") && !sinksIt(sources.get(STORAGE), "Desc_Water"), "the storage takes all parts, and no fluids");
+  check(sinksIt(sources.get(STORAGE), Item.of("Desc_NuclearWaste")) && !sinksIt(sources.get(STORAGE), Item.of("Desc_Water")), "the storage takes all parts, and no fluids");
 }
 console.log(COUNT, "random factories", JSON.stringify(seen));
 finish("The random factories keep to the numbers");

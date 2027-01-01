@@ -1,6 +1,7 @@
 // A resource line to or from an outpost ends at the edge that is best for the blueprint that it is for. It never goes past that one to the far edge,
 // with a belt all the way back. The outpost is on each side of the others, and turned each way.
-import { pieceOf } from "../src/keyed.ts";
+import { Item } from "satisfactory-engine/plan";
+import { pieceOf } from "../src/piece.ts";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { addOutpost, keepPlaces, moveInto, placesIn } from "../src/outposts.ts";
@@ -12,10 +13,10 @@ import { check, finish, looks } from "./looks.mjs";
 const MOST = 140;
 const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]));
 for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
-const end = { id: "end", source: makersOf("Desc_Motor", all.values())[0].key, x: 0, y: 0, z: 0, turn: 0 },
+const end = { id: "end", source: makersOf(Item.of("Desc_Motor"), all.values())[0].key, x: 0, y: 0, z: 0, turn: 0 },
   plan = { places: [end], links: [], spread: 1 };
 fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
-const { from } = plan.links.find((l) => l.item === "Desc_SteelPipe"),
+const { from } = plan.links.find((l) => l.item === Item.of("Desc_SteelPipe")),
   steel = addOutpost(plan, undefined);
 moveInto(plan, [from, ...onlyFor(plan, all, from).map((p) => p.id)], steel.id);
 giveWork(plan, all);

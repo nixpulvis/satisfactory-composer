@@ -1,10 +1,10 @@
 // The fastest belt that the person has: no row and no connection needs a faster one, and the page says where one copy alone does.
-import { pieceOf } from "../src/keyed.ts";
+import { pieceOf } from "../src/piece.ts";
 import { Belt } from "satisfactory-engine/factory";
 import { Item } from "satisfactory-engine/plan";
 import { beltMark, mostOn } from "../src/belts.ts";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
-import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
+import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { fill, makersOf, topSpeed, work } from "../src/plan.ts";
@@ -27,7 +27,7 @@ for (const [start, rate, belts] of [
   ["Screws", 3000, [3, 4]],
 ]) {
   const s = [...all.values()].find((q) => q.name.startsWith(start)),
-    item = Object.keys(s.piece.net).find((i) => s.piece.net[i] > 0),
+    item = [...s.piece.net.keys()].find((i) => s.piece.net.get(i) > 0),
     end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
     plan = { places: [end], links: [] };
   fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
@@ -43,7 +43,7 @@ for (const [start, rate, belts] of [
       found = waysOf(plan, all, r),
       used = new Map();
     for (const q of found.strands)
-      if (!Item.of(q.item).isFluid) for (const key of [`${q.from} ${q.fromPort} ${q.fromGate}`, `${q.to} ${q.toPort} ${q.toGate}`]) used.set(key, (used.get(key) ?? 0) + q.flow);
+      if (!q.item.isFluid) for (const key of [`${q.from} ${q.fromPort} ${q.fromGate}`, `${q.to} ${q.toPort} ${q.toGate}`]) used.set(key, (used.get(key) ?? 0) + q.flow);
     const top = Math.max(...used.values());
     check(!r.problems.length && top <= most + 0.1, `${name}: ${top}/min on one belt, ${JSON.stringify(r.problems)}`);
     check(found.strands.length > usual, `${name}: needs more belts`);
@@ -67,9 +67,9 @@ for (const [start, rate, belts] of [
 
 // One copy that needs more than the fastest belt is a problem, and the usual belts have none.
 {
-  const wire = machineSource(machineKey(usualRecipe("Desc_IronScrew"))),
+  const wire = machineSource(machineKey(usualMachine(Item.of("Desc_IronScrew")))),
     some = new Map([[wire.key, wire]]),
-    p = { id: "a", source: wire.key, x: 0, y: 0, z: 0, turn: 0, limit: 1, clock: 2.5, output: { item: "Desc_IronScrew", rate: 100 } },
+    p = { id: "a", source: wire.key, x: 0, y: 0, z: 0, turn: 0, limit: 1, clock: 2.5, output: { item: Item.of("Desc_IronScrew"), rate: 100 } },
     plan = { places: [p], links: [] };
   p.output.rate = 40 * 2.5;
   check(!work(plan, some).problems.length, "max belt: no problem without it");
@@ -80,7 +80,7 @@ for (const [start, rate, belts] of [
 }
 // A miner gets no higher clock speed on its own than its belt can take.
 {
-  const key = mineKey("Desc_OreIron", "pure", "MinerMk2"),
+  const key = mineKey(Item.of("Desc_OreIron"), "pure", "MinerMk2"),
     ore = mineSource(key);
   check(topSpeed(ore) === 2.5 && topSpeed(ore, 4) === 2 && topSpeed(ore, 1) === 1, `max belt: a miner: ${[topSpeed(ore), topSpeed(ore, 4)]}`);
 }

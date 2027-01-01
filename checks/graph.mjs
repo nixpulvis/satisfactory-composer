@@ -1,4 +1,5 @@
 // The texts of the connections in the graph: none covers a card, an input, an output or another text, and it is clear whose text each one is.
+import { Item } from "satisfactory-engine/plan";
 import { CARD } from "../src/plan.ts";
 import { labelsOf, wideOf, wiresOf } from "../src/wires.ts";
 import { computerPlan, productionLines } from "./lines.mjs";
@@ -102,7 +103,7 @@ for (const gap of [CARD.gap, 110])
       );
   for (const { name, runs, boxes } of [
     ...productionLines(),
-    ...productionLines(["Desc_Battery", "Desc_ModularFrameFused", "Desc_MotorLightweight", "Desc_PressureConversionCube"]),
+    ...productionLines([Item.of("Desc_Battery"), Item.of("Desc_ModularFrameFused"), Item.of("Desc_MotorLightweight"), Item.of("Desc_PressureConversionCube")]),
     computerPlan(false),
     computerPlan(true),
   ]) {

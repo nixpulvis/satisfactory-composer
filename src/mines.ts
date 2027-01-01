@@ -4,39 +4,40 @@ import { kindOf, type BuildingData } from "satisfactory-engine/blueprint";
 import { Belt, Building, Extractor, Factory, Line, Machine, Merger, Pipe, PowerLine, type BuildingPort } from "satisfactory-engine/factory";
 import { Item, type ExtractorType, type Purity } from "satisfactory-engine/plan";
 import { facing, floorOf, openingAt } from "./blocks.ts";
-import { pieceOf } from "./keyed.ts";
+import { pieceOf } from "./piece.ts";
 import type { Source } from "./plan";
 import { PRESSURIZER, USUAL, isNodes, nodesText, outletOf, sizeOfWell, wellFactory, type Nodes } from "./wells.ts";
 
 type Vec3 = BuildingData["position"];
 
 export interface Mine {
-  item: string;
+  item: Item;
   machine: string;
   purity: Purity;
   /** Only for a resource well: its sub-nodes. */
   nodes?: Nodes;
 }
-const OIL = "Desc_LiquidOil",
-  WATER = "Desc_Water",
-  GAS = "Desc_NitrogenGas";
+const OIL = Item.of("Desc_LiquidOil"),
+  WATER = Item.of("Desc_Water"),
+  GAS = Item.of("Desc_NitrogenGas");
 /** What a miner takes. */
-const ORES = new Extractor("MinerMk1").items.map(({ key }) => key);
+const ORES = new Extractor("MinerMk1").items;
 /** Everything that comes out of the ground. */
 export const RAW = [...ORES, OIL, WATER, GAS];
 /** What a resource well gives. Gas comes from nothing else. */
-export const inWells = (item: string) => [OIL, WATER, GAS].includes(item);
+export const inWells = (item: Item) => [OIL, WATER, GAS].includes(item);
 export const MINERS = ["MinerMk1", "MinerMk2", "MinerMk3"];
 export const purities = ({ item }: Pick<Mine, "item">) => (item === WATER ? (["normal"] as Purity[]) : (Object.keys(Extractor.purities) as Purity[]));
 
-export const wellKey = (item: string, nodes: Nodes = USUAL) => ["mine:" + item, nodes.join("-"), PRESSURIZER].join(" ");
+export const wellKey = (item: Item, nodes: Nodes = USUAL) => ["mine:" + item, nodes.join("-"), PRESSURIZER].join(" ");
 /** The key of a mine as a list offers it. */
-export const mineKey = (item: string, purity: Purity = "normal", machine = "MinerMk2") =>
+export const mineKey = (item: Item, purity: Purity = "normal", machine = "MinerMk2") =>
   item === GAS ? wellKey(item) : ["mine:" + item, purity, item === OIL ? "OilPump" : item === WATER ? "WaterPump" : machine].join(" ");
 /** What the key of a source says, if it is a mine. */
 export function mineOf(key: string): Mine | undefined {
   if (!key.startsWith("mine:")) return;
-  const [item, purity, machine] = key.slice(5).split(" ");
+  const [name, purity, machine] = key.slice(5).split(" "),
+    item = Item.of(name);
   if (machine === PRESSURIZER) {
     const nodes = purity.split("-").map(Number);
     return inWells(item) && isNodes(nodes) && key === wellKey(item, nodes) ? { item, purity: "normal", machine, nodes } : undefined;
@@ -49,8 +50,7 @@ export function mineOf(key: string): Mine | undefined {
     ? { item, purity: purity as Purity, machine }
     : undefined;
 }
-export const mineName = ({ item, nodes }: Pick<Mine, "item" | "nodes">) =>
-  Item.of(item).name + (nodes ? " Resource Well" : item === OIL ? " Well" : item === WATER ? " Pump" : " Mine");
+export const mineName = ({ item, nodes }: Pick<Mine, "item" | "nodes">) => item.name + (nodes ? " Resource Well" : item === OIL ? " Well" : item === WATER ? " Pump" : " Mine");
 /** What stands on the ground, such as "Miner Mk.2, normal node". */
 export const groundOf = (m: Mine) => kindOf(m.machine).name + (m.nodes ? `, ${nodesText(m.nodes)}` : m.item === WATER ? "" : `, ${m.purity} node`);
 
@@ -75,7 +75,7 @@ export function mineSource(key: string): Source | undefined {
     y = pipe ? 2.75 : 2,
     // A belt or a pipe along the ground.
     line = (id: string, ...ends: [Vec3 | BuildingPort, Vec3 | BuildingPort]) => (pipe ? new Pipe(ends, { id }) : new Belt(ends, { id, mark: 4 })),
-    miner = new Extractor(m.machine as ExtractorType, { at: [W / 2, 1, m.item === WATER ? 6 : 9], turns: m.item === WATER ? 2 : 0, item: Item.of(m.item), purity: m.purity }),
+    miner = new Extractor(m.machine as ExtractorType, { at: [W / 2, 1, m.item === WATER ? 6 : 9], turns: m.item === WATER ? 2 : 0, item: m.item, purity: m.purity }),
     joint = pipe ? new Building("PipelineJunction_Cross", { at: [W / 2, y, row] }) : new Merger({ at: [W / 2, y, row] }),
     pole = new Building("PowerPoleMk1", { at: [2, 1, 22] }),
     buildings = [

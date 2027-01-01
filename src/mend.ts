@@ -1,4 +1,6 @@
 // Makes a plan from outside safe to use. A link or a file can be damaged, or somebody changed it by hand, and one bad number must not stop the page.
+import { Item } from "satisfactory-engine/plan";
+import { jointFrom, outpostFrom, placeFrom } from "./saved.ts";
 import { Belt as ConveyorBelt, Plan as SharedPlan, type PlanData, type PlanFile } from "satisfactory-engine/factory";
 import { isElevator, neededOf } from "./elevator.ts";
 import { DEPOT, STACK, STORAGE, UPLOADS, passesOn, sunkAt } from "./sinks.ts";
@@ -11,11 +13,13 @@ const FAR = 100_000,
   isNumber = (v: unknown, min = -Infinity, max = Infinity): v is number => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max,
   isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v),
   isId = (v: unknown): v is string => typeof v === "string" && v !== "" && v !== "__proto__",
+  /** What reads a plan makes an Item of the keys that it knows. */
+  isItem = (v: unknown) => v instanceof Item || isId(v),
   listOf = (v: unknown) => (Array.isArray(v) ? v.filter(isRecord) : []),
   isPoint = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every((n) => isNumber(n, -1e6, 1e6)),
   distance = (v: unknown) => (isNumber(v, -FAR, FAR) ? v : 0),
   isWhole = (v: unknown) => isNumber(v, 1, 1000) && Number.isInteger(v),
-  isOutput = (v: unknown) => isRecord(v) && typeof v.item === "string" && isNumber(v.rate, 0),
+  isOutput = (v: unknown) => isRecord(v) && isItem(v.item) && isNumber(v.rate, 0),
   isStack = (v: unknown) => isRecord(v) && isWhole(v.rows) && isWhole(v.floors);
 
 const isSigns = (v: unknown) => isRecord(v) && Object.values(v).every(isSign);
@@ -48,14 +52,14 @@ function mendPlace(p: Record<string, unknown>) {
   const signs = isRecord(p.signs) && "goal" in p.signs ? Object.fromEntries(Object.entries(p.signs).map(([k, v]) => [k === "goal" ? "output" : k, v])) : p.signs,
     kept = Object.entries({ ...p, ...("goal" in p && { output: p.output ?? p.goal, goal: undefined }), signs }).filter(([k, v]) => v !== undefined && (!(k in good) || good[k](v))),
     turn = isNumber(p.turn) && Number.isInteger(p.turn) ? ((p.turn % 4) + 4) % 4 : 0;
-  return {
+  return placeFrom({
     ...Object.fromEntries(kept),
     ...(isNumber(p.limit, MOST_COUNT) && { limit: MOST_COUNT }),
     x: distance(p.x),
     y: distance(p.y),
     z: distance(p.z),
     turn,
-  } as unknown as Place;
+  } as unknown as Place);
 }
 /** The rates that are more than nothing. */
 function mendRates(rates: unknown): Outpost["rates"] {
@@ -66,8 +70,8 @@ function mendRates(rates: unknown): Outpost["rates"] {
   return sides.length ? Object.fromEntries(sides) : undefined;
 }
 const mendOutpost = ({ node, in: up, drawn, standby, id, name, spread, fixed, reflow, hue, rates, signs }: Record<string, unknown>) =>
-  ({
-    id,
+  outpostFrom({
+    id: id as string,
     name: typeof name === "string" ? name : "Outpost",
     ...(isId(up) && { in: up }),
     ...(isPoint(node) && { node }),
@@ -77,8 +81,8 @@ const mendOutpost = ({ node, in: up, drawn, standby, id, name, spread, fixed, re
     ...(fixed === true && { fixed }),
     ...((reflow === "level" || reflow === "all") && { reflow }),
     ...(mendRates(rates) && { rates: mendRates(rates) }),
-    ...(isSigns(signs) && { signs }),
-    ...(HUES[hue as number] !== undefined && { hue }),
+    ...(isSigns(signs) && { signs: signs as Outpost["signs"] }),
+    ...(HUES[hue as number] !== undefined && { hue: hue as number }),
   }) as Outpost;
 
 type Parts = Pick<Plan, "places" | "links" | "belts"> & { outposts: Outpost[]; files: PlanFile[] };
@@ -94,11 +98,11 @@ export function mendParts(data: Partial<Record<keyof Parts, unknown>>): Parts {
       .filter((p) => typeof p.source === "string" && isNew(p))
       .map(mendPlace),
     links: listOf(data.links)
-      .filter((l) => [l.from, l.to, l.item].every(isId) && isNew(l, joints))
+      .filter((l) => [l.from, l.to].every(isId) && isItem(l.item) && isNew(l, joints))
       .map(({ way, ...l }) => {
         // Older plans have other names for a resource line.
         const now = ["skyway", "utility"].includes(way as string) ? "resource" : way;
-        return { ...l, fromPort: port(l.fromPort), toPort: port(l.toPort), ...((now === "belt" || now === "resource") && { way: now }) } as Joint;
+        return jointFrom({ ...l, fromPort: port(l.fromPort), toPort: port(l.toPort), ...((now === "belt" || now === "resource") && { way: now }) } as Joint);
       }),
     ...(Array.isArray(data.belts) && {
       belts: listOf(data.belts)

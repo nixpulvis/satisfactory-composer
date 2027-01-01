@@ -1,10 +1,10 @@
 // AWESOME Sinks, and the storage, which works the same way in a plan. The app has one of its own, and a blueprint of the person can have one too. A sink gets only what the other connections leave
 // over, thus it changes no other number.
 import type { BuildingData } from "satisfactory-engine/blueprint";
-import { Belt, Building, Factory, Lift, PowerLine, type BuildingPort } from "satisfactory-engine/factory";
-import { Item } from "satisfactory-engine/plan";
+import { Belt, Building, Factory, Lift, Machine, PowerLine, type BuildingPort } from "satisfactory-engine/factory";
+import { ItemMap, Item } from "satisfactory-engine/plan";
 import { floorOf } from "./blocks.ts";
-import { RECIPES, pieceOf } from "./keyed.ts";
+import { pieceOf } from "./piece.ts";
 import { maxBelt, mostOn } from "./belts.ts";
 import { needsOf, isElevator, neededOf, whyNotInPhase } from "./elevator.ts";
 import type { Place, Plan, Source } from "./plan";
@@ -25,9 +25,9 @@ export const UPLOADS = [15, 30, 60, 120, 240];
 /** The research counts for all depots of a game. Without a word of the person, it is that of a new game. */
 export const uploadOf = (plan: Pick<Plan, "upload">) => plan.upload ?? UPLOADS[0];
 /** What each item gets of a full belt. A merger takes from its inputs in turn, thus all get the same, and what one of them does not need goes to the others. */
-export function shareOf(rates: Record<string, number>, most: number): Record<string, number> {
-  const some = Object.entries(rates).sort(([, a], [, b]) => a - b);
-  return Object.fromEntries(
+export function shareOf(rates: ItemMap, most: number): ItemMap {
+  const some = [...rates].sort(([, a], [, b]) => a - b);
+  return new ItemMap(
     some.map(([item, rate], i) => {
       const part = Math.min(rate, Math.max(0, most) / (some.length - i));
       most -= part;
@@ -55,8 +55,14 @@ export const PRIORITY = "priority merger";
 export const isMerger = (key?: string) => key === MERGER || key === PRIORITY;
 export const isJunction = (key?: string) => isMerger(key) || key === SPLITTER || key === SMART;
 /** The rules of its outputs that are for no item of their own, in the words of the game. */
-export const GENERAL: Record<string, string> = { any: "Any item", undefined: "Any Undefined", overflow: "Overflow" };
-export const isGeneral = (rule?: string) => !!rule && Object.hasOwn(GENERAL, rule);
+/** The general ones: what a splitter of the library takes too. */
+export type General = "any" | "undefined" | "overflow";
+/** What an output lets through. */
+export type Rule = Item | General;
+export const GENERAL: Record<General, string> = { any: "Any item", undefined: "Any Undefined", overflow: "Overflow" };
+export const isGeneral = (rule?: Rule): rule is General => typeof rule === "string";
+/** The rule that a text means. */
+export const ruleOf = (text: string): Rule => (text in GENERAL ? (text as General) : Item.of(text));
 /** One where the page chooses the opening of each belt. At a Smart Splitter and a Priority Merger, the person does. */
 export const picksSides = (key?: string) => key === MERGER || key === SPLITTER;
 /** A Space Elevator is one too: it keeps what comes, and stops an item that it has enough of. */
@@ -67,7 +73,7 @@ export const takesParts = (key?: string) => isStorage(key) || isJunction(key);
 /** A container brings on what comes to it, and so do a merger and a splitter. From a depot, nothing comes back. */
 export const passesOn = (key?: string) => key === STORAGE || key === INDUSTRIAL || isJunction(key);
 /** All that this source does is to take what is left over. */
-export const isSink = (s?: Source) => !!s && !Object.keys(s.piece.net).length && s.piece.ports.some((p) => p.sink);
+export const isSink = (s?: Source) => !!s && !s.piece.net.size && s.piece.ports.some((p) => p.sink);
 
 /** A sink on its foundations. Its input is at the side where the items of a factory come from. */
 export function sinkSource(): Source {
@@ -151,32 +157,34 @@ export function stackPart(key: typeof BELOW | typeof INDUSTRIAL_BELOW | typeof O
   };
 }
 /** If this sink or this storage takes an item. */
-export const sinksIt = (s: Source, item: string) =>
-  isSink(s) && (isElevator(s.key) ? neededOf(s.key, item) > 0 : takesParts(s.key) ? !Item.of(item).isFluid : Item.of(item).sinkPoints > 0);
+export const sinksIt = (s: Source, item: Item) => isSink(s) && (isElevator(s.key) ? neededOf(s.key, item) > 0 : takesParts(s.key) ? !item.isFluid : item.sinkPoints > 0);
 
 /** The items that come to a sink, each one once. */
 export const sunkAt = (plan: Plan, id: string) => [...new Set(plan.links.filter((l) => l.to === id).map((l) => l.item))];
 /** An input of an outpost that is for no item yet has one of these in place of an item, such as "any 1". Places with the same one share that input. */
-export const isAny = (item?: string) => !!item?.startsWith("any ");
+export const isAny = (item?: Item) => !!item?.key.startsWith("any ");
+/** The same, if a row of a card is for such an input: then that is its port. */
+export const anyOf = (port?: string) => (port?.startsWith("any ") ? Item.of(port) : undefined);
 /** The items that come to a place, also those that only its outpost waits for. */
-export const comesTo = (plan: Plan, { id, gets }: Pick<Place, "id" | "gets">) => [...new Set([...sunkAt(plan, id), ...Object.keys(gets ?? {}).filter((i) => !isAny(i))])];
+export const comesTo = (plan: Plan, { id, gets }: Pick<Place, "id" | "gets">) => [...new Set([...sunkAt(plan, id), ...[...(gets?.keys() ?? [])].filter((i) => !isAny(i))])];
 /** The items that a container has: what comes in, and what goes out, also if nothing brings it yet. */
-export function storedAt(plan: Plan, { id, source, sends, gets, rules }: Place): string[] {
+export function storedAt(plan: Plan, { id, source, sends, gets, rules }: Place): Item[] {
   if (!passesOn(source)) return [];
   return [
     ...new Set([
       ...comesTo(plan, { id, gets }),
       ...plan.links.filter((l) => l.from === id).map((l) => l.item),
-      ...Object.keys(sends ?? {}),
-      ...Object.values(rules ?? {}).filter((r) => !isGeneral(r)),
+      ...(sends?.keys() ?? []),
+      ...Object.values(rules ?? {}).filter((r): r is Item => !isGeneral(r)),
     ]),
   ];
 }
 /** If an item comes to a sink or a storage. What nothing brings to a container, the person puts in by hand, if it goes on from there. */
-export const isJoined = ({ links }: Pick<Plan, "links">, { id, source }: Pick<Place, "id" | "source">, item: string, byHand = false) =>
+export const isJoined = ({ links }: Pick<Plan, "links">, { id, source }: Pick<Place, "id" | "source">, item: Item, byHand = false) =>
   links.some((l) => l.item === item && (l.to === id || (byHand && passesOn(source) && l.from === id)));
 /** The items with a rate that nothing is connected for, such as those of a copy. The rates wait for a connection. */
-export const waitingAt = (plan: Pick<Plan, "links">, p: Place) => [...new Set(Object.keys({ ...p.asks, ...p.fills }))].filter((i) => !isJoined(plan, p, i, true) && !p.gets?.[i]);
+export const waitingAt = (plan: Pick<Plan, "links">, p: Place) =>
+  [...new Set([...(p.asks?.keys() ?? []), ...(p.fills?.keys() ?? [])])].filter((i) => !isJoined(plan, p, i, true) && !p.gets?.get(i));
 /** If an outpost has a place in it, also in another outpost in there. */
 function holds(plan: Pick<Plan, "outposts">, outpost: string, level: Place["in"]): boolean {
   for (let at = level; at; at = plan.outposts?.find((o) => o.id === at)?.in) if (at === outpost) return true;
@@ -190,16 +198,16 @@ export const isOnStandby = (plan: Pick<Plan, "outposts">, p: Place) => canStandB
  * What the input rates of outposts bring to a sink. Where all that comes in of an item goes to sinks, also past containers, mergers and splitters, they
  * ask for the rate, as a machine there would use all of it, and those without a rate of their own share it. Nothing for an item that a machine takes too.
  */
-export function broughtIn(plan: Plan, p: Place, only?: string): Record<string, number> {
+export function broughtIn(plan: Plan, p: Place, only?: string): ItemMap {
   const rated = (plan.outposts ?? []).filter((o) => o.rates?.in && (!only || o.id === only));
-  if (!rated.length || plan.asked) return {};
+  if (!rated.length || plan.asked) return new ItemMap();
   const placeOf = (id: string) => plan.places.find((q) => q.id === id),
     isEnd = (q?: Place) => !!q && (q.source === SINK || isStorage(q.source)),
     /**
      * The sinks that get all of an item that comes in, and how many times it comes in on the way there: past a container outside, that can be twice.
      * Nothing if something else has a part in it.
      */
-    endsIn = (outpost: string, item: string): Map<Place, number> | undefined => {
+    endsIn = (outpost: string, item: Item): Map<Place, number> | undefined => {
       const runs = (id: string) => !placeOf(id) || !isOnStandby(plan, placeOf(id)!),
         own = plan.links.filter((l) => l.item === item && runs(l.from) && runs(l.to)),
         enters = (l: Plan["links"][number]) => !holds(plan, outpost, placeOf(l.from)?.in) && holds(plan, outpost, placeOf(l.to)?.in),
@@ -208,7 +216,7 @@ export function broughtIn(plan: Plan, p: Place, only?: string): Record<string, n
       for (const id of reached) {
         const q = placeOf(id),
           on = own.filter((l) => l.from === id);
-        if (!q || (on.length ? !passesOn(q.source) || q.asks?.[item] || q.fills?.[item] : !isEnd(q)) || q.sends?.[item]) return;
+        if (!q || (on.length ? !passesOn(q.source) || q.asks?.get(item) || q.fills?.get(item) : !isEnd(q)) || q.sends?.get(item)) return;
         if (!on.length) ends.push(q);
         for (const l of on) reached.add(l.to);
       }
@@ -223,19 +231,19 @@ export function broughtIn(plan: Plan, p: Place, only?: string): Record<string, n
       const times = new Map(ends.map((q) => [q, timesTo(q.id)]));
       return [...times.values()].every((n) => n > 0) ? times : undefined;
     };
-  return Object.fromEntries(
+  return new ItemMap(
     sunkAt(plan, p.id).flatMap((item) => {
       const parts = rated.flatMap((o) => {
         // At most asks for nothing.
-        const rate = ownSign(o, `in ${item}`) === "<" ? 0 : o.rates!.in![item],
+        const rate = ownSign(o, `in ${item}`) === "<" ? 0 : (o.rates!.in!.get(item) ?? 0),
           ends = rate ? endsIn(o.id, item) : undefined;
         if (!ends) return [];
         const all = [...ends],
-          free = all.filter(([q]) => !q.asks?.[item] && !q.points && !q.minutes),
-          left = rate - all.reduce((sum, [q, times]) => sum + times * (signOf(q, `asks ${item}`) === "<" ? 0 : (q.asks?.[item] ?? 0)), 0);
+          free = all.filter(([q]) => !q.asks?.get(item) && !q.points && !q.minutes),
+          left = rate - all.reduce((sum, [q, times]) => sum + times * (signOf(q, `asks ${item}`) === "<" ? 0 : (q.asks?.get(item) ?? 0)), 0);
         return free.some(([q]) => q.id === p.id) && left > 1e-6 ? [left / free.reduce((sum, [, times]) => sum + times, 0)] : [];
       });
-      return parts.length ? [[item, Math.min(...parts)]] : [];
+      return parts.length ? [[item, Math.min(...parts)] as const] : [];
     }),
   );
 }
@@ -243,12 +251,12 @@ export function broughtIn(plan: Plan, p: Place, only?: string): Record<string, n
 export function withBroughtIn(plan: Plan): Plan {
   if (!plan.outposts?.some((o) => o.rates?.in)) return plan;
   const placed = plan.places.map((p) => {
-    const more = p.points || p.minutes ? {} : broughtIn(plan, p);
-    if (!Object.keys(more).length) return p;
-    const q = { ...p, asks: { ...more, ...p.asks } };
+    const more = p.points || p.minutes ? new ItemMap() : broughtIn(plan, p);
+    if (!more.size) return p;
+    const q = { ...p, asks: new ItemMap([...more, ...(p.asks ?? [])]) };
     // Where more can come in than the rate, the sinks take that too.
-    for (const item of Object.keys(more))
-      if (!p.asks?.[item] && plan.outposts!.filter((o) => o.rates?.in?.[item] && holds(plan, o.id, p.in)).every((o) => ownSign(o, `in ${item}`) === ">"))
+    for (const item of more.keys())
+      if (!p.asks?.get(item) && plan.outposts!.filter((o) => o.rates?.in?.get(item) && holds(plan, o.id, p.in)).every((o) => ownSign(o, `in ${item}`) === ">"))
         setSign(q, `asks ${item}`, ">");
     return q;
   });
@@ -259,49 +267,49 @@ export function withBroughtIn(plan: Plan): Plan {
  * bring the rest of them, all with the same rate. If the person set a time for a Space Elevator, the parts without a rate come just fast enough for it.
  * A rate counts only with a connection. The input rate of an outpost can ask for more items.
  */
-export function asksOf(plan: Plan, p: Place): Record<string, number> | undefined {
+export function asksOf(plan: Plan, p: Place): ItemMap | undefined {
   if (isOnStandby(plan, p)) return;
   const { id, source } = p,
     // At most is no reason to bring anything.
     points = signOf(p, "points") === "<" ? undefined : p.points,
     minutes = signOf(p, "minutes") === ">" ? undefined : p.minutes,
-    some = Object.entries(p.asks ?? {}).filter(([i]) => signOf(p, `asks ${i}`) !== "<" && isJoined(plan, p, i, true)),
-    all = { ...(!p.points && !p.minutes && broughtIn(plan, p)), ...Object.fromEntries(some) },
-    asks = Object.keys(all).length ? all : undefined;
+    some = [...(p.asks ?? [])].filter(([i]) => signOf(p, `asks ${i}`) !== "<" && isJoined(plan, p, i, true)),
+    all = new ItemMap([...((!p.points && !p.minutes && broughtIn(plan, p)) || []), ...some]),
+    asks = all.size ? all : undefined;
   // It can't ask for more than it uploads.
   if (source === DEPOT && asks) return shareOf(asks, uploadOf(plan));
   if (minutes && isElevator(source)) {
-    const parts = needsOf(source).filter(([i]) => !p.asks?.[i] && isJoined(plan, p, i));
-    return parts.length ? { ...asks, ...Object.fromEntries(parts.map(([i, count]) => [i, count / minutes])) } : asks;
+    const parts = needsOf(source).filter(([i]) => !p.asks?.get(i) && isJoined(plan, p, i));
+    return parts.length ? new ItemMap([...(asks ?? []), ...parts.map(([i, count]): [Item, number] => [i, count / minutes])]) : asks;
   }
   if (!points) return asks;
-  const free = sunkAt(plan, id).filter((i) => !p.asks?.[i] && Item.of(i).sinkPoints > 0),
-    rest = points - Object.entries(asks ?? {}).reduce((sum, [i, rate]) => sum + rate * Item.of(i).sinkPoints, 0),
-    each = rest / free.reduce((sum, i) => sum + Item.of(i).sinkPoints, 0);
-  return rest > 1e-6 && free.length ? { ...asks, ...Object.fromEntries(free.map((i) => [i, each])) } : asks;
+  const free = sunkAt(plan, id).filter((i) => !p.asks?.get(i) && i.sinkPoints > 0),
+    rest = points - [...(asks ?? [])].reduce((sum, [i, rate]) => sum + rate * i.sinkPoints, 0),
+    each = rest / free.reduce((sum, i) => sum + i.sinkPoints, 0);
+  return rest > 1e-6 && free.length ? new ItemMap([...(asks ?? []), ...free.map((i): [Item, number] => [i, each])]) : asks;
 }
 /** The sign of what it asks for of an item. A shorter time is a higher rate. */
-function askSign(p: Place, item: string): Sign {
-  if (p.asks?.[item]) return signOf(p, `asks ${item}`);
+function askSign(p: Place, item: Item): Sign {
+  if (p.asks?.get(item)) return signOf(p, `asks ${item}`);
   if (p.minutes) return ({ "<": ">", "=": "=", ">": "<" } as const)[signOf(p, "minutes")];
   return p.points ? signOf(p, "points") : "=";
 }
 /** If it asks for a rate of an item, and also takes what is left over. */
-export const takesMore = (plan: Plan, p: Place, item: string) => askSign(p, item) === ">" && !!asksOf(plan, p)?.[item];
+export const takesMore = (plan: Plan, p: Place, item: Item) => askSign(p, item) === ">" && !!asksOf(plan, p)?.get(item);
 /** What a container keeps of each item to fill up. At most is no reason to bring anything. */
-export function fillsOf(p: Place): Record<string, number> | undefined {
-  const some = Object.entries(p.fills ?? {}).filter(([i]) => signOf(p, `fills ${i}`) !== "<");
-  return some.length ? Object.fromEntries(some) : undefined;
+export function fillsOf(p: Place): ItemMap | undefined {
+  const some = [...(p.fills ?? [])].filter(([i]) => signOf(p, `fills ${i}`) !== "<");
+  return some.length ? new ItemMap(some) : undefined;
 }
 /** If a sink or a storage asks for a rate of something, in any way. */
 export const asksForSome = (plan: Plan, p: Place) => !!(asksOf(plan, p) || (p.points && signOf(p, "points") !== "<" && !isOnStandby(plan, p)));
 /** What the person can do with an item that a sink does not take. */
-export function whyNotSunk(item: string, s?: Source): string {
+export function whyNotSunk(item: Item, s?: Source): string {
   if (s && isElevator(s.key)) return whyNotInPhase(s.key, item);
   if (takesParts(s?.key)) return `A ${s!.name} takes no fluids.`;
-  if (!Item.of(item).isFluid) return `An ${SINK_NAME} doesn't take ${Item.of(item).name}.`;
-  const packed = Object.values(RECIPES).find((r) => r.machine === "Packager" && r.in.some(([i]) => i === item) && Item.of(r.out[0][0]).sinkPoints);
-  return `An ${SINK_NAME} takes no fluids.` + (packed ? ` It does take ${Item.of(packed.out[0][0]).name}.` : "");
+  if (!item.isFluid) return `An ${SINK_NAME} doesn't take ${item.name}.`;
+  const packed = new Machine("Packager").recipes.find((r) => r.in.some(([i]) => i === item) && r.out[0][0].sinkPoints);
+  return `An ${SINK_NAME} takes no fluids.` + (packed ? ` It does take ${packed.out[0][0].name}.` : "");
 }
 /** The sink that is best for more items: one at the same level that has room on its belt, and no rate of the person. */
 export function sinkWithRoom(plan: Plan, sources: Map<string, Source>, flows: Record<string, number>, level: Place["in"], rate: number): Place | undefined {

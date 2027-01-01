@@ -1,16 +1,15 @@
 // Checks what the app works out, with the blueprints of the example. checks/guide.json has the numbers of the guide where they come from.
 // The app only follows the belts, thus the two must agree.
-import { RECIPES, burning, pieceOf } from "../src/keyed.ts";
+import { pieceOf } from "../src/piece.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { Factory, Belt, Pipe } from "satisfactory-engine/factory";
-import { Item, clashes } from "satisfactory-engine/plan";
+import { Belt, Factory, Generator, Pipe } from "satisfactory-engine/factory";
+import { Item, Recipe, clashes } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { fuelKey, fuelled, fuelsOf } from "../src/fuels.ts";
-import { POWER } from "../src/power.ts";
 import { insideOf } from "../src/inside.ts";
 import { SPREAD } from "../src/outposts.ts";
-import { MACHINES, machineKey, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "../src/machines.ts";
+import { MACHINES, machineKey, machineShape, machineSource, machineOf, machinesFor, usualMachine } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, rotate, useBeside, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, turnedOf } from "../src/stack.ts";
@@ -31,17 +30,17 @@ for (const g of GUIDE.blueprints) {
         want = g[way][+pipe];
       check(
         g.more && way === "in" ? found.length >= want : found.length === want,
-        `${name}: ${want} ${pipe ? "pipes" : "belts"} ${way}, but the app finds ${found.length}: ${found.map((q) => q.id + " " + q.items.map((i) => Item.of(i).name)).join(" / ")}`,
+        `${name}: ${want} ${pipe ? "pipes" : "belts"} ${way}, but the app finds ${found.length}: ${found.map((q) => q.id + " " + q.items.map((i) => i.name)).join(" / ")}`,
       );
     }
-  const needs = Object.values(p.net)
+  const needs = [...p.net.values()]
     .filter((v) => v < 0)
     .map((v) => -v)
     .sort((x, y) => x - y);
   check(needs.length === g.needs.length && needs.every((v, k) => near(v, g.needs[k])), `${name}: needs ${needs}, and the guide says ${g.needs}`);
-  check(g.power ? near(p.production, g.power) : Object.values(p.net).some((v) => near(v, g.makes)), `${name}: does not make ${g.power ? `${g.power} MW` : g.makes}`);
+  check(g.power ? near(p.production, g.power) : [...p.net.values()].some((v) => near(v, g.makes)), `${name}: does not make ${g.power ? `${g.power} MW` : g.makes}`);
   // Each item has a port.
-  for (const [q, v] of Object.entries(p.net))
+  for (const [q, v] of p.net)
     check(
       p.ports.some((o) => o.out === v > 0 && o.items.includes(q)),
       `${name}: ${Item.of(q).name} has no port`,
@@ -60,12 +59,11 @@ for (const g of EXAMPLES) {
     { plan, parts, sources } = insideOf({ key: g.id, name: g.name, factory, piece }),
     joined = (id, item, out) => plan.links.some((l) => l.item === item && l[out ? "from" : "to"] === id);
   check(parts.size === piece.machines.reduce((n, m) => n + m.count, factory.buildings.filter((b) => b.type === "ResourceSink").length), `${g.name}: ${parts.size} machines inside`);
-  for (const [id, { name, net }] of parts)
-    for (const [item, v] of Object.entries(net)) check(joined(id, item, v > 0), `${g.name}: ${Item.of(item).name} of the ${name} has no connection inside`);
-  for (const [item, v] of Object.entries(piece.net)) {
-    check(joined(v > 0 ? "outside out" : "outside in", item, v < 0), `${g.name}: ${Item.of(item).name} does not come through an opening`);
-    const sum = [...parts.values()].reduce((n, p) => n + (p.net[item] ?? 0), 0);
-    check(near(sum, v), `${g.name}: the machines inside make ${sum} ${Item.of(item).name}, and the blueprint ${v}`);
+  for (const [id, { name, net }] of parts) for (const [item, v] of net) check(joined(id, item, v > 0), `${g.name}: ${item.name} of the ${name} has no connection inside`);
+  for (const [item, v] of piece.net) {
+    check(joined(v > 0 ? "outside out" : "outside in", item, v < 0), `${g.name}: ${item.name} does not come through an opening`);
+    const sum = [...parts.values()].reduce((n, p) => n + (p.net.get(item) ?? 0), 0);
+    check(near(sum, v), `${g.name}: the machines inside make ${sum} ${item.name}, and the blueprint ${v}`);
   }
   check(sources.size === plan.places.length, `${g.name}: a machine inside has no source`);
 }
@@ -75,8 +73,8 @@ for (const g of EXAMPLES) {
   const sources = new Map(["iron-ingot", "iron-plate:1"].map((id) => [id, { key: id, factory: exampleFactory(id), piece: pieceOf(exampleFactory(id)) }])),
     places = [...sources.keys()].map((source, i) => ({ id: "p" + i, source, x: i * 64, y: 0, z: 0, turn: 0 })),
     plan = { places, links: [] };
-  check(!connect(plan, sources, places[0], places[1], "Desc_IronIngot"), "the plates do not take ingots");
-  const [link] = structuredClone(plan.links);
+  check(!connect(plan, sources, places[0], places[1], Item.of("Desc_IronIngot")), "the plates do not take ingots");
+  const [link] = plan.links.map((l) => ({ ...l }));
   Object.assign(plan.links[0], { fromPort: "out ConveyorBeltMk1 0 99 0", toPort: "in ConveyorBeltMk1 0 99 0" });
   mendLinks(plan, sources);
   check(link.fromPort === plan.links[0].fromPort && link.toPort === plan.links[0].toPort, "a saved connection is lost when its blueprint has a new version");
@@ -90,7 +88,7 @@ for (const { id, name } of EXAMPLES) {
     stack = stackOf({ x: 0, y: 0, z: 0, turn: 0 }, s, copies),
     joins = stack.joins(lanesIn(s)),
     touches = (port) => lanesIn(s).some((l) => l.port === port && l.next && Math.abs(Math.abs(l.next[0] - l.at[0]) - (s.piece.space.max[0] - s.piece.space.min[0])) < 0.1),
-    rate = (port) => Math.abs(s.piece.net[port.items[0]] ?? 0);
+    rate = (port) => Math.abs(s.piece.net.get(port.items[0]) ?? 0);
   // The marks in the file tell which item each opening is for, thus one copy alone has nothing to upgrade.
   check(!lanesIn(s).some((l) => changesFor(s, l, 1, rate(l.port)).parts.some((q) => !q.down)), `${name}: one copy alone has belts that are too slow`);
   const inner = innerMarks(s, (port) => port.items[0], 1);
@@ -108,7 +106,7 @@ for (const { id, name } of EXAMPLES) {
   }
   for (const port of s.piece.ports) {
     const own = joins.filter((j) => j.port === port);
-    check(own.length === copies - 1 || touches(port), `${name}: ${port.items.map((i) => Item.of(i).name)} ${port.out ? "out" : "in"} is not joined in a row`);
+    check(own.length === copies - 1 || touches(port), `${name}: ${port.items.map((i) => i.name)} ${port.out ? "out" : "in"} is not joined in a row`);
     const lane = lanesIn(s).find((l) => l.port === port),
       need = (port.pipe ? Pipe : Belt).markFor(rate(port) * copies);
     if (!need || !lane.lines.size) continue;
@@ -120,15 +118,15 @@ for (const { id, name } of EXAMPLES) {
       });
     check(
       first.every((b) => b.mark >= need),
-      `${name}: the first copy has no Mk.${need} for ${port.items.map((i) => Item.of(i).name)}`,
+      `${name}: the first copy has no Mk.${need} for ${port.items.map((i) => i.name)}`,
     );
     check(
       last.every((b) => b.mark >= (port.pipe ? Pipe : Belt).markFor(rate(port))),
-      `${name}: the last copy is too slow for ${port.items.map((i) => Item.of(i).name)}`,
+      `${name}: the last copy is too slow for ${port.items.map((i) => i.name)}`,
     );
     const [most] = changesFor(s, lane, copies, rate(port)).parts,
       slow = factory.buildings.some((b) => lane.lines.has(b.id) && b.mark < need);
-    check(slow ? most?.mark === need : !most, `${name}: says Mk.${most?.mark} for ${port.items.map((i) => Item.of(i).name)}, and not Mk.${need}`);
+    check(slow ? most?.mark === need : !most, `${name}: says Mk.${most?.mark} for ${port.items.map((i) => i.name)}, and not Mk.${need}`);
   }
   // Two copies, with what joins them.
   const moved = (i) => new Factory({ buildings: factory.buildings.map((b) => ({ ...b, position: stack.toWorld(b.position, stack.spot(i)) })) }).analysis.lines,
@@ -144,12 +142,12 @@ for (const { id, name } of EXAMPLES) {
 // A mine at many places around a smelter, turned to each side.
 {
   const id = EXAMPLES.find((g) => g.name === "Iron Ingot Smelter").id,
-    mine = mineKey("Desc_OreIron"),
+    mine = mineKey(Item.of("Desc_OreIron")),
     sources = new Map([
       [id, { key: id, name: id, factory: exampleFactory(id), piece: pieceOf(exampleFactory(id)) }],
       [mine, mineSource(mine)],
     ]),
-    [from, to] = [sources.get(mine), sources.get(id)].map((s) => s.piece.ports.find((p) => p.items.includes("Desc_OreIron")).id);
+    [from, to] = [sources.get(mine), sources.get(id)].map((s) => s.piece.ports.find((p) => p.items.includes(Item.of("Desc_OreIron"))).id);
   let [others, fronts] = [0, 0];
   // One node, and a row of two.
   for (const rate of [120, 240])
@@ -159,9 +157,9 @@ for (const { id, name } of EXAMPLES) {
           const plan = {
             places: [
               { id: "a", source: mine, x, y: 0, z, turn },
-              { id: "b", source: id, x: 0, y: 0, z: 0, turn: 0, output: { item: "Desc_IronIngot", rate } },
+              { id: "b", source: id, x: 0, y: 0, z: 0, turn: 0, output: { item: Item.of("Desc_IronIngot"), rate } },
             ],
-            links: [{ id: "l", from: "a", fromPort: from, to: "b", toPort: to, item: "Desc_OreIron", way: "belt" }],
+            links: [{ id: "l", from: "a", fromPort: from, to: "b", toPort: to, item: Item.of("Desc_OreIron"), way: "belt" }],
           };
           const r = work(plan, sources),
             [p, q] = plan.places.map((o) => space(o, sources.get(o.source), r.copies[o.id].copies));
@@ -186,15 +184,15 @@ for (const { id, name } of EXAMPLES) {
 
 // A mine right in front of a row of smelters, down to no space at all between the two, and another row that shares its opening.
 {
-  const [mine, smelter] = [mineKey("Desc_OreIron", "normal", "MinerMk3"), machineKey(usualRecipe("Desc_IronIngot"))],
+  const [mine, smelter] = [mineKey(Item.of("Desc_OreIron"), "normal", "MinerMk3"), machineKey(usualMachine(Item.of("Desc_IronIngot")))],
     sources = new Map([
       [mine, mineSource(mine)],
       [smelter, machineSource(smelter)],
     ]),
     port = sources.get(smelter).piece.ports.find((p) => !p.out),
     out = sources.get(mine).piece.ports[0],
-    link = (to) => ({ id: "to " + to, from: "a", fromPort: out.id, to, toPort: port.id, item: "Desc_OreIron", way: "belt" }),
-    row = (id, more) => ({ id, source: smelter, x: 0, y: 0, z: 0, turn: 0, output: { item: "Desc_IronIngot", rate: 240 }, ...more });
+    link = (to) => ({ id: "to " + to, from: "a", fromPort: out.id, to, toPort: port.id, item: Item.of("Desc_OreIron"), way: "belt" }),
+    row = (id, more) => ({ id, source: smelter, x: 0, y: 0, z: 0, turn: 0, output: { item: Item.of("Desc_IronIngot"), rate: 240 }, ...more });
   for (const gap of [8, 4, 2, 0])
     for (const aside of [0, 8])
       for (const rows of [1, 2])
@@ -242,8 +240,8 @@ for (const { id, name } of EXAMPLES) {
 {
   let turned = 0;
   for (const [from, to, item, stack] of [
-    ["Wire Constructor x2", "Stator Assembler x2", "Desc_Wire"],
-    ["Wire Constructor x2", "Stator Assembler x2", "Desc_Wire", { rows: 2, floors: 2 }],
+    ["Wire Constructor x2", "Stator Assembler x2", Item.of("Desc_Wire")],
+    ["Wire Constructor x2", "Stator Assembler x2", Item.of("Desc_Wire"), { rows: 2, floors: 2 }],
   ]) {
     const [a, b] = [from, to].map((name) => EXAMPLES.find((e) => e.name === name)),
       sources = new Map([a, b].map(({ id, name }) => [id, { key: id, name, factory: exampleFactory(id), piece: pieceOf(exampleFactory(id)) }]));
@@ -274,7 +272,7 @@ for (const { id, name } of EXAMPLES) {
         sources = new Map(found.map(({ id, name }) => [id, { key: id, name, factory: exampleFactory(id), piece: pieceOf(exampleFactory(id)) }])),
         end = { id: "0", source: found[0].id, x: 0, y: 0, z: 0, turn: 0, limit: 2 * rows * floors, stack: { rows, floors } },
         plan = { manual: true, places: [end, ...found.slice(1).map(({ id }, i) => ({ id: String(i + 1), source: id, x: 320, y: 0, z: 160 * (i - 1), turn: 2 }))], links: [] };
-      ["Desc_Cable", "Desc_CircuitBoard", "Desc_Plastic"].forEach((item, i) => connect(plan, sources, plan.places[i + 1], end, item));
+      [Item.of("Desc_Cable"), Item.of("Desc_CircuitBoard"), Item.of("Desc_Plastic")].forEach((item, i) => connect(plan, sources, plan.places[i + 1], end, item));
       const r = work(plan, sources),
         ways = chooseEnds(plan, sources, r);
       check(end.turned, `computers in ${rows} rows and ${floors} floors: no input uses the other end`);
@@ -307,7 +305,7 @@ for (const { id, name } of EXAMPLES) {
   for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
   let scenes = 0;
   for (const s of [...all.values()]) {
-    const needed = Object.entries(s.piece.net).filter(([, v]) => v < 0);
+    const needed = [...s.piece.net].filter(([, v]) => v < 0);
     if (needed.length < 2) continue;
     const plan = { places: [{ id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, limit: 1 }], links: [] };
     for (const [item] of needed) {
@@ -334,7 +332,7 @@ for (const { id, name } of EXAMPLES) {
     all = new Map(
       [id("alumina-solution"), id("aluminum-scrap"), id("aluminum-ingot")].map((k) => [k, { key: k, name: k, factory: exampleFactory(k), piece: pieceOf(exampleFactory(k)) }]),
     );
-  for (const i of ["Desc_Water", "Desc_OreBauxite", "Desc_Coal"]) all.set(mineKey(i), mineSource(mineKey(i)));
+  for (const i of [Item.of("Desc_Water"), Item.of("Desc_OreBauxite"), Item.of("Desc_Coal")]) all.set(mineKey(i), mineSource(mineKey(i)));
   const place = (key) => ({ id: key, source: key, x: 0, y: 0, z: 0, turn: 0 }),
     make = (keys, joints) => {
       const plan = { places: keys.map(place), links: [] };
@@ -349,20 +347,20 @@ for (const { id, name } of EXAMPLES) {
       giveWork(plan, all);
       return plan;
     },
-    pump = mineKey("Desc_Water"),
+    pump = mineKey(Item.of("Desc_Water")),
     [alumina, scrap, ingot] = ["alumina-solution", "aluminum-scrap", "aluminum-ingot"],
     loop = [
-      [alumina, scrap, "Desc_AluminaSolution"],
-      [scrap, alumina, "Desc_Water"],
-      [pump, alumina, "Desc_Water"],
+      [alumina, scrap, Item.of("Desc_AluminaSolution")],
+      [scrap, alumina, Item.of("Desc_Water")],
+      [pump, alumina, Item.of("Desc_Water")],
     ],
     rest = [
-      [mineKey("Desc_OreBauxite"), alumina, "Desc_OreBauxite"],
-      [mineKey("Desc_Coal"), scrap, "Desc_Coal"],
+      [mineKey(Item.of("Desc_OreBauxite")), alumina, Item.of("Desc_OreBauxite")],
+      [mineKey(Item.of("Desc_Coal")), scrap, Item.of("Desc_Coal")],
     ],
     end = [
-      [scrap, ingot, "Desc_AluminumScrap"],
-      [alumina, ingot, "Desc_Silica"],
+      [scrap, ingot, Item.of("Desc_AluminumScrap")],
+      [alumina, ingot, Item.of("Desc_Silica")],
     ];
   for (const [name, joints] of Object.entries({
     "with the ingots": [...loop, ...rest, ...end],
@@ -375,12 +373,12 @@ for (const { id, name } of EXAMPLES) {
         const plan = make(order, joints);
         for (const l of plan.links) l.way = way;
         const r = work(plan, all),
-          runs = (k) => r.runs[k] * Math.abs(all.get(k).piece.net.Desc_Water),
-          from = (k) => r.flows[plan.links.find((l) => l.from === k && l.item === "Desc_Water").id];
+          runs = (k) => r.runs[k] * Math.abs(all.get(k).piece.net.get(Item.of("Desc_Water"))),
+          from = (k) => r.flows[plan.links.find((l) => l.from === k && l.item === Item.of("Desc_Water")).id];
         check(runs(alumina) > 1, `water, ${name}: nothing runs`);
         check(near(from(scrap), runs(scrap)), `water, ${name}: ${from(scrap)} of ${runs(scrap)} comes back`);
         check(near(from(pump), runs(alumina) - runs(scrap)), `water, ${name}: the pump brings ${from(pump)}, and not ${runs(alumina) - runs(scrap)}`);
-        check(!Object.keys(r.needs[alumina]).length, `water, ${name}: something is missing`);
+        check(!r.needs[alumina].size, `water, ${name}: something is missing`);
         tidy(plan, all, r);
         looks(plan, all, work(plan, all), `water, ${name}`);
         const { joins } = waysOf(plan, all, r);
@@ -394,8 +392,8 @@ for (const { id, name } of EXAMPLES) {
 
 // A loop that gives back less than it uses, and a machine whose second product decides how much it makes. The page says how much is missing.
 {
-  const refinery = (r) => machineSource(machineKey("Recipe_" + r)),
-    mine = (item) => mineSource(mineKey("Desc_" + item)),
+  const refinery = (r) => machineSource("machine:Recipe_" + r),
+    mine = (item) => mineSource(mineKey(Item.of("Desc_" + item))),
     from = {
       solution: refinery("AluminaSolution"),
       scrap: refinery("AluminumScrap"),
@@ -410,7 +408,7 @@ for (const { id, name } of EXAMPLES) {
       const ids = [...new Set(joints.flatMap(([a, b]) => [a, b]))],
         plan = { places: ids.map((id, i) => ({ id, source: from[id].key, x: 200 * i, y: 0, z: 0, turn: 0 })), links: [] },
         at = (id) => plan.places.find((p) => p.id === id);
-      for (const [a, b, item] of joints) connect(plan, all, at(a), at(b), "Desc_" + item);
+      for (const [a, b, item] of joints) connect(plan, all, at(a), at(b), Item.of("Desc_" + item));
       giveWork(plan, all);
       return work(plan, all).problems.map((q) => `${q.place}: ${q.text}`);
     },
@@ -438,7 +436,7 @@ for (const { id, name } of EXAMPLES) {
     fill(plan, all, end, (i) => Object.values(from).find((s) => mainItem(s) === i));
     giveWork(plan, all);
     const r = work(plan, all),
-      water = plan.links.filter((q) => q.item === "Desc_Water").map((q) => r.flows[q.id]);
+      water = plan.links.filter((q) => q.item === Item.of("Desc_Water")).map((q) => r.flows[q.id]);
     check(water.length === 2 && near(Math.max(...water), 240) && near(Math.min(...water), 120), `water: all that a loop needs brings ${water}`);
     check(!r.problems.some((q) => q.text.includes("comes back")), `water: all that a loop needs says ${JSON.stringify(r.problems)}`);
   }
@@ -449,10 +447,10 @@ for (const { id, name } of EXAMPLES) {
       withSink = new Map([...all, [SINK, sinkSource()]]),
       plan = { places: ids.map((id, i) => ({ id, source: from[id]?.key ?? SINK, x: 200 * i, y: 0, z: 0, turn: 0 })), links: [] },
       at = (id) => plan.places.find((p) => p.id === id);
-    for (const [a, b, item] of joints) connect(plan, withSink, at(a), at(b), "Desc_" + item);
+    for (const [a, b, item] of joints) connect(plan, withSink, at(a), at(b), Item.of("Desc_" + item));
     if (count) {
       at("scrap").limit = count;
-      at("casing").output = { item: "Desc_AluminumCasing", rate: 60 };
+      at("casing").output = { item: Item.of("Desc_AluminumCasing"), rate: 60 };
     }
     giveWork(plan, withSink);
     const r = work(plan, withSink),
@@ -470,11 +468,11 @@ for (const [rate, machines, sunk] of [
 ]) {
   const all = new Map(),
     choose = (i) => {
-      const s = RAW.includes(i) ? mineSource(mineKey(i)) : machineSource(machineKey(usualRecipe(i)));
+      const s = RAW.includes(i) ? mineSource(mineKey(i)) : machineSource(machineKey(usualMachine(i)));
       if (!all.has(s.key)) all.set(s.key, s);
       return all.get(s.key);
     },
-    item = "Desc_AluminumIngot",
+    item = Item.of("Desc_AluminumIngot"),
     end = { id: "end", source: choose(item).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
     plan = { places: [end], links: [] };
   fill(plan, all, end, choose);
@@ -493,7 +491,10 @@ for (const [rate, machines, sunk] of [
     check(plan.places.includes(end) && near(r.runs.end, rate / 60), `${name}: the end is not the same`);
     // The scrap goes to the ingots first: the splitter in front of the sink is an overflow splitter.
     const found = waysOf(plan, all, r);
-    check(found.overflows.length === (sunk ? 1 : 0) && found.overflows.every((o) => o.item === "Desc_AluminumScrap"), `${name}: ${found.overflows.length} overflow splitters`);
+    check(
+      found.overflows.length === (sunk ? 1 : 0) && found.overflows.every((o) => o.item === Item.of("Desc_AluminumScrap")),
+      `${name}: ${found.overflows.length} overflow splitters`,
+    );
     looks(plan, all, r, name, found);
   }
 }
@@ -506,12 +507,12 @@ for (const [rate, machines, sunk] of [
   all.set(SINK, sinkSource());
   let scenes = 0;
   for (const s of [...all.values()])
-    for (const [item, made] of Object.entries(s.piece.net)) {
+    for (const [item, made] of s.piece.net) {
       if (made <= 0) continue;
-      const user = [...all.values()].find((u) => u.piece.net[item] < 0 && u !== s),
+      const user = [...all.values()].find((u) => u.piece.net.get(item) < 0 && u !== s),
         place = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
         // More than the other one uses.
-        rate1 = made - (user?.piece.net[item] ?? 0),
+        rate1 = made - (user?.piece.net.get(item) ?? 0),
         plan = { places: [place("a", s.key, { output: { item, rate: rate1 } }), place("s", SINK)], links: [] };
       if (user) {
         plan.places.push(place("b", user.key, { limit: 1 }));
@@ -520,13 +521,13 @@ for (const [rate, machines, sunk] of [
       giveWork(plan, all);
       const before = work(plan, all),
         bad = connect(plan, all, plan.places[0], plan.places[1], item);
-      check(!bad === Item.of(item).sinkPoints > 0, `${s.name}: ${Item.of(item).name} to a sink: ${bad}`);
+      check(!bad === item.sinkPoints > 0, `${s.name}: ${item.name} to a sink: ${bad}`);
       if (bad) continue;
       const r = work(plan, all),
         flow = r.flows[plan.links.find((l) => l.to === "s").id];
       const used = r.flows[plan.links.find((l) => l.to === "b")?.id] ?? 0;
       check(near(r.runs.a, rate1 / made) && (!user || near(r.runs.b, before.runs.b)), `${s.name}: the sink changes what works`);
-      check(flow > 0 && near(flow, rate1 - used) && !(r.spare.a[item] > 0.01), `${s.name}: the sink gets ${flow} of ${rate1 - used}`);
+      check(flow > 0 && near(flow, rate1 - used) && !(r.spare.a.get(item) > 0.01), `${s.name}: the sink gets ${flow} of ${rate1 - used}`);
       if (!user) check(near(r.power, before.power + 30), `${s.name}: the sink needs ${r.power - before.power} MW`);
       check(
         sinkWithRoom(plan, all, r.flows, undefined, 1200 - flow + 1) === undefined && sinkWithRoom(plan, all, r.flows, undefined, 1200 - flow - 1)?.id === "s",
@@ -536,15 +537,16 @@ for (const [rate, machines, sunk] of [
       const found = waysOf(plan, all, r),
         { overflows } = found;
       check(overflows.length === (user ? 1 : 0), `${s.name}: ${overflows.length} Smart Splitters`);
-      looks(plan, all, r, `${Item.of(item).name} of ${s.name} to a sink`, found);
+      looks(plan, all, r, `${item.name} of ${s.name} to a sink`, found);
       scenes++;
     }
   check(scenes > 60, `only ${scenes} products go to a sink`);
 }
 
 // The ratios of each factory design. The app gets only the last blueprint, the rate, and the blueprints that the design uses.
-for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
-  const ids = Object.keys(makes),
+for (const { name, end: id, item: key, rate, makes } of GUIDE.designs) {
+  const item = Item.of(key),
+    ids = Object.keys(makes),
     sources = new Map(ids.map((k) => [k, { key: k, name: k, factory: exampleFactory(k), piece: pieceOf(exampleFactory(k)) }])),
     end = { id: "end", source: id, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
     plan = { places: [end], links: [] };
@@ -553,7 +555,7 @@ for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
   tidy(plan, sources, r);
   for (const p of plan.places) {
     const net = sources.get(p.source).piece.net,
-      made = Math.max(...Object.values(net).filter((v) => v > 0)) * r.runs[p.id];
+      made = Math.max(...[...net.values()].filter((v) => v > 0)) * r.runs[p.id];
     check(near(made, makes[p.source]), `${name}: ${p.source} makes ${made}, and the guide says ${makes[p.source]}`);
   }
   check(plan.places.length === ids.length, `${name}: ${plan.places.length} blueprints, not ${ids.length}`);
@@ -575,8 +577,8 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
       const { factory } = mineSource(mineKey(item)),
         [W, L] = factory.designer.map((v) => v * 8),
         { buildings } = mineShape(factory, 1, { first, back, front }),
-        belt = !Item.of(item).isFluid,
-        name = `${Item.of(item).name}${back ? ", the other end" : ""}${front ? ", the front" : ""}${first ? ", first node" : ""}`,
+        belt = !item.isFluid,
+        name = `${item.name}${back ? ", the other end" : ""}${front ? ", the front" : ""}${first ? ", first node" : ""}`,
         joint = buildings.find((b) => /^(ConveyorAttachment|PipelineJunction)/.test(b.type)),
         miner = buildings.find((b) => b.item),
         lines = buildings.filter((b) => b.path).map((b) => [b.position, b.position.map((v, k) => v + b.path.at(-1)[k])]),
@@ -630,10 +632,10 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
         name: "Coal",
         buildings: [{ id: "g", type: "GeneratorCoal", position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], ends: [{ name: "Input0", pipe: false }], ...more }],
       }),
-    sources = new Map([{}, { fuel: "Desc_Coal" }].map((m, i) => [`g${i}`, { key: `g${i}`, name: "Coal", factory: generator(m), piece: pieceOf(generator(m)) }])),
+    sources = new Map([{}, { fuel: Item.of("Desc_Coal") }].map((m, i) => [`g${i}`, { key: `g${i}`, name: "Coal", factory: generator(m), piece: pieceOf(generator(m)) }])),
     r = work({ places: [...sources.keys()].map((id, i) => ({ id, source: id, x: 100 * i, y: 0, z: 0, turn: 0, limit: 2 })), links: [] }, sources);
   check(near(r.load.g1.makes, 150) && r.load.g1.power === 0, `two generators make ${r.load.g1.makes} MW`);
-  check(near(r.needs.g1.Desc_Coal, 30), `two generators burn ${r.needs.g1.Desc_Coal} coal`);
+  check(near(r.needs.g1.get(Item.of("Desc_Coal")), 30), `two generators burn ${r.needs.g1.get(Item.of("Desc_Coal"))} coal`);
 }
 
 // Power plants have a size of their own: from the power that the person asks for, or one copy.
@@ -644,32 +646,32 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
       if (s) all.set(key, s);
       return s;
     },
-    plant = (recipe, more = {}) => {
-      const plan = { places: [{ id: "p1", source: get(machineKey(recipe)).key, x: 0, y: 0, z: 0, turn: 0, ...more }], links: [] };
-      fill(plan, all, plan.places[0], (i) => (RAW.includes(i) ? get(mineKey(i)) : usualRecipe(i) && get(machineKey(usualRecipe(i)))));
+    plant = (machine, more = {}) => {
+      const plan = { places: [{ id: "p1", source: get(machineKey(machine)).key, x: 0, y: 0, z: 0, turn: 0, ...more }], links: [] };
+      fill(plan, all, plan.places[0], (i) => (RAW.includes(i) ? get(mineKey(i)) : usualMachine(i) && get(machineKey(usualMachine(i)))));
       giveWork(plan, all);
       return { plan, r: work(plan, all) };
     },
-    coal = burning("GeneratorCoal", "Desc_Coal"),
+    coal = new Generator("GeneratorCoal", { fuel: Item.of("Desc_Coal") }),
     of = ({ plan }, item) => plan.places.find((p) => mineOf(p.source)?.item === item).id;
   const one = plant(coal);
-  check(one.plan.places[0].output?.item === POWER && near(one.r.load.p1.makes, 75) && one.r.copies.p1.copies === 1, `one coal generator makes ${one.r.load.p1.makes} MW`);
-  const big = plant(coal, { output: { item: POWER, rate: 1000 } });
+  check(one.plan.places[0].output?.item === Item.power && near(one.r.load.p1.makes, 75) && one.r.copies.p1.copies === 1, `one coal generator makes ${one.r.load.p1.makes} MW`);
+  const big = plant(coal, { output: { item: Item.power, rate: 1000 } });
   check(near(big.r.load.p1.makes, 1000) && big.r.copies.p1.copies === 14, `${big.r.copies.p1.copies} coal generators make ${big.r.load.p1.makes} MW`);
-  check(near(big.r.runs[of(big, "Desc_Coal")] * 120, 200) && near(big.r.runs[of(big, "Desc_Water")] * 120, 600), "1,000 MW need 200 coal and 600 m³ of water");
+  check(near(big.r.runs[of(big, Item.of("Desc_Coal"))] * 120, 200) && near(big.r.runs[of(big, Item.of("Desc_Water"))] * 120, 600), "1,000 MW need 200 coal and 600 m³ of water");
   check(!big.r.problems.some((q) => !q.tight), `1,000 MW: ${big.r.problems.map((q) => q.text)}`);
-  const fast = plant(coal, { output: { item: POWER, rate: 1000 }, clock: 2.5 });
+  const fast = plant(coal, { output: { item: Item.power, rate: 1000 }, clock: 2.5 });
   check(fast.r.copies.p1.copies === 6 && near(fast.r.load.p1.makes, 1000), `${fast.r.copies.p1.copies} fast coal generators make ${fast.r.load.p1.makes} MW`);
-  const few = plant(coal, { output: { item: POWER, rate: 1000 }, limit: 4 });
+  const few = plant(coal, { output: { item: Item.power, rate: 1000 }, limit: 4 });
   check(near(few.r.load.p1.makes, 300) && few.r.problems.some((q) => /only 300 of 1,000 MW/.test(q.text)), `4 of 14 coal generators: ${few.r.problems.map((q) => q.text)}`);
   // Oil, fuel, power.
-  const fuel = plant(burning("GeneratorFuel", "Desc_LiquidFuel"), { output: { item: POWER, rate: 2500 } });
+  const fuel = plant(new Generator("GeneratorFuel", { fuel: Item.of("Desc_LiquidFuel") }), { output: { item: Item.power, rate: 2500 } });
   check(near(fuel.r.load.p1.makes, 2500) && fuel.plan.places.length > 2, `10 fuel generators make ${fuel.r.load.p1.makes} MW`);
   // The waste goes on, and it does not say how large the plant is.
-  const uranium = plant(burning("GeneratorNuclear", "Desc_NuclearFuelRod"), { output: { item: POWER, rate: 5000 } }),
-    s = get(machineKey("Recipe_NonFissileUranium"));
+  const uranium = plant(new Generator("GeneratorNuclear", { fuel: Item.of("Desc_NuclearFuelRod") }), { output: { item: Item.power, rate: 5000 } }),
+    s = get("machine:Recipe_NonFissileUranium");
   uranium.plan.places.push({ id: "waste", source: s.key, x: 0, y: 0, z: 400, turn: 0 });
-  check(!connect(uranium.plan, all, uranium.plan.places[0], uranium.plan.places.at(-1), "Desc_NuclearWaste"), "nuclear waste does not connect");
+  check(!connect(uranium.plan, all, uranium.plan.places[0], uranium.plan.places.at(-1), Item.of("Desc_NuclearWaste")), "nuclear waste does not connect");
   giveWork(uranium.plan, all);
   const after = work(uranium.plan, all);
   check(near(after.load.p1.makes, 5000), `2 nuclear power plants make ${after.load.p1.makes} MW`);
@@ -697,38 +699,37 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
   // The file of a generator does not say what it burns, and the person can choose it.
   const file = exampleFactory("fuel-generator"),
     fuels = fuelsOf(file),
-    turbo = pieceOf(fuelled(file, "Desc_LiquidTurboFuel"));
-  check(fuels[0] === "Desc_LiquidFuel" && fuels.length === 5, `fuels: ${fuels}`);
-  check(near(turbo.net.Desc_LiquidTurboFuel, -7.5) && near(turbo.production, 250), "a fuel generator with turbofuel");
+    turbo = pieceOf(fuelled(file, Item.of("Desc_LiquidTurboFuel")));
+  check(fuels[0] === Item.of("Desc_LiquidFuel") && fuels.length === 5, `fuels: ${fuels}`);
+  check(near(turbo.net.get(Item.of("Desc_LiquidTurboFuel")), -7.5) && near(turbo.production, 250), "a fuel generator with turbofuel");
   check(fuelKey("a", file, fuels[0]) === "a" && fuelKey("a", file, fuels[1]) !== "a" && !fuelsOf(exampleFactory("iron-ingot")).length, "the keys of the fuels");
 }
 
 // Single machines: each recipe has its own opening for each item, and nothing in a row of machines stands in something else.
 {
-  const recipes = MACHINES.flatMap((m) => m.recipes),
-    wanted = Object.keys(RECIPES).filter((r) => !r.startsWith("Extract "));
-  check(recipes.length === wanted.length && MACHINES[0].name === "Smelter", `machines: ${recipes.length} of ${wanted.length} recipes`);
-  for (const recipe of recipes) {
-    const s = machineSource(machineKey(recipe)),
+  const recipes = MACHINES.flatMap((m) => m.choices);
+  check(recipes.filter((m) => m.recipe).length === Recipe.all.length && MACHINES[0].name === "Smelter", `machines: ${recipes.length} for ${Recipe.all.length} recipes`);
+  for (const machine of recipes) {
+    const s = machineSource(machineKey(machine)),
       {
         net,
         ports,
         space: { min, max },
       } = s.piece,
-      r = RECIPES[recipe];
-    check(recipeOf(s.key) === recipe, `${s.name}: the key ${s.key}`);
+      r = machine.rates;
+    check(machineOf(s.key) === machine, `${s.name}: the key ${s.key}`);
     for (const [item, n, sign] of [...r.in.map((q) => [...q, -1]), ...r.out.map((q) => [...q, 1])]) {
       if ([...r.in, ...r.out].filter(([i]) => i === item).length > 1) continue;
-      check(near(net[item], (sign * n * 60) / r.time), `${s.name}: ${net[item]} ${Item.of(item).name}`);
+      check(near(net.get(item), sign * n), `${s.name}: ${net.get(item)} ${item.name}`);
     }
-    for (const [item, v] of Object.entries(net)) {
+    for (const [item, v] of net) {
       const own = ports.filter((p) => p.items.includes(item));
       check(
-        own.length === 1 && own[0].items.length === 1 && own[0].out === v > 0 && own[0].pipe === Item.of(item).isFluid && own[0].at[0] === (v > 0 ? max[0] : 0),
-        `${s.name}: the opening of ${Item.of(item).name}`,
+        own.length === 1 && own[0].items.length === 1 && own[0].out === v > 0 && own[0].pipe === item.isFluid && own[0].at[0] === (v > 0 ? max[0] : 0),
+        `${s.name}: the opening of ${item.name}`,
       );
     }
-    check(ports.length === Object.keys(net).length && min.join() === "0,0,0" && max[0] % 8 === 0 && max[2] % 8 === 0, `${s.name}: ${ports.length} openings, ${min} to ${max}`);
+    check(ports.length === net.size && min.join() === "0,0,0" && max[0] % 8 === 0 && max[2] % 8 === 0, `${s.name}: ${ports.length} openings, ${min} to ${max}`);
     const marks = Object.fromEntries([...r.in.map(([i]) => ["in " + i, 2]), ...r.out.map(([i]) => ["out " + i, 2])]),
       row = [0, 1, 2].flatMap((i) =>
         machineShape(s.factory, marks, !i, i === 2).buildings.map((b) => ({ ...b, id: `${i} ${b.id}`, position: [b.position[0] + i * max[0], b.position[1], b.position[2]] })),
@@ -736,7 +737,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
     for (const c of clashes(new Factory({ buildings: row }).analysis.lines)) check(false, `${s.name}: ${c.what} in one place, at ${c.at}`);
     // Only a merger with one more machine before it stays.
     const mergers = row.filter((b) => b.type === "ConveyorAttachmentMerger").map((b) => b.id);
-    check(mergers.length === r.out.filter(([i]) => !Item.of(i).isFluid).length * 2 && !mergers.some((id) => id.startsWith("0 ")), `${s.name}: mergers ${mergers}`);
+    check(mergers.length === r.out.filter(([i]) => !i.isFluid).length * 2 && !mergers.some((id) => id.startsWith("0 ")), `${s.name}: mergers ${mergers}`);
     // All openings of the row are free at one end only.
     const ends = row.filter((b) => / (before|after)$/.test(b.id));
     check(ends.length === (r.in.length + r.out.length) * 5, `${s.name}: ${ends.length} belts along the row`);
@@ -746,7 +747,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
     );
   }
   check(machineSource("machine:Recipe_Nothing") === undefined && machineSource("machine:toString") === undefined, "machines: a recipe that is not there");
-  check(recipesFor("Desc_IronPlate", true)[0].recipe === usualRecipe("Desc_IronPlate"), "machines: the usual recipe is not the first one");
+  check(machinesFor(Item.of("Desc_IronPlate"), true)[0] === usualMachine(Item.of("Desc_IronPlate")), "machines: the usual recipe is not the first one");
 
   // Whole production lines from one machine, as the page adds them.
   const all = new Map(),
@@ -755,13 +756,13 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
       if (s) all.set(key, s);
       return s;
     },
-    choose = (i) => (RAW.includes(i) ? get(mineKey(i)) : usualRecipe(i) && get(machineKey(usualRecipe(i))));
+    choose = (i) => (RAW.includes(i) ? get(mineKey(i)) : usualMachine(i) && get(machineKey(usualMachine(i))));
   // In some larger lines, a few belts still have no good way when the copies stand in rows and floors.
   for (const [item, rate, stacks] of [
-    ["Desc_Motor", 10, true],
-    ["Desc_Computer", 5, true],
-    ["Desc_ModularFrameHeavy", 4],
-    ["Desc_AluminumIngot", 120],
+    [Item.of("Desc_Motor"), 10, true],
+    [Item.of("Desc_Computer"), 5, true],
+    [Item.of("Desc_ModularFrameHeavy"), 4],
+    [Item.of("Desc_AluminumIngot"), 120],
   ])
     for (const stack of stacks ? [undefined, { rows: 2, floors: 2 }] : [undefined]) {
       const s = choose(item),
@@ -772,11 +773,11 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
       if (stack) for (const p of plan.places) if (!mineOf(p.source)) p.stack = stack;
       const r = work(plan, all);
       check(near(r.reached.end, 1), `${s.name}: makes ${r.reached.end} of its output`);
-      if (item === "Desc_Motor") {
+      if (item === Item.of("Desc_Motor")) {
         const count = (i) => r.copies[plan.places.find((p) => p.source === choose(i).key).id].copies;
         check(
-          [count("Desc_Motor"), count("Desc_Rotor"), count("Desc_Stator"), count("Desc_IronScrew")].join() === "2,5,4,13",
-          `Motor: ${["Desc_Motor", "Desc_Rotor", "Desc_Stator", "Desc_IronScrew"].map(count)} machines`,
+          [count(Item.of("Desc_Motor")), count(Item.of("Desc_Rotor")), count(Item.of("Desc_Stator")), count(Item.of("Desc_IronScrew"))].join() === "2,5,4,13",
+          `Motor: ${[Item.of("Desc_Motor"), Item.of("Desc_Rotor"), Item.of("Desc_Stator"), Item.of("Desc_IronScrew")].map(count)} machines`,
         );
       }
       for (let spread = SPREAD.least; spread <= SPREAD.most; spread++) {
@@ -789,23 +790,23 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
     }
   // Each fuel that a machine can make brings all of its line, also if only an alternate recipe makes a part of it. A person
   // finds the wood and the leaves, and has to choose a recipe for Ficsite Ingots.
-  const open = new Set(["Desc_GenericBiomass", "Desc_Wood", "Desc_Leaves", "Desc_Mycelia", "Desc_FicsiteIngot"]);
-  for (const recipe of MACHINES.filter((m) => m.machine.startsWith("Generator")).flatMap((m) => m.recipes)) {
-    const s = get(machineKey(recipe)),
-      end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item: POWER, rate: 1000 } },
+  const open = new Set([Item.of("Desc_GenericBiomass"), Item.of("Desc_Wood"), Item.of("Desc_Leaves"), Item.of("Desc_Mycelia"), Item.of("Desc_FicsiteIngot")]);
+  for (const machine of MACHINES.filter((m) => m.type.startsWith("Generator")).flatMap((m) => m.choices)) {
+    const s = get(machineKey(machine)),
+      end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item: Item.power, rate: 1000 } },
       plan = { places: [end], links: [] };
     fill(plan, all, end, choose);
     for (const p of plan.places)
-      for (const [i, v] of Object.entries(all.get(p.source).piece.net))
-        check(v >= 0 || open.has(i) || plan.links.some((l) => l.to === p.id && l.item === i), `${s.name}: nothing brings ${Item.of(i).name} for ${all.get(p.source).name}`);
+      for (const [i, v] of all.get(p.source).piece.net)
+        check(v >= 0 || open.has(i) || plan.links.some((l) => l.to === p.id && l.item === i), `${s.name}: nothing brings ${i.name} for ${all.get(p.source).name}`);
     giveWork(plan, all);
     const { reached } = work(plan, all);
     check(near(reached.end, 1), `${s.name}: makes ${reached.end} of its output`);
   }
-  check(usualRecipe("Desc_CompactedCoal") === "Recipe_Alternate_EnrichedCoal", `Compacted Coal: ${usualRecipe("Desc_CompactedCoal")}`);
-  check(usualRecipe("Desc_CrystalShard") === "Recipe_SyntheticPowerShard", `Power Shard: ${usualRecipe("Desc_CrystalShard")}`);
-  check(usualRecipe("Desc_Fabric") === "Recipe_Fabric", `Fabric: ${usualRecipe("Desc_Fabric")}`);
-  check(!usualRecipe("Desc_IronScrew").includes("Alternate"), "Screw: an alternate recipe comes first");
+  check(usualMachine(Item.of("Desc_CompactedCoal")).recipe === Recipe.of("Recipe_Alternate_EnrichedCoal"), `Compacted Coal: ${usualMachine(Item.of("Desc_CompactedCoal")).recipe}`);
+  check(usualMachine(Item.of("Desc_CrystalShard")).recipe === Recipe.of("Recipe_SyntheticPowerShard"), `Power Shard: ${usualMachine(Item.of("Desc_CrystalShard")).recipe}`);
+  check(usualMachine(Item.of("Desc_Fabric")).recipe === Recipe.of("Recipe_Fabric"), `Fabric: ${usualMachine(Item.of("Desc_Fabric")).recipe}`);
+  check(!usualMachine(Item.of("Desc_IronScrew")).recipe.isAlternate, "Screw: an alternate recipe comes first");
 }
 
 // Stacks: each row and each floor gets its items, and the lines of a stack never meet each other or go through its blueprints.
@@ -865,8 +866,8 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   for (const start of ["Motor Assembler", "Computer", "Heavy Modular Frame", "Aluminum Ingot"])
     for (const stack of [undefined, { rows: 2, floors: 2 }]) {
       const s = [...all.values()].find((q) => q.name.startsWith(start)),
-        item = Object.keys(s.piece.net).find((i) => s.piece.net[i] > 0),
-        end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 2 * s.piece.net[item] } },
+        item = [...s.piece.net.keys()].find((i) => s.piece.net.get(i) > 0),
+        end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 2 * s.piece.net.get(item) } },
         plan = { places: [end], links: [] };
       fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
       if (stack) for (const p of plan.places) p.stack = stack;
@@ -918,8 +919,8 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
   for (const start of ["Motor Assembler", "Computer", "Aluminum Ingot"]) {
     const s = [...all.values()].find((q) => q.name.startsWith(start)),
-      item = Object.keys(s.piece.net).find((i) => s.piece.net[i] > 0),
-      end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 2 * s.piece.net[item] } },
+      item = [...s.piece.net.keys()].find((i) => s.piece.net.get(i) > 0),
+      end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 2 * s.piece.net.get(item) } },
       plan = { places: [end], links: [] };
     fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
     const r = work(plan, all);
@@ -960,11 +961,13 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
 }
 // With a rate of the person, fewer or more nodes change nothing after the mine: the nodes go faster. Without a rate, the factory uses all of them.
 {
-  const all = new Map(["Desc_SteelPipe", "Desc_SteelPlate", "Desc_SteelIngot"].map((i) => machineSource(machineKey(usualRecipe(i)))).map((s) => [s.key, s])),
-    key = (item) => machineKey(usualRecipe(item)),
-    coal = mineSource(mineKey("Desc_Coal")),
+  const all = new Map(
+      [Item.of("Desc_SteelPipe"), Item.of("Desc_SteelPlate"), Item.of("Desc_SteelIngot")].map((i) => machineSource(machineKey(usualMachine(i)))).map((s) => [s.key, s]),
+    ),
+    key = (item) => machineKey(usualMachine(item)),
+    coal = mineSource(mineKey(Item.of("Desc_Coal"))),
     at = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
-    plan = { places: [at("coal", coal.key), at("steel", key("Desc_SteelIngot")), at("pipe", key("Desc_SteelPipe"), { output: { item: "Desc_SteelPipe", rate: 160 } }), at("beam", key("Desc_SteelPlate"), { output: { item: "Desc_SteelPlate", rate: 15 } })], links: [] }, // prettier-ignore
+    plan = { places: [at("coal", coal.key), at("steel", key(Item.of("Desc_SteelIngot"))), at("pipe", key(Item.of("Desc_SteelPipe")), { output: { item: Item.of("Desc_SteelPipe"), rate: 160 } }), at("beam", key(Item.of("Desc_SteelPlate")), { output: { item: Item.of("Desc_SteelPlate"), rate: 15 } })], links: [] }, // prettier-ignore
     of = (id) => plan.places.find((p) => p.id === id),
     size = () => {
       giveWork(plan, all);
@@ -972,9 +975,9 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
     },
     after = ({ copies, runs }) => JSON.stringify(["steel", "pipe", "beam"].map((id) => [copies[id], +runs[id].toFixed(6)]));
   all.set(coal.key, coal);
-  connect(plan, all, of("coal"), of("steel"), "Desc_Coal");
-  connect(plan, all, of("steel"), of("pipe"), "Desc_SteelIngot");
-  connect(plan, all, of("steel"), of("beam"), "Desc_SteelIngot");
+  connect(plan, all, of("coal"), of("steel"), Item.of("Desc_Coal"));
+  connect(plan, all, of("steel"), of("pipe"), Item.of("Desc_SteelIngot"));
+  connect(plan, all, of("steel"), of("beam"), Item.of("Desc_SteelIngot"));
   const free = size(),
     need = free.flows[plan.links[0].id];
   check(free.copies.coal.copies === Math.ceil(need / 120), `mines: ${free.copies.coal.copies} nodes for ${need}`);
@@ -989,12 +992,12 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   const two = size();
   check(near(two.runs.coal, 6 * 2.5) && near(two.runs.pipe, free.runs.pipe), `mines: ${JSON.stringify(two.runs)} do not use all`);
   // A number that the page chose in a plan from before stays, if the factory would change without it.
-  of("beam").output = { item: "Desc_SteelPlate", rate: 15, auto: true };
+  of("beam").output = { item: Item.of("Desc_SteelPlate"), rate: 15, auto: true };
   const old = size();
   check(after(old) === after(free) && !of("beam").output.most, `mines: a plan from before changes to ${after(old)}`);
   delete of("coal").limit;
   check(after(size()) === after(free) && of("beam").output.most, "mines: without a limit, the number of a plan from before must go");
-  of("beam").output = { item: "Desc_SteelPlate", rate: 15 };
+  of("beam").output = { item: Item.of("Desc_SteelPlate"), rate: 15 };
   // Without an output that is set, the nodes of a mine go no faster than 100%, as all other machines.
   const set = ["pipe", "beam"].map((id) => of(id).output);
   for (const id of ["pipe", "beam"]) delete of(id).output;
@@ -1014,20 +1017,26 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
 
   // An output is the most that a place makes in all, with what goes to the others.
   {
-    const p = { places: [at("steel", key("Desc_SteelIngot"), { output: { item: "Desc_SteelIngot", rate: 90 } }), at("pipe", key("Desc_SteelPipe"))], links: [] },
+    const p = {
+        places: [at("steel", key(Item.of("Desc_SteelIngot")), { output: { item: Item.of("Desc_SteelIngot"), rate: 90 } }), at("pipe", key(Item.of("Desc_SteelPipe")))],
+        links: [],
+      },
       [ingot, pipe] = p.places,
       ingots = (output) => {
         Object.assign(pipe, { output });
         giveWork(p, all);
         const r = work(p, all);
-        return { r, made: r.runs.steel * all.get(ingot.source).piece.net.Desc_SteelIngot };
+        return { r, made: r.runs.steel * all.get(ingot.source).piece.net.get(Item.of("Desc_SteelIngot")) };
       };
-    connect(p, all, ingot, pipe, "Desc_SteelIngot");
+    connect(p, all, ingot, pipe, Item.of("Desc_SteelIngot"));
     const open = ingots();
-    check(near(open.made, 90) && open.r.problems.every((q) => q.tight) && !(open.r.spare.steel.Desc_SteelIngot > 0.01), `output: an open end takes ${open.made} of 90`);
-    const less = ingots({ item: "Desc_SteelPipe", rate: 20 });
+    check(
+      near(open.made, 90) && open.r.problems.every((q) => q.tight) && !(open.r.spare.steel.get(Item.of("Desc_SteelIngot")) > 0.01),
+      `output: an open end takes ${open.made} of 90`,
+    );
+    const less = ingots({ item: Item.of("Desc_SteelPipe"), rate: 20 });
     check(near(less.made, 30) && !less.r.short.length, `output: 20 pipes need 30 ingots, not ${less.made}`);
-    const more = ingots({ item: "Desc_SteelPipe", rate: 80 });
+    const more = ingots({ item: Item.of("Desc_SteelPipe"), rate: 80 });
     check(
       near(more.made, 90) &&
         near(more.r.short[0]?.can, 60) &&
@@ -1039,7 +1048,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   // Two refineries can make the plastic of a computer. All of the output that is set at one of them is used, although the other one has no limit.
   {
     const ids = ["Alternate_HeavyOilResidue", "Alternate_DilutedFuel", "Alternate_RecycledRubber", "Alternate_Plastic_1", "ResidualPlastic", "CircuitBoard", "Computer"],
-      from = new Map(ids.map((r) => machineSource(machineKey("Recipe_" + r))).map((s) => [s.key, s])),
+      from = new Map(ids.map((r) => machineSource("machine:Recipe_" + r)).map((s) => [s.key, s])),
       p = { places: [...from.keys()].map((k, i) => at(ids[i], k)), links: [] },
       [oil, fuel, rubber, recycled, residual, board, computer] = p.places;
     for (const [a, b, item] of [
@@ -1055,21 +1064,21 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
       [residual, computer, "Plastic"],
       [board, computer, "CircuitBoard"],
     ])
-      connect(p, from, a, b, `Desc_${item}`);
-    recycled.output = { item: "Desc_Plastic", rate: 1000 };
+      connect(p, from, a, b, Item.of(`Desc_${item}`));
+    recycled.output = { item: Item.of("Desc_Plastic"), rate: 1000 };
     giveWork(p, from);
     const r = work(p, from),
-      made = r.runs[recycled.id] * from.get(recycled.source).piece.net.Desc_Plastic;
+      made = r.runs[recycled.id] * from.get(recycled.source).piece.net.get(Item.of("Desc_Plastic"));
     check(near(made, 1000) && r.grown[computer.id] === recycled.id && p.links.length === 11, `output: beside another source, it makes ${made} of 1000: ${JSON.stringify(r.runs)}`);
   }
   // Plastic and rubber that make each other: a clock speed that is set in the loop is used, and the end grows with it.
   {
-    const loop = new Map(["Recipe_Alternate_Plastic_1", "Recipe_Alternate_RecycledRubber", "Recipe_CircuitBoard"].map((r) => machineSource(machineKey(r))).map((s) => [s.key, s])),
+    const loop = new Map(["Recipe_Alternate_Plastic_1", "Recipe_Alternate_RecycledRubber", "Recipe_CircuitBoard"].map((r) => machineSource("machine:" + r)).map((s) => [s.key, s])),
       [plastic, rubber, board] = [...loop.keys()].map((k, i) => at("abc"[i], k)),
       p = { places: [plastic, rubber, board], links: [] };
-    connect(p, loop, plastic, board, "Desc_Plastic");
-    connect(p, loop, plastic, rubber, "Desc_Plastic");
-    connect(p, loop, rubber, plastic, "Desc_Rubber");
+    connect(p, loop, plastic, board, Item.of("Desc_Plastic"));
+    connect(p, loop, plastic, rubber, Item.of("Desc_Plastic"));
+    connect(p, loop, rubber, plastic, Item.of("Desc_Rubber"));
     giveWork(p, loop);
     const usual = work(p, loop);
     plastic.clock = 2;
@@ -1078,8 +1087,8 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
       full.copies.a.speed > 1.9999 && full.grown.c === "a" && near(full.runs.c / usual.runs.c, full.runs.a / usual.runs.a),
       `clock: a loop gives ${JSON.stringify([usual.copies, full.copies, full.grown])}`,
     );
-    plastic.output = { item: "Desc_Plastic", rate: 1000 };
-    const made = () => work(p, loop).runs.a * loop.get(plastic.source).piece.net.Desc_Plastic;
+    plastic.output = { item: Item.of("Desc_Plastic"), rate: 1000 };
+    const made = () => work(p, loop).runs.a * loop.get(plastic.source).piece.net.get(Item.of("Desc_Plastic"));
     check(near(made(), 1000), `output: a loop makes ${made()} of 1000`);
     // Without another end, it makes all of it too.
     p.places.pop();
@@ -1089,7 +1098,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   }
 
   // Blueprints can go faster too. A limit that is too low says what is missing, and a speed that is high enough repairs it.
-  const output = { item: "Desc_SteelIngot", rate: 450 },
+  const output = { item: Item.of("Desc_SteelIngot"), rate: 450 },
     steel = of("steel");
   plan.links = plan.links.filter((l) => l.to === "steel");
   plan.places = plan.places.filter((p) => ["coal", "steel"].includes(p.id));

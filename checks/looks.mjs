@@ -83,7 +83,7 @@ export function looks(plan, sources, r, name, found = waysOf(plan, sources, r)) 
           const o = { from: s, to: t, room: room(a) + room(b), over: 1.5 },
             level = p[1] === q[1];
           const m = level ? meets(p, q, o) : s[1] === t[1] ? meets(s, t, { ...o, from: p, to: q }) : 0;
-          check(m < 0.2, `${name}: ${Item.of(a.item).name} and ${Item.of(b.item).name} meet: ${JSON.stringify([p, q, s, t])}`);
+          check(m < 0.2, `${name}: ${a.item.name} and ${b.item.name} meet: ${JSON.stringify([p, q, s, t])}`);
         }
     }),
   );
@@ -95,7 +95,7 @@ export function looks(plan, sources, r, name, found = waysOf(plan, sources, r)) 
     lines = stretches(
       ways,
       nodes.map((n) => n.at),
-    ).map(({ path, links: [id] }) => ({ path, pipe: Item.of(strands.find((l) => l.id === id).item).isFluid })),
+    ).map(({ path, links: [id] }) => ({ path, pipe: strands.find((l) => l.id === id).item.isFluid })),
     feeds = plan.places.flatMap((p) => stackOf(p, sources.get(p.source), r.copies[p.id].copies).feeds),
     pathsOf = (pipe) => [...lines.filter((l) => l.pipe === pipe).map((l) => l.path), ...feeds.filter((f) => f.port.pipe === pipe).flatMap((f) => f.parts.map((q) => q.path))],
     nodesOf = (pipe) => [...nodes.filter((n) => n.pipe === pipe).map((n) => n.at), ...feeds.filter((f) => f.port.pipe === pipe).flatMap((f) => f.joints)];
@@ -112,10 +112,10 @@ export function looks(plan, sources, r, name, found = waysOf(plan, sources, r)) 
         for (const [s, t] of partsOf(b.id)) {
           // Two belts can lie side by side. Only near the opening that they share, below the deck, there must be room for a splitter.
           const shared = p[1] < q[1] ? sameStart(a, b) : sameEnd(a, b),
-            room = shared && a.of !== b.of && !(s[1] === deck && t[1] === deck) ? 2.9 : Item.of(a.item).isFluid ? 1.2 : 1.9,
+            room = shared && a.of !== b.of && !(s[1] === deck && t[1] === deck) ? 2.9 : a.item.isFluid ? 1.2 : 1.9,
             close = [0, 2].every((k) => p[k] > Math.min(s[k], t[k]) - room && p[k] < Math.max(s[k], t[k]) + room),
             high = Math.max(s[1], t[1]) > Math.min(p[1], q[1]) - 1 && Math.min(s[1], t[1]) < Math.max(p[1], q[1]) + 1;
-          check(!close || !high, `${name}: the lift of ${Item.of(a.item).name} is too near to the other belt of its opening: ${JSON.stringify([p, q, s, t])}`);
+          check(!close || !high, `${name}: the lift of ${a.item.name} is too near to the other belt of its opening: ${JSON.stringify([p, q, s, t])}`);
         }
     }
   for (const { at, links } of splits)

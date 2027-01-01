@@ -4,7 +4,7 @@
 import { Building, Extractor, Factory, Machine, Pipe, PowerLine, Stack, type BuildingPort, type Gate } from "satisfactory-engine/factory";
 import { Item, type Purity } from "satisfactory-engine/plan";
 import { facing, floorOf, openingAt } from "./blocks.ts";
-import { type Piece, type Port } from "./keyed.ts";
+import { type Piece, type Port } from "./piece.ts";
 import type { Vec3 } from "./router.ts";
 
 export const PRESSURIZER = "FrackingSmasher";
@@ -61,7 +61,7 @@ const lineOf = (i: number, pipes: number[], back: boolean) => LINE + BESIDE * (b
 /** The buildings of a well. pipes is how many extractors share each pipe. With a speed, each part of a pipe has the mark that it needs. back is for outlets at the other end. */
 export function wellFactory(
   name: string,
-  item: string,
+  item: Item,
   nodes: Nodes,
   [W, L]: Vec3,
   { pipes, speed = 0, back = false }: { pipes?: number[]; speed?: number; back?: boolean } = {},
@@ -85,7 +85,7 @@ export function wellFactory(
       joints = at.map((x) => new Building("PipelineJunction_Cross", { at: [x, Y, z] }));
     let sum = 0;
     for (const [k, n] of own.entries()) {
-      const extractor = new Extractor(EXTRACTOR, { at: [at[k], 1, ROW], item: Item.of(item), purity: all[n] }),
+      const extractor = new Extractor(EXTRACTOR, { at: [at[k], 1, ROW], item: item, purity: all[n] }),
         next = joints[k + 1];
       sum += rates[n];
       buildings.push(

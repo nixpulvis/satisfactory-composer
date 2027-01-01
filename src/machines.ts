@@ -1,87 +1,77 @@
 // Single machines, to think a production line through before there is a blueprint for it. Each one stands on its own foundations. Its belts and
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
 import { kindOf, type BuildingData } from "satisfactory-engine/blueprint";
-import { Belt, Building, Factory, Generator, Lift, Machine, Merger, Pipe, PowerLine, Splitter, type BuildingPort } from "satisfactory-engine/factory";
-import { Item, type GeneratorType, type MachineType } from "satisfactory-engine/plan";
+import { Belt, Building, Factory, Generator, Lift, Machine, Merger, Pipe, PowerLine, Splitter, type BuildingPort, type PlaceOptions } from "satisfactory-engine/factory";
+import { Item, Recipe, type MachineType } from "satisfactory-engine/plan";
 import { facing, floorOf, openingAt } from "./blocks.ts";
-import { RECIPES, burning, machineFor, pieceOf, type Port } from "./keyed.ts";
+import { pieceOf, type Port } from "./piece.ts";
 import { RAW, withoutLoneMergers } from "./mines.ts";
 import type { Source } from "./plan";
-import { purposeOf } from "./power.ts";
 
 type Vec3 = BuildingData["position"];
 const FIRST = ["SmelterMk1", "ConstructorMk1", "AssemblerMk1", "FoundryMk1", "OilRefinery", "Packager", "ManufacturerMk1", "Blender"],
   /** The generators are the last ones, from the first one of the game to the last. */
   LAST = ["GeneratorBiomass_Automated", "GeneratorCoal", "GeneratorFuel", "GeneratorNuclear"],
-  rank = (machine: string) => (FIRST.includes(machine) ? FIRST.indexOf(machine) : FIRST.length + 1 + LAST.indexOf(machine)),
-  isGenerator = (machine: string): machine is GeneratorType => Generator.types.includes(machine as GeneratorType),
-  // What comes out of the ground.
-  isOther = (recipe: string) => recipe.startsWith("Extract "),
-  /** The game names them so. */
-  ALTERNATE = "Alternate: ";
-export const isAlternate = (recipe: string) => RECIPES[recipe].name.startsWith(ALTERNATE),
-  /** The name of a recipe in a list that has only alternate ones, or none. */
-  shortName = (recipe: string) => RECIPES[recipe].name.replace(ALTERNATE, "");
-/** The recipes of each machine, without what comes out of the ground (mines.ts). The recipes of a generator are its fuels. The alternate recipes are last. */
-export const MACHINES: { machine: Machine["type"]; name: string; recipes: string[] }[] = [
-  ...new Set(
-    Object.keys(RECIPES)
-      .filter((r) => !isOther(r))
-      .map((r) => RECIPES[r].machine),
-  ),
+  rank = (type: string) => (FIRST.includes(type) ? FIRST.indexOf(type) : FIRST.length + 1 + LAST.indexOf(type));
+/** What a machine is set to: its recipe, or the fuel of a generator. */
+export const recipeName = (m: Machine) => (m instanceof Generator ? m.fuel! : m.recipe!).name,
+  /** The name of an alternate recipe in a list that has only those. */
+  shortName = (m: Machine) => recipeName(m).replace("Alternate: ", ""),
+  isAlternate = (m: Machine) => !!m.recipe?.isAlternate,
+  /** What a machine is for: its first product, or the power. The waste of a power plant is not what it is for. */
+  purposeOf = (m: Machine): Item | undefined => (m instanceof Generator ? Item.power : m.rates.out[0]?.[0]);
+/** All that each machine can be set to, without what comes out of the ground (mines.ts). The alternate recipes are last. */
+export const MACHINES: { type: Machine["type"]; name: string; choices: Machine[] }[] = [
+  ...[...new Set(Recipe.all.map((r) => r.machine!))].map((type) => ({ type, choices: new Machine(type).recipes.map((recipe) => new Machine(type, { recipe })) })),
+  ...Generator.types.map((type) => ({ type, choices: new Generator(type).fuels.map((fuel) => new Generator(type, { fuel })) })),
 ]
-  .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
-  .map((machine) => ({
-    machine,
-    name: kindOf(machine).name,
-    recipes: isGenerator(machine) ? new Generator(machine).fuels.map((fuel) => burning(machine, fuel.key)) : new Machine(machine as MachineType).recipes.map((r) => r.key),
-  }));
+  .sort((a, b) => rank(a.type) - rank(b.type) || a.type.localeCompare(b.type))
+  .map(({ type, choices }) => ({ type, name: kindOf(type).name, choices }));
+const CHOICES = MACHINES.flatMap((m) => m.choices);
 
-export const machineKey = (recipe: string) => "machine:" + recipe;
-/** The recipe that the key of a source has, if it is a machine. */
-export function recipeOf(key: string): string | undefined {
-  const recipe = key.startsWith("machine:") ? key.slice(8) : "";
-  return Object.hasOwn(RECIPES, recipe) && !isOther(recipe) ? recipe : undefined;
-}
-export const machineName = (recipe: string) => `${kindOf(RECIPES[recipe].machine).name}: ${RECIPES[recipe].name}`;
+/** The key of its source in a plan. */
+export const machineKey = (m: Machine) => "machine:" + (m instanceof Generator ? `Burn ${m.type} ${m.fuel}` : m.recipe);
+const BY_KEY = new Map(CHOICES.map((m) => [machineKey(m), m]));
+/** The machine that the key of a source means, if it is one. */
+export const machineOf = (key: string): Machine | undefined => BY_KEY.get(key);
+export const machineName = (m: Machine) => `${m.name}: ${recipeName(m)}`;
 
-/** The recipes that make an item or need it. Those that are for this item come first, and the alternate ones are last. */
-export function recipesFor(item: string, out: boolean): { recipe: string; alternate: boolean }[] {
+/** The machines that make an item or need it. Those that are for this item come first, and those with an alternate recipe are last. */
+export function machinesFor(item: Item, out: boolean): Machine[] {
   const side = out ? "out" : "in",
     // To unpack something, somebody has to pack it first. And a Converter makes what usually comes out of the ground.
-    odd = ({ machine, name }: (typeof RECIPES)[string]) => +(machine === "Converter" || name.startsWith("Unpackage")),
-    order = (r: string) => [+isAlternate(r), odd(RECIPES[r]), +(out && purposeOf(r) !== item), +(out && RECIPES[r].name !== Item.of(item).name)];
-  return MACHINES.flatMap((m) => m.recipes)
-    .filter((r) => RECIPES[r][side].some(([i]) => i === item))
-    .map((recipe) => ({ recipe, by: order(recipe) }))
+    isOdd = (m: Machine) => +(m.type === "Converter" || recipeName(m).startsWith("Unpackage")),
+    order = (m: Machine) => [+isAlternate(m), isOdd(m), +(out && purposeOf(m) !== item), +(out && recipeName(m) !== item.name)];
+  return CHOICES.filter((m) => m.rates[side].some(([i]) => i === item))
+    .map((machine) => ({ machine, by: order(machine) }))
     .sort((a, b) => a.by.map((v, i) => v - b.by[i]).find((v) => v) ?? 0)
-    .map(({ recipe }) => ({ recipe, alternate: isAlternate(recipe) }));
+    .map(({ machine }) => machine);
 }
 /** What a factory can make without a person who finds a part of it by hand, such as wood or a Power Slug. */
 const automatic = (() => {
   const made = new Set(RAW),
-    recipes = MACHINES.flatMap((m) => m.recipes).map((r) => RECIPES[r]);
+    all = CHOICES.map((m) => m.rates);
   for (let old = 0; old < made.size;) {
     old = made.size;
-    for (const { in: needs, out } of recipes) if (needs.every(([i]) => made.has(i))) for (const [i] of out) made.add(i);
+    for (const { in: needs, out } of all) if (needs.every(([i]) => made.has(i))) for (const [i] of out) made.add(i);
   }
   return made;
 })();
 /**
- * The recipe that a person expects for an item: the one with its name, or the only one. If there are more, it is the only one that needs nothing found
- * by hand, or the person has to choose. An alternate one counts only if no other recipe is for the item, such as for Compacted Coal.
+ * The machine that a person expects for an item: the one whose recipe has its name, or the only one. If there are more, it is the only one that needs nothing
+ * found by hand, or the person has to choose. An alternate recipe counts only if no other one is for the item, such as for Compacted Coal.
  */
-export function usualRecipe(item: string): string | undefined {
-  const all = recipesFor(item, true).filter(({ recipe: r }) => RECIPES[r].out[0]?.[0] === item && !RECIPES[r].name.startsWith("Unpackage")),
-    base = all.filter((r) => !r.alternate),
-    list = (base.length ? base : all).map(({ recipe }) => recipe),
-    only = (l: string[]) => (l.length === 1 ? l[0] : undefined);
-  return list.find((r) => RECIPES[r].name === Item.of(item).name) ?? only(list) ?? only(list.filter((r) => RECIPES[r].in.every(([i]) => automatic.has(i))));
+export function usualMachine(item: Item): Machine | undefined {
+  const all = machinesFor(item, true).filter((m) => m.rates.out[0]?.[0] === item && !recipeName(m).startsWith("Unpackage")),
+    base = all.filter((m) => !isAlternate(m)),
+    list = base.length ? base : all,
+    only = (l: Machine[]) => (l.length === 1 ? l[0] : undefined);
+  return list.find((m) => recipeName(m) === item.name) ?? only(list) ?? only(list.filter((m) => m.rates.in.every(([i]) => automatic.has(i))));
 }
 
 /** An opening of the machine that its recipe uses, and the height of its line. */
 interface Opening {
-  item: string;
+  item: Item;
   pipe: boolean;
   end: string;
   /** Its place on the foundations. */
@@ -96,11 +86,11 @@ const FLOOR = 1,
   BEFORE = 3;
 
 /** The openings at one side, with their lines one above the other: fluids at the bottom, and then the belts, with lifts at the machine. */
-function openings({ size, ports }: Machine, items: string[], out: boolean): Opening[] {
+function openings({ size, ports }: Machine, items: Item[], out: boolean): Opening[] {
   const { length: long } = size,
     known = ports.filter((p) => p.out === out),
     all = [true, false].flatMap((pipe) => {
-      const mine = items.filter((i) => Item.of(i).isFluid === pipe),
+      const mine = items.filter((i) => i.isFluid === pipe),
         // Without its openings in the data, they stand side by side at the edge of the machine.
         ends = known.length
           ? known.filter((c) => c.pipe === pipe).map((c) => ({ name: c.name, at: c.at }))
@@ -123,14 +113,16 @@ function openings({ size, ports }: Machine, items: string[], out: boolean): Open
 }
 
 export function machineSource(key: string): Source | undefined {
-  const recipe = recipeOf(key);
-  if (!recipe) return;
-  const { in: needs, out: makes } = RECIPES[recipe],
-    machine = RECIPES[recipe].machine,
+  const machine = machineOf(key);
+  if (!machine) return;
+  const { in: needs, out: makes } = machine.rates,
+    { type } = machine,
+    place = (options: PlaceOptions) =>
+      machine instanceof Generator ? new Generator(machine.type, { ...options, fuel: machine.fuel }) : new Machine(type as MachineType, { ...options, recipe: machine.recipe }),
     // The items go through each machine from -z to +z.
-    turns = machineFor(recipe).ports.some((p) => p.out === false && p.way[2] > 0) ? 2 : 0,
+    turns = machine.ports.some((p) => p.out === false && p.way[2] > 0) ? 2 : 0,
     /** The machine at the origin. */
-    model = machineFor(recipe, { turns }),
+    model = place({ turns }),
     { width: wide, length: long } = model.size,
     sides = [needs, makes].map((l, i) =>
       openings(
@@ -145,9 +137,9 @@ export function machineSource(key: string): Source | undefined {
     L = Math.ceil((room[0] + room[1]) / 8) * 8,
     x0 = W / 2,
     z0 = Math.floor(room[0] + (L - room[0] - room[1]) / 2),
-    body = machineFor(recipe, { id: "machine", at: [x0, FLOOR, z0], turns }),
+    body = place({ id: "machine", at: [x0, FLOOR, z0], turns }),
     // The pole is in the corner from which its line goes around the machine.
-    pole = new Building("PowerPoleMk1", { id: "pole", at: [machine === "Blender" ? 0.5 : W - 0.5, FLOOR, machine === "OilRefinery" || isGenerator(machine) ? L - 0.5 : 0.5] }),
+    pole = new Building("PowerPoleMk1", { id: "pole", at: [type === "Blender" ? 0.5 : W - 0.5, FLOOR, type === "OilRefinery" || machine instanceof Generator ? L - 0.5 : 0.5] }),
     buildings: Building[] = [...floorOf(W, L), body, pole, new PowerLine(pole, body, { id: "power" })],
     ports: Port[] = [];
   sides.forEach((list, k) => {
@@ -208,11 +200,11 @@ export function machineSource(key: string): Source | undefined {
       });
     }
   });
-  const name = machineName(recipe),
+  const name = machineName(machine),
     factory = new Factory({ name, designer: [W / 8, L / 8, 4], buildings }),
     piece = pieceOf(factory),
     // An item that goes in and comes out again: the machine only needs or makes the difference.
-    used = ports.filter((p) => (p.out ? piece.net[p.items[0]] > 0 : piece.net[p.items[0]] < 0));
+    used = ports.filter((p) => (p.out ? piece.net.get(p.items[0])! > 0 : piece.net.get(p.items[0])! < 0));
   return {
     key,
     name,

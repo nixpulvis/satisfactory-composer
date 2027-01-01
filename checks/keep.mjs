@@ -1,6 +1,7 @@
 // What a person arranged by hand in an outpost stays. Random factories, with outposts in outposts: Here moves only what is on its level, with each
 // outpost in it as one piece, and so does a blueprint that gets larger. For more of them: COUNT=300 SEED=5 node checks/keep.mjs
-import { pieceOf } from "../src/keyed.ts";
+import { Item } from "satisfactory-engine/plan";
+import { pieceOf } from "../src/piece.ts";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { addOutpost, keepPlaces, outpostOf, outpostsIn, placesIn } from "../src/outposts.ts";
@@ -33,7 +34,7 @@ let presses = 0,
   mixed = 0,
   moves = 0;
 for (let n = 0; n < COUNT; n++) {
-  const item = one(["Desc_Motor", "Desc_Rotor", "Desc_Stator"]),
+  const item = one([Item.of("Desc_Motor"), Item.of("Desc_Rotor"), Item.of("Desc_Stator")]),
     end = { id: "end", source: makersOf(item, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 5 + int(20) } },
     plan = { places: [end], links: [], outposts: [], spread: int(5) },
     levels = () => [undefined, ...plan.outposts.map((o) => o.id)];

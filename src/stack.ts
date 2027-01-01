@@ -1,7 +1,7 @@
 // The copies of a place, as a stack of the library. A place without rows and floors is one row on the ground.
 import { Stack, type Belt, type Building, type Factory, type Gate, type Spot, type Stackable } from "satisfactory-engine/factory";
-import { Item, clashes } from "satisfactory-engine/plan";
-import { lanesAt, type Lane, type Port } from "./keyed.ts";
+import { Item, clashes, type Lane } from "satisfactory-engine/plan";
+import { type Port } from "./piece.ts";
 import { beltMark } from "./belts.ts";
 import { mineOf } from "./mines.ts";
 import { WellStack, pipesFor, sharesOf } from "./wells.ts";
@@ -85,7 +85,7 @@ const found = new WeakMap<Factory, Lane[]>();
 export function lanesIn({ factory, piece, missing }: Source): Lane[] {
   if (missing) return [];
   // A machine and a mine have openings with names of their own.
-  if (!found.has(factory)) found.set(factory, lanesAt(factory, piece.ports));
+  if (!found.has(factory)) found.set(factory, factory.analysis.lanesAt(piece.ports));
   return found.get(factory)!;
 }
 /** The blueprint as this place needs it, with the lanes of its turned inputs the other way round. */
@@ -100,10 +100,10 @@ export const marksIn = (s: Source, stack: Stack<Port>, copy: number, rate: (port
     ),
   );
 /** The marks that the belts and the pipes between the lanes and the machines need. All copies have the same. */
-export function innerMarks(s: Source, itemAt: (port: Port) => string | undefined, speed: number, max?: number): Map<string, number> {
+export function innerMarks(s: Source, itemAt: (port: Port) => Item | undefined, speed: number, max?: number): Map<string, number> {
   const flows = s.factory.analysis.flowsWith(({ id }) => {
       const item = itemAt(s.piece.ports.find((port) => port.id === id)!);
-      return item === undefined ? undefined : Item.of(item);
+      return item === undefined ? undefined : item;
     }),
     lanes = new Set(lanesIn(s).flatMap(({ lines }) => [...lines]));
   return new Map(

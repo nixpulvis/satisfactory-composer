@@ -1,15 +1,20 @@
 // Large aluminum lines: the water that the scrap gives back goes in before the water of the pumps, and both need more than one pipe.
-import { pieceOf } from "../src/keyed.ts";
+import { Item, ItemMap } from "satisfactory-engine/plan";
+import { pieceOf } from "../src/piece.ts";
 import { exampleFactory } from "../src/example/index.ts";
-import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
+import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
 import { SPREAD } from "../src/outposts.ts";
 import { fill, giveWork, work } from "../src/plan.ts";
 import { waysOf } from "../src/ways.ts";
 import { check, finish, looks, near, tidy } from "./looks.mjs";
 
-const WATER = "Desc_Water",
-  BLUEPRINTS = { Desc_AluminaSolution: "alumina-solution", Desc_AluminumScrap: "aluminum-scrap", Desc_AluminumIngot: "aluminum-ingot" };
+const WATER = Item.of("Desc_Water"),
+  BLUEPRINTS = new ItemMap([
+    [Item.of("Desc_AluminaSolution"), "alumina-solution"],
+    [Item.of("Desc_AluminumScrap"), "aluminum-scrap"],
+    [Item.of("Desc_AluminumIngot"), "aluminum-ingot"],
+  ]);
 let joined = 0;
 for (const own of [false, true])
   for (const rate of [660, 900, 1500, 1800, 2700])
@@ -18,16 +23,16 @@ for (const own of [false, true])
       if ((rate === 1500 && !(own && spread === SPREAD.most)) || (rate === 2700 && !(own && spread === SPREAD.usual))) continue;
       const all = new Map(),
         get = (item) => {
-          const key = BLUEPRINTS[item],
+          const key = BLUEPRINTS.get(item),
             s = RAW.includes(item)
               ? mineSource(mineKey(item))
               : own && key
                 ? { key, name: key, factory: exampleFactory(key), piece: pieceOf(exampleFactory(key)) }
-                : usualRecipe(item) && machineSource(machineKey(usualRecipe(item)));
+                : usualMachine(item) && machineSource(machineKey(usualMachine(item)));
           if (s) all.set(s.key, s);
           return s;
         },
-        item = "Desc_AluminumIngot",
+        item = Item.of("Desc_AluminumIngot"),
         end = { id: "end", source: get(item).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
         plan = { places: [end], links: [], spread },
         name = `${rate} aluminum ingots from ${own ? "blueprints" : "machines"}, step ${spread}`;

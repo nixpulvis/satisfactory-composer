@@ -1,5 +1,7 @@
 // The rates that a person sets for what goes in and out of an outpost, as the solver of the library takes them.
-import type { Cap, Link, NodeOptions, Piece } from "./keyed.ts";
+import { ItemMap, Item } from "satisfactory-engine/plan";
+import { type Piece } from "./piece.ts";
+import { type Cap, type Link, type NodeOptions } from "satisfactory-engine/factory";
 import { outOf, pathTo, placesIn, shownAs, type Level } from "./outposts.ts";
 import { HANDFUL, stepsOf } from "./through.ts";
 import { ownSign, type Sign } from "./signs.ts";
@@ -14,7 +16,7 @@ export interface PlanNode extends NodeOptions {
 export interface Gate {
   id: string;
   outpost: string;
-  item: string;
+  item: Item;
   out: boolean;
   /** In a minute. */
   rate: number;
@@ -30,19 +32,21 @@ export const gatesIn = (plan: Plan, some = (plan.outposts ?? []).map((o) => o.id
     .sort((a, b) => pathTo(plan, a.id).length - pathTo(plan, b.id).length)
     .flatMap((o) =>
       (["out", "in"] as const).flatMap((way) =>
-        Object.entries(o.rates?.[way] ?? {}).map(([item, rate]) => {
+        [...(o.rates?.[way] ?? [])].map(([item, rate]) => {
           const sign = ownSign(o, `${way} ${item}`);
           return { id: [way, o.id, item].join(" "), outpost: o.id, item, out: way === "out", rate, sign, most: sign === ">" ? Infinity : rate };
         }),
       ),
     );
 /** Set the rate of an item, or take it away. An output with a rate goes out of the outpost, also if others in it use some of it. */
-export function setRate(plan: Plan, outpost: string, item: string, out: boolean, rate?: number) {
+export function setRate(plan: Plan, outpost: string, item: Item, out: boolean, rate?: number) {
   const o = plan.outposts!.find((q) => q.id === outpost)!,
     way = out ? "out" : "in",
-    { [item]: _, ...rest } = o.rates?.[way] ?? {},
-    rates = { ...o.rates, [way]: rate === undefined ? rest : { ...rest, [item]: rate } };
-  for (const k of ["in", "out"] as const) if (rates[k] && !Object.keys(rates[k]).length) delete rates[k];
+    some = new ItemMap(o.rates?.[way]),
+    rates = { ...o.rates, [way]: some };
+  if (rate === undefined) some.delete(item);
+  else some.set(item, rate);
+  for (const k of ["in", "out"] as const) if (rates[k] && !rates[k].size) delete rates[k];
   if (Object.keys(rates).length) o.rates = rates;
   else delete o.rates;
 }
@@ -52,17 +56,17 @@ export const timesThrough = (plan: Plan, { outpost, item, out }: Pick<Gate, "out
   return l.item === item ? stepsOf(l).filter((q) => (out ? isIn(q.from) && !isIn(q.to) : !isIn(q.from) && isIn(q.to))).length : 0;
 };
 /** If a person set a rate for what a place sends out. */
-export const hasRate = (plan: Plan, p: Place, item: string) => pathTo(plan, p.in).some((o) => o.rates?.out?.[item] !== undefined);
+export const hasRate = (plan: Plan, p: Place, item: Item) => pathTo(plan, p.in).some((o) => o.rates?.out?.get(item) !== undefined);
 /** The same, if the rate must go out, and is not only the most. */
-export const asksOut = (plan: Plan, p: Place, item: string) => pathTo(plan, p.in).some((o) => o.rates?.out?.[item] !== undefined && ownSign(o, `out ${item}`) !== "<");
+export const asksOut = (plan: Plan, p: Place, item: Item) => pathTo(plan, p.in).some((o) => o.rates?.out?.get(item) !== undefined && ownSign(o, `out ${item}`) !== "<");
 /** The same, if it is the most. */
-export const hasMost = (plan: Plan, p: Place, item: string) => pathTo(plan, p.in).some((o) => o.rates?.out?.[item] !== undefined && ownSign(o, `out ${item}`) !== ">");
+export const hasMost = (plan: Plan, p: Place, item: Item) => pathTo(plan, p.in).some((o) => o.rates?.out?.get(item) !== undefined && ownSign(o, `out ${item}`) !== ">");
 
 /**
  * What the rates mean for the solver. An output where nothing is connected outside is an end of its own, which needs all of its rate. Each other
  * rate is the most that its connections carry together.
  */
-export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => boolean, isOpen: (p: Place, item: string) => boolean, runs: (p: Place) => boolean) {
+export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => boolean, isOpen: (p: Place, item: Item) => boolean, runs: (p: Place) => boolean) {
   const stops: PlanNode[] = [],
     links: Link[] = [],
     caps: Cap[] = [],
@@ -73,11 +77,11 @@ export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => 
       some.filter(toSink).flatMap((l) => {
         const id = `taker ${g.id} ${l.to}`;
         // As what comes by hand, it counts as no machine.
-        if (!takers.some((q) => q.id === id)) takers.push({ id, piece: { net: { [g.item]: -HANDFUL } } });
+        if (!takers.some((q) => q.id === id)) takers.push({ id, piece: { net: new ItemMap([[g.item, -HANDFUL]]) } });
         rests.push({ id: `${id} ${l.id}`, from: l.from, to: id, item: g.item, own: l });
         return Array<string>(timesThrough(plan, g, l)).fill(`${id} ${l.id}`);
       }),
-    net = (p: Place, item: string) => sources.get(p.source)?.piece.net[item] ?? 0,
+    net = (p: Place, item: Item) => sources.get(p.source)?.piece.net.get(item) ?? 0,
     /** What goes through a rate two times is there twice. */
     idsOf = (g: Gate, some: Joint[]) => some.flatMap((l) => Array<string>(timesThrough(plan, g, l)).fill(l.id));
   for (const g of gatesIn(plan)) {
@@ -112,7 +116,16 @@ export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => 
     }
     const sent = makers.filter((p) => outOf(plan, p, item).some((o) => o.id === outpost)),
       unused = makers.filter((p) => !plan.links.some((l) => l.from === p.id && l.item === item));
-    stops.push({ id, piece: { net: { [item]: -rate, [id]: rate } }, output: { item: id, rate } });
+    stops.push({
+      id,
+      piece: {
+        net: new ItemMap([
+          [item, -rate],
+          [Item.of(id), rate],
+        ]),
+      },
+      output: { item: Item.of(id), rate },
+    });
     for (const p of sent.length || unused.length ? new Set([...sent, ...unused]) : makers) links.push({ id: `${id} ${p.id}`, from: p.id, to: id, item });
   }
   return { stops, links, caps, takers, rests };

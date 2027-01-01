@@ -1,6 +1,7 @@
 // Plans that come from somebody else: damaged ones, ones without their blueprint files, and what the page does with them.
+import { Item } from "satisfactory-engine/plan";
 import { PlanFiles } from "../src/loaders.ts";
-import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
+import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { mendParts, readPlan } from "../src/mend.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { missingSource } from "../src/missing.ts";
@@ -25,7 +26,7 @@ const same = (a, b, text) => check(JSON.stringify(a) === JSON.stringify(b), `${t
     plan = readPlan(text({ places, links, outposts, files, manual: true, drawn: true, spread: 3 }));
   for (const [k, v] of Object.entries({ places, links, outposts, files, manual: true, drawn: true, spread: 3 })) {
     const sorted = (o) => (o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).sort().map(([n, w]) => [n, sorted(w)])) : Array.isArray(o) ? o.map(sorted) : o); // prettier-ignore
-    same(sorted(plan[k]), sorted(v), `a good plan keeps its ${k}`);
+    same(sorted(JSON.parse(JSON.stringify(plan[k]))), sorted(v), `a good plan keeps its ${k}`);
   }
 }
 // In older plans, the output is the goal.
@@ -76,8 +77,8 @@ for (const spread of [undefined, 4]) same(readPlan(text({ places: [], outposts: 
   const link = (id, from, fromPort, to, toPort, item) => ({ id, from, fromPort, to, toPort, item }),
     key = "file:Own",
     own = (id) => place(id, { source: key }),
-    a = { places: [own("p1"), place("p2")], links: [link("l", "p1", "o1", "p2", "", "Desc_Wire")] },
-    b = { places: [own("p2"), place("p1")], links: [link("l", "p1", "", "p2", "i1", "Desc_Water")] },
+    a = { places: [own("p1"), place("p2")], links: [link("l", "p1", "o1", "p2", "", Item.of("Desc_Wire"))] },
+    b = { places: [own("p2"), place("p1")], links: [link("l", "p1", "", "p2", "i1", Item.of("Desc_Water"))] },
     ports = (...plans) => missingSource(key, "Own", plans).piece.ports.map((q) => [q.id, q.out, q.pipe, q.items].join(" "));
   same(ports(a), ["o1 true false Desc_Wire"], "openings in one plan");
   same(ports(a, b), ["o1 true false Desc_Wire", "i1 false true Desc_Water"], "openings in two plans");
@@ -88,7 +89,7 @@ for (const spread of [undefined, 4]) same(readPlan(text({ places: [], outposts: 
     ]),
     plan = { ...a, places: [{ ...a.places[0], in: "o" }, a.places[1]], outposts: [{ id: "o", name: "O" }] },
     trade = tradeOf(plan, sources, work(plan, sources), "o");
-  same([[...trade.in.keys()], [...trade.out.keys()]], [[], ["Desc_Wire"]], "an outpost shows what goes to a blueprint without its file");
+  same([[...trade.in.keys()], [...trade.out.keys()]], [[], [Item.of("Desc_Wire")]], "an outpost shows what goes to a blueprint without its file");
 }
 // The buildings of a mine take all of its space, thus the page sees when something stands in it.
 for (const i of RAW) {
@@ -97,7 +98,7 @@ for (const i of RAW) {
 }
 // Two blueprints can share a foundation. One that gets larger moves only what is in its way.
 {
-  const own = machineSource(machineKey(usualRecipe("Desc_IronIngot"))),
+  const own = machineSource(machineKey(usualMachine(Item.of("Desc_IronIngot")))),
     small = { ...own, key: "small", piece: { ...own.piece, space: { min: [-8, 0, -8], max: [8, 8, 8] }, built: { min: [-6, 0, -6], max: [6, 8, 6] } } },
     sources = new Map([
       ["small", small],
@@ -116,7 +117,7 @@ for (const i of RAW) {
 }
 {
   // One that gets larger to the other side still shares its foundation.
-  const one = machineSource(machineKey(usualRecipe("Desc_IronIngot"))),
+  const one = machineSource(machineKey(usualMachine(Item.of("Desc_IronIngot")))),
     small = { ...one, key: "small", piece: { ...one.piece, space: { min: [-8, 0, -8], max: [8, 8, 8] }, built: { min: [-6, 0, -6], max: [6, 8, 6] } } },
     sources = new Map([["small", small]]),
     copies = (n) => ({ a: { copies: n, speed: 1 }, b: { copies: 1, speed: 1 } });

@@ -5,7 +5,7 @@ import { sameStart, type Strand } from "./strands.ts";
 import type { Ways } from "./ways.ts";
 
 /** What an output of a Smart Splitter lets through: all, one item, all that has no other rule, or only what no other output can take. */
-export type Rule = { type: "any" | "undefined" | "overflow" } | { type: "item"; item: string };
+export type Rule = { type: "any" | "undefined" | "overflow" } | { type: "item"; item: Item };
 export interface Branch {
   /** The belts that go on there. */
   links: string[];
@@ -32,9 +32,9 @@ export function sortersOf({ strands, ways, splits, overflows }: Pick<Ways, "stra
   const byId = new Map(strands.map((l) => [l.id, l])),
     isRest = (l: Strand) => turnOf(l) > 0,
     /** Who comes first of some, for an item. */
-    first = (list: Strand[], item: string) => Math.min(...list.filter((l) => l.item === item).map(turnOf)),
+    first = (list: Strand[], item: Item) => Math.min(...list.filter((l) => l.item === item).map(turnOf)),
     nodes = [
-      ...splits.filter((q) => !q.merges && !Item.of(q.item).isFluid).map(({ at, links }) => ({ at, start: byId.get(links[0])! })),
+      ...splits.filter((q) => !q.merges && !q.item.isFluid).map(({ at, links }) => ({ at, start: byId.get(links[0])! })),
       ...overflows.map(({ at, link }) => ({ at, start: byId.get(link)! })),
       // Belts of several items can part at the same point.
     ].filter(({ at }, i, all) => all.findIndex((o) => o.at.every((v, k) => near(v, at[k]))) === i);
@@ -88,4 +88,4 @@ export function sortersOf({ strands, ways, splits, overflows }: Pick<Ways, "stra
 }
 /** What a person sets at an output, in the words of the game. */
 export const rulesText = ({ rules }: Branch) =>
-  rules.map((r) => (r.type === "item" ? Item.of(r.item).name : { any: "Any", undefined: "Any Undefined", overflow: "Overflow" }[r.type])).join(", ");
+  rules.map((r) => (r.type === "item" ? r.item.name : { any: "Any", undefined: "Any Undefined", overflow: "Overflow" }[r.type])).join(", ");

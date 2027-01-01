@@ -1,10 +1,9 @@
 // The search of the lists, with all recipes of the game.
-import { RECIPES } from "../src/keyed.ts";
-import { MACHINES } from "../src/machines.ts";
+import { MACHINES, recipeName } from "../src/machines.ts";
 import { search } from "../src/search.ts";
 import { check, finish } from "./looks.mjs";
 
-const all = MACHINES.flatMap(({ name, recipes }) => recipes.map((r) => ({ name: RECIPES[r].name, words: name }))),
+const all = MACHINES.flatMap(({ name, choices }) => choices.map((m) => ({ name: recipeName(m), words: name }))),
   /** What is close must be among the first ones, but others can be as close. */
   finds = (text, name, within = 1) => {
     const r = search(all, text),

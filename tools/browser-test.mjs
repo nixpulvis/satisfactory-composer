@@ -5,8 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Factory, Plan } from "satisfactory-engine/factory";
+import { Item } from "satisfactory-engine/plan";
 import { folder, launch, open } from "./browser.mjs";
-import { machineKey, usualRecipe } from "../src/machines.ts";
+import { machineKey, usualMachine } from "../src/machines.ts";
 import { mineKey } from "../src/mines.ts";
 import { STORAGE } from "../src/sinks.ts";
 
@@ -243,8 +244,8 @@ const signsPlan = {
   composer: 1,
   drawn: true,
   places: [
-    { id: "mine", source: mineKey("Desc_OreCopper"), x: 0, y: 0, z: 0, turn: 0, node: [0, 0], limit: 1, clock: 1 },
-    { id: "smelter", source: machineKey("Recipe_IngotCopper"), x: 60, y: 0, z: 0, turn: 0, node: [330, 0], limit: 1 },
+    { id: "mine", source: mineKey(Item.of("Desc_OreCopper")), x: 0, y: 0, z: 0, turn: 0, node: [0, 0], limit: 1, clock: 1 },
+    { id: "smelter", source: "machine:Recipe_IngotCopper", x: 60, y: 0, z: 0, turn: 0, node: [330, 0], limit: 1 },
     { id: "container", source: STORAGE, x: 60, y: 0, z: 60, turn: 0, node: [330, 230] },
   ],
   links: ["smelter", "container"].map((to) => ({ id: to, from: "mine", fromPort: "", to, toPort: "", item: "Desc_OreCopper" })),
@@ -3675,7 +3676,7 @@ await Promise.all([
   // Silica that is left over beside Alumina Solution, together with new silica: in a merger it can wait, and without one the page puts it first.
   ...[true, false].map((merged) => {
     const at = (id, source, more = {}) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
-      made = (item) => machineKey(usualRecipe(item)),
+      made = (item) => machineKey(usualMachine(Item.of(item))),
       silica = (from, to) => [from, to, "Desc_Silica"],
       plan = {
         composer: 1,
@@ -4169,7 +4170,7 @@ await Promise.all([
     const { saved } = toolsOf(page),
       rows = () => page.locator("#constraints li > *").evaluateAll((l) => l.map((e) => [...e.children].map((c) => c.textContent).join(" "))),
       looks = () => page.locator("#constraints .rate > :last-child").evaluateAll((l) => l.map((e) => e.className)),
-      piece = (key) => ({ source: machineKey(usualRecipe(key)) }),
+      piece = (key) => ({ source: machineKey(usualMachine(Item.of(key))) }),
       items = ["Desc_IronIngot", "Desc_Wire", "Desc_CopperIngot"],
       load = async (asks, more = {}) => {
         const plan = {

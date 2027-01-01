@@ -1,5 +1,6 @@
 // Resource wells: their numbers, their pipes in 3D, and the lines from them. A large well needs more than one pipe.
-import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
+import { Item } from "satisfactory-engine/plan";
+import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource, wellKey } from "../src/mines.ts";
 import { SPREAD } from "../src/outposts.ts";
 import { fill, giveWork, topSpeed, work } from "../src/plan.ts";
@@ -7,14 +8,14 @@ import { stackOf } from "../src/stack.ts";
 import { pipesFor, wellFactory } from "../src/wells.ts";
 import { check, finish, looks, near, tidy } from "./looks.mjs";
 
-const GAS = "Desc_NitrogenGas",
-  WATER = "Desc_Water",
-  OIL = "Desc_LiquidOil";
+const GAS = Item.of("Desc_NitrogenGas"),
+  WATER = Item.of("Desc_Water"),
+  OIL = Item.of("Desc_LiquidOil");
 
 // The numbers of the wiki: 30, 60 and 120 m³/min, and 150 MW for the pressurizer.
 const mixed = mineSource(wellKey(GAS, [2, 3, 1])),
   powerAt = (speed) => mixed.factory.analysis.powerAt(speed).consumption;
-check(near(mixed.piece.net[GAS], 2 * 30 + 3 * 60 + 120), `a mixed well gives ${mixed.piece.net[GAS]}`);
+check(near(mixed.piece.net.get(GAS), 2 * 30 + 3 * 60 + 120), `a mixed well gives ${mixed.piece.net.get(GAS)}`);
 check(near(powerAt(1), 150) && near(powerAt(2.5), 503.66), `a well needs ${powerAt(1)} and ${powerAt(2.5)} MW`);
 check(mixed.factory.analysis.powerShards(2.5) === 3, `a well needs ${mixed.factory.analysis.powerShards(2.5)} Power Shards`);
 check(topSpeed(mixed) === 2.5, "a well can't go to 250%");
@@ -56,7 +57,7 @@ for (const nodes of [
         ),
         `${name}: the openings give another rate`,
       );
-      for (const g of gates) check(g.copies * s.piece.net[GAS] * speed <= 600.01, `${name}: ${g.copies * s.piece.net[GAS] * speed} in one pipe`);
+      for (const g of gates) check(g.copies * s.piece.net.get(GAS) * speed <= 600.01, `${name}: ${g.copies * s.piece.net.get(GAS) * speed} in one pipe`);
       // The openings of the first copy are where its pipes end.
       const [W, , L] = s.piece.space.max;
       for (const [i, b] of open.entries()) {
@@ -76,16 +77,16 @@ const all = new Map(),
     if (s) all.set(key, s);
     return s;
   },
-  choose = (well) => (i) => (i === well[0] ? get(wellKey(...well)) : RAW.includes(i) ? get(mineKey(i)) : usualRecipe(i) && get(machineKey(usualRecipe(i))));
+  choose = (well) => (i) => (i === well[0] ? get(wellKey(...well)) : RAW.includes(i) ? get(mineKey(i)) : usualMachine(i) && get(machineKey(usualMachine(i))));
 for (const [item, rate, ...well] of [
-  ["Desc_NitricAcid", 60, GAS],
-  ["Desc_NitricAcid", 300, GAS, [0, 0, 8]],
-  ["Desc_ModularFrameFused", 3, GAS, [2, 3, 1]],
-  ["Desc_Plastic", 400, OIL, [2, 4, 0]],
-  ["Desc_AluminaSolution", 960, WATER, [0, 4, 4]],
+  [Item.of("Desc_NitricAcid"), 60, GAS],
+  [Item.of("Desc_NitricAcid"), 300, GAS, [0, 0, 8]],
+  [Item.of("Desc_ModularFrameFused"), 3, GAS, [2, 3, 1]],
+  [Item.of("Desc_Plastic"), 400, OIL, [2, 4, 0]],
+  [Item.of("Desc_AluminaSolution"), 960, WATER, [0, 4, 4]],
 ])
   for (const spread of [SPREAD.least, SPREAD.usual, SPREAD.most]) {
-    const end = { id: "end", source: get(machineKey(usualRecipe(item))).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
+    const end = { id: "end", source: get(machineKey(usualMachine(item))).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
       plan = { places: [end], links: [], spread },
       name = `${rate} ${item} from a well, step ${spread}`;
     fill(plan, all, end, choose(well));

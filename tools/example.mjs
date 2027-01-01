@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Factory } from "satisfactory-engine/factory";
-import { pieceOf } from "../src/keyed.ts";
+import { pieceOf } from "../src/piece.ts";
 
 const GUIDE_DIR = path.resolve(process.argv[2] ?? "../satisfactory-guide"),
   load = (f) => import(pathToFileURL(path.join(GUIDE_DIR, f)).href),
@@ -135,7 +135,7 @@ const designs = Object.entries(DESIGNS).flatMap(([id, list]) =>
     return {
       name: `${id} ${step.n}`,
       end: idOf(id).id,
-      item: Object.keys(net).find((i) => net[i] > 0),
+      item: [...net.keys()].find((i) => net.get(i) > 0),
       rate: step.rate,
       makes: Object.fromEntries([...PLAN[id].rows, id].map((k) => [idOf(k).id, want[k]])),
     };

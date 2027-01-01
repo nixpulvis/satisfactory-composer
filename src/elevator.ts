@@ -1,7 +1,7 @@
 // The Space Elevator. It takes the Project Parts of one phase, as a container that is never full, and says how long the phase takes.
 import { Belt, Building, Factory } from "satisfactory-engine/factory";
 import { Item, Phase, number } from "satisfactory-engine/plan";
-import { pieceOf } from "./keyed.ts";
+import { pieceOf } from "./piece.ts";
 import type { Source } from "./plan.ts";
 
 export const ELEVATOR_NAME = "Space Elevator";
@@ -14,13 +14,13 @@ export const phaseNumber = (key: string) => PHASE_OF.get(key)!;
 export const phaseOf = (key: string): Phase => Phase.all[phaseNumber(key) - 1];
 export const phaseName = (phase: number) => `Phase ${phase}: ${Phase.all[phase - 1].name}`;
 /** The first phase that needs an item. */
-export const phaseFor = (item: string) => Phase.all.find((q) => q.needs.some(([i]) => i.key === item))?.number;
+export const phaseFor = (item: Item) => Phase.all.find((q) => q.needs.some(([i]) => i === item))?.number;
 /** How many of an item a phase needs. */
-export const neededOf = (key: string, item: string) => needsOf(key).find(([i]) => i === item)?.[1] ?? 0;
+export const neededOf = (key: string, item: Item) => needsOf(key).find(([i]) => i === item)?.[1] ?? 0;
 /** The Project Parts of its phase, and how many of each. */
-export const needsOf = (key: string) => phaseOf(key).needs.map(([item, count]): [item: string, count: number] => [item.key, count]);
+export const needsOf = (key: string) => phaseOf(key).needs;
 /** The Project Parts of its phase. */
-export const itemsOf = (key: string) => phaseOf(key).needs.map(([item]) => item.key);
+export const itemsOf = (key: string) => phaseOf(key).needs.map(([item]) => item);
 
 /** The hours, minutes and seconds of a time in minutes. A part of a second counts as a whole one. */
 function partsOf(minutes: number) {
@@ -45,12 +45,12 @@ export function minutesIn(text: string): number | undefined {
   return /^(\d+\.?\d*|\.\d+)$/.test(text) ? Math.round(+text * 3600) / 60 : undefined;
 }
 /** The minutes that a phase takes, if its parts come at these rates. */
-export const minutesOf = (key: string, rates: Record<string, number>) => phaseOf(key).minutesFor(new Map(itemsOf(key).map((item) => [Item.of(item), rates[item] ?? 0])));
+export const minutesOf = (key: string, rates: ReadonlyMap<Item, number>) => phaseOf(key).minutesFor(rates);
 /** How long the phase takes, or how many of its parts come in, if that is not all of them. */
-export function phaseText(key: string, rates: Record<string, number>): string {
+export function phaseText(key: string, rates: ReadonlyMap<Item, number>): string {
   const phase = phaseOf(key),
     minutes = minutesOf(key, rates),
-    come = phase.needs.filter(([item]) => rates[item.key] > 0).length;
+    come = phase.needs.filter(([item]) => rates.get(item)! > 0).length;
   return minutes < Infinity ? timeText(minutes) : come ? `${come} of ${phase.needs.length} parts come in` : "Nothing comes in";
 }
 
@@ -85,4 +85,4 @@ export function elevatorSource(key: string): Source {
   };
 }
 /** Why it does not take an item. */
-export const whyNotInPhase = (key: string, item: string) => `Phase ${phaseNumber(key)} of the ${ELEVATOR_NAME} doesn't need ${Item.of(item).name}.`;
+export const whyNotInPhase = (key: string, item: Item) => `Phase ${phaseNumber(key)} of the ${ELEVATOR_NAME} doesn't need ${item.name}.`;

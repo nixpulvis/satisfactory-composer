@@ -1,4 +1,5 @@
 // Whether a number of the person is the most, the least, or exactly what they want.
+import { Item } from "satisfactory-engine/plan";
 import type { Outpost, Place } from "./plan.ts";
 
 /** "<" is at most, "=" is exactly, and ">" is at least. */
@@ -19,10 +20,11 @@ const USUAL: Record<string, Sign> = { limit: "=", clock: "<", points: "=", minut
 type Signed = Partial<Place> | Partial<Outpost>;
 /** If the person set the number. */
 function isSet(q: Partial<Place> & Partial<Outpost>, key: Key): boolean {
-  const [name, item] = key.split(/ (.*)/);
+  const [name, of] = key.split(/ (.*)/),
+    item = Item.of(of);
   if (name === "output") return !!q.output && !q.output.auto;
-  if (name === "asks" || name === "fills") return q[name]?.[item] !== undefined;
-  if (name === "in" || name === "out") return q.rates?.[name]?.[item] !== undefined;
+  if (name === "asks" || name === "fills") return q[name]?.get(item) !== undefined;
+  if (name === "in" || name === "out") return q.rates?.[name]?.get(item) !== undefined;
   return q[name as "limit"] !== undefined;
 }
 /** The sign that the person chose for a number. */

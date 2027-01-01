@@ -1,9 +1,11 @@
 // The order of the inputs and the outputs on the cards of the graph, in which the connections cross least. It depends only on the cards and on
 // where they are, thus the same factory always looks the same.
+import { Item } from "satisfactory-engine/plan";
 import { CARD } from "./plan.ts";
 
 interface Row {
-  item: string;
+  /** None is an input or an output for any item. */
+  item?: Item;
   name: string;
   /** An input or an output with a place of its own, such as those of a Smart Splitter, stays there. */
   port?: string;
@@ -20,7 +22,7 @@ interface Rows {
 interface Line {
   from: string;
   to: string;
-  item: string;
+  item?: Item;
   port?: string;
   toPort?: string;
 }
@@ -28,7 +30,7 @@ interface Line {
 /** Puts the inputs and the outputs of all cards in order. What is not connected comes last. */
 export function orderRows(cards: Rows[], lines: Line[]) {
   const byId = new Map(cards.map((c) => [c.id, c])),
-    rowOf = (rows: Row[], item: string, port?: string) => rows.find((r) => (port ? r.port === port : r.item === item)),
+    rowOf = (rows: Row[], item?: Item, port?: string) => rows.find((r) => (port ? r.port === port : r.item === item)),
     ends = lines.flatMap(({ from, to, item, port, toPort }) => {
       const [a, b] = [byId.get(from), byId.get(to)],
         [out, into] = [a && rowOf(a.outputs, item, port), b && rowOf(b.inputs, item, toPort)];

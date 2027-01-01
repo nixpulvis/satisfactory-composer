@@ -1,18 +1,18 @@
 // Power plants that need more water than one pipe carries: one straight pipe goes along their rows, and the pipes of the pumps join it.
-import { pieceOf } from "../src/keyed.ts";
+import { Item } from "satisfactory-engine/plan";
+import { pieceOf } from "../src/piece.ts";
 import { exampleFactory } from "../src/example/index.ts";
 import { fuelled } from "../src/fuels.ts";
-import { machineKey, machineSource } from "../src/machines.ts";
+import { machineSource } from "../src/machines.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { SPREAD } from "../src/outposts.ts";
 import { fill, work } from "../src/plan.ts";
-import { POWER } from "../src/power.ts";
 import { waysOf } from "../src/ways.ts";
 import { check, finish, looks, near, tidy } from "./looks.mjs";
 
-const WATER = "Desc_Water",
+const WATER = Item.of("Desc_Water"),
   factory = fuelled(exampleFactory("coal-generator")),
-  plants = [{ key: "plant", name: "Coal Generator", factory, piece: pieceOf(factory) }, machineSource(machineKey("Burn GeneratorCoal Desc_Coal"))];
+  plants = [{ key: "plant", name: "Coal Generator", factory, piece: pieceOf(factory) }, machineSource("machine:Burn GeneratorCoal Desc_Coal")];
 let straight = 0;
 for (const s of plants)
   for (const rate of [900, 1050, 1500, 2850, 3000, 4200])
@@ -21,7 +21,7 @@ for (const s of plants)
       for (const spread of [SPREAD.least, SPREAD.usual, SPREAD.most]) {
         const { clock, ...rest } = more,
           all = new Map([[s.key, s]]),
-          end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item: POWER, rate }, ...rest },
+          end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item: Item.power, rate }, ...rest },
           plan = { places: [end], links: [], spread },
           name = `${rate} MW of ${s.name} ${JSON.stringify(more)}, step ${spread}`;
         fill(plan, all, end, (i) => all.set(mineKey(i), mineSource(mineKey(i))).get(mineKey(i)));
