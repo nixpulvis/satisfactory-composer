@@ -1,7 +1,7 @@
 // The Space Elevator. It takes the Project Parts of one phase, as a container that is never full, and says how long the phase takes.
 import { Belt, Building, Factory, Item, Phase, number } from "satisfactory-engine/factory";
 import { floorOf } from "./blocks.ts";
-import { pieceOf, raisedTo } from "./piece.ts";
+import { pieceOf } from "./piece.ts";
 import type { Source } from "./plan.ts";
 
 export const ELEVATOR_NAME = "Space Elevator";
@@ -54,10 +54,9 @@ export function phaseText(key: string, rates: ReadonlyMap<Item, number>): string
   return minutes < Infinity ? timeText(minutes) : come ? `${come} of ${phase.needs.length} parts come in` : "Nothing comes in";
 }
 
-/** The size on the foundations, the place of the tower on them, and how high the library draws it. */
+/** The size on the foundations, and the place of the tower on them. */
 const SIZE = 56,
-  MIDDLE = SIZE / 2,
-  HEIGHT = 52;
+  MIDDLE = SIZE / 2;
 /** A Space Elevator on its foundations. Three of its inputs are at the side where the items of a factory come from, and three at the other side. */
 export function elevatorSource(key: string): Source {
   // Its side with z below 0 looks to x = 0. A plan has the ids of its belts.
@@ -67,7 +66,7 @@ export function elevatorSource(key: string): Source {
       return new Belt([x < MIDDLE ? 0 : SIZE, y, Math.round(z)], input, { id: String(i + 1), mark: Belt.speeds.length });
     }),
     factory = new Factory({ name: ELEVATOR_NAME, designer: [SIZE / 8, SIZE / 8, 7], buildings: [elevator, ...belts, ...floorOf(SIZE, SIZE)] }),
-    piece = raisedTo(1 + HEIGHT, pieceOf(factory));
+    piece = pieceOf(factory);
   return {
     key,
     name: ELEVATOR_NAME,

@@ -2,7 +2,7 @@
 // over, thus it changes no other number.
 import { Belt, Building, Factory, Lift, Machine, PowerLine, type BuildingPort, type BuildingData, type SplitterFilter, ItemMap, Item } from "satisfactory-engine/factory";
 import { floorOf } from "./blocks.ts";
-import { pieceOf, raisedTo } from "./piece.ts";
+import { pieceOf } from "./piece.ts";
 import { maxBelt, mostOn } from "./belts.ts";
 import { needsOf, isElevator, neededOf, whyNotInPhase } from "./elevator.ts";
 import type { Place, Plan, Source } from "./plan";
@@ -117,15 +117,12 @@ export function storageSource(key = STORAGE): Source {
   buildings.push(...floorOf(16, 8));
   const name = key === DEPOT ? DEPOT_NAME : industrial ? INDUSTRIAL_NAME : STORAGE_NAME,
     factory = new Factory({ name, designer: [2, 1, 1 + Number(industrial) + Number(withDepot)], buildings }),
-    piece = pieceOf(factory),
-    // The heights of those that are not a box.
-    tall: Record<string, number> = { CentralStorage: 4.4, StorageContainerMk2: 8 },
-    top = Math.max(piece.space.max[1], ...buildings.map((b) => b.position[1] + (tall[b.type] ?? 0)));
+    piece = pieceOf(factory);
   return {
     key,
     name,
     factory,
-    piece: { ...raisedTo(top, piece), ports: piece.ports.map((q) => (q.out ? q : { ...q, sink: true, stores: true })) },
+    piece: { ...piece, ports: piece.ports.map((q) => (q.out ? q : { ...q, sink: true, stores: true })) },
   };
 }
 /** The container of a stack, with the lift to what is on it, or the uploader on it. All openings of the container are still there. */

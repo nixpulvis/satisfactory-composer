@@ -22,10 +22,5 @@ export const pieceOf = ({ analysis, ports, space, built, floorBelow }: Factory):
   built,
   floorBelow,
 });
-/** The piece with this height. The space of a factory counts only 1 m for a building that is not a box, such as an Industrial Storage Container. */
-export const raisedTo = (top: number, piece: Piece): Piece => {
-  const [space, built] = [piece.space, piece.built].map(({ min, max: [x, , z] }): Piece["space"] => ({ min, max: [x, top, z] }));
-  return { ...piece, space, built };
-};
 /** What the solver finds. Composer solves in several steps, and changes it between them. */
 export type Solution = { -readonly [K in "runs" | "flows" | "needs" | "spare" | "reached" | "most" | "grown"]: NetworkSolution[K] };

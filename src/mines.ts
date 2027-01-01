@@ -103,7 +103,7 @@ export function mineSource(key: string): Source | undefined {
     ],
     factory = new Factory({ name: mineName(m), designer: [W / 8, L / 8, 3], buildings }),
     piece = pieceOf(factory),
-    space = { min: [0, 0, 0] as Vec3, max: [W, 20, L] as Vec3 };
+    space = { min: [0, 0, 0] as Vec3, max: [W, piece.space.max[1], L] as Vec3 };
   return {
     key,
     name: factory.name,
