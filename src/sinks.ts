@@ -1,8 +1,9 @@
 // AWESOME Sinks, and the storage, which works the same way in a plan. The app has one of its own, and a blueprint of the person can have one too. A sink gets only what the other connections leave
 // over, thus it changes no other number.
 import type { BuildingData } from "satisfactory-engine/blueprint";
-import { Factory, Belt } from "satisfactory-engine/factory";
+import { Belt, Building, Factory, Lift, PowerLine, type BuildingPort } from "satisfactory-engine/factory";
 import { Item } from "satisfactory-engine/plan";
+import { floorOf } from "./blocks.ts";
 import { RECIPES, pieceOf } from "./keyed.ts";
 import { maxBelt, mostOn } from "./belts.ts";
 import { needsOf, isElevator, neededOf, whyNotInPhase } from "./elevator.ts";
@@ -70,96 +71,65 @@ export const isSink = (s?: Source) => !!s && !Object.keys(s.piece.net).length &&
 
 /** A sink on its foundations. Its input is at the side where the items of a factory come from. */
 export function sinkSource(): Source {
-  const TURNED: BuildingData["rotation"] = [0, Math.SQRT1_2, 0, Math.SQRT1_2],
-    buildings: BuildingData[] = [],
-    add = (type: string, position: BuildingData["position"], more: Partial<BuildingData> = {}) =>
-      buildings.push({ id: String(buildings.length), type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more });
-  add("ResourceSink", [9, 1, 6], { rotation: TURNED, ends: [{ name: "Input0", pipe: false, to: ["1", "ConveyorAny1"] }] });
-  add("ConveyorBeltMk" + BELTS.length, [0, 2, 6], {
-    path: [
-      [0, 0, 0],
-      [4, 0, 0],
-    ],
-    ends: [
-      { name: "ConveyorAny0", pipe: false },
-      { name: "ConveyorAny1", pipe: false, to: ["0", "Input0"] },
-    ],
-  });
-  add("PowerPoleMk1", [1, 1, 1]);
-  add("PowerLine", [0, 0, 0], { wire: ["2", "0"] });
-  for (const x of [4, 12]) for (const z of [4, 12]) add("Foundation_8x1_01", [x, 0.5, z]);
-  const factory = new Factory({ name: SINK_NAME, designer: [2, 2, 3], buildings });
+  const sink = new Building("ResourceSink", { id: "0", at: [9, 1, 6], turns: -1 }),
+    belt = new Belt([[0, 2, 6], sink.inputs[0]], { id: "1", mark: Belt.speeds.length }),
+    pole = new Building("PowerPoleMk1", { id: "2", at: [1, 1, 1] }),
+    factory = new Factory({ name: SINK_NAME, designer: [2, 2, 3], buildings: [sink, belt, pole, new PowerLine(pole, sink, { id: "3" }), ...floorOf(16, 16)] });
   return { key: SINK, name: SINK_NAME, factory, piece: pieceOf(factory) };
 }
+
+/** Openings from the lowest to the highest one. */
+const upwards = (ports: BuildingPort[]) => [...ports].sort((a, b) => a.at[1] - b.at[1]);
 
 /**
  * A container, a Dimensional Depot Uploader, or the one with the other on top, on its foundations. The input is at the same side as that of a sink.
  * On a container, one lift brings the uploader what comes out of the container, and on an industrial one, what comes out of its upper output.
  */
 export function storageSource(key = STORAGE): Source {
-  const TURNED: BuildingData["rotation"] = [0, Math.SQRT1_2, 0, Math.SQRT1_2],
-    BACK: BuildingData["rotation"] = [0, -Math.SQRT1_2, 0, Math.SQRT1_2],
-    MARK = BELTS.length,
+  const mark = Belt.speeds.length,
     industrial = key === INDUSTRIAL || key === INDUSTRIAL_STACK,
     withDepot = key === STACK || key === INDUSTRIAL_STACK,
-    buildings: BuildingData[] = [],
-    add = (type: string, position: BuildingData["position"], more: Partial<BuildingData> = {}) =>
-      buildings.push({ id: String(buildings.length), type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more }),
-    /** The openings of the container, each with the height of its belt. */
-    outputs = industrial ? ["Output2", "Output3"] : ["Output1"],
-    inputs = industrial ? ["Input0", "Input1"] : ["Input0"],
-    heights = [2, 6],
-    // The building comes first, then a belt for each input, and then what is at each output.
-    joined = [
-      ...inputs.map((name, i) => ({ name, pipe: false, to: [String(1 + i), "ConveyorAny1"] as [string, string] })),
-      ...outputs.map((name, i) => ({ name, pipe: false, to: [String(1 + inputs.length + i), "ConveyorAny0"] as [string, string] })),
-    ],
-    belt = (x: number, y: number, ends: BuildingData["ends"]) =>
-      add("ConveyorBeltMk" + MARK, [x, y, 4], {
-        path: [
-          [0, 0, 0],
-          [4, 0, 0],
-        ],
-        ends,
-      });
-  // The input of an uploader is at its other end.
-  if (key === DEPOT) add("CentralStorage", [7.9, 1, 4], { rotation: BACK, ends: [joined[0]] });
-  else add(industrial ? "StorageContainerMk2" : "StorageContainerMk1", [8, 1, 4], { rotation: TURNED, ends: joined });
-  inputs.forEach((name, i) =>
-    belt(0, heights[i], [
-      { name: "ConveyorAny0", pipe: false },
-      { name: "ConveyorAny1", pipe: false, to: ["0", name] },
-    ]),
-  );
-  if (key !== DEPOT)
-    outputs.forEach((name, i) => {
-      const from = { name: "ConveyorAny0", pipe: false, to: ["0", name] as [string, string] };
-      if (!withDepot || i < outputs.length - 1) return belt(12, heights[i], [from, { name: "ConveyorAny1", pipe: false }]);
-      // From the highest output of a container, it is 4 m to the input of what stands on it. Both ends of the lift look to them.
-      const lift = String(buildings.length);
-      add("ConveyorLiftMk" + MARK, [14, heights[i], 4], {
-        rotation: [0, 1, 0, 0],
-        top: [0, 4, 0],
-        ends: [from, { name: "ConveyorAny1", pipe: false, to: [String(buildings.length + 1), "Input0"] }],
-      });
-      add("CentralStorage", [8, industrial ? ON_INDUSTRIAL : ON_TOP, 4], { rotation: TURNED, ends: [{ name: "Input0", pipe: false, to: [lift, "ConveyorAny1"] }] });
-    });
-  for (const x of [4, 12]) add("Foundation_8x1_01", [x, 0.5, 4]);
+    // The input of an uploader is at its other end.
+    body =
+      key === DEPOT
+        ? new Building("CentralStorage", { id: "0", at: [7.9, 1, 4], turns: -1 })
+        : new Building(industrial ? "StorageContainerMk2" : "StorageContainerMk1", { id: "0", at: [8, 1, 4], turns: 1 }),
+    belts = upwards(body.inputs).map((input, i) => new Belt([[0, input.at[1], 4], input], { id: String(1 + i), mark })),
+    buildings: Building[] = [body, ...belts];
+  for (const [i, output] of upwards(body.outputs).entries()) {
+    const id = String(buildings.length),
+      above = String(buildings.length + 1);
+    if (!withDepot || i < body.outputs.length - 1) {
+      buildings.push(new Belt([output, [16, output.at[1], 4]], { id, mark }));
+      continue;
+    }
+    // From the highest output of a container, it is 4 m to the input of what stands on it. Both ends of the lift look to them.
+    const ends = [body.id, above].map((to, k) => ({ name: `ConveyorAny${k}`, pipe: false, to: [to, k ? "Input0" : output.name] as [string, string] }));
+    buildings.push(
+      new Lift({ id, at: [14, output.at[1], 4], height: 4, turns: 2, mark, ends }),
+      new Building("CentralStorage", { id: above, at: [8, industrial ? ON_INDUSTRIAL : ON_TOP, 4], turns: 1 }),
+    );
+  }
+  buildings.push(...floorOf(16, 8));
   const name = key === DEPOT ? DEPOT_NAME : industrial ? INDUSTRIAL_NAME : STORAGE_NAME,
     factory = new Factory({ name, designer: [2, 1, 1 + Number(industrial) + Number(withDepot)], buildings }),
     piece = pieceOf(factory),
     // The library does not know how high these are.
     tall: Record<string, number> = { CentralStorage: 4.4, StorageContainerMk2: 8 },
-    top = Math.max(piece.max[1], ...buildings.map((b) => b.position[1] + (tall[b.type] ?? 0))),
-    raised = ([x, , z]: Source["piece"]["max"]): Source["piece"]["max"] => [x, top, z],
-    max = raised(piece.max),
-    tight = { ...piece.tight, max: raised(piece.tight.max) };
-  return { key, name, factory, piece: { ...piece, max, tight, ports: piece.ports.map((q) => (q.out ? q : { ...q, sink: true, stores: true })) } };
+    top = Math.max(piece.space.max[1], ...buildings.map((b) => b.position[1] + (tall[b.type] ?? 0))),
+    raised = ({ min, max: [x, , z] }: Source["piece"]["space"]): Source["piece"]["space"] => ({ min, max: [x, top, z] });
+  return {
+    key,
+    name,
+    factory,
+    piece: { ...piece, space: raised(piece.space), built: raised(piece.built), ports: piece.ports.map((q) => (q.out ? q : { ...q, sink: true, stores: true })) },
+  };
 }
 /** The container of a stack, with the lift to what is on it, or the uploader on it. All openings of the container are still there. */
 export function stackPart(key: typeof BELOW | typeof INDUSTRIAL_BELOW | typeof ONTOP): Source {
   const { factory, piece } = storageSource(key === INDUSTRIAL_BELOW ? INDUSTRIAL_STACK : STACK),
     { name, piece: own } = storageSource(key === BELOW ? STORAGE : key === ONTOP ? DEPOT : INDUSTRIAL),
+    space = { ...piece.space, max: piece.space.max.map((v, i) => (i === 1 ? v - ON_TOP : v)) as BuildingData["position"] },
     isTop = (b: BuildingData) => b.type === "CentralStorage",
     buildings = factory.buildings
       .filter((b) => isTop(b) === (key === ONTOP))
@@ -170,18 +140,19 @@ export function stackPart(key: typeof BELOW | typeof INDUSTRIAL_BELOW | typeof O
     factory: factory.with({ name, buildings }),
     piece:
       key !== ONTOP
-        ? { ...own, max: [own.max[0], key === BELOW ? ON_TOP : ON_INDUSTRIAL, own.max[2]] }
+        ? { ...own, space: { min: own.space.min, max: [own.space.max[0], key === BELOW ? ON_TOP : ON_INDUSTRIAL, own.space.max[2]] } }
         : {
             ...piece,
-            max: [piece.max[0], piece.max[1] - ON_TOP, piece.max[2]],
-            tight: { min: piece.min, max: [piece.max[0], piece.max[1] - ON_TOP, piece.max[2]] },
+            space,
+            built: space,
             ports: [],
-            slab: 0,
+            floorBelow: 0,
           },
   };
 }
 /** If this sink or this storage takes an item. */
-export const sinksIt = (s: Source, item: string) => isSink(s) && (takesParts(s.key) ? !Item.of(item).isFluid : Item.of(item).sinkPoints > 0);
+export const sinksIt = (s: Source, item: string) =>
+  isSink(s) && (isElevator(s.key) ? neededOf(s.key, item) > 0 : takesParts(s.key) ? !Item.of(item).isFluid : Item.of(item).sinkPoints > 0);
 
 /** The items that come to a sink, each one once. */
 export const sunkAt = (plan: Plan, id: string) => [...new Set(plan.links.filter((l) => l.to === id).map((l) => l.item))];
@@ -299,12 +270,12 @@ export function asksOf(plan: Plan, p: Place): Record<string, number> | undefined
     asks = Object.keys(all).length ? all : undefined;
   // It can't ask for more than it uploads.
   if (source === DEPOT && asks) return shareOf(asks, uploadOf(plan));
-  if (p.minutes && isElevator(source)) {
-    const parts = needsOf(source).filter(([i]) => !asks?.[i] && isJoined(plan, p, i));
-    return parts.length ? { ...asks, ...Object.fromEntries(parts.map(([i, count]) => [i, count / p.minutes!])) } : asks;
+  if (minutes && isElevator(source)) {
+    const parts = needsOf(source).filter(([i]) => !p.asks?.[i] && isJoined(plan, p, i));
+    return parts.length ? { ...asks, ...Object.fromEntries(parts.map(([i, count]) => [i, count / minutes])) } : asks;
   }
   if (!points) return asks;
-  const free = sunkAt(plan, id).filter((i) => !asks?.[i] && Item.of(i).sinkPoints > 0),
+  const free = sunkAt(plan, id).filter((i) => !p.asks?.[i] && Item.of(i).sinkPoints > 0),
     rest = points - Object.entries(asks ?? {}).reduce((sum, [i, rate]) => sum + rate * Item.of(i).sinkPoints, 0),
     each = rest / free.reduce((sum, i) => sum + Item.of(i).sinkPoints, 0);
   return rest > 1e-6 && free.length ? { ...asks, ...Object.fromEntries(free.map((i) => [i, each])) } : asks;

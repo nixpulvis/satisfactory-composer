@@ -1,10 +1,10 @@
 // A resource well: a pressurizer in the middle, and an extractor on each of its sub-nodes. All extractors have the clock speed of the pressurizer,
 // which has all of the power. The places of the sub-nodes are different for each well of the game, thus here they stand in a row. A large well
 // makes more than one pipe can carry, and has more pipes then.
-import type { BuildingData } from "satisfactory-engine/blueprint";
-import { Extractor, Factory, Pipe, Stack, type Gate } from "satisfactory-engine/factory";
-import type { Purity } from "satisfactory-engine/plan";
-import { stackable, type Piece, type Port } from "./keyed.ts";
+import { Building, Extractor, Factory, Machine, Pipe, PowerLine, Stack, type BuildingPort, type Gate } from "satisfactory-engine/factory";
+import { Item, type Purity } from "satisfactory-engine/plan";
+import { facing, floorOf, openingAt } from "./blocks.ts";
+import { type Piece, type Port } from "./keyed.ts";
 import type { Vec3 } from "./router.ts";
 
 export const PRESSURIZER = "FrackingSmasher";
@@ -43,7 +43,7 @@ export function pipesFor(nodes: Nodes, speed: number): number[] {
   for (const rate of ratesIn(nodes)) {
     if (rate * speed > left + 1e-6) {
       list.push(0);
-      left = PIPES.at(-1)!;
+      left = Pipe.speeds.at(-1)!;
     }
     list[list.length - 1]++;
     left -= rate * speed;
@@ -63,32 +63,15 @@ export function wellFactory(
   name: string,
   item: string,
   nodes: Nodes,
-  [W, , L]: Vec3,
+  [W, L]: Vec3,
   { pipes, speed = 0, back = false }: { pipes?: number[]; speed?: number; back?: boolean } = {},
 ): Factory {
-  const buildings: BuildingData[] = [],
-    add = (type: string, position: Vec3, more: Partial<BuildingData> = {}) => {
-      const b: BuildingData = { id: type + " " + buildings.length, type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more };
-      buildings.push(b);
-      return b;
-    },
-    join = (a: BuildingData, end: string, b: BuildingData, other: string) => {
-      (a.ends ??= []).push({ name: end, pipe: true, to: [b.id, other] });
-      (b.ends ??= []).push({ name: other, pipe: true, to: [a.id, end] });
-    },
-    /** A pipe in the direction of the fluid. */
-    pipe = (from: [number, number], to: [number, number], rate: number) =>
-      add(speed && Pipe.markFor(rate * speed) !== 1 ? "PipelineMK2" : "Pipeline", [from[0], Y, from[1]], {
-        path: [
-          [0, 0, 0],
-          [to[0] - from[0], 0, to[1] - from[1]],
-        ],
-      }),
-    [START, END] = ["PipelineConnection0", "PipelineConnection1"];
-  for (let x = 4; x < W; x += 8) for (let z = 4; z < L; z += 8) add("Foundation_8x1_01", [x, 0.5, z]);
-  const well = add(PRESSURIZER, [W / 2, 1, MIDDLE]);
-  add("PowerLine", [0, 0, 0], { wire: [add("PowerPoleMk1", [W / 2 + 11, 1, 3]).id, well.id] });
-  const all = purities(nodes),
+  const /** A pipe in the direction of the fluid. */
+    pipe = (from: BuildingPort, to: BuildingPort | Vec3, rate: number) => new Pipe([from, to], { mark: speed ? Pipe.markFor(rate * speed) || Pipe.speeds.length : 1 }),
+    well = new Machine(PRESSURIZER, { at: [W / 2, 1, MIDDLE] }),
+    pole = new Building("PowerPoleMk1", { at: [W / 2 + 11, 1, 3] }),
+    buildings: Building[] = [...floorOf(W, L), well, pole, new PowerLine(pole, well)],
+    all = purities(nodes),
     rates = ratesIn(nodes),
     way = back ? -1 : 1,
     exit = back ? 0 : W;
@@ -98,22 +81,20 @@ export function wellFactory(
       own = Array.from({ length: count }, (_, k) => first + k);
     first += count;
     if (back) own.reverse();
-    let sum = 0,
-      last: BuildingData | undefined;
+    const at = own.map((n) => W / 2 + (n - (all.length - 1) / 2) * STEP),
+      joints = at.map((x) => new Building("PipelineJunction_Cross", { at: [x, Y, z] }));
+    let sum = 0;
     for (const [k, n] of own.entries()) {
-      const at = (q: number) => W / 2 + (q - (all.length - 1) / 2) * STEP,
-        x = at(n),
-        extractor = add(EXTRACTOR, [x, 1, ROW], { item, purity: all[n] }),
-        out = pipe([x, ROW + 2], [x, z - 1], rates[n]),
-        joint = add("PipelineJunction_Cross", [x, Y, z]);
+      const extractor = new Extractor(EXTRACTOR, { at: [at[k], 1, ROW], item: Item.of(item), purity: all[n] }),
+        next = joints[k + 1];
       sum += rates[n];
-      join(extractor, "FGPipeConnectionFactory", out, START);
-      join(out, END, joint, "Connection0");
-      if (last) join(last, END, joint, "Connection1");
-      last = pipe([x + way, z], [k < own.length - 1 ? at(own[k + 1]) - way : exit, z], sum);
-      join(joint, "Connection2", last, START);
+      buildings.push(
+        extractor,
+        joints[k],
+        pipe(openingAt(extractor, "FGPipeConnectionFactory", [at[k], Y, ROW + 2], [0, 0, 1], true), facing(joints[k], [0, 0, -1]), rates[n]),
+        pipe(facing(joints[k], [way, 0, 0]), next ? facing(next, [-way, 0, 0]) : [exit, Y, z], sum),
+      );
     }
-    last!.ends!.push({ name: END, pipe: true });
   }
   return new Factory({ name, designer: [W / 8, L / 8, 3], buildings });
 }
@@ -130,7 +111,7 @@ export class WellStack extends Stack<Port> {
     shares: number[],
     { copies, at, turns, back }: Pick<ConstructorParameters<typeof Stack>[1], "copies" | "at" | "turns"> & { back: boolean },
   ) {
-    super(stackable(piece), { copies, at, turns, back, rows: Math.max(1, copies), floors: 1, most: { [piece.ports[0].id]: 1 } });
+    super(piece, { copies, at, turns, back, rows: Math.max(1, copies), floors: 1, most: { [piece.ports[0].id]: 1 } });
     this.pipes = pipes;
     this.shares = shares;
     this.wells = Math.max(1, copies);

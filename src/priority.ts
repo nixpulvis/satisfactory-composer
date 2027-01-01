@@ -1,6 +1,6 @@
 // A Priority Merger of the person. Each of its three inputs has a priority. What it passes on comes from the input with the highest one, and the others
 // bring only what is missing. Inputs with the same priority share, as those of a merger do.
-import type { Factory } from "satisfactory-engine/factory";
+import { PriorityMerger, type Factory } from "satisfactory-engine/factory";
 import { Item } from "satisfactory-engine/plan";
 import { allBeltsAt, beltsAt, junctionSource, sidesOf } from "./junctions.ts";
 import { mainItem, toSink, type Belt, type Joint, type Place, type Plan, type Source, type Sources } from "./plan.ts";
@@ -68,13 +68,14 @@ export function lowInputs(places: Place[], links: Joint[]): string[][] {
     });
 }
 /** The blueprint with the priorities, which the model shows as lines at the inputs. */
-export const withPriorities = (factory: Factory, all: Priorities = {}) =>
-  factory.with({
+export const withPriorities = (factory: Factory, all: Priorities = {}) => {
+  const [left, center, right] = ([all.left, all.center, all.right] as const).map((n = 0) => (["low", "medium", "high"] as const)[n]);
+  return factory.with({
     buildings: factory.buildings.map((b) =>
-      // The game counts them from Input1 to Input3.
-      b.type !== "ConveyorAttachmentMergerPriority" ? b : { ...b, priorities: [all.center ?? 0, all.right ?? 0, all.left ?? 0] },
+      b instanceof PriorityMerger ? new PriorityMerger({ id: b.id, at: b.position, rotation: b.rotation, ends: b.ends, left, center, right }) : b,
     ),
   });
+};
 /**
  * The mergers where something that a machine only has left beside its product comes in together with what others make for this place. If the others fill
  * the belt, it has to wait, and then its machine stops. first has the connections that should go in first.

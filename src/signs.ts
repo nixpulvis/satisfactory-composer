@@ -13,21 +13,21 @@ export const symbolOf = (sign: Sign) => SIGNS.find((q) => q.sign === sign)!.mark
 export const isSign = (v: unknown): v is Sign => SIGNS.some((q) => q.sign === v);
 
 /** A number with a sign. One for an item has that after its name, such as "asks Desc_IronIngot". in and out are the rates of an outpost. */
-export type Key = "goal" | "limit" | "clock" | "points" | "minutes" | `${"asks" | "fills" | "in" | "out"} ${string}`;
-/** What the numbers mean if the person chose no sign. goal, in and out are not here: what they mean depends on what is connected (usualSign in plan.ts). */
+export type Key = "output" | "limit" | "clock" | "points" | "minutes" | `${"asks" | "fills" | "in" | "out"} ${string}`;
+/** What the numbers mean if the person chose no sign. output, in and out are not here: what they mean depends on what is connected (usualSign in plan.ts). */
 const USUAL: Record<string, Sign> = { limit: "=", clock: "<", points: "=", minutes: "=", asks: "=", fills: ">" };
 type Signed = Partial<Place> | Partial<Outpost>;
 /** If the person set the number. */
 function isSet(q: Partial<Place> & Partial<Outpost>, key: Key): boolean {
   const [name, item] = key.split(/ (.*)/);
-  if (name === "goal") return !!q.goal && !q.goal.auto;
+  if (name === "output") return !!q.output && !q.output.auto;
   if (name === "asks" || name === "fills") return q[name]?.[item] !== undefined;
   if (name === "in" || name === "out") return q.rates?.[name]?.[item] !== undefined;
   return q[name as "limit"] !== undefined;
 }
 /** The sign that the person chose for a number. */
 export const ownSign = (q: Signed, key: Key): Sign | undefined => (isSet(q, key) ? q.signs?.[key] : undefined);
-export const signOf = (q: Signed, key: Exclude<Key, "goal" | `${"in" | "out"} ${string}`>): Sign => ownSign(q, key) ?? USUAL[key.split(" ")[0]];
+export const signOf = (q: Signed, key: Exclude<Key, "output" | `${"in" | "out"} ${string}`>): Sign => ownSign(q, key) ?? USUAL[key.split(" ")[0]];
 /** Choose a sign, or forget it. */
 export function setSign(q: Signed, key: Key, sign?: Sign) {
   const rest = { ...q.signs };

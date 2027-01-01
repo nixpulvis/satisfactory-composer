@@ -48,7 +48,7 @@ for (const g of GUIDE.blueprints) {
     );
   check(!p.notes.some((n) => !/also needs it/.test(n)), `${name}: ${p.notes}`);
   check(
-    [0, 2].every((k) => Math.abs(p.min[k] + p.max[k]) <= 8 && Math.abs(p.min[k]) % 1 < 0.01),
+    [0, 2].every((k) => Math.abs(p.space.min[k] + p.space.max[k]) <= 8 && Math.abs(p.space.min[k]) % 1 < 0.01),
     `${name}: is not in the middle of its designer`,
   );
 }
@@ -89,7 +89,7 @@ for (const { id, name } of EXAMPLES) {
     copies = 4,
     stack = stackOf({ x: 0, y: 0, z: 0, turn: 0 }, s, copies),
     joins = stack.joins(lanesIn(s)),
-    touches = (port) => lanesIn(s).some((l) => l.port === port && l.next && Math.abs(Math.abs(l.next[0] - l.at[0]) - (s.piece.max[0] - s.piece.min[0])) < 0.1),
+    touches = (port) => lanesIn(s).some((l) => l.port === port && l.next && Math.abs(Math.abs(l.next[0] - l.at[0]) - (s.piece.space.max[0] - s.piece.space.min[0])) < 0.1),
     rate = (port) => Math.abs(s.piece.net[port.items[0]] ?? 0);
   // The marks in the file tell which item each opening is for, thus one copy alone has nothing to upgrade.
   check(!lanesIn(s).some((l) => changesFor(s, l, 1, rate(l.port)).parts.some((q) => !q.down)), `${name}: one copy alone has belts that are too slow`);
@@ -110,7 +110,7 @@ for (const { id, name } of EXAMPLES) {
     const own = joins.filter((j) => j.port === port);
     check(own.length === copies - 1 || touches(port), `${name}: ${port.items.map((i) => Item.of(i).name)} ${port.out ? "out" : "in"} is not joined in a row`);
     const lane = lanesIn(s).find((l) => l.port === port),
-      need = markFor(rate(port) * copies, port.pipe);
+      need = (port.pipe ? Pipe : Belt).markFor(rate(port) * copies);
     if (!need || !lane.lines.size) continue;
     // The copy at the opening of the row has everything, and the one at the other end only its own.
     const at = [0, copies - 1].sort((a, b) => stack.carries(port, b) - stack.carries(port, a)),
@@ -291,7 +291,7 @@ for (const { id, name } of EXAMPLES) {
       piece = pieceOf(other),
       inputs = (p, way) => p.ports.filter((q) => !q.out && !q.pipe).map((q) => [q.at[0] * way, q.at[1], q.at[2], ...[...q.items].sort()].join()).sort().join(" "); // prettier-ignore
     check(
-      near(s.piece.min[0], -s.piece.max[0]) ? inputs(piece, -1) === inputs(s.piece, 1) : piece.ports.length === s.piece.ports.length,
+      near(s.piece.space.min[0], -s.piece.space.max[0]) ? inputs(piece, -1) === inputs(s.piece, 1) : piece.ports.length === s.piece.ports.length,
       `${name}: the turned inputs are not at the other end`,
     );
     check(JSON.stringify(piece.net) === JSON.stringify(s.piece.net), `${name}: another rate with turned inputs`);
@@ -611,7 +611,10 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
 {
   const id = "steel-ingot",
     source = { key: id, name: "Foundry", factory: exampleFactory(id), piece: pieceOf(exampleFactory(id)) },
-    { tight, min, max } = source.piece,
+    {
+      built: tight,
+      space: { min, max },
+    } = source.piece,
     deep = tight.max[2] - tight.min[2],
     warns = (by) =>
       work({ places: [0, by].map((z, i) => ({ id: "p" + i, source: id, x: 0, y: 0, z, turn: 0, limit: 1 })), links: [] }, new Map([[id, source]])).problems.some((q) =>
@@ -707,7 +710,11 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
   check(recipes.length === wanted.length && MACHINES[0].name === "Smelter", `machines: ${recipes.length} of ${wanted.length} recipes`);
   for (const recipe of recipes) {
     const s = machineSource(machineKey(recipe)),
-      { net, ports, min, max } = s.piece,
+      {
+        net,
+        ports,
+        space: { min, max },
+      } = s.piece,
       r = RECIPES[recipe];
     check(recipeOf(s.key) === recipe, `${s.name}: the key ${s.key}`);
     for (const [item, n, sign] of [...r.in.map((q) => [...q, -1]), ...r.out.map((q) => [...q, 1])]) {
@@ -1115,9 +1122,9 @@ for (const [key, openings, high, depots, lifts] of [
   const { name, factory, piece } = storageSource(key),
     count = (type) => factory.buildings.filter((b) => b.type.startsWith(type)).length,
     at = (type) => factory.buildings.find((b) => b.type.startsWith(type))?.position;
-  check(piece.ports.length === openings && piece.min.join() === "0,0,0" && piece.max[0] % 8 === 0 && piece.max[2] % 8 === 0, `${name}: its opening and its size`);
+  check(piece.ports.length === openings && piece.space.min.join() === "0,0,0" && piece.space.max[0] % 8 === 0 && piece.space.max[2] % 8 === 0, `${name}: its opening and its size`);
   check(!piece.notes.length && !factory.analysis.clashes.length, `${name}: clashes`);
   check(count("StorageContainer") === Number(high > 0) && count("CentralStorage") === depots && count("ConveyorLift") === lifts, `${name}: its buildings`);
-  if (depots) check(at("CentralStorage")[1] === 1 + high && piece.max[1] > at("CentralStorage")[1] + 4, `${name}: where the depot is`);
+  if (depots) check(at("CentralStorage")[1] === 1 + high && piece.space.max[1] > at("CentralStorage")[1] + 4, `${name}: where the depot is`);
 }
 finish(`${EXAMPLES.length} blueprints and ${GUIDE.designs.length} designs agree with the guide`);

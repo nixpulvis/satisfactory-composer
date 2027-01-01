@@ -281,7 +281,10 @@ carries("a loop", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: STORAGE 
     [below, above] = [stackPart(BELOW), stackPart(ONTOP)];
   check(below.factory.buildings.length + above.factory.buildings.length === all.length, "the two parts are the whole");
   const top = (b) => b.type === "CentralStorage";
-  check(above.factory.buildings[0].position[1] + ON_TOP === all.find(top).position[1] && above.piece.max[1] + ON_TOP === storageSource(STACK).piece.max[1], "the depot is on top");
+  check(
+    above.factory.buildings[0].position[1] + ON_TOP === all.find(top).position[1] && above.piece.space.max[1] + ON_TOP === storageSource(STACK).piece.space.max[1],
+    "the depot is on top",
+  );
   // With another connection, both stand on the ground.
   for (const [a, b, name] of [
     [p.places[0], d, "another one fills the depot"],
@@ -326,7 +329,7 @@ const COPPER = "Desc_CopperIngot",
   const top = (b) => b.type === "CentralStorage",
     all = storageSource("storage industrial depot").factory.buildings;
   check(
-    stackPart(INDUSTRIAL_BELOW).piece.max[1] === ON_INDUSTRIAL &&
+    stackPart(INDUSTRIAL_BELOW).piece.space.max[1] === ON_INDUSTRIAL &&
       all.find(top).position[1] === ON_INDUSTRIAL &&
       stackPart(INDUSTRIAL_BELOW).factory.buildings.length === all.length - 1,
     "the depot is on top of the industrial container",

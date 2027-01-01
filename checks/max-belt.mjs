@@ -3,7 +3,7 @@ import { pieceOf } from "../src/keyed.ts";
 import { Belt } from "satisfactory-engine/factory";
 import { Item } from "satisfactory-engine/plan";
 import { beltMark, mostOn } from "../src/belts.ts";
-import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
+import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
@@ -57,7 +57,7 @@ for (const [start, rate, belts] of [
           check(each * stack.carries(port, i) <= most + 0.1, `${name}: ${own.name} has too much on a row`);
         }
       check(
-        [...marksIn(own, stack, 0, () => 1e4, belt)].every(([id, mark]) => mark <= belt || own.blueprint.buildings.find((b) => b.id === id).type.startsWith("Pipe")),
+        [...marksIn(own, stack, 0, () => 1e4, belt)].every(([id, mark]) => mark <= belt || own.factory.buildings.find((b) => b.id === id).type.startsWith("Pipe")),
         `${name}: a belt is faster than Mk.${belt}`,
       );
     }
@@ -89,5 +89,5 @@ for (const [start, rate, belts] of [
   const read = (belt) => readPlan(JSON.stringify({ composer: 1, places: [], links: [], belt })).belt;
   check(read(3) === 3 && [0, 7, 2.5, "3x", null].every((v) => read(v) === undefined), "max belt: a saved plan");
 }
-check(BELTS.length === 6, "max belt: all belts of the game");
+check(Belt.speeds.length === 6, "max belt: all belts of the game");
 finish("No belt is faster than the one that the person set.");

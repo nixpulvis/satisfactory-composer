@@ -1,8 +1,9 @@
 // The start of a factory: a miner on a node, an oil well, a water pump or a resource well (wells.ts). The game does not permit these in a blueprint, thus Composer has
 // its own. One copy is one node. The copies stand in a row, and one belt or pipe takes everything to the end of the row.
 import { kindOf, type BuildingData } from "satisfactory-engine/blueprint";
-import { Extractor, Factory, Line, Machine, Belt, Pipe } from "satisfactory-engine/factory";
-import { Item, type Purity } from "satisfactory-engine/plan";
+import { Belt, Building, Extractor, Factory, Line, Machine, Merger, Pipe, PowerLine, type BuildingPort } from "satisfactory-engine/factory";
+import { Item, type ExtractorType, type Purity } from "satisfactory-engine/plan";
+import { facing, floorOf, openingAt } from "./blocks.ts";
 import { pieceOf } from "./keyed.ts";
 import type { Source } from "./plan";
 import { PRESSURIZER, USUAL, isNodes, nodesText, outletOf, sizeOfWell, wellFactory, type Nodes } from "./wells.ts";
@@ -58,9 +59,9 @@ function wellSource(key: string, { item, nodes }: Mine): Source {
     name = mineName({ item, nodes }),
     factory = wellFactory(name, item, nodes!, max),
     piece = pieceOf(factory),
-    min: Vec3 = [0, 0, 0],
+    space = { min: [0, 0, 0] as Vec3, max },
     [port] = piece.ports;
-  return { key, name, factory, piece: { ...piece, min, max, tight: { min, max }, ports: [{ ...port, id: "out", at: outletOf(max), most: PIPES.at(-1)! }] } };
+  return { key, name, factory, piece: { ...piece, space, built: space, ports: [{ ...port, id: "out", at: outletOf(max), most: Pipe.speeds.at(-1)! }] } };
 }
 
 export function mineSource(key: string): Source | undefined {
@@ -69,58 +70,37 @@ export function mineSource(key: string): Source | undefined {
   if (m.nodes) return wellSource(key, m);
   const pipe = !ORES.includes(m.item),
     // The size of the place, and the line where the belt or the pipe goes along the row.
-    [W, L, line] = { OilPump: [16, 24, 20], WaterPump: [24, 24, 21] }[m.machine] ?? [16, 32, 26],
+    [W, L, row] = { OilPump: [16, 24, 20], WaterPump: [24, 24, 21] }[m.machine] ?? [16, 32, 26],
     // The heights of the game: a belt is 1 m above the foundation, and a pipe 1.75 m.
     y = pipe ? 2.75 : 2,
-    buildings: BuildingData[] = [],
-    add = (type: string, position: [number, number, number], more: Partial<BuildingData> = {}) => {
-      const b: BuildingData = { id: type + " " + buildings.length, type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more };
-      buildings.push(b);
-      return b;
-    },
-    // A belt or a pipe between two points on the ground.
-    way = (from: [number, number], to: [number, number]) =>
-      add(pipe ? "Pipeline" : "ConveyorBeltMk4", [from[0], y, from[1]], {
-        path: [
-          [0, 0, 0],
-          [to[0] - from[0], 0, to[1] - from[1]],
-        ],
-      });
-  if (m.item !== WATER) for (let x = 4; x < W; x += 8) for (let z = 4; z < L; z += 8) add("Foundation_8x1_01", [x, 0.5, z]);
-  const miner = add(m.machine, [W / 2, 1, m.item === WATER ? 6 : 9], { item: m.item, purity: m.purity }),
-    out = way([W / 2, 17], [W / 2, line - (pipe ? 0 : 2)]),
-    joint = add(pipe ? "PipelineJunction_Cross" : "ConveyorAttachmentMerger", [W / 2, y, line]),
-    before = way([0, line], [W / 2 - (pipe ? 1 : 2), line]),
-    after = way([W / 2 + (pipe ? 1 : 2), line], [W, line]);
-  if (!pipe) add("PowerLine", [0, 0, 0], { wire: [add("PowerPoleMk1", [2, 1, 22]).id, miner.id] });
-  // Join them, as in a file of the game.
-  const end = (b: BuildingData, name: string, to?: [BuildingData, string]) => (b.ends ??= []).push({ name, pipe, ...(to && { to: [to[0].id, to[1]] as [string, string] }) }),
-    [a, z] = pipe ? ["PipelineConnection0", "PipelineConnection1"] : ["ConveyorAny0", "ConveyorAny1"],
-    into = pipe ? ["Connection0", "Connection1", "Connection2"] : ["Input1", "Input2", "Output1"];
-  end(miner, pipe ? "PipeOutput0" : "Output0", [out, a]);
-  end(out, a, [miner, pipe ? "PipeOutput0" : "Output0"]);
-  end(out, z, [joint, into[0]]);
-  end(joint, into[0], [out, z]);
-  end(before, a);
-  end(before, z, [joint, into[1]]);
-  end(joint, into[1], [before, z]);
-  end(joint, into[2], [after, a]);
-  end(after, a, [joint, into[2]]);
-  end(after, z);
-  const factory = new Factory({ name: mineName(m), designer: [W / 8, L / 8, 3], buildings }),
-    piece = pieceOf(factory);
+    // A belt or a pipe along the ground.
+    line = (id: string, ...ends: [Vec3 | BuildingPort, Vec3 | BuildingPort]) => (pipe ? new Pipe(ends, { id }) : new Belt(ends, { id, mark: 4 })),
+    miner = new Extractor(m.machine as ExtractorType, { at: [W / 2, 1, m.item === WATER ? 6 : 9], turns: m.item === WATER ? 2 : 0, item: Item.of(m.item), purity: m.purity }),
+    joint = pipe ? new Building("PipelineJunction_Cross", { at: [W / 2, y, row] }) : new Merger({ at: [W / 2, y, row] }),
+    pole = new Building("PowerPoleMk1", { at: [2, 1, 22] }),
+    buildings = [
+      ...(m.item === WATER ? [] : floorOf(W, L)),
+      miner,
+      joint,
+      line("miner", miner.outputs[0] ?? openingAt(miner, pipe ? "PipeOutput0" : "Output0", [W / 2, y, 17], [0, 0, 1], pipe), facing(joint, [0, 0, -1])),
+      line("before", [0, y, row], facing(joint, [-1, 0, 0])),
+      line("after", facing(joint, [1, 0, 0]), [W, y, row]),
+      ...(pipe ? [] : [pole, new PowerLine(pole, miner)]),
+    ],
+    factory = new Factory({ name: mineName(m), designer: [W / 8, L / 8, 3], buildings }),
+    piece = pieceOf(factory),
+    space = { min: [0, 0, 0] as Vec3, max: [W, 20, L] as Vec3 };
   return {
     key,
     name: factory.name,
     factory,
     piece: {
       ...piece,
-      min: [0, 0, 0],
-      max: [W, 20, L],
       // The miner or the pump takes all of it.
-      tight: { min: [0, 0, 0], max: [W, 20, L] },
+      space,
+      built: space,
       // Only the end of the row is free. The belt gets the level that it needs.
-      ports: piece.ports.filter((p) => p.out && p.at[0] > W / 2).map((p) => ({ ...p, id: "out", most: (pipe ? PIPES : BELTS).at(-1)! })),
+      ports: piece.ports.filter((p) => p.out && p.at[0] > W / 2).map((p) => ({ ...p, id: "out", most: (pipe ? Pipe : Belt).speeds.at(-1)! })),
     },
   };
 }
@@ -129,7 +109,7 @@ export function mineSource(key: string): Source | undefined {
 export function withoutLoneMergers(buildings: BuildingData[]): BuildingData[] {
   let list = buildings;
   for (const joint of buildings.filter((b) => b.type === "ConveyorAttachmentMerger")) {
-    const at = (way: RegExp) => (joint.ends ?? []).filter((e) => way.test(e.name)).flatMap((e) => list.filter((b) => b.id === e.to?.[0])),
+    const at = (way: RegExp) => list.filter((b) => b.ends?.some(({ to }) => to?.[0] === joint.id && way.test(to[1]))),
       [into, out] = [at(/^Input/), at(/^Output/)];
     if (into.length !== 1 || out.length !== 1) continue;
     const [a, b] = [into[0], out[0]],

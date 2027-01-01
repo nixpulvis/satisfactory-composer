@@ -43,10 +43,10 @@ for (const nodes of [
       const s = mineSource(wellKey(GAS, nodes)),
         pipes = pipesFor(nodes, speed),
         name = `well ${nodes} at ${speed}${back ? ", back" : ""}`,
-        shape = wellFactory(s.name, GAS, nodes, s.piece.max, { pipes, speed, back }),
+        shape = wellFactory(s.name, GAS, nodes, s.piece.space.max, { pipes, speed, back }),
         p = { id: "a", source: s.key, x: 0, y: 0, z: 0, turn: 0, back, pipes },
         gates = stackOf(p, s, 2).gates(s.piece.ports[0]),
-        open = shape.buildings.filter((b) => b.ends?.some((e) => !e.to));
+        open = shape.buildings.filter((b) => b.path && b.ends?.some((e) => !e.to));
       check(pipes.reduce((a, b) => a + b, 0) === nodes.reduce((a, b) => a + b, 0), `${name}: pipes ${pipes}`);
       check(gates.length === 2 * pipes.length && open.length === pipes.length, `${name}: ${gates.length} openings, ${open.length} pipes`);
       check(
@@ -58,7 +58,7 @@ for (const nodes of [
       );
       for (const g of gates) check(g.copies * s.piece.net[GAS] * speed <= 600.01, `${name}: ${g.copies * s.piece.net[GAS] * speed} in one pipe`);
       // The openings of the first copy are where its pipes end.
-      const [W, , L] = s.piece.max;
+      const [W, , L] = s.piece.space.max;
       for (const [i, b] of open.entries()) {
         const at = b.position.map((v, k) => v + b.path.at(-1)[k]),
           g = gates[i].at;

@@ -29,7 +29,7 @@ const same = (a, b, text) => check(JSON.stringify(a) === JSON.stringify(b), `${t
   }
 }
 // In older plans, the output is the goal.
-same(readPlan(text({ places: [place("a", { goal: { item: "Desc_Wire", rate: 30 } })] })).places[0], { ...place("a"), output: { item: "Desc_Wire", rate: 30 } }, "a plan with a goal"); // prettier-ignore
+same(readPlan(text({ places: [place("a", { goal: { item: "Desc_Wire", rate: 30 }, signs: { goal: "<" } })] })).places[0], { ...place("a"), signs: { output: "<" }, output: { item: "Desc_Wire", rate: 30 } }, "a plan with a goal"); // prettier-ignore
 // In older plans, all outposts have the step of the factory.
 for (const spread of [undefined, 4]) same(readPlan(text({ places: [], outposts: [{ id: "o", name: "O" }], spread })).outposts[0].spread, spread ?? 2, "the step of an old outpost");
 // Bad values go, and the rest stays.
@@ -92,13 +92,13 @@ for (const spread of [undefined, 4]) same(readPlan(text({ places: [], outposts: 
 }
 // The buildings of a mine take all of its space, thus the page sees when something stands in it.
 for (const i of RAW) {
-  const { min, max, tight } = mineSource(mineKey(i)).piece;
-  same([tight.min, tight.max], [min, max], `the space of ${i}`);
+  const { space, built } = mineSource(mineKey(i)).piece;
+  same(built, space, `the space of ${i}`);
 }
 // Two blueprints can share a foundation. One that gets larger moves only what is in its way.
 {
   const own = machineSource(machineKey(usualRecipe("Desc_IronIngot"))),
-    small = { ...own, key: "small", piece: { ...own.piece, min: [-8, 0, -8], max: [8, 8, 8], tight: { min: [-6, 0, -6], max: [6, 8, 6] } } },
+    small = { ...own, key: "small", piece: { ...own.piece, space: { min: [-8, 0, -8], max: [8, 8, 8] }, built: { min: [-6, 0, -6], max: [6, 8, 6] } } },
     sources = new Map([
       ["small", small],
       [own.key, own],
@@ -117,7 +117,7 @@ for (const i of RAW) {
 {
   // One that gets larger to the other side still shares its foundation.
   const one = machineSource(machineKey(usualRecipe("Desc_IronIngot"))),
-    small = { ...one, key: "small", piece: { ...one.piece, min: [-8, 0, -8], max: [8, 8, 8], tight: { min: [-6, 0, -6], max: [6, 8, 6] } } },
+    small = { ...one, key: "small", piece: { ...one.piece, space: { min: [-8, 0, -8], max: [8, 8, 8] }, built: { min: [-6, 0, -6], max: [6, 8, 6] } } },
     sources = new Map([["small", small]]),
     copies = (n) => ({ a: { copies: n, speed: 1 }, b: { copies: 1, speed: 1 } });
   for (const [k, by] of [

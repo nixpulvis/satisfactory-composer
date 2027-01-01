@@ -23,27 +23,19 @@ import {
   type Purity,
 } from "satisfactory-engine/plan";
 
-type Vec3 = FactoryPort["at"];
 type Rates = Record<string, number>;
 
 /** An opening of a blueprint. */
 export interface Port extends Omit<FactoryPort, "items"> {
   items: string[];
 }
-/** What a plan needs to know about a blueprint. */
-export interface Piece {
+/** What a plan needs to know about a blueprint. A stack of the library takes it too. */
+export interface Piece extends Required<Stackable<Port>> {
   /** Items per minute: above 0 is what it makes, and below 0 is what it needs. */
   net: Rates;
-  ports: Port[];
   machines: { recipe: string; count: number; clock: number }[];
   /** The power that its generators make, in MW. */
   production: number;
-  /** The corners of its space, and those of its buildings alone. */
-  min: Vec3;
-  max: Vec3;
-  tight: { min: Vec3; max: Vec3 };
-  /** The thickness of the floor that a person builds below it. */
-  slab: number;
   notes: string[];
 }
 const ratesOf = (rates: ReadonlyMap<Item, number>): Rates => Object.fromEntries([...rates].map(([item, rate]) => [item.key, rate]));
@@ -53,14 +45,11 @@ export const pieceOf = ({ analysis, ports, space, built, floorBelow }: Factory):
   ports: ports.map((port) => ({ ...port, items: port.items.map((item) => item.key) })),
   machines: analysis.machines.map(({ machine, count }) => ({ recipe: keyOf(machine), count, clock: machine.clock ?? 1 })),
   production: analysis.power.production,
-  ...space,
-  tight: built,
-  slab: floorBelow,
+  space,
+  built,
+  floorBelow,
   notes: analysis.notes,
 });
-/** The piece as a stack of the library takes it. */
-export const stackable = ({ ports, min, max, tight, slab }: Piece): Stackable<Port> => ({ ports, space: { min, max }, built: tight, floorBelow: slab });
-
 /** The belts and the pipes that go through a blueprint. */
 export interface Lane extends Omit<LibraryLane, "port"> {
   port: Port;
@@ -184,9 +173,9 @@ export class PlanNetwork {
     return {
       ...rest,
       nodes: Object.fromEntries(
-        Object.entries(nodes).map(([id, { output, open, stuck, limit, full }]): [string, LibraryOptions] => [
+        Object.entries(nodes).map(([id, { output, open, stuck, limit, least, size, full }]): [string, LibraryOptions] => [
           id,
-          { limit, full, output: output && keyed(output), open: open?.map(Item.of), stuck: stuck?.map(Item.of) },
+          { limit, least, size, full, output: output && keyed(output), open: open?.map(Item.of), stuck: stuck?.map(Item.of) },
         ]),
       ),
       caps: caps.map((cap): LibraryCap => ({ ...cap, rest: cap.rest?.map(keyed) })),

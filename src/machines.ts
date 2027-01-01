@@ -1,8 +1,9 @@
 // Single machines, to think a production line through before there is a blueprint for it. Each one stands on its own foundations. Its belts and
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
 import { kindOf, type BuildingData } from "satisfactory-engine/blueprint";
-import { Factory, Generator, Machine, Belt, Pipe } from "satisfactory-engine/factory";
+import { Belt, Building, Factory, Generator, Lift, Machine, Merger, Pipe, PowerLine, Splitter, type BuildingPort } from "satisfactory-engine/factory";
 import { Item, type GeneratorType, type MachineType } from "satisfactory-engine/plan";
+import { facing, floorOf, openingAt } from "./blocks.ts";
 import { RECIPES, burning, machineFor, pieceOf, type Port } from "./keyed.ts";
 import { RAW, withoutLoneMergers } from "./mines.ts";
 import type { Source } from "./plan";
@@ -144,24 +145,11 @@ export function machineSource(key: string): Source | undefined {
     L = Math.ceil((room[0] + room[1]) / 8) * 8,
     x0 = W / 2,
     z0 = Math.floor(room[0] + (L - room[0] - room[1]) / 2),
-    buildings: BuildingData[] = [],
-    add = (id: string, type: string, position: Vec3, more: Partial<BuildingData> = {}) => {
-      const b: BuildingData = { id, type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ends: [], ...more };
-      buildings.push(b);
-      return b;
-    },
-    join = (a: BuildingData, end: string, b: BuildingData, other: string, pipe: boolean) => {
-      a.ends!.push({ name: end, pipe, to: [b.id, other] });
-      b.ends!.push({ name: other, pipe, to: [a.id, end] });
-    },
+    body = machineFor(recipe, { id: "machine", at: [x0, FLOOR, z0], turns }),
+    // The pole is in the corner from which its line goes around the machine.
+    pole = new Building("PowerPoleMk1", { id: "pole", at: [machine === "Blender" ? 0.5 : W - 0.5, FLOOR, machine === "OilRefinery" || isGenerator(machine) ? L - 0.5 : 0.5] }),
+    buildings: Building[] = [...floorOf(W, L), body, pole, new PowerLine(pole, body, { id: "power" })],
     ports: Port[] = [];
-  for (let x = 4; x < W; x += 8) for (let z = 4; z < L; z += 8) add(`floor ${x} ${z}`, "Foundation_8x1_01", [x, 0.5, z]);
-  const body: BuildingData = machineFor(recipe, { id: "machine", at: [x0, FLOOR, z0], turns, ends: [] });
-  buildings.push(body);
-  // The pole is in the corner from which its line goes around the machine.
-  add("pole", "PowerPoleMk1", [machine === "Blender" ? 0.5 : W - 0.5, FLOOR, machine === "OilRefinery" || isGenerator(machine) ? L - 0.5 : 0.5]);
-  add("power", "PowerLine", [0, 0, 0], { wire: ["pole", "machine"], ends: undefined });
-
   sides.forEach((list, k) => {
     const out = !!k,
       // To the machine, away from the line.
@@ -171,62 +159,51 @@ export function machineSource(key: string): Source | undefined {
       const id = `${out ? "out" : "in"} ${item}`,
         x = x0 + at[0],
         opening = z0 + at[2],
-        [start, stop] = pipe ? ["PipelineConnection0", "PipelineConnection1"] : ["ConveyorAny0", "ConveyorAny1"],
-        /** A belt or a pipe, in the direction in which its items go. */
-        run = (part: string, a: Vec3, b: Vec3) => add(`${id} ${part}`, pipe ? "Pipeline" : "ConveyorBeltMk1", a, { path: [[0, 0, 0], b.map((v, i) => v - a[i]) as Vec3] }),
-        joint = add(`${id} joint`, pipe ? "PipelineJunction_Cross" : out ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter", [x, y, z]),
-        [left, right, side] = pipe ? ["Connection0", "Connection1", out ? "Connection3" : "Connection2"] : ["Input1", "Output1", out ? "Input3" : "Output2"],
-        before = run("before", [0, y, z], [x - 1, y, z]),
-        after = run("after", [x + 1, y, z], [W, y, z]);
-      before.ends!.push({ name: start, pipe });
-      join(before, stop, joint, left, pipe);
-      join(joint, right, after, start, pipe);
-      after.ends!.push({ name: stop, pipe });
-      /** From the line to the machine: each part with the names of its ends there. */
-      const parts: { b: BuildingData; near: string; far: string }[] = [],
-        level = (part: string, from: number, to: number, h: number) =>
-          parts.push(out ? { b: run(part, [x, h, to], [x, h, from]), near: stop, far: start } : { b: run(part, [x, h, from], [x, h, to]), near: start, far: stop }),
-        lift = opening - way * LIFT;
-      if (y === at[1]) level("side", z + way, opening, y);
+        lift = opening - way * LIFT,
+        add = <B extends Building>(b: B) => (buildings.push(b), b),
+        /** A belt or a pipe between two places, in the direction in which its items go. */
+        run = (part: string, from: Vec3 | BuildingPort, to: Vec3 | BuildingPort) => add(new (pipe ? Pipe : Belt)([from, to], { id: `${id} ${part}` })),
+        /** The same between the line and the machine. */
+        across = (part: string, near: Vec3 | BuildingPort, far: Vec3 | BuildingPort) => (out ? run(part, far, near) : run(part, near, far)),
+        place: Vec3 = [x, y, z],
+        joint = add(
+          pipe
+            ? new Building("PipelineJunction_Cross", { id: `${id} joint`, at: place })
+            : out
+              ? new Merger({ id: `${id} joint`, at: place })
+              : new Splitter({ id: `${id} joint`, at: place }),
+        ),
+        before = run("before", [0, y, z], facing(joint, [-1, 0, 0])),
+        after = run("after", facing(joint, [1, 0, 0]), [W, y, z]),
+        side = facing(joint, [0, 0, way]),
+        // Without its openings in the data, the place is a guess.
+        last = body.ports.find((p) => p.name === end) ?? openingAt(body, end, [x, at[1], opening], [0, 0, -way], pipe);
+      if (y === at[1]) across("side", side, last);
       else if (pipe) {
         // Pipes turn with junctions. These stand upright, with their arms up, down and to both sides.
-        const upright: BuildingData["rotation"] = [0, 0, Math.SQRT1_2, Math.SQRT1_2],
-          [toLine, toMachine] = out ? ["Connection2", "Connection3"] : ["Connection3", "Connection2"];
-        level("side", z + way, lift - way, y);
-        parts.push({ b: add(`${id} upper`, "PipelineJunction_Cross", [x, y, lift], { rotation: upright }), near: toLine, far: "Connection0" });
-        const [low, high]: Vec3[] = [
-          [x, at[1] + 1, lift],
-          [x, y - 1, lift],
-        ];
-        parts.push({ b: out ? run("drop", low, high) : run("drop", high, low), near: out ? stop : start, far: out ? start : stop });
-        parts.push({ b: add(`${id} lower`, "PipelineJunction_Cross", [x, at[1], lift], { rotation: upright }), near: "Connection1", far: toMachine });
-        level("last", lift + way, opening, at[1]);
+        const [upper, lower] = [y, at[1]].map((h, i) =>
+          add(new Building("PipelineJunction_Cross", { id: `${id} ${i ? "lower" : "upper"}`, at: [x, h, lift], rotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2] })),
+        );
+        across("side", side, facing(upper, [0, 0, -way]));
+        across("drop", facing(upper, [0, -1, 0]), facing(lower, [0, 1, 0]));
+        across("last", facing(lower, [0, 0, way]), last);
       } else {
-        level("side", z + way, lift, y);
-        const up = y - at[1];
-        // The start of the lift looks to -z, and its end to +z.
-        parts.push({
-          b: add(`${id} lift`, "ConveyorLiftMk1", [x, out ? at[1] : y, lift], {
-            rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2],
-            top: [0, out ? up : -up, 0],
-            topTurn: [0, 1, 0, 0],
-          }),
-          near: out ? stop : start,
-          far: out ? start : stop,
-        });
+        // The start of the lift looks to -z, and its end to +z. One of them looks to the machine.
+        const up = y - at[1],
+          joined = { name: out ? "ConveyorAny0" : "ConveyorAny1", pipe, to: [body.id, end] as [string, string] },
+          open = { name: out ? "ConveyorAny1" : "ConveyorAny0", pipe },
+          it = add(new Lift({ id: `${id} lift`, at: [x, out ? at[1] : y, lift], height: out ? up : -up, turns: 1, endTurns: 2, ends: out ? [joined, open] : [open, joined] }));
+        across("side", side, it.ports[out ? 1 : 0]);
       }
-      parts.forEach(({ b, near }, i) => (i ? join(parts[i - 1].b, parts[i - 1].far, b, near, pipe) : join(joint, side, b, near, pipe)));
-      const last = parts.at(-1)!;
-      join(last.b, last.far, body, end, pipe);
       // The items come in at the start of the row, and go out at its end. The belts get the level that they need.
       ports.push({
         id,
         out,
         pipe,
         at: [out ? W : 0, y, z],
-        end: [(out ? after : before).id, out ? stop : start],
+        end: [(out ? after : before).id, (pipe ? "PipelineConnection" : "ConveyorAny") + Number(out)],
         items: [item],
-        most: (pipe ? PIPES : BELTS).at(-1)!,
+        most: (pipe ? Pipe : Belt).speeds.at(-1)!,
         ...(!out && !pipe && { turns: true }),
       });
     }

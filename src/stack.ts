@@ -1,15 +1,19 @@
 // The copies of a place, as a stack of the library. A place without rows and floors is one row on the ground.
 import { Stack, type Belt, type Building, type Factory, type Gate, type Spot, type Stackable } from "satisfactory-engine/factory";
 import { Item, clashes } from "satisfactory-engine/plan";
-import { lanesAt, stackable, type Lane, type Port } from "./keyed.ts";
+import { lanesAt, type Lane, type Port } from "./keyed.ts";
 import { beltMark } from "./belts.ts";
 import { mineOf } from "./mines.ts";
 import { WellStack, pipesFor, sharesOf } from "./wells.ts";
 import type { Vec3 } from "./router.ts";
 import type { Place, Source } from "./plan.ts";
 
-export const sizeOf = ({ piece: { min, max } }: Source) => ({ w: max[0] - min[0], l: max[2] - min[2], h: max[1] - min[1] });
-export const canHaveRows = (s: Source) => Stack.canHaveRows(stackable(s.piece));
+export const sizeOf = ({
+  piece: {
+    space: { min, max },
+  },
+}: Source) => ({ w: max[0] - min[0], l: max[2] - min[2], h: max[1] - min[1] });
+export const canHaveRows = (s: Source) => Stack.canHaveRows(s.piece);
 /** The person can choose the rows and floors. A mine is a row of nodes, and has more rows only if one belt is not enough. */
 export const canStack = (s: Source) => !mineOf(s.key);
 
@@ -51,7 +55,7 @@ export function stackOf(p: Place, s: Source, copies: number) {
   const { rows = 1, floors = 1 } = (canStack(s) && p.stack) || {},
     least = Math.ceil(copies / longest(p)),
     size = canHaveRows(s) ? { rows: Math.max(rows, Math.ceil(least / floors)), floors } : { rows: 1, floors: Math.max(floors, least) };
-  return new (inFront(p, copies) ? FrontRow : Stack)(stackable(s.piece), {
+  return new (inFront(p, copies) ? FrontRow : Stack)(s.piece, {
     copies,
     ...size,
     most: p.most,
@@ -75,9 +79,6 @@ export const space = (p: Place, s: Source, copies: number) => stackOf(p, s, copi
 export const filled = (p: Place, s: Source, copies: number) => stackOf(p, s, copies).built;
 /** The place of an opening. out is the direction away from the blueprint. The opening of a stack is at the edge of its space. It is the first one, if there are more. */
 export const portAt = (p: Place, s: Source, port: Port, copies: number) => stackOf(p, s, copies).gate(port);
-
-/** The mark that a rate needs. If none is fast enough, it is the fastest one. */
-export const beltMark = (rate: number, fluid: boolean) => markFor(rate, fluid) || (fluid ? 2 : BELTS.length);
 
 const found = new WeakMap<Factory, Lane[]>();
 /** The belts and the pipes that go through a blueprint, which the copies of a row share. */
@@ -107,7 +108,9 @@ export function innerMarks(s: Source, itemAt: (port: Port) => string | undefined
     lanes = new Set(lanesIn(s).flatMap(({ lines }) => [...lines]));
   return new Map(
     s.factory.buildings.flatMap((b) =>
-      flows.get(b.id)?.perMinute && speed > 0 && !lanes.has(b.id) ? [[b.id, beltMark(Math.abs(flows.get(b.id)!.perMinute) * speed, b.type.startsWith("Pipeline"))] as const] : [],
+      flows.get(b.id)?.perMinute && speed > 0 && !lanes.has(b.id)
+        ? [[b.id, beltMark(Math.abs(flows.get(b.id)!.perMinute) * speed, b.type.startsWith("Pipeline"), max)] as const]
+        : [],
     ),
   );
 }

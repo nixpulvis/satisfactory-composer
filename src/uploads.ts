@@ -1,6 +1,9 @@
-// The Dimensional Depots: each one uploads only so much in a minute. What is more goes to the others that take what is left over, or it stays where it is.
+// The most that a sink or a storage takes of what is left over: what a Dimensional Depot uploads in a minute, and what the person set as at most. What
+// is more goes to the others that take what is left over, or it stays where it is.
+import { Item } from "satisfactory-engine/plan";
 import type { Solution } from "./keyed.ts";
-import { gatesIn, hasRate, timesThrough } from "./gates.ts";
+import { gatesIn, hasMost, timesThrough } from "./gates.ts";
+import { needsOf } from "./elevator.ts";
 import { isOpen } from "./outposts.ts";
 import { takesRest, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { signOf } from "./signs.ts";
@@ -23,8 +26,8 @@ function limitsAt(plan: Plan, p: Place, sent: (item: string) => number): Limit[]
     free = items.filter((i) => !p.asks?.[i]),
     limits: Limit[] = items.filter((i) => p.asks?.[i] && signOf(p, `asks ${i}`) !== ">").map((i) => ({ items: [i], most: p.asks![i] }));
   if (p.source === DEPOT) limits.push({ items, most: uploadOf(plan) });
-  if (p.points && signOf(p, "points") === "<") limits.push({ items, most: p.points, worth: sinkPoints });
-  if (p.minutes && signOf(p, "minutes") === ">") for (const [i, count] of phaseOf(p.source).needs) if (free.includes(i)) limits.push({ items: [i], most: count / p.minutes });
+  if (p.points && signOf(p, "points") === "<") limits.push({ items, most: p.points, worth: (i) => Item.of(i).sinkPoints });
+  if (p.minutes && signOf(p, "minutes") === ">") for (const [i, count] of needsOf(p.source)) if (free.includes(i)) limits.push({ items: [i], most: count / p.minutes });
   for (const [i, rate] of Object.entries(p.fills ?? {}))
     if (signOf(p, `fills ${i}`) !== ">" && isJoined(plan, p, i)) limits.push({ items: [i], most: rate + sent(i), strict: true });
   return limits;

@@ -45,7 +45,8 @@ function mendPlace(p: Record<string, unknown>) {
     brings: (v) => isRecord(v) && Object.values(v).every((ids) => Array.isArray(ids) && ids.every(isId)),
   };
   // Plans from before have another name for the output.
-  const kept = Object.entries("goal" in p ? { ...p, output: p.output ?? p.goal, goal: undefined } : p).filter(([k, v]) => v !== undefined && (!(k in good) || good[k](v))),
+  const signs = isRecord(p.signs) && "goal" in p.signs ? Object.fromEntries(Object.entries(p.signs).map(([k, v]) => [k === "goal" ? "output" : k, v])) : p.signs,
+    kept = Object.entries({ ...p, ...("goal" in p && { output: p.output ?? p.goal, goal: undefined }), signs }).filter(([k, v]) => v !== undefined && (!(k in good) || good[k](v))),
     turn = isNumber(p.turn) && Number.isInteger(p.turn) ? ((p.turn % 4) + 4) % 4 : 0;
   return {
     ...Object.fromEntries(kept),

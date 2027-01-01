@@ -31,5 +31,5 @@ export function missingSource(key: string, name: string, plans: Pick<Plan, "plac
     side.forEach((q, i) => (q.at = [out ? HALF : -HALF, 1, ((i + 1) / (side.length + 1) - 0.5) * 2 * HALF]));
   }
   const space = { min: [-HALF, 0, -HALF] as Vec3, max: [HALF, TALL, HALF] as Vec3 };
-  return { key, name, factory, missing: true, piece: { ...pieceOf(factory), ...space, tight: space, ports: [...ports.values()], notes: [] } };
+  return { key, name, factory, missing: true, piece: { ...pieceOf(factory), space, built: space, ports: [...ports.values()], notes: [] } };
 }

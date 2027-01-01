@@ -59,7 +59,7 @@ import { check, finish, looks, near, tidy } from "./looks.mjs";
             for (const key of [`${q.from} ${q.fromPort} ${q.fromGate}`, `${q.to} ${q.toPort} ${q.toGate}`])
               used.set(key, { item: l.item, flow: (used.get(key)?.flow ?? 0) + q.flow });
         }
-        for (const { item, flow } of used.values()) check(markFor(flow - 0.1, Item.of(item).isFluid), `${name}: ${flow} of ${Item.of(item).name} on one belt`);
+        for (const { item, flow } of used.values()) check((Item.of(item).isFluid ? Pipe : Belt).markFor(flow - 0.1), `${name}: ${flow} of ${Item.of(item).name} on one belt`);
         looks(plan, all, r, name, found);
       }
   }

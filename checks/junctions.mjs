@@ -177,7 +177,7 @@ work(plan({ m: { of: MERGER }, n: { of: MERGER } }, ["m > n", "n > m"]), sources
   check(JSON.stringify(again.t.rules) === JSON.stringify({ right: "overflow" }), `smart: for any item again: ${JSON.stringify(again.t.rules)}`);
   // The signs of the model.
   const [body] = withRules(junctionSource(SMART).factory, { left: ORE, right: "overflow" }).buildings;
-  check(body.rules.map((r) => `${r.output} ${r.rule} ${r.item ?? ""}`.trim()).join() === `Output3 item ${ORE},Output1 none,Output2 overflow`, "smart: the signs");
+  check([body.left.key, body.center, body.right].join() === `${ORE},none,overflow`, "smart: the signs");
 
   // The rest goes to a sink, with each item that comes in, also a later one.
   const rest = made(["t > x", `t > k of ${COPPER}`], { center: "undefined" });

@@ -1,8 +1,8 @@
 // A splitter or a merger that a person puts between others. In a plan it is a container that keeps nothing: what comes in goes on, and what can't go
 // on stays where it comes from. A merger has three inputs and one output, and a splitter has one input and three outputs.
-import type { BuildingData } from "satisfactory-engine/blueprint";
-import { Factory, Belt as ConveyorBelt } from "satisfactory-engine/factory";
+import { Belt as ConveyorBelt, Factory, Merger, PriorityMerger, SmartSplitter, Splitter } from "satisfactory-engine/factory";
 import { Item, number } from "satisfactory-engine/plan";
+import { floorOf } from "./blocks.ts";
 import { pieceOf } from "./keyed.ts";
 import { isOverflow, toSink, type Belt, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";
@@ -12,57 +12,20 @@ import { settle } from "./settle.ts";
 import { sideOf } from "./smart.ts";
 import type { Via } from "./through.ts";
 
-const NAMES: Record<string, string> = { [MERGER]: "Conveyor Merger", [SPLITTER]: "Conveyor Splitter", [SMART]: "Smart Splitter", [PRIORITY]: "Priority Merger" },
-  TYPES: Record<string, string> = {
-    [MERGER]: "ConveyorAttachmentMerger",
-    [SPLITTER]: "ConveyorAttachmentSplitter",
-    [SMART]: "ConveyorAttachmentSplitterSmart",
-    [PRIORITY]: "ConveyorAttachmentMergerPriority",
-  },
+const CLASSES = { [MERGER]: Merger, [SPLITTER]: Splitter, [SMART]: SmartSplitter, [PRIORITY]: PriorityMerger },
   /** The most belts at the side that has more than one. */
-  MOST = 3,
-  /** The sides of the building, in the order in which they get their belts: the back or the front first. */
-  SIDES: [out: string, into: string, x: number, z: number][] = [
-    ["Output1", "Input1", 1, 0],
-    ["Output2", "Input2", 0, 1],
-    ["Output3", "Input3", 0, -1],
-  ];
+  MOST = 3;
 
 /** The building in the middle of a foundation, with a belt from each opening to the edge. */
 export function junctionSource(key: string): Source {
-  const merges = isMerger(key),
-    buildings: BuildingData[] = [],
-    add = (type: string, position: BuildingData["position"], more: Partial<BuildingData> = {}) => {
-      const b: BuildingData = { id: String(buildings.length), type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more };
-      buildings.push(b);
-      return b;
-    },
-    body = add(TYPES[key], [4, 2, 4], { ends: [] }),
-    /** A belt between the edge and an opening. It begins where the items come from. */
-    belt = (name: string, x: number, z: number, out: boolean) => {
-      const near = [4 + x, 4 + z],
-        far = [4 + 4 * x, 4 + 4 * z],
-        [a, b] = out ? [near, far] : [far, near],
-        joined = { name: out ? "ConveyorAny0" : "ConveyorAny1", pipe: false, to: [body.id, name] as [string, string] },
-        open = { name: out ? "ConveyorAny1" : "ConveyorAny0", pipe: false },
-        it = add("ConveyorBeltMk" + ConveyorBelt.speeds.length, [a[0], 2, a[1]], {
-          path: [
-            [0, 0, 0],
-            [b[0] - a[0], 0, b[1] - a[1]],
-          ],
-          ends: out ? [joined, open] : [open, joined],
-        });
-      body.ends!.push({ name, pipe: false, to: [it.id, joined.name] });
-    };
-  if (merges) {
-    for (const [, name, x, z] of SIDES) belt(name, -x, z, false);
-    belt("Output1", 1, 0, true);
-  } else {
-    belt("Input1", -1, 0, false);
-    for (const [name, , x, z] of SIDES) belt(name, x, z, true);
-  }
-  add("Foundation_8x1_01", [4, 0.5, 4]);
-  const factory = new Factory({ name: NAMES[key], designer: [1, 1, 1], buildings }),
+  const body = new CLASSES[key as keyof typeof CLASSES]({ id: "0", at: [4, 2, 4] }),
+    belts = [body.inputs, body.outputs]
+      .flatMap((ports) => ports.sort((a, b) => a.name.localeCompare(b.name)))
+      .map((port, i) => {
+        const edge = port.way.map((v, k) => (k === 1 ? 2 : 4 + 4 * Math.round(v))) as [number, number, number];
+        return new ConveyorBelt(port.out ? [port, edge] : [edge, port], { id: String(i + 1), mark: ConveyorBelt.speeds.length });
+      }),
+    factory = new Factory({ name: body.name, designer: [1, 1, 1], buildings: [body, ...belts, ...floorOf(8, 8)] }),
     piece = pieceOf(factory);
   return { key, name: factory.name, factory, piece: { ...piece, ports: piece.ports.map(({ turns: _, ...q }) => (q.out ? q : { ...q, sink: true, stores: true })) } };
 }
@@ -95,7 +58,7 @@ export const allBeltsAt = (plan: Plan, p: Place) => group<Joint | Belt>(plan, p,
 /** Why a merger or a splitter has no opening for one more belt. */
 export function whyFull(plan: Plan, p: Place) {
   if (!isJunction(p.source) || p.source === SMART) return;
-  return allBeltsAt(plan, p).length > MOST ? `A ${NAMES[p.source]} has only three ${isMerger(p.source) ? "inputs" : "outputs"}. Add another one.` : undefined;
+  return allBeltsAt(plan, p).length > MOST ? `A ${junctionSource(p.source).name} has only three ${isMerger(p.source) ? "inputs" : "outputs"}. Add another one.` : undefined;
 }
 /** Give each belt an opening of its own. One that has a good one keeps it. */
 export function setSides(plan: Plan) {

@@ -45,7 +45,7 @@ function run(places, links, more = {}) {
 }
 const same = (what, now, wanted) => check(JSON.stringify(now) === JSON.stringify(wanted), `${what}: ${JSON.stringify(now)}, not ${JSON.stringify(wanted)}`),
   signs = (o) => ({ signs: o }),
-  goal = (rate, sign, item = ORE) => ({ goal: { item, rate }, ...(sign && signs({ goal: sign })) }),
+  output = (rate, sign, item = ORE) => ({ output: { item, rate }, ...(sign && signs({ output: sign })) }),
   LINE = [`m s ${ORE}`, `m c ${ORE}`],
   /** A mine with a smelter and a container. */
   mine = (m, s = { limit: 1 }, c = {}) => run({ m: [MINE, m], s: [SMELTER, s], c: [STORAGE, c] }, LINE),
@@ -59,10 +59,10 @@ for (const [what, m, on, standby] of [
   ["a clock of exactly 250%", { limit: 1, clock: 2.5, ...signs({ clock: "=" }) }, [30, 270], [0, 300]],
   ["a clock of exactly 50% without a count", { clock: 0.5, ...signs({ clock: "=" }) }, [30, 30], [0, 60]],
   ["a clock of at least 50%", { limit: 1, clock: 0.5, ...signs({ clock: ">" }) }, [30, 30], [0, 60]],
-  ["an output of at least 60", goal(60, ">"), [30, 30], [0, 60]],
-  ["an output of exactly 60", goal(60, "="), [30, 30], [0, 60]],
-  ["an output of at most 60", goal(60, "<"), [30, 0], [0, 60]],
-  ["an output without a sign", goal(60), [30, 30], [0, 60]],
+  ["an output of at least 60", output(60, ">"), [30, 30], [0, 60]],
+  ["an output of exactly 60", output(60, "="), [30, 30], [0, 60]],
+  ["an output of at most 60", output(60, "<"), [30, 0], [0, 60]],
+  ["an output without a sign", output(60), [30, 30], [0, 60]],
 ]) {
   const [a, b] = [mine(m), mine(m, off)];
   same(what, both(a), on);
@@ -70,22 +70,22 @@ for (const [what, m, on, standby] of [
   check(!a.unmet && !b.unmet, `${what}: ${a.unmet}${b.unmet}`);
 }
 // At least is less than what is needed.
-same("at least 60 where 90 is needed", both(mine(goal(60, ">"), { limit: 3, goal: { item: INGOT, rate: 90 } })), [90, 0]);
-same("at most 60 where 90 is needed", both(mine(goal(60, "<"), { limit: 3, goal: { item: INGOT, rate: 90 } })), [60, 0]);
-same("at least 25%, and the nodes go as fast as they must", mine({ limit: 1, clock: 0.25, ...signs({ clock: ">" }) }, { goal: { item: INGOT, rate: 240 } }).at("m"), "1 at 200%");
+same("at least 60 where 90 is needed", both(mine(output(60, ">"), { limit: 3, output: { item: INGOT, rate: 90 } })), [90, 0]);
+same("at most 60 where 90 is needed", both(mine(output(60, "<"), { limit: 3, output: { item: INGOT, rate: 90 } })), [60, 0]);
+same("at least 25%, and the nodes go as fast as they must", mine({ limit: 1, clock: 0.25, ...signs({ clock: ">" }) }, { output: { item: INGOT, rate: 240 } }).at("m"), "1 at 200%");
 // The end of a line without a number grows until a set number is in use, as it always did. Then nothing is left over.
 same("an end takes what the clock speed makes", both(mine({ limit: 1, clock: 1, ...signs({ clock: "=" }) }, {})), [120, 0]);
-same("an end takes what the output is at least", both(mine(goal(60, ">"), {})), [60, 0]);
+same("an end takes what the output is at least", both(mine(output(60, ">"), {})), [60, 0]);
 same("an end does not make a node faster", mine({ limit: 1, clock: 0.5, ...signs({ clock: ">" }) }, {}).at("m"), "1 at 50%");
 
 // The count is how many there are, and not how much they do.
-const count = (limit, sign, rate) => mine({ limit, ...signs({ limit: sign }) }, { goal: { item: INGOT, rate } }).at("m");
+const count = (limit, sign, rate) => mine({ limit, ...signs({ limit: sign }) }, { output: { item: INGOT, rate } }).at("m");
 same("exactly 4 nodes", count(4, "=", 60), "4 at 12.5%");
 same("at most 4 nodes", count(4, "<", 60), "1 at 50%");
 same("at least 4 nodes", count(4, ">", 60), "4 at 12.5%");
 same("at least 1 node", count(1, ">", 240), "2 at 100%");
-same("at most 1 node", mine({ limit: 1, clock: 1, ...signs({ limit: "<" }) }, { goal: { item: INGOT, rate: 240 } }).at("m"), "1 at 100%");
-same("as many nodes at exactly 50% as needed", mine({ clock: 0.5, ...signs({ clock: "=" }) }, { goal: { item: INGOT, rate: 130 } }).at("m"), "3 at 50%");
+same("at most 1 node", mine({ limit: 1, clock: 1, ...signs({ limit: "<" }) }, { output: { item: INGOT, rate: 240 } }).at("m"), "1 at 100%");
+same("as many nodes at exactly 50% as needed", mine({ clock: 0.5, ...signs({ clock: "=" }) }, { output: { item: INGOT, rate: 130 } }).at("m"), "3 at 50%");
 
 // What a container does with what is left over.
 const FULL = { limit: 1, clock: 1, ...signs({ clock: "=" }) },
@@ -164,9 +164,9 @@ for (const [sign, m, wanted] of [
   same("what comes in where only a container is", [undefined, "<", "=", ">"].map(all), [50, 50, 50, 50]); // prettier-ignore
 }
 // What can't be.
-same("a mine can't make 200", mine({ limit: 1, clock: 1, ...goal(200, ">") }).unmet, "m goal: Only 120/min is possible.");
-same("nothing takes the rest", run({ m: [MINE, goal(60, ">")], s: [SMELTER, { limit: 1 }] }, LINE.slice(0, 1)).unmet, "m goal: 30/min of Copper Ore has nowhere to go.");
-same("nothing is wrong with at most", run({ m: [MINE, goal(60, "<")], s: [SMELTER, { limit: 1 }] }, LINE.slice(0, 1)).unmet, "");
+same("a mine can't make 200", mine({ limit: 1, clock: 1, ...output(200, ">") }).unmet, "m output: Only 120/min is possible.");
+same("nothing takes the rest", run({ m: [MINE, output(60, ">")], s: [SMELTER, { limit: 1 }] }, LINE.slice(0, 1)).unmet, "m output: 30/min of Copper Ore has nowhere to go.");
+same("nothing is wrong with at most", run({ m: [MINE, output(60, "<")], s: [SMELTER, { limit: 1 }] }, LINE.slice(0, 1)).unmet, "");
 {
   // A merger and a splitter on the way change nothing.
   const f = run({ m: [MINE, FULL], j: [SPLITTER], s: [SMELTER, { limit: 1 }], c: [STORAGE] }, [`m j ${ORE}`, `j s ${ORE}`, `j c ${ORE}`]);
@@ -178,10 +178,10 @@ same("at most 1 node, and it must go faster", count(1, "<", 240), "1 at 200%");
 {
   const says = ({ r }) => [r.problems.map((q) => q.text), r.short.length];
   // Less than one copy at the end of a line is no problem with at most.
-  const f = run({ s: [SMELTER, goal(20, "<", INGOT)], c: [STORAGE] }, [`s c ${INGOT}`]);
+  const f = run({ s: [SMELTER, output(20, "<", INGOT)], c: [STORAGE] }, [`s c ${INGOT}`]);
   same("at most 20 from a smelter that can make 30", [f.to("c"), ...says(f)], [20, [], 0]);
   // At most is no reason to make a mine faster than usual.
-  const g = run({ m: [MINE, { limit: 1 }], s: [SMELTER, goal(200, "<", INGOT)] }, LINE.slice(0, 1));
+  const g = run({ m: [MINE, { limit: 1 }], s: [SMELTER, output(200, "<", INGOT)] }, LINE.slice(0, 1));
   same("at most 200, and a mine that makes 120", [g.at("m"), ...says(g)], ["1 at 100%", [], 0]);
   // An outpost on standby has nothing that could keep to its rates.
   const site = (way, item, sign) => ({ outposts: [{ id: "o", name: "Site", standby: true, rates: { [way]: { [item]: 50 } }, ...signs({ [`${way} ${item}`]: sign }) }] });
@@ -224,7 +224,7 @@ const pick = (list) => list[Math.floor(random() * list.length)],
   sign = () => pick(["<", "=", ">"]);
 function numbers(item, rates) {
   const q = { signs: {} };
-  if (maybe(0.35)) ((q.goal = { item, rate: pick(rates) }), (q.signs.goal = sign()));
+  if (maybe(0.35)) ((q.output = { item, rate: pick(rates) }), (q.signs.output = sign()));
   if (maybe(0.35)) ((q.limit = pick([1, 2, 4])), (q.signs.limit = sign()));
   if (maybe(0.35)) ((q.clock = pick([0.5, 0.8, 1, 1.5])), (q.signs.clock = sign()));
   return q;
@@ -282,7 +282,7 @@ for (let n = 0; n < COUNT; n++) {
         if (Math.abs(moved + rest - Math.abs(v) * r.runs[p.id]) > 0.02) faults.add(`${v > 0 ? "what it makes" : "what it needs"} is not what moves`);
       }
       if (Object.keys(net).length) {
-        const out = p.goal && !p.goal.auto ? [net[p.goal.item] * r.runs[p.id], p.goal.rate, p.signs?.goal] : undefined;
+        const out = p.output && !p.output.auto ? [net[p.output.item] * r.runs[p.id], p.output.rate, p.signs?.output] : undefined;
         if (out && out[2] !== ">" && !LESS(out[0], out[1])) faults.add("more than the output");
         if (out && out[2] !== "<" && !LESS(out[1], out[0]) && !says(p.id)) faults.add("less than the output, and it does not say so");
         if (p.limit && s("limit") !== ">" && copies > p.limit) faults.add("more than the count");

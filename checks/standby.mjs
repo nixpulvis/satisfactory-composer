@@ -50,7 +50,7 @@ function runs(name, p, wish, problem) {
   return r;
 }
 const off = { standby: true },
-  rate = (item, n) => ({ goal: { item, rate: n } });
+  rate = (item, n) => ({ output: { item, rate: n } });
 
 // One of two smelters: the other one does all of the work.
 const two = (more, end) => plan({ m: [MINE], a: [SMELTER, more], b: [SMELTER], c: [PLATES, end] }, ["m > a", "m > b", "a > c", "b > c"]);

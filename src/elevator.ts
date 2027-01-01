@@ -71,18 +71,18 @@ export function elevatorSource(key: string): Source {
     factory = new Factory({ name: ELEVATOR_NAME, designer: [SIZE / 8, SIZE / 8, 7], buildings: [elevator, ...belts, ...floor] }),
     piece = pieceOf(factory),
     // The library does not know how high it is.
-    raised = ([x, , z]: Source["piece"]["max"]): Source["piece"]["max"] => [x, 1 + HEIGHT, z];
+    raised = ({ min, max: [x, , z] }: Source["piece"]["space"]): Source["piece"]["space"] => ({ min, max: [x, 1 + HEIGHT, z] });
   return {
     key,
     name: ELEVATOR_NAME,
-    blueprint,
+    factory,
     piece: {
       ...piece,
-      max: raised(piece.max),
-      tight: { ...piece.tight, max: raised(piece.tight.max) },
+      space: raised(piece.space),
+      built: raised(piece.built),
       ports: piece.ports.map((q) => ({ ...q, sink: true, stores: true })),
     },
   };
 }
 /** Why it does not take an item. */
-export const whyNotInPhase = (key: string, item: string) => `Phase ${phaseNumber(key)} of the ${ELEVATOR_NAME} doesn't need ${itemName(item)}.`;
+export const whyNotInPhase = (key: string, item: string) => `Phase ${phaseNumber(key)} of the ${ELEVATOR_NAME} doesn't need ${Item.of(item).name}.`;
