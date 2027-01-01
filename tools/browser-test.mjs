@@ -2246,6 +2246,11 @@ await Promise.all([
     await press("Smelter", "l");
     await card("Smelter").locator(".name").click({ button: "right" });
     await page.locator("#clock").evaluate((e) => ((e.value = "100"), e.dispatchEvent(new Event("change"))));
+    // The card follows a moment after the field.
+    await card("Smelter")
+      .locator(".foot", { hasText: "of 100%" })
+      .waitFor({ timeout: 5000 })
+      .catch(() => {});
     check(`built: 100% is set: ${await foot("Smelter")}`, (await foot("Smelter")) === "3 × at 83.3% of 100%");
     await press("Smelter", "l");
     await swap();
