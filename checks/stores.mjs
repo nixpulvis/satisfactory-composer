@@ -189,12 +189,18 @@ for (let n = 0; n < COUNT; n++) {
         if (!u.lock) continue;
         const { copies, speed } = held.copies[u.id];
         if (copies && copies !== s.copies[u.id].copies) fault("a lock changes a count", `${u.id}: ${s.copies[u.id].copies} and then ${copies}`);
-        if (speed > u.clock * 1.0005 || (u.lock.clock && signOf({ clock: 1, signs: u.lock.signs }, "clock") === "<" && !near(u.clock, u.lock.clock)))
+        if (
+          (speed > u.clock * 1.0005 && signOf(u, "clock") !== ">") ||
+          (u.lock.clock && signOf({ clock: 1, signs: u.lock.signs }, "clock") === "<" && !near(u.clock, u.lock.clock))
+        )
           fault("a lock changes the clock speed that is available", `${u.id}: ${u.clock}, ${speed}`);
       }
       // It asks for nothing more, and nothing makes less. Where there is too little, the locked machines can share it in another way.
       const short = s.unmet.length > 0 || q.places.some((u) => u.fills && (q.links.some((l) => l.from === u.id) || r.problems.some((o) => o.place === u.id)));
-      if (!short) same(some === p.places ? "a lock on all changes something" : "a lock on an outpost changes something", q, held);
+      // They fill the containers at their full clock speed, thus some machines do more.
+      for (const u of short ? [] : q.places)
+        if (![STORAGE, INDUSTRIAL, DEPOT, SINK].includes(u.source) && held.runs[u.id] < (s.runs[u.id] ?? 0) * 0.9995 - 0.01)
+          fault("a lock makes a machine do less", `${u.id}: ${s.runs[u.id]} and then ${held.runs[u.id]}`);
       q.places.forEach(unlock);
       same("lock and unlock changes something", q);
       for (const u of [...q.places, ...own.places]) delete u.most;

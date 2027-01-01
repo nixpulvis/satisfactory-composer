@@ -261,8 +261,10 @@ function withSign(unit: HTMLElement, owners: (Place | Outpost)[], key: Key, sign
     // The numbers are the ones of now. Only those of the person show as set.
     input.value = owners.every((q) => isOwn(q, key)) ? input.value || (key === "goal" ? "" : input.placeholder) : "";
     input.disabled = true;
-    unit.classList.add("signed");
-    unit.append(el("span", { className: "sign" }, padlock()));
+    unit.classList.add("signed", "locked");
+    // The lock comes to the sign, and does not take its place.
+    const own = input.value && owners.length === 1 && "source" in owners[0] && key === "goal" ? usualOr(ownOf(owners[0]), key) : sign;
+    unit.append(el("span", { className: input.value ? "sign" : "sign unset" }, el("span", { ariaHidden: "true" }, own ? symbolOf(own) : "…"), padlock()));
     return unit;
   }
   const set = !!input.value,

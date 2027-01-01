@@ -374,16 +374,12 @@ function withoutPassers(plan: Plan, sources: Sources): { plan: Plan; sources: So
  */
 function asksWithoutLocks(plan: Plan, sources: Sources): Map<string, number> {
   if (!plan.places.some((p) => p.lock)) return new Map();
-  const open = plan.places.filter((p) => p.goal && (p.goal.auto || ownSign(p, "goal") === "<")),
-    // A locked machine that is the end of a line only now, for example because what it was for is on standby, makes what it made before.
-    late = open.filter((p) => p.lock && !p.lock.goal),
-    ends = open.filter((p) => !late.includes(p)),
-    enough = new Map(late.flatMap((p) => (p.lock!.run === undefined ? [] : [[p.id, p.lock!.run]])));
-  if (!ends.length) return enough;
+  const ends = plan.places.filter((p) => p.goal && (p.goal.auto || ownSign(p, "goal") === "<"));
+  if (!ends.length) return new Map();
   const free = { ...structuredClone(plan), places: structuredClone(plan.places).map(ownOf) };
   giveWork(free, sources);
   const { runs } = work(free, sources);
-  return new Map([...enough, ...ends.map((p) => [p.id, runs[p.id] ?? 0] as const)]);
+  return new Map(ends.map((p) => [p.id, runs[p.id] ?? 0]));
 }
 export function work(whole: Plan, all: Sources): Result {
   const { plan, sources } = withoutPassers(whole, all),
@@ -726,25 +722,40 @@ function solved(
   }
   for (const id of fillers) s.reached[id] = s.runs[id];
   for (const id of depots) s.reached[id] = 1;
-  // A locked place still makes what it made at the lock, if that has a place to go, such as a container. Nobody has to ask for it.
-  const wanted = places.flatMap((p) => {
-      if (!p.lock || p.goal || off.has(p.id)) return [];
-      const { goal, run = Infinity } = p.lock,
-        item = Object.keys(of(p.id).piece.net).find(
-          (i) =>
-            rateOf(of(p.id), i) > 0 &&
-            (plan.links.some((l) => l.from === p.id && l.item === i && toSink(plan, sources, l)) || (goal && !goal.auto && goal.item === i && leaves(p, i))),
-        );
-      return item === undefined ? [] : [{ id: p.id, item, run: Math.max(s.runs[p.id], Math.min(mostRun(p), run)) }];
-    }),
-    set = [...toSinks.map((p) => [p.id, p.goal!.item] as const), ...wanted.map((q) => [q.id, q.item] as const)];
-  againInTurn(new Map(set), new Map(wanted.map((q) => [q.id, q.run])));
+  const set = toSinks.filter((p) => !p.lock).map((p) => [p.id, p.goal!.item] as const);
+  againInTurn(new Map(set));
   // What a machine makes too much of beside its other product stops it. If something that is made from that goes to a sink, more of it is made.
   // What a place makes only because the person wants that much is no reason to make more of anything.
   const over = places.filter((p) => !least[p.id] && Object.keys(s.spare[p.id]).some((i) => usersOf(p, i).length)),
     users = places.filter((q) => over.some((p) => p !== q && Object.keys(s.spare[p.id]).some((i) => usersOf(p, i).some((u) => comesAfter(plan, u, q.id))))),
     sunk = new Map(users.flatMap((q) => plan.links.filter((l) => l.from === q.id && toSink(plan, sources, l)).map((l) => [q.id, l.item] as const)));
   if (sunk.size) againInTurn(new Map([...sunk, ...set]), new Map(over.map((p) => [p.id, s.runs[p.id]])));
+  // Locked machines run as in the game: if what they make has a place to go, such as a container, they use all of their clock speed. That comes after all
+  // that the others ask for, thus nothing may do less for it. From the ends of the plan back to its start, as above.
+  const wanted = places.flatMap((p) => {
+      if (!p.lock || off.has(p.id)) return [];
+      const { goal } = p.lock,
+        item = Object.keys(of(p.id).piece.net).find(
+          (i) =>
+            rateOf(of(p.id), i) > 0 &&
+            (plan.links.some((l) => l.from === p.id && l.item === i && toSink(plan, sources, l)) || (goal && !goal.auto && goal.item === i && leaves(p, i))),
+        );
+      return item === undefined ? [] : [{ id: p.id, item, run: Math.min(mostOf(p) * usualClock(p), waiting.get(p.id)?.run ?? Infinity) }];
+    }),
+    asBefore = new Map([...sunk, ...set, ...wanted.map((q) => [q.id, q.item] as const)]),
+    /** Let some of them do more, if nothing does less then. */
+    tryMore = (some: typeof wanted) => {
+      const { runs, flows, needs, spare } = s;
+      again(new Map(some.map((q) => [q.id, q.item])), asBefore, new Map(some.map((q) => [q.id, Math.max(q.run, runs[q.id])])));
+      if (places.every((p) => isSink(of(p.id)) || s.runs[p.id] > runs[p.id] * 0.9995 - 1e-4)) return true;
+      Object.assign(s, { runs, flows, needs, spare });
+      return false;
+    };
+  for (let rest = wanted.filter((q) => q.run > s.runs[q.id] + 1e-4); rest.length;) {
+    const last = rest.filter(({ id: a }) => !rest.some(({ id: b }) => comesAfter(plan, a, b) && !comesAfter(plan, b, a)));
+    if (!tryMore(last) && last.length > 1) for (const q of last) tryMore([q]);
+    rest = rest.filter((q) => !last.includes(q));
+  }
   const through = (id: string) => {
       const cap = extra.caps.find((c) => c.id === id);
       return cap ? Math.min(cap.rate, throughCap(cap, s)) : (s.reached[id] ?? 0) * gates.find((g) => g.id === id)!.rate;

@@ -1631,6 +1631,16 @@ input[aria-invalid="true"] {
   pointer-events: auto;
 }
 /* Without a number, it says what one would mean. */
+.unit.locked input {
+  padding-inline-start: 48px;
+}
+.unit.locked > .sign {
+  grid-auto-flow: column;
+  justify-content: center;
+  gap: 3px;
+  width: 38px;
+  font-size: 15px;
+}
 .unit > .sign.unset {
   color: var(--soft);
 }

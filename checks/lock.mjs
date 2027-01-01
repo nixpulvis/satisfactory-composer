@@ -68,17 +68,17 @@ for (const rods of [undefined, { limit: 3 }, { limit: 9 }]) {
   const own = JSON.stringify(f.plan.places.map(({ most: _, ...p }) => p));
   f.lock("a");
   same("a lock changes nothing", [f.is("a"), f.is("m"), f.to("x")], ["3 at 83.3%, 100%", "1 at 62.5%, 100%", 75]);
-  same("it has the numbers of the person, and how much it did", f.at("a").lock, { clock: 1, run: 2.5 });
+  same("it has the numbers of the person", f.at("a").lock, { clock: 1 });
   f.plan.outposts[0].standby = true;
   delete f.plan.outposts[1].standby;
   f.now();
-  if (!rods) same("a container gets what the plates got", [f.to("y"), f.is("a")], [75, "3 at 83.3%, 100%"]);
+  if (!rods) same("a container gets all that they can make", [f.to("y"), f.is("a")], [90, "3 at 100%, 100%"]);
   else if (rods.limit === 3) same("rods take 45 of 75, and the smelters go slower", [f.to("y"), f.is("a"), f.is("m")], [45, "3 at 50%, 100%", "1 at 37.5%, 100%"]);
   else same("more rods get no more than 3 smelters make", [f.to("y"), f.is("a")], [90, "3 at 100%, 100%"]);
   same("the count is exact, and the clock speed is the one of the person", [f.at("a").limit, f.at("a").clock, f.at("a").signs], [3, 1, { limit: "=", clock: "<" }]);
   // The plan goes in a file and comes back.
   const back = readPlan(JSON.stringify({ composer: 1, ...f.plan }));
-  assert.deepEqual(back.places.find((p) => p.id === "a").lock, { clock: 1, run: 2.5 });
+  assert.deepEqual(back.places.find((p) => p.id === "a").lock, { clock: 1 });
   f.plan.places.forEach(unlock);
   f.plan.outposts[0].standby = undefined;
   f.plan.outposts[1].standby = true;
@@ -115,10 +115,10 @@ for (const [own, clock] of [
   f.lock("a");
   same(`${JSON.stringify(own)} has`, [+f.at("a").clock.toFixed(4), f.is("a")], [clock, before]);
 }
-// Two lines from the same smelters, and then only the second one. Its container gets the ingots of the first one, and a machine there comes before it.
+// Two lines from the same smelters, and then only the second one. Its container gets all that the smelters can make, and a machine there comes before it.
 for (const [more, left] of [
-  [{}, 75],
-  [{ x2: [RODS, { limit: 2, in: "two" }] }, 45],
+  [{}, 90],
+  [{ x2: [RODS, { limit: 2, in: "two" }] }, 60],
 ]) {
   const f = make(
     { a: [SMELTER, {}], x: [PLATES, { goal: { item: PLATE, rate: 50 }, in: "one" }], y: [STORAGE, { in: "two" }], z: [DEPOT, { in: "two" }], ...more },
@@ -129,7 +129,7 @@ for (const [more, left] of [
   f.plan.outposts[0].standby = true;
   delete f.plan.outposts[1].standby;
   f.now();
-  same("the container of the other line", [f.to("y"), f.is("a")], [left, "3 at 83.3%, 100%"]);
+  same("the container of the other line", [f.to("y"), f.is("a")], [left, "3 at 100%, 100%"]);
 }
 // The end of a line, in a file and back.
 {
@@ -139,7 +139,7 @@ for (const [more, left] of [
   const back = readPlan(JSON.stringify({ composer: 1, ...f.plan }));
   assert.deepEqual(back.places.map((p) => p.lock), f.plan.places.map((p) => p.lock)); // prettier-ignore
 }
-// A lock asks for nothing more: in each of these plans, a lock on one of them or on all changes no count and no clock speed, if there is enough for all.
+// A lock asks for nothing more: without containers, a lock on one of them or on all changes no count and no clock speed, if there is enough for all.
 {
   let seed = 1,
     bad = 0,
@@ -169,7 +169,20 @@ for (const [more, left] of [
       if (f.problems().length || ids.some((id) => f.red(id).length)) continue;
       tried++;
       f.lock(...some);
-      if (all() !== before && !bad++) same(`a lock on ${some} in ${JSON.stringify(places)}`, all(), before);
+      // Locked machines fill a container at their full clock speed. Then those before them can do more, but nothing does less or has another count.
+      const does = (text) => text.split(", ").filter((t) => t.includes(" at ")).map((t) => t.split(" ")), // prettier-ignore
+        was = does(before),
+        fills = ids.includes("s") || ids.includes("t"),
+        fine = fills
+          ? does(all()).every(
+              ([id, n, , speed], i) =>
+                "st".includes(id) ||
+                (n * parseFloat(speed) >= was[i][1] * parseFloat(was[i][3]) - 0.5 &&
+                  (!some.includes(id) || n === was[i][1]) &&
+                  (some.includes(id) || "am".includes(id) || speed === was[i][3])),
+            )
+          : all() === before;
+      if (!fine && !bad++) same(`a lock on ${some} in ${JSON.stringify(places)}`, all(), before);
     }
   }
   check(!bad, `a lock changes ${bad} of ${tried} plans`);
@@ -186,7 +199,8 @@ for (const [name, own, is] of [
     before = [f.is("a"), f.to("x"), f.to("c")];
   same(name, before[0], is);
   f.lock("a");
-  same(`${name} with a lock`, [f.is("a"), f.to("x"), f.to("c"), f.at("a").signs.clock], [...before, "="]);
+  // The lock keeps the sign of the person.
+  same(`${name} with a lock`, [f.is("a"), f.to("x"), f.to("c"), f.at("a").signs.clock], [...before, Object.values(own.signs)[0]]);
 }
 // A sink, a container, a depot and a Space Elevator have no machines to lock.
 {

@@ -2059,6 +2059,10 @@ await Promise.all([
     check("lock: only the clock speed of the person is green", (await foot("Smelter")) === "3 × at 83.3% of 100%" && (await green("Smelter")) === 1);
     await card("Smelter").locator(".name").click({ button: "right" });
     check("lock: nothing can change", (await page.locator("#goal, #limit, #clock, #recipe").evaluateAll((l) => l.length === 4 && l.every((e) => e.matches(":disabled")))) === true);
+    check(
+      "lock: it comes to the sign",
+      (await page.locator(".unit:has(#clock) .sign").innerText()) === "≤" && (await page.locator(".unit:has(#clock) .sign .padlock").count()) === 1,
+    );
     check("lock: the fields show the numbers", (await page.locator("#limit").getAttribute("placeholder")) === "3" && (await page.locator("#clock").inputValue()) === "100");
     await press("Plate", "s");
     await press("Rod", "s");
