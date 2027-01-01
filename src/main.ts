@@ -4280,16 +4280,17 @@ const isLocked = (all: (Place | Outpost)[]) => {
   const some = lockable(plan, sources, result, all);
   return some.length > 0 && some.every((p) => p.lock);
 };
-/** Locks all of these at their numbers, or unlocks them if all of them are locked. What does not work now has no numbers to lock. */
+/** Locks all of these at their numbers, or unlocks them if all of them are locked. What has no numbers now, such as a machine on standby, shows the button too, but it does nothing. */
 function lockButton(all: (Place | Outpost)[]): Node[] {
   const some = lockable(plan, sources, result, all),
     on = isLocked(all);
-  if (!some.length) return [];
+  if (all.every((q) => "source" in q && isJunction(q.source))) return [];
   return [
     keyed("Lock", "L", () => change(() => some.forEach((p) => (on ? unlock(p) : lock(plan, sources, result, p)))), {
       id: "lock",
       ariaPressed: String(on),
-      title: "Set all its numbers to exactly what they are now. Unlock it, and your own numbers come back.",
+      disabled: !some.length,
+      title: some.length ? "Set all its numbers to exactly what they are now. Unlock it, and your own numbers come back." : "It has no numbers to lock now.",
     }),
   ];
 }

@@ -2072,6 +2072,8 @@ await Promise.all([
     await press("Smelter", "l");
     check("lock: the number of the person is back", (await foot("Smelter")) === "2 × at 75% of 100%" && !(await page.locator(".padlock").count()));
     // What is on standby has no numbers to lock.
+    await card("Plate").locator(".name").click({ button: "right" });
+    check("lock: what has no numbers shows the button, but it does nothing", await page.locator("#lock").isDisabled());
     await page.keyboard.press("Escape");
     await page.keyboard.press("Control+a");
     await page.keyboard.press("l");
