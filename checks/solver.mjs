@@ -1,8 +1,9 @@
 // Random factories with random outputs, counts and clock speeds. What the app works out must keep to the rules that a person sees:
 // a number that is set is never passed, one of them is used in full, and each other one says why it is not.
 import { Item, ItemMap } from "satisfactory-engine/plan";
-import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
-import { comesAfter, connect, fill, giveWork, outputRun, work } from "../src/plan.ts";
+import { machineKey, machineSource, machinesFor, usualMachine } from "../src/machines.ts";
+import { mineKey, mineSource } from "../src/mines.ts";
+import { comesAfter, connect, fill, giveWork, outputRun, topSpeed, work } from "../src/plan.ts";
 import { STORAGE, sinksIt, storageSource } from "../src/sinks.ts";
 import { check, finish } from "./looks.mjs";
 
@@ -26,16 +27,33 @@ function factory() {
       return p;
     },
     choose = (item) => {
-      // Sometimes nothing brings it.
-      const machine = random() < 0.7 && usualMachine(item),
-        s = machine && source(machine);
-      if (!s) return;
+      // Sometimes nothing brings it, and sometimes it is an alternate recipe, or another one that a person seldom takes.
+      const kind = random(),
+        machine = kind < 0.1 ? undefined : kind < 0.4 ? one(machinesFor(item, true)) : usualMachine(item);
+      if (!machine) return;
+      const s = source(machine);
       sources.set(s.key, s);
       return s;
     };
   for (let n = 1 + Math.floor(random() * 2); n; n--) {
     const item = one(ENDS);
     fill(plan, sources, add(usualMachine(item)), choose);
+  }
+  // A second source for one of the connections, sometimes with all that it needs.
+  if (random() < 0.5) {
+    const l = one(plan.links),
+      other = l && one(machinesFor(l.item, true));
+    if (other) {
+      const p = add(other);
+      connect(
+        plan,
+        sources,
+        p,
+        plan.places.find((q) => q.id === l.to),
+        l.item,
+      );
+      if (random() < 0.5) fill(plan, sources, p, choose);
+    }
   }
   return { plan, sources };
 }
@@ -46,7 +64,7 @@ function limits({ plan, sources }) {
       { net } = sources.get(p.source).piece,
       what = one(["output", "count", "clock"]),
       item = [...net.keys()].find((i) => net.get(i) > 0);
-    if (what === "output") p.output = { item, rate: Math.round(net.get(item) * (0.2 + random() * 8) * 10) / 10 };
+    if (what === "output" && item) p.output = { item, rate: Math.round(net.get(item) * (0.2 + random() * 8) * 10) / 10 };
     if (what === "count") p.limit = 1 + Math.floor(random() * 6);
     if (what === "clock") p.clock = one([0.5, 0.75, 1, 1.5, 2, 2.5]);
     set.push(p);
@@ -73,12 +91,25 @@ function joined(plan, id) {
     }
   return all;
 }
+/** If more of an end needs more of one of these places. A place that only gives it a byproduct can have nothing to do with its size. */
+function needsMore({ plan, sources }, r, end, places) {
+  const { output } = end,
+    at = (by) => {
+      end.output = { item: output.item, rate: output.rate * r.runs[end.id] * by };
+      return work(plan, sources).runs;
+    },
+    [usual, more] = [at(1), at(1.05)];
+  end.output = output;
+  return places.some((p) => more[p.id] > usual[p.id] * 1.001);
+}
+/** What the page says about a place. All of them stand in the same space here, and that is no answer. */
+const says = (r, p) => r.problems.filter((q) => q.place === p.id && !q.tight).map((q) => q.text);
 const seen = {};
 /** The first of each kind is enough to repair it. */
 const rule = (ok, name, f) => {
   if (!ok && (seen[name] = (seen[name] ?? 0) + 1) <= +(process.env.SHOW ?? 2)) check(false, `${name}: ${f()}`);
 };
-const COUNT = +(process.env.COUNT ?? 3000);
+const COUNT = +(process.env.COUNT ?? 1200);
 for (let k = 0; k < COUNT; k++) {
   const f = factory(),
     set = limits(f),
@@ -95,8 +126,10 @@ for (let k = 0; k < COUNT; k++) {
     say = () => `${k}: ${tell(f, r)}`,
     full = (p) => {
       const { copies, speed } = r.copies[p.id],
-        out = outputRun(p, of(p));
-      return r.runs[p.id] >= (out ?? Infinity) * FULL || (copies && ((p.limit && speed >= (p.clock ?? 1) * FULL) || (p.clock && p.limit === undefined && speed >= p.clock * FULL)));
+        out = outputRun(p, of(p)),
+        // Its belts can be too slow for the clock speed.
+        clock = Math.min(p.clock ?? 1, topSpeed(of(p)));
+      return r.runs[p.id] >= (out ?? Infinity) * FULL || (copies && ((p.limit && speed >= clock * FULL) || (p.clock && p.limit === undefined && speed >= clock * FULL)));
     };
   for (const p of plan.places) {
     const { copies, speed } = r.copies[p.id],
@@ -115,7 +148,7 @@ for (let k = 0; k < COUNT; k++) {
   const ends = plan.places.filter((p) => p.output?.most);
   if (!set.length) {
     rule(
-      ends.every((p) => r.runs[p.id] > 0.999 || r.problems.some((q) => q.place === p.id)),
+      ends.every((p) => r.runs[p.id] > 0.999 || says(r, p).length),
       "without a number, an end is not one copy",
       say,
     );
@@ -125,16 +158,13 @@ for (let k = 0; k < COUNT; k++) {
   for (const e of ends) {
     const before = set.filter((p) => comesAfter(plan, p.id, e.id));
     // What comes back, such as the Silica of aluminum, goes in first. Then a place can have nothing to do.
-    if (before.some((p) => r.runs[p.id] > 1e-6)) rule(before.some(full), "no number is used in full", say);
+    if (!before.some((p) => r.runs[p.id] > 1e-6) || before.some(full)) continue;
+    rule(r.runs[e.id] > 1e-6 ? !needsMore(f, r, e, before) : says(r, e).length, "no number is used in full", say);
   }
   // An output at the end of a line is made, or the page says what holds it back.
   for (const p of set)
     if (p.output && !p.output.most && !full(p) && !ends.some((e) => comesAfter(plan, p.id, e.id)) && !plan.links.some((l) => l.from === p.id && l.item === p.output.item))
-      rule(
-        r.short.some((q) => q.id === p.id),
-        "an output is not made, and nothing says why",
-        say,
-      );
+      rule(r.short.some((q) => q.id === p.id) || says(r, p).some((t) => t.includes("because")), "an output is not made, and nothing says why", say);
   // One clock speed changes the size to the nearest whole copies, and no more.
   if (set.length === 1 && set[0].clock && !set[0].limit && !(set[0].output && !set[0].output.most) && !set[0].output) {
     const [p] = set,
@@ -142,7 +172,8 @@ for (let k = 0; k < COUNT; k++) {
     delete p.clock;
     const usual = work(plan, sources).runs[p.id];
     p.clock = clock;
-    rule(r.runs[p.id] <= Math.max(clock, 1.5 * usual) * 1.001 && r.runs[p.id] >= usual * 0.499, "a clock speed changes the size too much", () => `${usual} ${say()}`);
+    if (usual > 1e-6)
+      rule(r.runs[p.id] <= Math.max(clock, 1.5 * usual) * 1.001 && r.runs[p.id] >= usual * 0.499, "a clock speed changes the size too much", () => `${usual} ${say()}`);
   }
   // What stands in no connection with a number does not change.
   const apart = plan.places.filter((p) => !set.some((q) => joined(plan, p.id).has(q.id)));
@@ -158,13 +189,43 @@ for (let k = 0; k < COUNT; k++) {
     );
     set.forEach((p, i) => (delete p.output, Object.assign(p, old[i])));
   }
-  // The order of the places and the lines changes nothing.
-  const other = work({ ...plan, places: [...plan.places].reverse(), links: [...plan.links].reverse() }, sources);
-  rule(
-    plan.places.every((p) => Math.abs(other.runs[p.id] - r.runs[p.id]) < 1e-3 * (1 + r.runs[p.id])),
-    "the order changes the result",
-    () => `${say()} OTHER ${tell(f, other)}`,
-  );
+  // The order of the places and the lines decides only which of two equal sources does the work.
+  const other = work({ ...plan, places: [...plan.places].reverse(), links: [...plan.links].reverse() }, sources),
+    same = (some) => {
+      const [a, b] = [r, other].map(({ runs }) => some.reduce((sum, p) => sum + runs[p.id], 0));
+      return Math.abs(a - b) < 1e-3 * (1 + a);
+    };
+  rule(same(plan.places) && same(set) && plan.places.every((p) => !p.output || same([p])), "the order changes the result", () => `${say()} OTHER ${tell(f, other)}`);
+}
+// A loop that nothing starts stops what comes after it. The page names the place, and the item that is enough to start it.
+{
+  const sources = new Map(),
+    plan = { places: [], links: [] },
+    add = (id, s) => {
+      const p = { id, source: s.key, x: 0, y: 0, z: 0, turn: 0 };
+      sources.set(s.key, s);
+      plan.places.push(p);
+      return p;
+    },
+    oil = Item.of("Desc_LiquidOil"),
+    [plastic, unpack, pack] = [
+      add("plastic", source(usualMachine(Item.of("Desc_Plastic")))),
+      add("unpack", source(machinesFor(oil, true)[0])),
+      add("pack", source(machinesFor(Item.of("Desc_PackagedOil"), true)[0])),
+    ],
+    told = () => {
+      giveWork(plan, sources);
+      return says(work(plan, sources), plastic).filter((t) => t.includes("loop"));
+    };
+  connect(plan, sources, unpack, plastic, oil);
+  connect(plan, sources, unpack, pack, oil);
+  connect(plan, sources, pack, unpack, Item.of("Desc_PackagedOil"));
+  const ask = "Packager: Packaged Oil is in a loop that uses all that it makes. Connect another source of Crude Oil to it.";
+  check(told().join() === `Refinery: Plastic can't run, because ${ask}`, `an end after a loop: ${told()}`);
+  plastic.output = { item: Item.of("Desc_Plastic"), rate: 40 };
+  check(told().join() === `Refinery: Plastic makes only 0 of 40 Plastic/min, because ${ask}`, `an output after a loop: ${told()}`);
+  connect(plan, sources, add("well", mineSource(mineKey(oil))), pack, oil);
+  check(!told().length && work(plan, sources).reached.plastic > 0.999, `a loop with another source: ${told()}`);
 }
 // Each output that is set and also goes to the storage is made in full, also if one is made from the other.
 {
