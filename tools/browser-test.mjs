@@ -2127,7 +2127,7 @@ await Promise.all([
   visit("rate", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(ratePlan))}` }, async (page) => {
     const smelter = page.locator(".card .name", { hasText: "Smelter" });
     await smelter.click({ button: "right" });
-    check("rate: the details say who needs it", (await page.locator("#details").innerText()).includes("asks for 1/min of Iron Ingot"));
+    check("rate: the details say who needs it", (await page.locator("#details").innerText()).includes("Store asks for 1/min of Iron Ingot at its Input."));
     const foot = () =>
         page
           .locator(".card", { has: page.locator(".name", { hasText: "Smelter" }) })

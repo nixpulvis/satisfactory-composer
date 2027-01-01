@@ -165,6 +165,7 @@ import {
   uploadOf,
   asksForSome,
   asksOf,
+  broughtIn,
   fillsOf,
 } from "./sinks";
 import { SIGNS, dropSigns, isSign, symbolOf, ownSign, setSign, signOf, type Key, type Sign } from "./signs";
@@ -5214,23 +5215,27 @@ function placeDetails(p: Place): Node[] {
     ],
     // A locked place after it still makes what it made at the lock, and that needs its parts.
     built = plan.places.find((q) => q !== p && result.asBuilt.includes(q.id) && comesAfter(running(), p.id, q.id)),
+    // A sink or a storage without a number of its own gets what the input rate of its outpost asks for. That rate is the number of the person.
+    rated = why && !why.asks && !why.points && !why.minutes ? (plan.outposts ?? []).find((o) => Object.keys(broughtIn(plan, why, o.id)).length) : undefined,
     because = built
       ? [", because ", button(sourceOf(built).name, () => goTo(built.id)), " is locked."]
-      : why
-        ? [
-            ", because ",
-            button(sourceOf(why).name, () => goTo(why.id)),
-            makesAll(why)
-              ? ` has an output of ${rateText(why.goal!.item, why.goal!.rate)}.`
-              : byClock
-                ? ` at ${percent(why.clock!)} sets the size of the plan. `
-                : asked.length
-                  ? ` ${asked.join(" and ")}.`
-                  : why.limit !== undefined
-                    ? ` has a count of ${number(why.limit)}.`
-                    : " needs no more.",
-          ]
-        : ["."],
+      : rated && asks.length
+        ? [", because ", button(rated.name, () => goTo(rated.id)), ` asks for ${asks.join(" and ")} at its Input.`]
+        : why
+          ? [
+              ", because ",
+              button(sourceOf(why).name, () => goTo(why.id)),
+              makesAll(why)
+                ? ` has an output of ${rateText(why.goal!.item, why.goal!.rate)}.`
+                : byClock
+                  ? ` at ${percent(why.clock!)} sets the size of the plan. `
+                  : asked.length
+                    ? ` ${asked.join(" and ")}.`
+                    : why.limit !== undefined
+                      ? ` has a count of ${number(why.limit)}.`
+                      : " needs no more.",
+            ]
+          : ["."],
     slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,
     asBuilt = result.asBuilt.includes(p.id),
     // It makes less than the output that is set, and that is no error, because the others do not need more.
