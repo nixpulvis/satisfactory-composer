@@ -52,6 +52,8 @@ export interface Card {
   outputs: Side[];
   /** Its connections come from a file, thus a person can't change them. */
   fixed?: boolean;
+  /** It makes nothing, because the person put it on standby. */
+  standby?: boolean;
   /** The plan has only its name, thus there is nothing to open. */
   missing?: boolean;
   /** What shows in place of the inputs and outputs while there are none. */
@@ -560,7 +562,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       },
       n = el(
         "div",
-        { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : ""), title: c.warn ?? "" },
+        { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : "") + (c.standby ? " standby" : ""), title: c.warn ?? "" },
         edge(opens(c)),
         el("button", { type: "button", className: "name", title: c.title, onclick: (e: MouseEvent) => e.detail || pick(c.id, e) }, c.title),
         ...(c.empty ? [el("p", { className: "soft" }, c.empty)] : []),

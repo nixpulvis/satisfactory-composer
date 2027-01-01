@@ -208,6 +208,10 @@ function holds(plan: Pick<Plan, "outposts">, outpost: string, level: Place["in"]
   for (let at = level; at; at = plan.outposts?.find((o) => o.id === at)?.in) if (at === outpost) return true;
   return false;
 }
+/** If a person can put it on standby. What has no power in the game, such as a container or a merger, always works. */
+export const canStandBy = ({ source }: Pick<Place, "source">) => !takesParts(source);
+/** If a place is on standby, by itself or with an outpost around it. */
+export const isOnStandby = (plan: Pick<Plan, "outposts">, p: Place) => canStandBy(p) && (!!p.standby || !!plan.outposts?.some((o) => o.standby && holds(plan, o.id, p.in)));
 /**
  * What the input rates of outposts bring to a sink. Where all that comes in of an item goes to sinks, also past containers, mergers and splitters, they
  * ask for the rate, as a machine there would use all of it, and those without a rate of their own share it. Nothing for an item that a machine takes too.
@@ -222,7 +226,8 @@ function broughtIn(plan: Plan, p: Place): Record<string, number> {
      * Nothing if something else has a part in it.
      */
     endsIn = (outpost: string, item: string): Map<Place, number> | undefined => {
-      const own = plan.links.filter((l) => l.item === item),
+      const runs = (id: string) => !placeOf(id) || !isOnStandby(plan, placeOf(id)!),
+        own = plan.links.filter((l) => l.item === item && runs(l.from) && runs(l.to)),
         enters = (l: Plan["links"][number]) => !holds(plan, outpost, placeOf(l.from)?.in) && holds(plan, outpost, placeOf(l.to)?.in),
         reached = new Set(own.filter(enters).map((l) => l.to)),
         ends: Place[] = [];
@@ -274,6 +279,7 @@ export function withBroughtIn(plan: Plan): Plan {
  * A rate counts only with a connection. The input rate of an outpost can ask for more items.
  */
 export function asksOf(plan: Plan, p: Place): Record<string, number> | undefined {
+  if (isOnStandby(plan, p)) return;
   const { id, source, points } = p,
     some = Object.entries(p.asks ?? {}).filter(([i]) => isJoined(plan, p, i, true)),
     all = { ...(!points && !p.minutes && broughtIn(plan, p)), ...Object.fromEntries(some) },
@@ -291,7 +297,7 @@ export function asksOf(plan: Plan, p: Place): Record<string, number> | undefined
   return rest > 1e-6 && free.length ? { ...asks, ...Object.fromEntries(free.map((i) => [i, each])) } : asks;
 }
 /** If a sink or a storage asks for a rate of something, in any way. */
-export const asksForSome = (plan: Plan, p: Place) => !!(asksOf(plan, p) || p.points);
+export const asksForSome = (plan: Plan, p: Place) => !!(asksOf(plan, p) || (p.points && !isOnStandby(plan, p)));
 /** What the person can do with an item that a sink does not take. */
 export function whyNotSunk(item: string, s?: Source): string {
   if (s && isElevator(s.key)) return whyNotInPhase(s.key, item);
@@ -308,6 +314,7 @@ export function sinkWithRoom(plan: Plan, sources: Map<string, Source>, flows: Re
       p.in === level &&
       !p.asks &&
       !p.points &&
+      !isOnStandby(plan, p) &&
       !takesParts(p.source) &&
       isSink(sources.get(p.source)) &&
       plan.links.reduce((sum, l) => sum + (l.to === p.id ? (flows[l.id] ?? 0) : 0), rate) <= most,

@@ -1,0 +1,185 @@
+// What is on standby: it makes nothing and takes nothing, its connections stay, and the rest of the plan works as the game does around it.
+import { machineKey, machineSource } from "../src/machines.ts";
+import { mineKey, mineSource } from "../src/mines.ts";
+import { readPlan } from "../src/mend.ts";
+import { copyOf } from "../src/outposts.ts";
+import { connect, fill, giveWork, newId, work } from "../src/plan.ts";
+import { MERGER, SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
+import { junctionSource } from "../src/junctions.ts";
+import { check, finish } from "./looks.mjs";
+
+const ORE = "Desc_OreIron",
+  INGOT = "Desc_IronIngot",
+  PLATE = "Desc_IronPlate",
+  MINE = mineKey(ORE),
+  SMELTER = machineKey("Recipe_IngotIron"),
+  PLATES = machineKey("Recipe_IronPlate"),
+  ITEM = { [MINE]: ORE, [SMELTER]: INGOT, [PLATES]: PLATE },
+  sources = new Map([
+    [MINE, mineSource(MINE)],
+    [SMELTER, machineSource(SMELTER)],
+    [PLATES, machineSource(PLATES)],
+    [SINK, sinkSource()],
+    [STORAGE, storageSource(STORAGE)],
+    [MERGER, junctionSource(MERGER)],
+  ]),
+  near = (a, b) => Math.abs((a ?? 0) - b) < 1e-3;
+
+/** places has the source of each one, with more about it. lines are "a > b item". */
+function plan(places, lines, outposts) {
+  const p = {
+      places: Object.entries(places).map(([id, [source, more]], i) => ({ id, source, x: 100 * i, y: 0, z: 0, turn: 0, ...more })),
+      links: [],
+      ...(outposts && { outposts }),
+    },
+    at = (id) => p.places.find((q) => q.id === id);
+  for (const line of lines) {
+    const [a, b, item = ITEM[at(a).source]] = line.split(/ > | /),
+      wrong = connect(p, sources, at(a), at(b), item);
+    check(!wrong, `${line}: ${wrong}`);
+  }
+  giveWork(p, sources);
+  return p;
+}
+/** Solve it, and compare how many machines run. */
+function runs(name, p, wish, problem) {
+  const r = work(p, sources),
+    texts = r.problems.filter((q) => !q.tight).map((q) => q.text);
+  for (const [id, n] of Object.entries(wish)) check(near(r.runs[id], n), `${name}: ${id} runs ${r.runs[id]}, not ${n}`);
+  check(problem ? texts.some((t) => problem.test(t)) : !texts.length, `${name}: the problems are ${JSON.stringify(texts)}`);
+  return r;
+}
+const off = { standby: true },
+  rate = (item, n) => ({ goal: { item, rate: n } });
+
+// One of two smelters: the other one does all of the work.
+const two = (more, end) => plan({ m: [MINE], a: [SMELTER, more], b: [SMELTER], c: [PLATES, end] }, ["m > a", "m > b", "a > c", "b > c"]);
+runs("one of two", two(off, rate(PLATE, 40)), { a: 0, b: 2, c: 2 });
+// Without another one, the machines after it stop, and so do those before it.
+const line = (a, c, m) => plan({ m: [MINE, m], a: [SMELTER, a], c: [PLATES, c] }, ["m > a", "a > c"]);
+runs("the line", line(), { a: 1, c: 1 });
+runs("in the middle", line(off), { m: 0, a: 0, c: 0 });
+runs("in the middle, with a rate at the end", line(off, rate(PLATE, 40)), { m: 0, a: 0, c: 0 }, /makes only 0 of 40 Iron Plate\/min, because .* is on standby\.$/);
+runs("the end", line({}, off), { m: 0, a: 0, c: 0 });
+// Its own numbers count for nothing while it is on standby, and they stay.
+for (const more of [{ limit: 3 }, { clock: 2 }, rate(PLATE, 90), { limit: 3, clock: 2, ...rate(PLATE, 90) }]) {
+  const name = `with ${JSON.stringify(more)}`,
+    r = runs(name, line({}, { ...more, ...off }), { m: 0, a: 0, c: 0 });
+  check(r.copies.c.copies === 0 && r.power === 0, `${name}: it has ${r.copies.c.copies} copies and ${r.power} MW`);
+}
+runs("a clock speed on standby does not size the rest", two({ clock: 2.5, ...off }), { a: 0, b: 1, c: 1 });
+{
+  // Off it again, all is as before.
+  const p = line({}, rate(PLATE, 40)),
+    a = p.places[1],
+    before = JSON.stringify(work(p, sources));
+  a.standby = true;
+  giveWork(p, sources);
+  check(JSON.stringify(work(p, sources)) !== before, "standby changes nothing");
+  delete a.standby;
+  giveWork(p, sources);
+  check(JSON.stringify(work(p, sources)) === before, "off standby, the plan is another one");
+}
+{
+  // The others share what it brings to a mix.
+  const p = two({}, rate(PLATE, 40)),
+    into = (id) => p.links.find((l) => l.from === id).id;
+  p.places[3].mix = { [INGOT]: { [into("a")]: 0.5, [into("b")]: 0.5 } };
+  runs("a mix", p, { a: 1, b: 1, c: 2 });
+  p.places[1].standby = true;
+  giveWork(p, sources);
+  runs("a mix with one on standby", p, { a: 0, b: 2, c: 2 });
+  check(p.places[3].mix[INGOT][into("a")] === 0.5, "the mix forgets its shares");
+}
+// A sink on standby takes nothing, thus the belt before it is full.
+const sunk = (a, k) => plan({ m: [MINE], a: [SMELTER, a], k: [SINK, k] }, ["m > a", "a > k"]);
+runs("a sink", sunk(), { a: 1 });
+for (const a of [{}, rate(INGOT, 90)])
+  for (const k of [{}, { points: 100 }, { asks: { [INGOT]: 60 } }]) {
+    const r = runs(`a sink on standby with ${JSON.stringify([a, k])}`, sunk(a, { ...k, ...off }), { m: 0, a: 0 });
+    check(r.power === 0, `a sink on standby needs ${r.power} MW`);
+  }
+{
+  const beside = (k) => plan({ m: [MINE], a: [SMELTER, rate(INGOT, 90)], c: [PLATES, rate(PLATE, 20)], k: [SINK, k] }, ["m > a", "a > c", "a > k"]);
+  runs("a sink beside another user", beside(), { a: 3, c: 1 });
+  runs("a sink on standby beside another user", beside(off), { a: 1, c: 1 });
+}
+// What else takes the item gets all of it, as if the one on standby was not connected.
+for (const [name, store, take] of [
+  ["a container", STORAGE, {}],
+  ["a sink", SINK, {}],
+  ["a container with a rate", STORAGE, { asks: { [ORE]: 120 } }],
+]) {
+  const beside = (more, lines) => plan({ m: [MINE], a: [SMELTER, more], c: [PLATES, rate(PLATE, 40)], s: [store, take] }, ["m > s", ...lines]),
+    alone = work(beside({}, []), sources).runs.m;
+  check(alone > 0, `${name}: the mine alone runs ${alone}`);
+  runs(`${name} beside one on standby`, plan({ m: [MINE], a: [SMELTER, off], s: [store, take] }, ["m > a", "m > s"]), { m: alone, a: 0 });
+  // Also if the line stops later: after another machine, or after a merger.
+  runs(`${name} beside a line that stops`, plan({ m: [MINE], a: [SMELTER], c: [PLATES, off], s: [store, take] }, ["m > a", "a > c", "m > s"]), { m: alone, a: 0, c: 0 });
+  runs(`${name} beside a merger that stops`, plan({ m: [MINE], g: [MERGER], a: [SMELTER, off], s: [store, take] }, ["m > g", `g > a ${ORE}`, "m > s"]), { m: alone, a: 0 });
+}
+// A container before it still fills up.
+runs("a container before one on standby", plan({ m: [MINE], s: [STORAGE], a: [SMELTER, off] }, ["m > s", `s > a ${ORE}`]), { m: 1, a: 0 });
+{
+  // A machine with two products still says that the one for a machine on standby stops it.
+  const PLASTIC = machineKey("Recipe_Plastic"),
+    FUEL = machineKey("Recipe_ResidualFuel"),
+    RESIDUE = "Desc_HeavyOilResidue";
+  for (const key of [PLASTIC, FUEL]) sources.set(key, machineSource(key));
+  const p = plan({ r: [PLASTIC], f: [FUEL, off], k: [STORAGE] }, [`r > f ${RESIDUE}`, "r > k Desc_Plastic"]);
+  runs("a product for one on standby", p, { r: 1, f: 0 }, /of Heavy Oil Residue left over/);
+}
+// An outpost has nothing to send then, and its rate is no problem.
+runs(
+  "the rate of an outpost before one on standby",
+  plan({ m: [MINE, { in: "o", sends: { [ORE]: "o" } }], a: [SMELTER, off] }, ["m > a"], [{ id: "o", name: "O", rates: { out: { [ORE]: 60 } } }]),
+  { m: 0, a: 0 },
+);
+// Containers and mergers have no power in the game, thus they work in an outpost on standby too.
+{
+  const o = [{ id: "o", name: "O", standby: true }],
+    past = (type) => plan({ m: [MINE], a: [SMELTER], s: [type, { in: "o", ...off }], c: [PLATES, rate(PLATE, 20)] }, ["m > a", `a > s`, `s > c ${INGOT}`], o);
+  for (const type of [STORAGE, MERGER]) runs(`past a ${type}`, past(type), { a: 1, c: 1 });
+}
+{
+  // All in an outpost, also in the outposts in it.
+  const outposts = [
+      { id: "o", name: "O", standby: true },
+      { id: "i", name: "I", in: "o" },
+    ],
+    p = plan({ m: [MINE, { in: "i" }], a: [SMELTER, { in: "o", ...off }], b: [SMELTER, { in: "o" }], c: [PLATES] }, ["m > a", "m > b", "a > c", "b > c"], outposts);
+  runs("an outpost", p, { m: 0, a: 0, b: 0, c: 0 });
+  delete outposts[0].standby;
+  giveWork(p, sources);
+  runs("an outpost that works again", p, { a: 0, b: 1, c: 1 });
+  outposts[1].standby = true;
+  giveWork(p, sources);
+  runs("an outpost in another one", p, { m: 0, b: 0, c: 0 });
+  // The rates at its edges are no problem then.
+  const edge = (more) => plan({ m: [MINE], a: [SMELTER, { in: "o" }], k: [SINK, { in: "o" }] }, ["m > a", "a > k"], [{ id: "o", name: "O", ...off, ...more }]);
+  for (const rates of [{ out: { [INGOT]: 60 } }, { in: { [ORE]: 60 } }]) runs(`an outpost with ${JSON.stringify(rates)}`, edge({ rates }), { m: 0, a: 0 });
+  // An input rate goes to the sinks that work.
+  const sinks = plan({ m: [MINE], k: [SINK, { in: "o" }], l: [SINK, { in: "o", ...off }] }, ["m > k", "m > l"], [{ id: "o", name: "O", rates: { in: { [ORE]: 90 } } }]);
+  const r = runs("an input rate with one sink on standby", sinks, { l: 0 });
+  check(near(r.flows[sinks.links[0].id], 90), `the sink that works gets ${r.flows[sinks.links[0].id]}, not 90`);
+}
+{
+  // Add automatically does not count on a machine that is on standby.
+  const p = plan({ a: [SMELTER, off], c: [PLATES] }, []);
+  fill(p, sources, p.places[1], (item) => (item === INGOT ? sources.get(SMELTER) : undefined));
+  check(p.places.length === 3 && p.links[0].from === newId(plan({ a: [SMELTER], c: [PLATES] }, []).places), `it adds ${JSON.stringify(p.links)}`);
+}
+{
+  // It goes with the plan and with a copy, and a bad value goes away.
+  const read = (standby) =>
+    readPlan(JSON.stringify({ composer: 1, places: [{ id: "a", source: SMELTER, x: 0, y: 0, z: 0, turn: 0, standby }], links: [], outposts: [{ id: "o", name: "O", standby }] }));
+  for (const v of [true, false, 1, "x", null]) {
+    const { places, outposts } = read(v);
+    check(
+      [places[0], outposts[0]].every((q) => q.standby === (v === true ? true : undefined)),
+      `standby ${JSON.stringify(v)} gives ${JSON.stringify([places, outposts])}`,
+    );
+  }
+  check(copyOf(read(true), ["a"]).places[0].standby, "a copy works again");
+}
+finish("Standby: what is off makes and takes nothing, and the rest follows.");

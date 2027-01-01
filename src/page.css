@@ -790,6 +790,14 @@ button.icon {
   --line: var(--edge-3);
   stroke: var(--or);
 }
+/* On standby, as with the lights of a machine: it is there, but it does not work. */
+.card.standby > :is(.name, .ends),
+.card.standby .open {
+  opacity: 0.45;
+}
+.card.standby .foot b {
+  color: var(--notice);
+}
 .card.warned .foot::before {
   content: "!";
   display: inline-block;
@@ -1511,10 +1519,17 @@ button.open {
 .details .halves:not(.small) {
   margin-top: 14px;
 }
-/* Four buttons are two lines of two. */
+/* Four buttons are two lines of two, and a fifth one has a line of its own. */
 .actions:has(> :nth-child(4)) {
   display: grid;
   grid-template-columns: 1fr 1fr;
+}
+.actions > :nth-child(5):last-child {
+  grid-column: 1 / -1;
+}
+.actions > [aria-pressed="true"] {
+  color: var(--notice);
+  border-color: currentColor;
 }
 .halves.small {
   margin: 6px 0 4px;

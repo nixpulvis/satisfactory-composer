@@ -45,7 +45,7 @@ export const hasRate = (plan: Plan, p: Place, item: string) => pathTo(plan, p.in
  * What the rates mean for the solver. An output where nothing is connected outside is an end of its own, which needs all of its rate. Each other
  * rate is the most that its connections carry together.
  */
-export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => boolean, isOpen: (p: Place, item: string) => boolean) {
+export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => boolean, isOpen: (p: Place, item: string) => boolean, runs: (p: Place) => boolean) {
   const stops: Stop[] = [],
     links: Link[] = [],
     caps: Cap[] = [],
@@ -64,7 +64,8 @@ export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => 
       if (crossing.length || rest.length) caps.push({ id, rate, links: idsOf(g, crossing), rest: rest.map((p) => ({ stop: p.id, item })) });
       continue;
     }
-    const makers = all.filter((p) => net(p, item) > 0);
+    // Without one that runs, because of a standby, nothing goes out, and that is no problem.
+    const makers = all.filter((p) => net(p, item) > 0 && runs(p));
     if (!makers.length && !crossing.length) continue;
     if (ends.length || crossing.some((l) => !toSink(l))) {
       // What is left goes out too, unless a sink in here takes it.

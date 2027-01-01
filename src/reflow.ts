@@ -31,16 +31,17 @@ export function keyOf(plan: Plan, { copies, flows }: Result, edition: number): s
     step = (level?: string) => (isPlaced(plan) ? undefined : spreadOf(plan, level));
   return JSON.stringify([
     // Where the page puts the plan in order, the old places do not count.
-    places.map(({ id, source, most, in: level, x, y, z, turn, stack }) => [
+    places.map(({ id, source, most, standby, in: level, x, y, z, turn, stack }) => [
       id,
       source,
       most,
       level,
+      standby,
       manual || someFixed(plan) ? [x, y, z, turn, stack] : stack?.auto ? undefined : stack,
     ]),
     // The answer says which openings these connections use.
     links.map((l) => ({ ...l, ...(joints.has(l.from) && { fromPort: "" }), ...(joints.has(l.to) && { toPort: "" }) })),
-    outposts?.map((o) => [o.id, o.in, step(o.id), o.reflow, !!o.fixed]),
+    outposts?.map((o) => [o.id, o.in, step(o.id), o.reflow, !!o.fixed, !!o.standby]),
     [manual, reflow, step(), !!plan.fixed, edition],
     [copies, flows],
   ]);
