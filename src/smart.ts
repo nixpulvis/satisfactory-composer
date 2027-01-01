@@ -6,7 +6,7 @@ import { junctionSource, setSides, takesAll, whyFull } from "./junctions.ts";
 import { inputPort, newId, takes, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";
 import { inputFor } from "./priority.ts";
-import { GENERAL, PRIORITY, SMART, isGeneral, isSink, picksSides, sunkAt } from "./sinks.ts";
+import { GENERAL, PRIORITY, SMART, comesTo, isGeneral, isSink, picksSides, sunkAt } from "./sinks.ts";
 
 export type Output = "left" | "center" | "right";
 /** For each output, the id of an item or one of GENERAL. An output without a rule is still for any item: what is connected to it decides. */
@@ -139,7 +139,7 @@ export function sortSmart(plan: Plan, sources: Sources) {
       const [p, q] = [belt.from, belt.to].map((id) => plan.places.find((o) => o.id === id));
       if (!p || !q || p.source === SMART) continue;
       const s = sources.get(q.source)!,
-        came = sunkAt(plan, p.id),
+        came = comesTo(plan, p),
         own = plan.links.filter((l) => l.from === p.id && l.to === q.id),
         // What does not come any more goes away, unless something behind it is for that.
         gone = own.filter((l) => !came.includes(l.item) && !plan.links.some((o) => o.from === q.id && o.item === l.item));
@@ -154,7 +154,7 @@ export function sortSmart(plan: Plan, sources: Sources) {
       more = true;
     }
     for (const p of all) {
-      const came = sunkAt(plan, p.id);
+      const came = comesTo(plan, p);
       for (const { side } of OUTPUTS) {
         const port = portOf(side),
           own = () => plan.links.filter((l) => l.from === p.id && l.fromPort === port),

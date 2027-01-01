@@ -39,7 +39,7 @@ import {
   isJoined,
   storedAt,
   waitingAt,
-  sunkAt,
+  comesTo,
   takesParts,
   uploadOf,
   whyNotSunk,
@@ -55,7 +55,7 @@ import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
 import { LEAST } from "./strands.ts";
 import type { Vec3 } from "./router.ts";
-import { bundlesAt, isOpen, outpostOf, pathTo, shownAs, tradeOf, type Level } from "./outposts.ts";
+import { anyInputs, bundlesAt, isOpen, outpostOf, pathTo, shownAs, tradeOf, type Level } from "./outposts.ts";
 
 /** A blueprint that a person can use in a plan. */
 export interface Source {
@@ -110,6 +110,13 @@ export interface Place {
   in?: string;
   /** The items that the person sent to the output of an outpost around it, each with the outermost outpost that it goes out of. */
   sends?: Record<string, string>;
+  /**
+   * The items that the person gets from the input of an outpost around it, each with the outermost outpost that it comes into. An input that is for no
+   * item yet has a name of its own (isAny in sinks.ts).
+   */
+  gets?: Record<string, string>;
+  /** The outposts that the person sent an item to where nothing takes it yet, by the item. */
+  brings?: Record<string, string[]>;
   /** Only for a sink or a storage: how much of an item it asks for in a minute. Of the others, it takes what is left over. */
   asks?: Record<string, number>;
   /** Only for a container: how much of an item it keeps in a minute to fill up, on top of what goes on. */
@@ -1075,7 +1082,7 @@ export function onlyFor(plan: Plan, sources: Sources, id: string): Place[] {
     more = false;
     for (const p of plan.places) {
       const to = plan.links.filter((l) => l.from === p.id && !comesBack(plan, sources, l) && !toSink(plan, sources, l));
-      if (gone.has(p.id) || p.sends || !to.length || !to.every((l) => gone.has(l.to))) continue;
+      if (gone.has(p.id) || p.sends || p.brings || !to.length || !to.every((l) => gone.has(l.to))) continue;
       gone.add(p.id);
       more = true;
     }
@@ -1551,7 +1558,7 @@ export function inOrder(
 /** The connections at a level without those that only bring something back. */
 export function forward(plan: Plan, sources: Sources) {
   const back = goesAround(plan, sources);
-  return (level: Level) => bundlesAt(plan, level).filter((b) => b.sends.length || !b.links.every((l) => back.has(l.id)));
+  return (level: Level) => bundlesAt(plan, level).filter((b) => b.sends.length || b.gets.length || b.brings.length || !b.links.every((l) => back.has(l.id)));
 }
 /** The size of a card in the graph. */
 export const CARD = { w: 280, head: 40, row: 42, foot: 48, gap: 110, above: 24, loop: 16 };
@@ -1563,7 +1570,7 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
   const p = plan.places.find((q) => q.id === id);
   if (!p) {
     const t = tradeOf(plan, sources, result, id);
-    return rowsHeight(t.in.size, t.out.size);
+    return rowsHeight(t.in.size + anyInputs(plan, id).size, t.out.size);
   }
   // The last row is for any other item.
   if (isSink(sources.get(p.source))) {
@@ -1572,7 +1579,7 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
     if (isElevator(p.source)) return rowsHeight(itemsOf(p.source).length, 0);
     if (p.source === SMART) return rowsHeight(has + 1, 3);
     if (p.source === PRIORITY) return rowsHeight(3, Math.max(1, has));
-    return passesOn(p.source) ? rowsHeight(has + 1, Math.max(1, has)) : rowsHeight(sunkAt(plan, id).length + waiting + 1, 0);
+    return passesOn(p.source) ? rowsHeight(has + 1, Math.max(1, has)) : rowsHeight(comesTo(plan, p).length + waiting + 1, 0);
   }
   const { piece, missing } = sources.get(p.source)!;
   if (missing) return rowsHeight(knownItems(piece, false).length, knownItems(piece, true).length);
@@ -1652,7 +1659,7 @@ export function layout(plan: Plan, sources: Sources, result: Result, level: Leve
     isSource = (id: string) => {
       const p = plan.places.find((q) => q.id === id),
         rates = p && Object.values(sources.get(p.source)!.piece.net);
-      return rates ? rates.length > 0 && rates.every((v) => v >= 0) : !tradeOf(plan, sources, result, id).in.size;
+      return rates ? rates.length > 0 && rates.every((v) => v >= 0) : !tradeOf(plan, sources, result, id).in.size && !anyInputs(plan, id).size;
     },
     put = (id: string, x: number, y: number) => (cards.find((q) => q.id === id)!.node = [x, Math.round(y)]);
   inOrder(
