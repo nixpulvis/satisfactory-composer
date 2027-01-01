@@ -244,7 +244,7 @@ import {
 function isOwn(q: Place | Outpost, key: Key): boolean {
   if (!("source" in q) || !q.lock) return true;
   const near = (now: number, own?: number) => own !== undefined && Math.abs(now - own) < own * 0.0005;
-  if (key === "goal") return !!q.lock.goal && near(result.runs[q.id] * rateOf(sourceOf(q), q.lock.goal.item), q.lock.goal.rate);
+  if (key === "goal") return !!q.lock.goal && !q.lock.goal.auto && near(result.runs[q.id] * rateOf(sourceOf(q), q.lock.goal.item), q.lock.goal.rate);
   return near(q[key as "limit"]!, q.lock[key as "limit"]);
 }
 

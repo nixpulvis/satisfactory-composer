@@ -324,6 +324,14 @@ for (let n = 0; n < COUNT; n++) {
     for (const p of plan.places)
       if (p.lock && held.copies[p.id].copies && (r.copies[p.id].copies !== held.copies[p.id].copies || !LESS(held.copies[p.id].speed, p.clock)))
         faults.add(`a lock changes a ${p.source}`);
+    // All of it makes as much as before. Where something is not possible, the limits share it in another way, and so do two that make the same for one.
+    const fine =
+        !r.problems.some((q) => !q.tight) &&
+        !plan.places.some((p) => p.asks && plan.links.some((l) => l.from === p.id)) &&
+        !plan.links.some((l) => (r.spare[l.from][l.item] ?? 0) > 0.05 && !plan.places.find((p) => p.id === l.from).in),
+      ends = plan.places.filter((p) => !plan.links.some((l) => l.from === p.id)),
+      comes = (o, p) => plan.links.reduce((sum, l) => sum + (l.to === p.id ? (o.flows[l.id] ?? 0) : 0), 0);
+    for (const p of fine ? ends : []) if (!LESS(comes(r, p), comes(held, p)) || !LESS(comes(held, p), comes(r, p))) faults.add(`a lock changes what comes to a ${p.source}`);
     plan.places.forEach(unlock);
     giveWork(plan, sources);
     // The page works these out.

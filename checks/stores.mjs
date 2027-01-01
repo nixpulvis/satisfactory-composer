@@ -192,7 +192,9 @@ for (let n = 0; n < COUNT; n++) {
         if (speed > u.clock * 1.0005 || (u.lock.clock && signOf({ clock: 1, signs: u.lock.signs }, "clock") === "<" && !near(u.clock, u.lock.clock)))
           fault("a lock changes the clock speed that is available", `${u.id}: ${u.clock}, ${speed}`);
       }
-      if (!q.places.some((u) => u.lock)) same("a lock on nothing changes something", q, held);
+      // It asks for nothing more, and nothing makes less. Where there is too little, the locked machines can share it in another way.
+      const short = s.unmet.length > 0 || q.places.some((u) => u.fills && (q.links.some((l) => l.from === u.id) || r.problems.some((o) => o.place === u.id)));
+      if (!short) same(some === p.places ? "a lock on all changes something" : "a lock on an outpost changes something", q, held);
       q.places.forEach(unlock);
       same("lock and unlock changes something", q);
       for (const u of [...q.places, ...own.places]) delete u.most;

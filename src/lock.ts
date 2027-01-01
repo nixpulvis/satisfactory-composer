@@ -34,8 +34,8 @@ export const lockable = (plan: Plan, sources: Sources, result: Pick<Result, "cop
 export function lock(plan: Plan, sources: Sources, result: Pick<Result, "copies">, p: Place) {
   const now = p.lock ? undefined : numbersNow(plan, sources, result, p);
   if (!now) return;
-  // The page chooses a goal of its own again when it is unlocked.
-  const own = Object.fromEntries(LOCKED.flatMap((key) => (p[key] === undefined || (key === "goal" && p.goal!.auto) ? [] : [[key, p[key]]])));
+  // An end of a line keeps the goal of the page here too, because that says that the person set no output.
+  const own = Object.fromEntries(LOCKED.flatMap((key) => (p[key] === undefined ? [] : [[key, p[key]]])));
   delete p.goal;
   Object.assign(p, now, { lock: own });
 }

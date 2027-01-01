@@ -115,6 +115,50 @@ for (const [own, clock] of [
   f.lock("a");
   same(`${JSON.stringify(own)} has`, [+f.at("a").clock.toFixed(4), f.is("a")], [clock, before]);
 }
+// The end of a line, in a file and back.
+{
+  const f = make({ m: [MINE, {}], a: [SMELTER, {}] }, [`m a ${ORE}`]);
+  f.lock("m", "a");
+  same("one smelter, and the mine for it", [f.is("m"), f.is("a")], ["1 at 25%, 100%", "1 at 100%, 100%"]);
+  const back = readPlan(JSON.stringify({ composer: 1, ...f.plan }));
+  assert.deepEqual(back.places.map((p) => p.lock), f.plan.places.map((p) => p.lock)); // prettier-ignore
+}
+// A lock asks for nothing more: in each of these plans, a lock on one of them or on all changes no count and no clock speed, if there is enough for all.
+{
+  let seed = 1,
+    bad = 0,
+    tried = 0;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647,
+    pick = (list) => list[Math.floor(random() * list.length)],
+    numbers = (item, ...rates) =>
+      pick([{}, {}, { limit: pick([1, 2, 3]) }, { limit: pick([1, 2, 3]), clock: pick([0.5, 1, 2]) }, { clock: pick([0.5, 1, 2]) }, { goal: { item, rate: pick(rates) } }, { goal: { item, rate: pick(rates) }, limit: pick([1, 2]) }]); // prettier-ignore
+  for (let n = 0; n < 400; n++) {
+    const places = { a: [SMELTER, numbers(INGOT, 20, 75, 90)] },
+      links = [],
+      add = (part, id, source, more, from, item) => {
+        if (random() >= part || !places[from]) return;
+        places[id] = [source, more];
+        links.push(`${from} ${id} ${item}`);
+      };
+    if (random() < 0.5) ((places.m = [MINE, pick([{}, { limit: 1 }, { limit: 1, clock: 0.5 }])]), links.push(`m a ${ORE}`));
+    add(0.7, "x", PLATES, numbers(PLATE, 10, 50), "a", INGOT);
+    add(0.5, "y", RODS, numbers("Desc_IronRod", 10, 40), "a", INGOT);
+    add(0.5, "s", STORAGE, {}, "a", INGOT);
+    add(0.3, "t", STORAGE, {}, "x", PLATE);
+    const ids = Object.keys(places);
+    for (const some of [ids, ...ids.map((id) => [id])]) {
+      const f = make(structuredClone(places), links),
+        all = () => ids.map((id) => `${id} ${f.is(id)}`).join(", "),
+        before = all();
+      if (f.problems().length || ids.some((id) => f.red(id).length)) continue;
+      tried++;
+      f.lock(...some);
+      if (all() !== before && !bad++) same(`a lock on ${some} in ${JSON.stringify(places)}`, all(), before);
+    }
+  }
+  check(!bad, `a lock changes ${bad} of ${tried} plans`);
+  check(tried > 500, `only ${tried} plans had enough`);
+}
 // What always had to work still does, thus the lock changes nothing.
 for (const [name, own, is] of [
   ["a clock speed of exactly 50%", { limit: 2, clock: 0.5, signs: { clock: "=" } }, "2 at 50%, 100%"],
