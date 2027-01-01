@@ -2,21 +2,20 @@
 // which has all of the power. The places of the sub-nodes are different for each well of the game, thus here they stand in a row. A large well
 // makes more than one pipe can carry, and has more pipes then.
 import type { BuildingData } from "satisfactory-engine/blueprint";
-import { Factory, Machine, Pipe, Stack, type Gate } from "satisfactory-engine/factory";
-import { Recipe, type Purity } from "satisfactory-engine/plan";
-import { extraction, stackable, type Piece, type Port } from "./keyed.ts";
+import { Extractor, Factory, Pipe, Stack, type Gate } from "satisfactory-engine/factory";
+import type { Purity } from "satisfactory-engine/plan";
+import { stackable, type Piece, type Port } from "./keyed.ts";
 import type { Vec3 } from "./router.ts";
 
 export const PRESSURIZER = "FrackingSmasher";
-/** The number of sub-nodes of each purity, in the order of Recipe.purities. */
+/** The number of sub-nodes of each purity, in the order of Extractor.purities. */
 export type Nodes = number[];
 /** Without a word of the person. */
 export const USUAL: Nodes = [0, 6, 0];
 /** The most sub-nodes of one purity. The wells of the game have fewer. */
 export const MOST_NODES = 20;
 
-const KINDS = Object.keys(Recipe.purities) as Purity[],
-  PRESSURIZE = new Machine(PRESSURIZER).recipes[0].key,
+const KINDS = Object.keys(Extractor.purities) as Purity[],
   EXTRACTOR = "FrackingExtractor",
   /** What an extractor takes from a normal sub-node in a minute. */
   RATE = 60,
@@ -30,7 +29,7 @@ const KINDS = Object.keys(Recipe.purities) as Purity[],
 
 export const isNodes = (n: Nodes) => n.length === KINDS.length && n.every((v) => Number.isInteger(v) && v >= 0 && v <= MOST_NODES) && n.some((v) => v > 0);
 const purities = (nodes: Nodes) => nodes.flatMap((n, i) => Array<Purity>(n).fill(KINDS[i])),
-  ratesIn = (nodes: Nodes) => purities(nodes).map((p) => RATE * Recipe.purities[p]);
+  ratesIn = (nodes: Nodes) => purities(nodes).map((p) => RATE * Extractor.purities[p]);
 /** Such as "2 impure and 4 normal nodes". */
 export function nodesText(nodes: Nodes) {
   const parts = nodes.flatMap((n, i) => (n ? [`${n} ${KINDS[i]}`] : [])),
@@ -87,7 +86,7 @@ export function wellFactory(
       }),
     [START, END] = ["PipelineConnection0", "PipelineConnection1"];
   for (let x = 4; x < W; x += 8) for (let z = 4; z < L; z += 8) add("Foundation_8x1_01", [x, 0.5, z]);
-  const well = add(PRESSURIZER, [W / 2, 1, MIDDLE], { recipe: PRESSURIZE });
+  const well = add(PRESSURIZER, [W / 2, 1, MIDDLE]);
   add("PowerLine", [0, 0, 0], { wire: [add("PowerPoleMk1", [W / 2 + 11, 1, 3]).id, well.id] });
   const all = purities(nodes),
     rates = ratesIn(nodes),
@@ -104,7 +103,7 @@ export function wellFactory(
     for (const [k, n] of own.entries()) {
       const at = (q: number) => W / 2 + (q - (all.length - 1) / 2) * STEP,
         x = at(n),
-        extractor = add(EXTRACTOR, [x, 1, ROW], { recipe: extraction(EXTRACTOR, item, all[n]) }),
+        extractor = add(EXTRACTOR, [x, 1, ROW], { item, purity: all[n] }),
         out = pipe([x, ROW + 2], [x, z - 1], rates[n]),
         joint = add("PipelineJunction_Cross", [x, Y, z]);
       sum += rates[n];

@@ -1,9 +1,9 @@
 // Single machines, to think a production line through before there is a blueprint for it. Each one stands on its own foundations. Its belts and
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
 import { kindOf, type BuildingData } from "satisfactory-engine/blueprint";
-import { Factory, Machine, Belt, Pipe } from "satisfactory-engine/factory";
-import { Item, Recipe, type MachineType } from "satisfactory-engine/plan";
-import { RECIPES, pieceOf, type Port } from "./keyed.ts";
+import { Factory, Generator, Machine, Belt, Pipe } from "satisfactory-engine/factory";
+import { Item, type GeneratorType, type MachineType } from "satisfactory-engine/plan";
+import { RECIPES, burning, machineFor, pieceOf, type Port } from "./keyed.ts";
 import { RAW, withoutLoneMergers } from "./mines.ts";
 import type { Source } from "./plan";
 import { purposeOf } from "./power.ts";
@@ -13,6 +13,7 @@ const FIRST = ["SmelterMk1", "ConstructorMk1", "AssemblerMk1", "FoundryMk1", "Oi
   /** The generators are the last ones, from the first one of the game to the last. */
   LAST = ["GeneratorBiomass_Automated", "GeneratorCoal", "GeneratorFuel", "GeneratorNuclear"],
   rank = (machine: string) => (FIRST.includes(machine) ? FIRST.indexOf(machine) : FIRST.length + 1 + LAST.indexOf(machine)),
+  isGenerator = (machine: string): machine is GeneratorType => Generator.types.includes(machine as GeneratorType),
   // What comes out of the ground.
   isOther = (recipe: string) => recipe.startsWith("Extract "),
   /** The game names them so. */
@@ -21,7 +22,7 @@ export const isAlternate = (recipe: string) => RECIPES[recipe].name.startsWith(A
   /** The name of a recipe in a list that has only alternate ones, or none. */
   shortName = (recipe: string) => RECIPES[recipe].name.replace(ALTERNATE, "");
 /** The recipes of each machine, without what comes out of the ground (mines.ts). The recipes of a generator are its fuels. The alternate recipes are last. */
-export const MACHINES: { machine: MachineType; name: string; recipes: string[] }[] = [
+export const MACHINES: { machine: Machine["type"]; name: string; recipes: string[] }[] = [
   ...new Set(
     Object.keys(RECIPES)
       .filter((r) => !isOther(r))
@@ -32,7 +33,7 @@ export const MACHINES: { machine: MachineType; name: string; recipes: string[] }
   .map((machine) => ({
     machine,
     name: kindOf(machine).name,
-    recipes: new Machine(machine).recipes.map((r) => r.key),
+    recipes: isGenerator(machine) ? new Generator(machine).fuels.map((fuel) => burning(machine, fuel.key)) : new Machine(machine as MachineType).recipes.map((r) => r.key),
   }));
 
 export const machineKey = (recipe: string) => "machine:" + recipe;
@@ -126,9 +127,9 @@ export function machineSource(key: string): Source | undefined {
   const { in: needs, out: makes } = RECIPES[recipe],
     machine = RECIPES[recipe].machine,
     // The items go through each machine from -z to +z.
-    turns = new Machine(machine).ports.some((p) => p.out === false && p.way[2] > 0) ? 2 : 0,
+    turns = machineFor(recipe).ports.some((p) => p.out === false && p.way[2] > 0) ? 2 : 0,
     /** The machine at the origin. */
-    model = new Machine(machine, { recipe: Recipe.of(recipe), turns }),
+    model = machineFor(recipe, { turns }),
     { width: wide, length: long } = model.size,
     sides = [needs, makes].map((l, i) =>
       openings(
@@ -155,10 +156,10 @@ export function machineSource(key: string): Source | undefined {
     },
     ports: Port[] = [];
   for (let x = 4; x < W; x += 8) for (let z = 4; z < L; z += 8) add(`floor ${x} ${z}`, "Foundation_8x1_01", [x, 0.5, z]);
-  const body: BuildingData = new Machine(machine, { id: "machine", at: [x0, FLOOR, z0], turns, recipe: model.recipe, ends: [] });
+  const body: BuildingData = machineFor(recipe, { id: "machine", at: [x0, FLOOR, z0], turns, ends: [] });
   buildings.push(body);
   // The pole is in the corner from which its line goes around the machine.
-  add("pole", "PowerPoleMk1", [machine === "Blender" ? 0.5 : W - 0.5, FLOOR, machine === "OilRefinery" || model.isGenerator ? L - 0.5 : 0.5]);
+  add("pole", "PowerPoleMk1", [machine === "Blender" ? 0.5 : W - 0.5, FLOOR, machine === "OilRefinery" || isGenerator(machine) ? L - 0.5 : 0.5]);
   add("power", "PowerLine", [0, 0, 0], { wire: ["pole", "machine"], ends: undefined });
 
   sides.forEach((list, k) => {

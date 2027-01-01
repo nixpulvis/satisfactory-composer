@@ -578,7 +578,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
         belt = !Item.of(item).isFluid,
         name = `${Item.of(item).name}${back ? ", the other end" : ""}${front ? ", the front" : ""}${first ? ", first node" : ""}`,
         joint = buildings.find((b) => /^(ConveyorAttachment|PipelineJunction)/.test(b.type)),
-        miner = buildings.find((b) => b.recipe),
+        miner = buildings.find((b) => b.item),
         lines = buildings.filter((b) => b.path).map((b) => [b.position, b.position.map((v, k) => v + b.path.at(-1)[k])]),
         // The place where the items go out: x and z.
         exit = (at, z) => (front ? at[0] === W / 2 && at[2] === L : at[0] === (back ? 0 : W) && at[2] === z);
@@ -627,9 +627,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
         name: "Coal",
         buildings: [{ id: "g", type: "GeneratorCoal", position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], ends: [{ name: "Input0", pipe: false }], ...more }],
       }),
-    sources = new Map(
-      [{}, { recipe: burning("GeneratorCoal", "Desc_Coal") }].map((m, i) => [`g${i}`, { key: `g${i}`, name: "Coal", factory: generator(m), piece: pieceOf(generator(m)) }]),
-    ),
+    sources = new Map([{}, { fuel: "Desc_Coal" }].map((m, i) => [`g${i}`, { key: `g${i}`, name: "Coal", factory: generator(m), piece: pieceOf(generator(m)) }])),
     r = work({ places: [...sources.keys()].map((id, i) => ({ id, source: id, x: 100 * i, y: 0, z: 0, turn: 0, limit: 2 })), links: [] }, sources);
   check(near(r.load.g1.makes, 150) && r.load.g1.power === 0, `two generators make ${r.load.g1.makes} MW`);
   check(near(r.needs.g1.Desc_Coal, 30), `two generators burn ${r.needs.g1.Desc_Coal} coal`);

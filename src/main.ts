@@ -22,7 +22,7 @@ import {
   type PortLine,
   type Vec3,
 } from "satisfactory-engine/model";
-import { Item, Phase, Recipe, hasPlan, linkTo, planIn } from "satisfactory-engine/plan";
+import { Item, Phase, hasPlan, linkTo, planIn } from "satisfactory-engine/plan";
 import { RECIPES, pieceOf, type Port } from "./keyed";
 import { createBackground } from "./background";
 import { closeChooser, openChooser, type Choice, type Facts } from "./chooser";
@@ -476,11 +476,12 @@ const sourceFacts = (s: Source): Facts => {
     return facts;
   },
   recipeFacts = (recipe: string): Facts => {
-    const { in: needs, out } = Recipe.of(recipe).rates;
+    const { in: needs, out, time, consumption, production } = RECIPES[recipe],
+      rate = (count: number) => (count * 60) / time;
     return factsOf(
-      tradeIn({ net: Object.fromEntries([...needs.map(([i, v]) => [i.key, -v]), ...out.map(([i, v]) => [i.key, v])]), production: Recipe.of(recipe).production }),
+      tradeIn({ net: Object.fromEntries([...needs.map(([i, v]) => [i, -rate(v)]), ...out.map(([i, v]) => [i, rate(v)])]), production }),
       purposeOf(recipe),
-      Recipe.of(recipe).consumption,
+      consumption,
     );
   },
   sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${new Building("ResourceSink").consumption} MW` });
@@ -3576,7 +3577,7 @@ function recipeField(p: Place, recipe: string) {
       },
       ...recipes.map((r) => el("option", { value: r, selected: r === recipe }, RECIPES[r].name)),
     );
-  return field(Recipe.of(recipe).production ? "Fuel" : "Recipe", select, true);
+  return field(RECIPES[recipe].production ? "Fuel" : "Recipe", select, true);
 }
 /** What the generators of a blueprint burn. The game does not save it in the file. The connections stay for the items that the new fuel needs too. */
 function fuelField(p: Place, fuels: string[]) {

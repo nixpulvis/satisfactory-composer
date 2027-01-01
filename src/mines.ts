@@ -1,9 +1,9 @@
 // The start of a factory: a miner on a node, an oil well, a water pump or a resource well (wells.ts). The game does not permit these in a blueprint, thus Composer has
 // its own. One copy is one node. The copies stand in a row, and one belt or pipe takes everything to the end of the row.
 import { kindOf, type BuildingData } from "satisfactory-engine/blueprint";
-import { Factory, Line, Machine, Belt, Pipe } from "satisfactory-engine/factory";
-import { Item, Recipe, type Purity } from "satisfactory-engine/plan";
-import { extraction, pieceOf } from "./keyed.ts";
+import { Extractor, Factory, Line, Machine, Belt, Pipe } from "satisfactory-engine/factory";
+import { Item, type Purity } from "satisfactory-engine/plan";
+import { pieceOf } from "./keyed.ts";
 import type { Source } from "./plan";
 import { PRESSURIZER, USUAL, isNodes, nodesText, outletOf, sizeOfWell, wellFactory, type Nodes } from "./wells.ts";
 
@@ -20,13 +20,13 @@ const OIL = "Desc_LiquidOil",
   WATER = "Desc_Water",
   GAS = "Desc_NitrogenGas";
 /** What a miner takes. */
-const ORES = [...new Set(new Machine("MinerMk1").recipes.map((r) => r.out[0][0].key))];
+const ORES = new Extractor("MinerMk1").items.map(({ key }) => key);
 /** Everything that comes out of the ground. */
 export const RAW = [...ORES, OIL, WATER, GAS];
 /** What a resource well gives. Gas comes from nothing else. */
 export const inWells = (item: string) => [OIL, WATER, GAS].includes(item);
 export const MINERS = ["MinerMk1", "MinerMk2", "MinerMk3"];
-export const purities = ({ item }: Pick<Mine, "item">) => (item === WATER ? (["normal"] as Purity[]) : (Object.keys(Recipe.purities) as Purity[]));
+export const purities = ({ item }: Pick<Mine, "item">) => (item === WATER ? (["normal"] as Purity[]) : (Object.keys(Extractor.purities) as Purity[]));
 
 export const wellKey = (item: string, nodes: Nodes = USUAL) => ["mine:" + item, nodes.join("-"), PRESSURIZER].join(" ");
 /** The key of a mine as a list offers it. */
@@ -40,7 +40,11 @@ export function mineOf(key: string): Mine | undefined {
     const nodes = purity.split("-").map(Number);
     return inWells(item) && isNodes(nodes) && key === wellKey(item, nodes) ? { item, purity: "normal", machine, nodes } : undefined;
   }
-  return item !== GAS && RAW.includes(item) && purity in Recipe.purities && key === mineKey(item, purity as Purity, machine) && /^(MinerMk[123]|OilPump|WaterPump)$/.test(machine)
+  return item !== GAS &&
+    RAW.includes(item) &&
+    purity in Extractor.purities &&
+    key === mineKey(item, purity as Purity, machine) &&
+    /^(MinerMk[123]|OilPump|WaterPump)$/.test(machine)
     ? { item, purity: purity as Purity, machine }
     : undefined;
 }
@@ -83,7 +87,7 @@ export function mineSource(key: string): Source | undefined {
         ],
       });
   if (m.item !== WATER) for (let x = 4; x < W; x += 8) for (let z = 4; z < L; z += 8) add("Foundation_8x1_01", [x, 0.5, z]);
-  const miner = add(m.machine, [W / 2, 1, m.item === WATER ? 6 : 9], { recipe: extraction(m.machine, m.item, m.purity) }),
+  const miner = add(m.machine, [W / 2, 1, m.item === WATER ? 6 : 9], { item: m.item, purity: m.purity }),
     out = way([W / 2, 17], [W / 2, line - (pipe ? 0 : 2)]),
     joint = add(pipe ? "PipelineJunction_Cross" : "ConveyorAttachmentMerger", [W / 2, y, line]),
     before = way([0, line], [W / 2 - (pipe ? 1 : 2), line]),
