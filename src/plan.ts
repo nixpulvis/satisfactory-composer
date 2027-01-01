@@ -1474,7 +1474,8 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
  */
 export function giveTime(plan: Plan, sources: Sources, p: Place) {
   if (p.minutes) return;
-  const { flows } = work(plan, sources),
+  // On standby it takes nothing, but the time is for when it works again.
+  const { flows } = work({ ...plan, places: plan.places.map((q) => (q.id === p.id ? { ...q, standby: undefined } : q)) }, sources),
     times = phaseOf(p.source)
       .needs.filter(([item]) => isJoined(plan, p, item))
       .map(([item, count]) => count / plan.links.reduce((sum, l) => sum + (l.to === p.id && l.item === item ? (flows[l.id] ?? 0) : 0), 0)),

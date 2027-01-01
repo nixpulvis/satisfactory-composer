@@ -209,8 +209,8 @@ function holds(plan: Pick<Plan, "outposts">, outpost: string, level: Place["in"]
   for (let at = level; at; at = plan.outposts?.find((o) => o.id === at)?.in) if (at === outpost) return true;
   return false;
 }
-/** If a person can put it on standby. What has no power in the game, such as a container or a merger, always works. */
-export const canStandBy = ({ source }: Pick<Place, "source">) => !takesParts(source);
+/** If a person can put it on standby. Containers, depots, mergers and splitters always work. */
+export const canStandBy = ({ source }: Pick<Place, "source">) => !takesParts(source) || isElevator(source);
 /** If a place is on standby, by itself or with an outpost around it. */
 export const isOnStandby = (plan: Pick<Plan, "outposts">, p: Place) => canStandBy(p) && (!!p.standby || !!plan.outposts?.some((o) => o.standby && holds(plan, o.id, p.in)));
 /**

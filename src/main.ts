@@ -767,10 +767,12 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
   itemsAt = (p: Place) => (isElevator(p.source) ? itemsOf(p.source) : [...(passesOn(p.source) ? storedAt(plan, p) : comesTo(plan, p)), ...waitingAt(plan, p)]),
   /** What a Space Elevator gets of each item of its phase in a minute. */
   partsAt = (p: Place) => Object.fromEntries(phaseOf(p.source).needs.map(([item]) => [item, sunk(p.id, item)])),
+  /** How long the phase of a Space Elevator takes, or why that is not known. */
+  phaseNow = (p: Place) => (isOnStandby(plan, p) ? "Standby" : phaseText(p.source, partsAt(p))),
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
   sinkText = (id: string) => {
     if (isJunction(byId(id).source)) return sunk(id) > 0.001 ? `${number(sunk(id))}/min` : "Empty";
-    if (isElevator(byId(id).source)) return `Phase ${phaseNumber(byId(id).source)}: ${phaseText(byId(id).source, partsAt(byId(id)))}`;
+    if (isElevator(byId(id).source)) return `Phase ${phaseNumber(byId(id).source)}: ${phaseNow(byId(id))}`;
     const stores = isStorage(byId(id).source);
     if (!stores && sunk(id) <= 0.001 && plan.links.some((l) => l.to === id && result.full[l.id] > 0.001)) return "Only overflow";
     const hand = handed(id);
@@ -2718,7 +2720,7 @@ function showGraph() {
         count: standby ? "Standby" : sinkText(c.id),
         fill: fillText(c),
         ...(c.points && !standby && { set: { count: true, speed: false }, held: heldPoints(c) }),
-        ...(c.minutes && { set: { count: true, speed: false }, held: heldTime(c) }),
+        ...(c.minutes && !standby && { set: { count: true, speed: false }, held: heldTime(c) }),
         warn: problems([c.id]),
         inputs:
           c.source === PRIORITY
@@ -4358,7 +4360,7 @@ function timeField(p: Place): Node {
 /** What the field of the time does not say. */
 function timeNote(p: Place): Node[] {
   const now = minutesAt(p),
-    text = now === Infinity ? phaseText(p.source, partsAt(p)) : p.minutes && signOf(p, "minutes") !== ">" && now < p.minutes * 0.9995 ? `Only ${timeText(now)} is needed.` : "";
+    text = now === Infinity ? phaseNow(p) : p.minutes && signOf(p, "minutes") !== ">" && now < p.minutes * 0.9995 ? `Only ${timeText(now)} is needed.` : "";
   return text ? [el("p", { className: "note all", id: now === Infinity ? "phase-note" : "less" }, text)] : [];
 }
 /** The phase of a Space Elevator, and how long it takes with what comes in. */
@@ -4520,7 +4522,7 @@ function phaseList(places: Place[]): Node[] {
           {},
           pair(
             button(phaseName(phaseNumber(p.source)), () => goTo(p.id)),
-            phaseText(p.source, partsAt(p)),
+            phaseNow(p),
           ),
         ),
       ),
@@ -4672,6 +4674,7 @@ function junctionDetails(p: Place): Node[] {
 /** What a Space Elevator needs for its phase, and from where that comes. */
 const elevatorDetails = (p: Place): Node[] => [
   el("h2", {}, ELEVATOR_NAME),
+  ...standbyNote(p),
   ...warnings(result.problems.filter((q) => q.place === p.id)),
   phaseFields(p),
   ...sinkInputs(p, itemsAt(p)),

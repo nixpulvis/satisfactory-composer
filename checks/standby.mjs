@@ -4,13 +4,16 @@ import { mineKey, mineSource } from "../src/mines.ts";
 import { readPlan } from "../src/mend.ts";
 import { copyOf } from "../src/outposts.ts";
 import { connect, fill, giveWork, newId, work } from "../src/plan.ts";
-import { MERGER, SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
+import { elevatorKey, elevatorSource } from "../src/elevator.ts";
+import { asksOf, MERGER, SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { check, finish } from "./looks.mjs";
 
 const ORE = "Desc_OreIron",
   INGOT = "Desc_IronIngot",
   PLATE = "Desc_IronPlate",
+  PLATING = "Desc_SpaceElevatorPart_1",
+  ELEVATOR = elevatorKey(1),
   MINE = mineKey(ORE),
   SMELTER = machineKey("Recipe_IngotIron"),
   PLATES = machineKey("Recipe_IronPlate"),
@@ -22,6 +25,7 @@ const ORE = "Desc_OreIron",
     [SINK, sinkSource()],
     [STORAGE, storageSource(STORAGE)],
     [MERGER, junctionSource(MERGER)],
+    [ELEVATOR, elevatorSource(ELEVATOR)],
   ]),
   near = (a, b) => Math.abs((a ?? 0) - b) < 1e-3;
 
@@ -103,6 +107,29 @@ for (const a of [{}, rate(INGOT, 90)])
   const beside = (k) => plan({ m: [MINE], a: [SMELTER, rate(INGOT, 90)], c: [PLATES, rate(PLATE, 20)], k: [SINK, k] }, ["m > a", "a > c", "a > k"]);
   runs("a sink beside another user", beside(), { a: 3, c: 1 });
   runs("a sink on standby beside another user", beside(off), { a: 1, c: 1 });
+}
+// The Space Elevator too, with its own numbers and in an outpost. They stay, and count again when it works.
+{
+  const ASSEMBLER = machineKey("Recipe_SpaceElevatorPart_1");
+  sources.set(ASSEMBLER, machineSource(ASSEMBLER));
+  for (const more of [{}, { minutes: 5 }, { minutes: 5, signs: { minutes: ">" } }, { asks: { [PLATING]: 10 } }])
+    for (const outposts of [undefined, [{ id: "o", name: "O", ...off }]]) {
+      const name = `the Space Elevator with ${JSON.stringify([more, outposts])}`,
+        standby = outposts ? { in: "o" } : off,
+        p = plan({ a: [ASSEMBLER], e: [ELEVATOR, { ...more, ...standby }] }, [`a > e ${PLATING}`], outposts),
+        kept = JSON.stringify(p.places[1]),
+        r = runs(name, p, { a: 0 });
+      check(!r.flows[p.links[0].id] && !asksOf(p, p.places[1]), `${name}: it takes ${r.flows[p.links[0].id]}`);
+      check(r.power === 0 && JSON.stringify(p.places[1]) === kept, `${name}: ${r.power} MW, ${JSON.stringify(p.places[1])}`);
+      if (outposts) delete outposts[0].standby;
+      else delete p.places[1].standby;
+      giveWork(p, sources);
+      check(work(p, sources).runs.a > 0, `${name}: it does not work again`);
+    }
+  // A container beside it gets all.
+  const beside = plan({ a: [ASSEMBLER, { limit: 1, clock: 1 }], e: [ELEVATOR, { minutes: 50, ...off }], s: [STORAGE] }, [`a > e ${PLATING}`, `a > s ${PLATING}`]),
+    r = runs("a container beside the Space Elevator", beside, { a: 1 });
+  check(r.flows[beside.links[1].id] > 0 && !r.flows[beside.links[0].id], `the container gets ${r.flows[beside.links[1].id]}`);
 }
 // What else takes the item gets all of it, as if the one on standby was not connected.
 for (const [name, store, take] of [

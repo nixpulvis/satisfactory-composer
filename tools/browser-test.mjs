@@ -1153,6 +1153,20 @@ await Promise.all([
       `elevator: a set time decides the rates: ${await time()}, ${await text()}`,
       (await time()) === "2:30" && /Smart Plating 6\.67\/min.*Phase 2: 2 h 30 min/.test(await text()),
     );
+    // On standby, all that is only for it stops, and its time stays.
+    await page.click("#standby");
+    await placed(page);
+    check(
+      `elevator: on standby, what feeds it stops: ${await text()}`,
+      /Smart Plating 0\/min.*Standby$/.test((await text()).trim()) && /Not used/.test(await page.locator(".card", { hasText: "Assembler: Smart Plating" }).innerText()),
+    );
+    check(
+      "elevator: its details have no error then",
+      (await page.locator("#phase-note").innerText()) === "Standby" && !(await page.locator("#details .error").count()) && (await time()) === "2:30",
+    );
+    await page.keyboard.press("s");
+    await placed(page);
+    check(`elevator: S turns it on again: ${await text()}`, /Smart Plating 6\.67\/min.*Phase 2: 2 h 30 min/.test(await text()));
     // A count that is too low for it.
     const plating = page.locator(".card", { hasText: "Assembler: Smart Plating" });
     await plating.locator(".name").click({ button: "right" });
