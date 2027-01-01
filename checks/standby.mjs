@@ -5,7 +5,7 @@ import { readPlan } from "../src/mend.ts";
 import { copyOf } from "../src/outposts.ts";
 import { connect, fill, giveWork, newId, work } from "../src/plan.ts";
 import { elevatorKey, elevatorSource } from "../src/elevator.ts";
-import { asksOf, MERGER, SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
+import { asksOf, DEPOT, MERGER, SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { check, finish } from "./looks.mjs";
 
@@ -24,6 +24,7 @@ const ORE = "Desc_OreIron",
     [PLATES, machineSource(PLATES)],
     [SINK, sinkSource()],
     [STORAGE, storageSource(STORAGE)],
+    [DEPOT, storageSource(DEPOT)],
     [MERGER, junctionSource(MERGER)],
     [ELEVATOR, elevatorSource(ELEVATOR)],
   ]),
@@ -195,11 +196,31 @@ runs(
   runs("a product that waits", p(), { r: 1 });
   runs("a product that waits at one on standby", p(off), { r: 1 }, /of Heavy Oil Residue left over/);
 }
-// Containers and mergers have no power in the game, thus they work in an outpost on standby too.
+// Containers, depots and mergers stop with the outpost around them, and by themselves they have no standby.
 {
-  const o = [{ id: "o", name: "O", standby: true }],
-    past = (type) => plan({ m: [MINE], a: [SMELTER], s: [type, { in: "o", ...off }], c: [PLATES, rate(PLATE, 20)] }, ["m > a", `a > s`, `s > c ${INGOT}`], o);
-  for (const type of [STORAGE, MERGER]) runs(`past a ${type}`, past(type), { a: 1, c: 1 });
+  const o = (more = off) => [
+      { id: "o", name: "O", ...more },
+      { id: "i", name: "I", in: "o" },
+    ],
+    past = (type, more) => plan({ m: [MINE], a: [SMELTER], s: [type, { in: "i", ...off }], c: [PLATES, rate(PLATE, 20)] }, ["m > a", `a > s`, `s > c ${INGOT}`], o(more));
+  for (const type of [STORAGE, MERGER]) {
+    runs(`past a ${type}`, past(type, {}), { a: 1, c: 1 });
+    const r = runs(`past a ${type} on standby`, past(type), { m: 0, a: 0, c: 0 }, /makes only 0 of 20 Iron Plate\/min, because .* is on standby\.$/);
+    check(Object.values(r.flows).every((v) => !v) && !Object.keys(r.needs.s ?? {}).length, `past a ${type} on standby: ${JSON.stringify([r.flows, r.needs])}`);
+  }
+  // With rates of their own, in a row, and with another user beside them.
+  for (const more of [{}, { asks: { [INGOT]: 30 } }, { fills: { [INGOT]: 15 } }]) {
+    const stores = (now, lines = []) =>
+        plan(
+          { m: [MINE], a: [SMELTER], s: [STORAGE, { in: "i", ...more }], d: [DEPOT, { in: "i" }], c: [PLATES, rate(PLATE, 20)] },
+          ["m > a", "a > s", `s > d ${INGOT}`, ...lines],
+          o(now),
+        ),
+      name = `a container and a depot with ${JSON.stringify(more)}`;
+    check(work(stores({}), sources).runs.a > 0, `${name}: they get nothing without standby`);
+    runs(`${name} on standby`, stores(), { m: 0, a: 0 });
+    runs(`${name} on standby, beside another user`, stores(off, ["a > c"]), { a: 1, c: 1 });
+  }
 }
 {
   // All in an outpost, also in the outposts in it.

@@ -209,10 +209,10 @@ function holds(plan: Pick<Plan, "outposts">, outpost: string, level: Place["in"]
   for (let at = level; at; at = plan.outposts?.find((o) => o.id === at)?.in) if (at === outpost) return true;
   return false;
 }
-/** If a person can put it on standby. Containers, depots, mergers and splitters always work. */
+/** If a person can put it on standby by itself. Containers, depots, mergers and splitters stop only with an outpost around them. */
 export const canStandBy = ({ source }: Pick<Place, "source">) => !takesParts(source) || isElevator(source);
 /** If a place is on standby, by itself or with an outpost around it. */
-export const isOnStandby = (plan: Pick<Plan, "outposts">, p: Place) => canStandBy(p) && (!!p.standby || !!plan.outposts?.some((o) => o.standby && holds(plan, o.id, p.in)));
+export const isOnStandby = (plan: Pick<Plan, "outposts">, p: Place) => (canStandBy(p) && !!p.standby) || !!plan.outposts?.some((o) => o.standby && holds(plan, o.id, p.in));
 /** If an item of a place waits at the inputs of outposts, where nothing is connected to it yet, and all of them are on standby. */
 export const waitsOnStandby = (plan: Pick<Plan, "outposts">, p: Place, item: string) => {
   const ids = p.brings?.[item] ?? [];

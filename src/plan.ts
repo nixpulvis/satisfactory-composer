@@ -63,7 +63,7 @@ import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
 import { LEAST } from "./strands.ts";
 import type { Vec3 } from "./router.ts";
-import { anyInputs, bundlesAt, isOpen, outpostOf, pathTo, shownAs, tradeOf, type Level } from "./outposts.ts";
+import { anyInputs, bundlesAt, intoOf, isOpen, outpostOf, pathTo, shownAs, tradeOf, type Level } from "./outposts.ts";
 
 /** A blueprint that a person can use in a plan. */
 export interface Source {
@@ -339,8 +339,28 @@ const withoutWaiting = (plan: Plan): Plan => ({
     return sends.length < some.length ? { ...p, sends: Object.fromEntries(sends) } : p;
   }),
 });
-export function work(plan: Plan, sources: Sources): Result {
-  const stopped = stoppedIn(plan),
+/**
+ * Containers, mergers and splitters on standby bring nothing on. For the solver, each is like a machine on standby that makes the items it has, thus
+ * nobody fills it by hand, and the problems of what comes after it say why.
+ */
+function withoutPassers(plan: Plan, sources: Sources): { plan: Plan; sources: Sources } {
+  const off = new Map(plan.places.filter((p) => passesOn(p.source) && isOnStandby(plan, p)).map((p) => [p.id, sources.get(p.source)!]));
+  if (!off.size) return { plan, sources };
+  const keyOf = (id: string) => `standby ${id}`,
+    makes = ([id, s]: [string, Source]): [string, Source] => {
+      const net = Object.fromEntries(plan.links.filter((l) => l.from === id).map((l) => [l.item, 1]));
+      return [keyOf(id), { ...s, key: keyOf(id), piece: { ...s.piece, net } }];
+    },
+    places = plan.places.map((p): Place => {
+      if (!off.has(p.id)) return p;
+      const { id, x, y, z, turn, in: level, sends } = p;
+      return { id, source: keyOf(id), x, y, z, turn, ...(level && { in: level }), ...(sends && { sends }), standby: true };
+    });
+  return { plan: { ...plan, places }, sources: new Map([...sources, ...[...off].map(makes)]) };
+}
+export function work(whole: Plan, all: Sources): Result {
+  const { plan, sources } = withoutPassers(whole, all),
+    stopped = stoppedIn(plan),
     real = withBroughtIn(withoutWaiting(withoutStopped(plan, stopped))),
     /** What a place sends only to those that do not run, as "place item". */
     blocked = new Set(
@@ -1288,6 +1308,14 @@ export function dropRates(plan: Plan, before: Joint[]) {
       else delete p[key];
     }
   }
+}
+/** What waits at the input of an outpost goes to what takes the item from that input. */
+export function joinWaiting(plan: Plan, sources: Sources) {
+  for (const p of plan.places)
+    for (const [item, ids] of Object.entries(p.brings ?? {}))
+      for (const q of plan.places)
+        if (q !== p && intoOf(plan, q, item).some((o) => ids.includes(o.id)) && !plan.links.some((l) => l.from === p.id && l.to === q.id && l.item === item))
+          connect(plan, sources, p, q, item);
 }
 /** Each blueprint that feeds nothing has work of its own: as much as the limits permit, until the person says how much it should make. */
 export function giveWork(real: Plan, sources: Sources) {

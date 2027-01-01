@@ -201,6 +201,7 @@ import {
   fill,
   dropRates,
   giveWork,
+  joinWaiting,
   itemAt,
   knownItems,
   layout,
@@ -661,6 +662,7 @@ function change(f: () => void, undo = true) {
         beside(plan, sources, result.copies, depot, container, 1);
   }
   sortSmart(plan, sources);
+  joinWaiting(plan, sources);
   tidyInputs(plan);
   putOnTop(plan);
   if (plan === old) dropRates(plan, oldLinks);
@@ -783,7 +785,7 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
 function fillText(p: Place): { rate: string; set?: string } | undefined {
   const { id } = p,
     some = Object.entries(fillsOf(p) ?? {});
-  if (!some.length) return;
+  if (!some.length || isOnStandby(plan, p)) return;
   const set = some.reduce((sum, [, rate]) => sum + rate, 0),
     now = some.reduce((sum, [item, rate]) => sum + Math.min(rate, Math.max(0, sunk(id, item) - sentFrom(id, item))), 0);
   return now > set * 0.9995 ? { rate: `${number(set)}/min` } : { rate: number(now), set: `${number(set)}/min` };
@@ -1096,9 +1098,9 @@ function takersOf(end: End): Place[] {
   return to;
 }
 /** Connect places with a card. An outpost where nothing takes the item gets a new input. This gives a reason if that can't be. */
-function sendTo(from: Place[], end: End, port?: Port): string | undefined {
+function sendTo(from: Place[], end: End, port?: Port, takers?: Place[]): string | undefined {
   const [waits] = waitingFor(end),
-    to = takersOf(end);
+    to = takers ?? takersOf(end);
   let bad: string | undefined;
   if (!to.length && waits) return whyNotSunk(end.item, sourceOf(waits));
   if (!to.length && !from.length) return `Nothing brings ${itemName(end.item)} here yet.`;
@@ -1196,8 +1198,10 @@ function joinCards(end: End, other: string, at?: [number, number], on?: string, 
         }
         sendOut(plan, p, item, open!);
       }
-    if (from === GATE.in) for (const q of takersOf(goal)) takeIn(plan, q, item, open!);
-    if (to !== GATE.out) bad ??= sendTo(a, goal, portAt(start));
+    // An input for any item is for this one after the first look.
+    const takers = to === GATE.out ? [] : takersOf(goal);
+    if (from === GATE.in) for (const q of takers) takeIn(plan, q, item, open!);
+    if (to !== GATE.out) bad ??= sendTo(a, goal, portAt(start), takers);
   });
   fail(bad);
 }
@@ -4453,7 +4457,7 @@ function addFill(fields: Element, p: Place, item: string) {
   const sign = signOf(p, `fills ${item}`);
   fields.append(field("Fill", signed(withUnit(input, unit(item).trim()), p, `fills ${item}`, now, put), true));
   if (set !== undefined && !isMet(now, set, sign) && sign !== "=" && (sign === "<" || now > set)) fields.append(staysNote(item, now, sign));
-  if (set !== undefined && sign !== "<" && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is left after what goes on.`);
+  if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is left after what goes on.`);
 }
 /** How many points a sink asks for, from all its items. */
 function pointsField(p: Place): Node {

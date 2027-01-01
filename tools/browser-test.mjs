@@ -250,6 +250,24 @@ const signsPlan = {
   ],
   links: ["smelter", "container"].map((to) => ({ id: to, from: "mine", fromPort: "", to, toPort: "", item: "Desc_OreCopper" })),
 };
+/** Two smelters whose ingots wait: those of iron at the input of an outpost, and those of copper at an outpost in it, whose container takes them from its input already. */
+const waitingPlan = {
+  composer: 1,
+  drawn: true,
+  manual: true,
+  places: [
+    { id: "iron", source: machineKey("Recipe_IngotIron"), x: 0, y: 0, z: 0, turn: 0, node: [0, 0], brings: { Desc_IronIngot: ["extra"] } },
+    { id: "copper", source: machineKey("Recipe_IngotCopper"), x: 0, y: 0, z: 60, turn: 0, node: [0, 230], brings: { Desc_CopperIngot: ["stuck"] } },
+    { id: "one", source: STORAGE, x: 60, y: 0, z: 0, turn: 0, node: [0, 0], in: "store", gets: { "any 1": "store" } },
+    { id: "two", source: STORAGE, x: 60, y: 0, z: 60, turn: 0, node: [0, 0], in: "stuck", gets: { Desc_CopperIngot: "extra" } },
+  ],
+  links: [],
+  outposts: [
+    { id: "extra", name: "Extra", node: [390, 0], drawn: true },
+    { id: "store", name: "Iron Storage", in: "extra", node: [0, 0], drawn: true },
+    { id: "stuck", name: "Copper Storage", in: "extra", node: [0, 230], drawn: true },
+  ],
+};
 await Promise.all([
   visit("app", "", {}, async (page) => {
     const { text, total, shut, add, clear, press, more } = toolsOf(page);
@@ -1981,6 +1999,28 @@ await Promise.all([
     check("standby: several on again", (await foot("Rotor Assembler")) === rotor && (await foot("Stator Assembler")) !== "Standby");
     await undo();
     check("standby: Undo brings it back", (await foot("Rotor Assembler")) === "Standby");
+  }),
+  visit("waiting", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(waitingPlan))}` }, async (page) => {
+    const { saved, drop } = toolsOf(page),
+      card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
+      dot = (c, side, item) => c.locator(`.end.${side}`, { hasText: item }).locator(".dot"),
+      foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " "),
+      links = async () => (await saved()).links.map((l) => `${l.from} ${l.to}`).sort().join(); // prettier-ignore
+    await placed(page);
+    await card("Extra").getByRole("button", { name: "Open" }).click();
+    // The input for any item is then for this one, and the item goes on to the container behind it.
+    await drop(dot(card(/^Input$/), "out", "Iron Ingot"), dot(card("Iron Storage"), "in", "Any item"));
+    check(`waiting: from the Input to an input for any item: ${await links()}`, (await links()) === "copper two,iron one" && !(await saved()).places.some((p) => p.brings));
+    await page.locator("#way button").first().click();
+    const made = await foot("Smelter: Iron Ingot");
+    await card("Extra").locator(".name").click();
+    await page.keyboard.press("s");
+    check(
+      `waiting: nothing runs for containers on standby: ${made}, ${await foot("Smelter: Iron Ingot")}`,
+      made !== "Not used" && (await foot("Smelter: Iron Ingot")) === "Not used" && (await foot("Smelter: Copper Ingot")) === "Not used",
+    );
+    await page.keyboard.press("s");
+    check("waiting: and it runs again after it", (await foot("Smelter: Iron Ingot")) === made);
   }),
   visit("signs", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(signsPlan))}` }, async (page) => {
     const { saved } = toolsOf(page),
