@@ -104,6 +104,37 @@ for (const a of [{}, rate(INGOT, 90)])
   runs("a sink beside another user", beside(), { a: 3, c: 1 });
   runs("a sink on standby beside another user", beside(off), { a: 1, c: 1 });
 }
+// What else takes the item gets all of it, as if the one on standby was not connected.
+for (const [name, store, take] of [
+  ["a container", STORAGE, {}],
+  ["a sink", SINK, {}],
+  ["a container with a rate", STORAGE, { asks: { [ORE]: 120 } }],
+]) {
+  const beside = (more, lines) => plan({ m: [MINE], a: [SMELTER, more], c: [PLATES, rate(PLATE, 40)], s: [store, take] }, ["m > s", ...lines]),
+    alone = work(beside({}, []), sources).runs.m;
+  check(alone > 0, `${name}: the mine alone runs ${alone}`);
+  runs(`${name} beside one on standby`, plan({ m: [MINE], a: [SMELTER, off], s: [store, take] }, ["m > a", "m > s"]), { m: alone, a: 0 });
+  // Also if the line stops later: after another machine, or after a merger.
+  runs(`${name} beside a line that stops`, plan({ m: [MINE], a: [SMELTER], c: [PLATES, off], s: [store, take] }, ["m > a", "a > c", "m > s"]), { m: alone, a: 0, c: 0 });
+  runs(`${name} beside a merger that stops`, plan({ m: [MINE], g: [MERGER], a: [SMELTER, off], s: [store, take] }, ["m > g", `g > a ${ORE}`, "m > s"]), { m: alone, a: 0 });
+}
+// A container before it still fills up.
+runs("a container before one on standby", plan({ m: [MINE], s: [STORAGE], a: [SMELTER, off] }, ["m > s", `s > a ${ORE}`]), { m: 1, a: 0 });
+{
+  // A machine with two products still says that the one for a machine on standby stops it.
+  const PLASTIC = machineKey("Recipe_Plastic"),
+    FUEL = machineKey("Recipe_ResidualFuel"),
+    RESIDUE = "Desc_HeavyOilResidue";
+  for (const key of [PLASTIC, FUEL]) sources.set(key, machineSource(key));
+  const p = plan({ r: [PLASTIC], f: [FUEL, off], k: [STORAGE] }, [`r > f ${RESIDUE}`, "r > k Desc_Plastic"]);
+  runs("a product for one on standby", p, { r: 1, f: 0 }, /of Heavy Oil Residue left over/);
+}
+// An outpost has nothing to send then, and its rate is no problem.
+runs(
+  "the rate of an outpost before one on standby",
+  plan({ m: [MINE, { in: "o", sends: { [ORE]: "o" } }], a: [SMELTER, off] }, ["m > a"], [{ id: "o", name: "O", rates: { out: { [ORE]: 60 } } }]),
+  { m: 0, a: 0 },
+);
 // Containers and mergers have no power in the game, thus they work in an outpost on standby too.
 {
   const o = [{ id: "o", name: "O", standby: true }],
