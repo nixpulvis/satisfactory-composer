@@ -1,8 +1,23 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-engine/viewer.css";
-import { LAYERS, fromDrop, fromInput, kindOf, type Added } from "satisfactory-engine/blueprint";
-import { Belt, Building, Hypertube, Lift, Line, Machine, Pipe, Plan as SharedPlan, PowerLine, Generator, type Factory, type PlanFile } from "satisfactory-engine/factory";
+import { fromDrop, fromInput, type Added } from "satisfactory-engine/blueprint";
+import {
+  Belt,
+  Building,
+  Hypertube,
+  Lift,
+  Line,
+  Machine,
+  Pipe,
+  Plan as SharedPlan,
+  PowerLine,
+  Generator,
+  type Factory,
+  type PlanFile,
+  LAYERS,
+  kindOf,
+} from "satisfactory-engine/factory";
 import { MATERIALS, Model, beltParts, cssColor, box, Viewer, frame, merge, repeat, groupAt, type PortLine, type Vec3 } from "satisfactory-engine/model";
 import { ItemMap, Item, Phase } from "satisfactory-engine/plan";
 import { pieceOf, type Port } from "./piece.ts";
