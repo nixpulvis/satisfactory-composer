@@ -263,8 +263,10 @@ function withSign(unit: HTMLElement, owners: (Place | Outpost)[], key: Key, sign
     input.value = owners.every((q) => isOwn(q, key)) ? input.value || (key === "goal" ? "" : input.placeholder) : "";
     input.disabled = true;
     unit.classList.add("signed", "locked");
-    // The lock comes to the sign, and does not take its place.
-    unit.append(el("span", { className: input.value ? "sign" : "sign unset" }, el("span", { ariaHidden: "true" }, sign ? symbolOf(sign) : "…"), padlock()));
+    // The lock comes to the sign, and does not take its place. It is at the two numbers that a lock holds: the count and the clock speed. An output
+    // is never locked: it is the one of the person, or it follows from the others.
+    const held = key === "limit" || key === "clock";
+    unit.append(el("span", { className: input.value ? "sign" : "sign unset" }, el("span", { ariaHidden: "true" }, sign ? symbolOf(sign) : "…"), ...(held ? [padlock()] : [])));
     return unit;
   }
   const set = !!input.value,

@@ -2292,6 +2292,10 @@ await Promise.all([
       "lock: it comes to the sign",
       (await page.locator(".unit:has(#clock) .sign").innerText()) === "≤" && (await page.locator(".unit:has(#clock) .sign .padlock").count()) === 1,
     );
+    check(
+      "lock: the output is not locked, thus it has no padlock",
+      (await page.locator(".unit:has(#goal) .padlock").count()) === 0 && (await page.locator(".unit:has(#limit) .padlock").count()) === 1,
+    );
     check("lock: the fields show the numbers", (await page.locator("#limit").getAttribute("placeholder")) === "3" && (await page.locator("#clock").inputValue()) === "100");
     await press("Plate", "s");
     await press("Rod", "s");
