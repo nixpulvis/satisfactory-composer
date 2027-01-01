@@ -12,16 +12,16 @@ export type Lock = Pick<Place, (typeof LOCKED)[number]>;
 /** Only what has machines can be locked. What comes to a sink or a storage follows from the machines before it. */
 export const canLock = ({ source }: Pick<Place, "source">) => source !== SINK && !takesParts(source);
 /**
- * What a lock sets, as if the person built it: exactly the count of now. The clock speed of the person stays, with its sign. Without one, the machines
- * have at most 100%, or the clock speed of now if that is more, as for a mine. At least is a clock speed that goes up when more is needed, and the one
- * of now is built. Nothing for what does not work now.
+ * What a lock sets, as if the person built it as it shows: exactly the count of now, and at most the clock speed of now. A clock speed that the person
+ * set stays, with its sign: it says what the machines have. Only at least is a clock speed that goes up when more is needed, and then the one of now
+ * is built. Nothing for what does not work now.
  */
 function numbersNow(plan: Plan, sources: Sources, result: Now, p: Place): Lock | undefined {
   const s = sources.get(p.source);
   if (!canLock(p) || !s || s.missing || isSink(s) || isOnStandby(plan, p)) return;
   const { copies, speed } = result.copies[p.id];
   if (!copies || (result.runs[p.id] ?? 0) < 1e-6) return;
-  const clock = p.clock === undefined ? Math.max(1, speed) : signOf(p, "clock") === ">" ? Math.max(p.clock, speed) : p.clock;
+  const clock = p.clock === undefined ? speed : signOf(p, "clock") === ">" ? Math.max(p.clock, speed) : p.clock;
   return { limit: copies, clock, signs: { ...p.signs, limit: "=" } };
 }
 /** What the plan gives now. */

@@ -325,7 +325,7 @@ const builtPlan = {
   composer: 1,
   drawn: true,
   places: [
-    { id: "mine", source: mineKey("Desc_OreIron"), x: 0, y: 0, z: 0, turn: 0, node: [0, 0] },
+    { id: "mine", source: mineKey("Desc_OreIron"), x: 0, y: 0, z: 0, turn: 0, node: [0, 0], clock: 1 },
     { id: "smelter", source: machineKey("Recipe_IngotIron"), x: 60, y: 0, z: 0, turn: 0, node: [330, 0] },
     { id: "plates", source: machineKey("Recipe_IronPlate"), x: 120, y: 0, z: 0, turn: 0, node: [0, 0], in: "one", goal: { item: "Desc_IronPlate", rate: 50 } },
     { id: "store", source: STORAGE, x: 120, y: 0, z: 60, turn: 0, node: [0, 0], in: "two" },
@@ -2208,16 +2208,30 @@ await Promise.all([
       };
     await page.waitForSelector(".card");
     const sized = [await foot("Mine"), await foot("Smelter")];
-    check(`built: three smelters for the plates: ${sized}`, sized.join() === "1 × at 62.5%,3 × at 83.3%");
+    check(`built: three smelters for the plates: ${sized}`, sized.join() === "1 × at 62.5% of 100%,3 × at 83.3%");
     await press("Mine", "l");
     await press("Smelter", "l");
     check("built: the press changes no number", [await foot("Mine"), await foot("Smelter")].join() === sized.join());
-    // The plates stop, and the container of the other outpost takes all that the smelters make, as in the game.
-    await press("One", "s");
-    await press("Two", "s");
+    const swap = async () => {
+      await press("One", "s");
+      await press("Two", "s");
+    };
+    // The plates stop, and the container of the other outpost takes what the smelters make. They stay at the 83.3% that showed at the lock.
+    await swap();
+    const kept = [await foot("Mine"), await foot("Smelter")];
+    check(`built: the clock speed that shows stays: ${kept}`, kept.join() === sized.join() && (await card("Two").innerText()).includes("75/min"));
+    // With 100% set first, the lock builds them at 100%, and the container takes all of it, as in the game.
+    await swap();
+    await press("Smelter", "l");
+    await card("Smelter").locator(".name").click({ button: "right" });
+    await page.locator("#clock").evaluate((e) => ((e.value = "100"), e.dispatchEvent(new Event("change"))));
+    check(`built: 100% is set: ${await foot("Smelter")}`, (await foot("Smelter")) === "3 × at 83.3% of 100%");
+    await press("Smelter", "l");
+    await swap();
     const full = [await foot("Mine"), await foot("Smelter"), await foot("Two")];
-    check(`built: the smelters fill the container: ${full}`, full.slice(0, 2).join() === "1 × at 75%,3 × at 100%" && (await card("Two").innerText()).includes("90/min"));
-    check("built: the details of the mine say why", (await note("Mine")) === "Only 75% is needed, because Smelter: Iron Ingot is locked.");
+    check(`built: the smelters fill the container: ${full}`, full.slice(0, 2).join() === "1 × at 75% of 100%,3 × at 100%" && (await card("Two").innerText()).includes("90/min"));
+    const why = await note("Mine");
+    check(`built: the details of the mine say why: ${why}`, why === "Only 75% is needed, because Smelter: Iron Ingot is locked.");
     // Without the lock, nothing is built, and a container asks for nothing.
     await press("Smelter", "l");
     check(`built: without the lock, the smelters are not there: ${await foot("Smelter")}`, !(await foot("Smelter")).startsWith("3 ×"));

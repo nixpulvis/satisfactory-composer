@@ -242,7 +242,7 @@ import {
   usualSign,
 } from "./plan";
 
-/** If a number that shows is one of the person, and not only there because of a lock. A lock sets only the count, and the clock speed if there was none. */
+/** If a number that shows is one of the person, and not only there because of a lock. A lock sets the count, and the clock speed if there was none. */
 function isOwn(q: Place | Outpost, key: Key): boolean {
   if (!("source" in q) || !q.lock || (key !== "limit" && key !== "clock")) return true;
   const own = q.lock[key];
@@ -4294,7 +4294,7 @@ function lockButton(all: (Place | Outpost)[]): Node[] {
       ariaPressed: String(on),
       disabled: !some.length,
       title: some.length
-        ? "As if you built it: the count stays, and it runs as in the game. Unlock it, and your own numbers come back."
+        ? "As if you built it as it shows: the count and the clock speed stay, and it runs as in the game. Unlock it, and your own numbers come back."
         : "It does not work now, so it has no numbers to lock.",
     }),
   ];
@@ -5231,9 +5231,11 @@ function placeDetails(p: Place): Node[] {
                   ? ` at ${percent(why.clock!)} sets the size of the plan. `
                   : asked.length
                     ? ` ${asked.join(" and ")}.`
-                    : why.limit !== undefined
-                      ? ` has a count of ${number(why.limit)}.`
-                      : " needs no more.",
+                    : why.lock
+                      ? " is locked."
+                      : why.limit !== undefined
+                        ? ` has a count of ${number(why.limit)}.`
+                        : " needs no more.",
             ]
           : ["."],
     slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,

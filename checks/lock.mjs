@@ -72,16 +72,16 @@ const ONE_AND_TWO = [{ id: "one", name: "One" }, { id: "two", name: "Two", stand
   own = (f) => JSON.stringify(f.plan.places.map(({ most: _, ...p }) => p));
 
 // Rule 1. A lock means "this is built": the count is exact, and it is the one of now.
-// Rule 2. All that the person set stays in force: the clock speed and the output, with their signs. Without a clock speed, the machines have at most 100%.
-// Only a clock speed of at least is the one of now, because that is the one that is built.
-for (const [numbers, is, count, clock = numbers.clock ?? 1] of [
-  [{}, "3 at 83.3%, 100%", 3],
+// Rule 2. All that the person set stays in force: the clock speed and the output, with their signs. Without a clock speed of the person, the machines
+// keep the one that shows, and do not go to 100% by the lock. A clock speed of at least is the one of now, too, because that is the one that is built.
+for (const [numbers, is, count, clock = numbers.clock] of [
+  [{}, "3 at 83.3%, 100%", 3, 75 / 90],
   [{ limit: 3, clock: 2 }, "3 at 83.3%, 100%", 3],
-  [{ limit: 5, signs: { limit: "<" } }, "3 at 83.3%, 100%", 3],
+  [{ limit: 5, signs: { limit: "<" } }, "3 at 83.3%, 100%", 3, 75 / 90],
   [{ clock: 0.5, signs: { clock: "=" } }, "5 at 50%, 100%", 5],
   [{ clock: 0.5, signs: { clock: ">" } }, "3 at 83.3%, 100%", 3, 75 / 90],
-  [{ goal: { item: INGOT, rate: 75 } }, "3 at 83.3%, 100%", 3],
-  [{ goal: { item: INGOT, rate: 90 }, signs: { goal: "=" } }, "3 at 100%, 100%", 3],
+  [{ goal: { item: INGOT, rate: 75 } }, "3 at 83.3%, 100%", 3, 75 / 90],
+  [{ goal: { item: INGOT, rate: 90 }, signs: { goal: "=" } }, "3 at 100%, 100%", 3, 1],
   [{ clock: 2, goal: { item: INGOT, rate: 75 }, signs: { goal: ">" } }, "2 at 125%, 100%", 2],
 ]) {
   const name = JSON.stringify(numbers),
@@ -139,7 +139,7 @@ for (const [name, two, is, gets] of [
   ["rule 3: nothing, if it has no place to go", {}, "0 at 0%, 100%", {}],
 ]) {
   const f = make(
-    { m: [MINE], a: [SMELTER], x: PLATES_50, ...two },
+    { m: [MINE], a: [SMELTER, { clock: 1 }], x: PLATES_50, ...two },
     [`m a ${ORE}`, `a x ${INGOT}`, ...Object.keys(two).map((id) => (id === "d" ? `c d ${INGOT}` : `a ${id} ${INGOT}`))],
     structuredClone(ONE_AND_TWO),
   );
@@ -148,6 +148,23 @@ for (const [name, two, is, gets] of [
   f.swap();
   same(name, [f.is("a"), ...Object.keys(gets).map(f.to)], [is, ...Object.values(gets)]);
   same(`${name}: the count stays, and nothing is a fault`, [f.at("a").limit, f.problems(), f.red("a")], [3, [], []]);
+}
+// Rule 2 and 3. Smelters without a clock speed of the person are built at the 83.3% that shows. A container after them does not move them to 100%.
+{
+  const f = make({ a: [SMELTER], x: PLATES_50, c: [STORAGE, { in: "two" }] }, [`a x ${INGOT}`, `a c ${INGOT}`], structuredClone(ONE_AND_TWO));
+  f.lock("a");
+  f.swap();
+  same("rule 2: the clock speed that shows is built", [f.is("a"), f.to("c"), +f.at("a").clock.toFixed(4)], ["3 at 83.3%, 100%", 75, 0.8333]);
+}
+// One machine at 16.7% for a container that asks for at least 5 stays at 16.7% with the lock. With 100% set first, the lock gives the container all.
+for (const [own, is, gets] of [
+  [{}, "1 at 16.7%, 100%", 5],
+  [{ clock: 1 }, "1 at 100%, 100%", 30],
+]) {
+  const f = make({ a: [SMELTER, own], c: [STORAGE, { asks: { [INGOT]: 5 }, signs: { [`asks ${INGOT}`]: ">" } }] }, [`a c ${INGOT}`]);
+  same(`one smelter for at least 5, ${JSON.stringify(own)}`, [f.is("a"), f.to("c")], ["1 at 16.7%, 100%", 5]);
+  f.lock("a");
+  same(`rule 2: and locked, ${JSON.stringify(own)}`, [f.is("a"), f.to("c")], [is, gets]);
 }
 // Rule 3. The example of the person: two locked miners with a clock speed of at most 200% give a container all that they make at 200%.
 // What takes only so much gets that, and the miners make no more, as with a full belt.
@@ -195,7 +212,7 @@ for (const [sign, is, red] of [
 }
 {
   // A second line without a number gets its one copy, and not all that the smelters can do.
-  const f = make({ a: [SMELTER], x: [PLATES, { goal: { item: PLATE, rate: 30 } }], y: [RODS], c: [STORAGE] }, [`a x ${INGOT}`]);
+  const f = make({ a: [SMELTER, { clock: 1 }], x: [PLATES, { goal: { item: PLATE, rate: 30 } }], y: [RODS], c: [STORAGE] }, [`a x ${INGOT}`]);
   f.lock("a");
   same("two smelters for 30 plates", f.is("a"), "2 at 75%, 100%");
   for (const l of [`a y ${INGOT}`, `a c ${INGOT}`]) connect(f.plan, sources, f.at("a"), f.at(l.split(" ")[1]), INGOT);
