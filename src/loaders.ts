@@ -25,7 +25,7 @@ function readAll(files: PlanFile[]): Loaded {
   const all: Loaded = { blueprints: [], problems: [], bad: [] };
   for (const file of files)
     try {
-      all.blueprints.push({ file, factory: Factory.read(file.name, toBuffer(file.main), file.config ? toBuffer(file.config) : undefined) });
+      all.blueprints.push({ file, factory: Factory.readBlueprint(file.name, toBuffer(file.main), file.config ? toBuffer(file.config) : undefined) });
     } catch (e) {
       // One bad file must not stop the others.
       if (!(e instanceof BlueprintError)) console.error(e);

@@ -1573,8 +1573,8 @@ await Promise.all([
       name = "Rotor Assembler Mk.2",
       file = fs.readFileSync(fixture(name + ".sbp")),
       original = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
-      factory = Factory.read(name, original),
-      { sbp } = factory.withSettings((machine) => machine.type === "AssemblerMk1" && { somersloops: 2 }).write({ original });
+      factory = Factory.readBlueprint(name, original),
+      { sbp } = factory.withSettings((machine) => machine.type === "AssemblerMk1" && { somersloops: 2 }).writeBlueprint({ original });
     await page.setInputFiles("#file", { name: name + ".sbp", mimeType: "", buffer: Buffer.from(sbp) });
     await page.locator(".choices button", { hasText: name }).first().click();
     await placed(page);
