@@ -1,7 +1,7 @@
 // The Dimensional Depots: each one uploads only so much in a minute. What is more goes to the others that take what is left over, or it stays where it is.
 import type { Solution } from "satisfactory-engine/plan";
-import { hasRate } from "./gates.ts";
-import { isOpen, shownAs } from "./outposts.ts";
+import { gatesIn, hasRate, timesThrough } from "./gates.ts";
+import { isOpen } from "./outposts.ts";
 import { toSink, type Joint, type Plan, type Sources } from "./plan.ts";
 import { asksOf, DEPOT, takesParts, shareOf, uploadOf } from "./sinks.ts";
 
@@ -13,17 +13,22 @@ export function limitDepots(plan: Plan, sources: Sources, s: Solution): { from: 
     speed = uploadOf(plan),
     into = (id: string) => sum(plan.links.filter((l) => l.to === id).map((l) => s.flows[l.id] ?? 0)),
     isDepot = (id: string) => at.get(id)?.source === DEPOT,
-    /** A connection through a rate of an outpost has what that rate permits, thus it gets no more. */
-    isGated = (l: Joint) =>
-      (plan.outposts ?? []).some(({ id, rates }) => {
-        const [a, b] = [!!shownAs(plan, l.from, id), !!shownAs(plan, l.to, id)];
-        return (rates?.out?.[l.item] !== undefined && a && !b) || (rates?.in?.[l.item] !== undefined && b && !a);
-      }),
+    /** How much more fits through the rates of the outposts. An output rate has all that it permits already. */
+    room = (l: Joint) =>
+      Math.max(
+        0,
+        Math.min(
+          ...gatesIn(plan)
+            .filter((g) => timesThrough(plan, g, l))
+            .map((g) => (g.out ? 0 : g.rate - sum(plan.links.map((q) => timesThrough(plan, g, q) * (s.flows[q.id] ?? 0))))),
+          Infinity,
+        ),
+      ),
     add = (l: Joint, rate: number) => (s.flows[l.id] = (s.flows[l.id] ?? 0) + rate),
     left: { from: string; item: string; rate: number }[] = [];
   /** Give some of an item to the others that take what is left over: to the depots with room, then to the containers, and then to the sinks. */
   const give = (from: string, item: string, rate: number, seen: string[] = []) => {
-    const takers = plan.links.filter((l) => l.from === from && l.item === item && !seen.includes(l.to) && toSink(plan, sources, l) && !isGated(l)),
+    const takers = plan.links.filter((l) => l.from === from && l.item === item && !seen.includes(l.to) && toSink(plan, sources, l) && room(l) > 1e-6),
       containers = takers.filter((l) => takesParts(at.get(l.to)!.source) && !isDepot(l.to)),
       sinks = takers.filter((l) => !takesParts(at.get(l.to)!.source));
     // The ones with the least room come first, thus the others share what those can't take.
@@ -32,18 +37,21 @@ export function limitDepots(plan: Plan, sources: Sources, s: Solution): { from: 
       .map((l) => ({ l, room: Math.max(0, speed - into(l.to)) }))
       .sort((a, b) => a.room - b.room);
     depots.forEach(({ l }, i) => {
-      const part = Math.min(rate / (depots.length - i), Math.max(0, speed - into(l.to)));
+      const part = Math.min(rate / (depots.length - i), Math.max(0, speed - into(l.to)), room(l));
       add(l, part);
       rate -= part;
     });
+    // The sinks get what the containers have no room for.
+    for (const some of [containers, sinks])
+      some.forEach((l, i) => {
+        const part = Math.min(rate / (some.length - i), room(l));
+        if (part < 1e-6) return;
+        add(l, part);
+        rate -= part;
+        s.runs[l.to] ||= 1;
+        if (some === containers) give(l.to, item, part, [...seen, from]);
+      });
     if (rate < 1e-6) return;
-    const rest = containers.length ? containers : sinks;
-    for (const l of rest) {
-      add(l, rate / rest.length);
-      s.runs[l.to] ||= 1;
-      if (containers.length) give(l.to, item, rate / rest.length, [...seen, from]);
-    }
-    if (rest.length) return;
     const p = at.get(from)!,
       goesOut = isOpen(plan, p, item) && !hasRate(plan, p, item);
     // What a container can't bring on stays in it.

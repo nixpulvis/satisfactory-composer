@@ -199,17 +199,81 @@ export const isJoined = ({ links }: Pick<Plan, "links">, { id, source }: Pick<Pl
   links.some((l) => l.item === item && (l.to === id || (byHand && passesOn(source) && l.from === id)));
 /** The items with a rate that nothing is connected for, such as those of a copy. The rates wait for a connection. */
 export const waitingAt = (plan: Pick<Plan, "links">, p: Place) => [...new Set(Object.keys({ ...p.asks, ...p.fills }))].filter((i) => !isJoined(plan, p, i, true));
-/** If the person set what a sink or a storage asks for, in any way. */
-export const asksForSome = (p: Place) => !!(p.asks || p.points || p.minutes);
+/** If an outpost has a place in it, also in another outpost in there. */
+function holds(plan: Pick<Plan, "outposts">, outpost: string, level: Place["in"]): boolean {
+  for (let at = level; at; at = plan.outposts?.find((o) => o.id === at)?.in) if (at === outpost) return true;
+  return false;
+}
+/**
+ * What the input rates of outposts bring to a sink. Where all that comes in of an item goes to sinks, also past containers, mergers and splitters, they
+ * ask for the rate, as a machine there would use all of it, and those without a rate of their own share it. Nothing for an item that a machine takes too.
+ */
+function broughtIn(plan: Plan, p: Place): Record<string, number> {
+  const rated = (plan.outposts ?? []).filter((o) => o.rates?.in);
+  if (!rated.length || plan.asked) return {};
+  const placeOf = (id: string) => plan.places.find((q) => q.id === id),
+    isEnd = (q?: Place) => !!q && (q.source === SINK || isStorage(q.source)),
+    /**
+     * The sinks that get all of an item that comes in, and how many times it comes in on the way there: past a container outside, that can be twice.
+     * Nothing if something else has a part in it.
+     */
+    endsIn = (outpost: string, item: string): Map<Place, number> | undefined => {
+      const own = plan.links.filter((l) => l.item === item),
+        enters = (l: Plan["links"][number]) => !holds(plan, outpost, placeOf(l.from)?.in) && holds(plan, outpost, placeOf(l.to)?.in),
+        reached = new Set(own.filter(enters).map((l) => l.to)),
+        ends: Place[] = [];
+      for (const id of reached) {
+        const q = placeOf(id),
+          on = own.filter((l) => l.from === id);
+        if (!q || (on.length ? !passesOn(q.source) || q.asks?.[item] || q.fills?.[item] : !isEnd(q)) || q.sends?.[item]) return;
+        if (!on.length) ends.push(q);
+        for (const l of on) reached.add(l.to);
+      }
+      // What something else brings there too is not in the rate.
+      if (!own.every((l) => !reached.has(l.to) || reached.has(l.from) || enters(l))) return;
+      /** Not a number if there are ways that differ, or a loop. */
+      const timesTo = (id: string, seen: string[] = []): number => {
+        if (seen.includes(id)) return NaN;
+        const ways = own.filter((l) => l.to === id).map((l) => +enters(l) + (reached.has(l.from) ? timesTo(l.from, [...seen, id]) : 0));
+        return ways.every((n) => n === ways[0]) ? ways[0] : NaN;
+      };
+      const times = new Map(ends.map((q) => [q, timesTo(q.id)]));
+      return [...times.values()].every((n) => n > 0) ? times : undefined;
+    };
+  return Object.fromEntries(
+    sunkAt(plan, p.id).flatMap((item) => {
+      const parts = rated.flatMap((o) => {
+        const rate = o.rates!.in![item],
+          ends = rate ? endsIn(o.id, item) : undefined;
+        if (!ends) return [];
+        const all = [...ends],
+          free = all.filter(([q]) => !q.asks?.[item] && !q.points && !q.minutes),
+          left = rate - all.reduce((sum, [q, times]) => sum + times * (q.asks?.[item] ?? 0), 0);
+        return free.some(([q]) => q.id === p.id) && left > 1e-6 ? [left / free.reduce((sum, [, times]) => sum + times, 0)] : [];
+      });
+      return parts.length ? [[item, Math.min(...parts)]] : [];
+    }),
+  );
+}
+/** The same plan, where the sinks have what the input rates bring to them as rates of their own. The solver takes containers away, and then nobody can tell. */
+export function withBroughtIn(plan: Plan): Plan {
+  if (!plan.outposts?.some((o) => o.rates?.in)) return plan;
+  const placed = plan.places.map((p) => {
+    const more = p.points || p.minutes ? {} : broughtIn(plan, p);
+    return Object.keys(more).length ? { ...p, asks: { ...more, ...p.asks } } : p;
+  });
+  return { ...plan, places: placed, asked: true };
+}
 /**
  * How much of each item a sink or a storage asks for in a minute: the rates that the person set. If the person set points, the items without a rate
  * bring the rest of them, all with the same rate. If the person set a time for a Space Elevator, the parts without a rate come just fast enough for it.
- * A rate counts only with a connection.
+ * A rate counts only with a connection. The input rate of an outpost can ask for more items.
  */
 export function asksOf(plan: Plan, p: Place): Record<string, number> | undefined {
   const { id, source, points } = p,
     some = Object.entries(p.asks ?? {}).filter(([i]) => isJoined(plan, p, i, true)),
-    asks = some.length ? Object.fromEntries(some) : undefined;
+    all = { ...(!points && !p.minutes && broughtIn(plan, p)), ...Object.fromEntries(some) },
+    asks = Object.keys(all).length ? all : undefined;
   // It can't ask for more than it uploads.
   if (source === DEPOT && asks) return shareOf(asks, uploadOf(plan));
   if (p.minutes && isElevator(source)) {
@@ -222,6 +286,8 @@ export function asksOf(plan: Plan, p: Place): Record<string, number> | undefined
     each = rest / free.reduce((sum, i) => sum + sinkPoints(i), 0);
   return rest > 1e-6 && free.length ? { ...asks, ...Object.fromEntries(free.map((i) => [i, each])) } : asks;
 }
+/** If a sink or a storage asks for a rate of something, in any way. */
+export const asksForSome = (plan: Plan, p: Place) => !!(asksOf(plan, p) || p.points);
 /** What the person can do with an item that a sink does not take. */
 export function whyNotSunk(item: string, s?: Source): string {
   if (s && isElevator(s.key)) return whyNotInPhase(s.key, item);
