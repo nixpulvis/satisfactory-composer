@@ -1,8 +1,7 @@
 // What is inside a blueprint: its machines, and which of them bring items to which. It is a small plan of its own, thus the graph shows it as
 // it shows an outpost. Belts, splitters and containers only pass items on, so they are part of the connections and not cards.
 import { ItemMap } from "satisfactory-engine/plan";
-import type { BuildingData } from "satisfactory-engine/blueprint";
-import { Machine } from "satisfactory-engine/factory";
+import { Machine, type BuildingData } from "satisfactory-engine/factory";
 import { pieceOf } from "./piece.ts";
 import { layout, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 

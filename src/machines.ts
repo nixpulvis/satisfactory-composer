@@ -1,7 +1,21 @@
 // Single machines, to think a production line through before there is a blueprint for it. Each one stands on its own foundations. Its belts and
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
-import { kindOf, type BuildingData } from "satisfactory-engine/blueprint";
-import { Belt, Building, Factory, Generator, Lift, Machine, Merger, Pipe, PowerLine, Splitter, type BuildingPort, type PlaceOptions } from "satisfactory-engine/factory";
+import {
+  Belt,
+  Building,
+  Factory,
+  Generator,
+  Lift,
+  Machine,
+  Merger,
+  Pipe,
+  PowerLine,
+  Splitter,
+  type BuildingPort,
+  type PlaceOptions,
+  kindOf,
+  type BuildingData,
+} from "satisfactory-engine/factory";
 import { Item, Recipe, type MachineType } from "satisfactory-engine/plan";
 import { facing, floorOf, openingAt } from "./blocks.ts";
 import { pieceOf, type Port } from "./piece.ts";
