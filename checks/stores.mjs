@@ -183,7 +183,7 @@ for (let n = 0; n < COUNT; n++) {
         s = solve(q),
         own = copy(q);
       for (const u of lockable(q, sources, s, some.map((u) => q.places.find((v) => v.id === u.id) ?? q.outposts.find((v) => v.id === u.id)))) lock(q, sources, s, u); // prettier-ignore
-      // What is locked stands as it was built. Only what it makes can be another number, because others can get more or less.
+      // What is locked stands as it was built.
       const held = solve(q);
       for (const u of q.places) {
         if (!u.lock) continue;
@@ -195,12 +195,15 @@ for (let n = 0; n < COUNT; n++) {
         )
           fault("a lock changes the clock speed that is available", `${u.id}: ${u.clock}, ${speed}`);
       }
-      // It asks for nothing more, and nothing makes less. Where there is too little, the locked machines can share it in another way.
+      // The press changes no number: each machine makes what it made, and each connection carries what it carried. Where there is too little, the
+      // locked machines can share it in another way.
       const short = s.unmet.length > 0 || q.places.some((u) => u.fills && (q.links.some((l) => l.from === u.id) || r.problems.some((o) => o.place === u.id)));
-      // They fill the containers at their full clock speed, thus some machines do more.
       for (const u of short ? [] : q.places)
-        if (![STORAGE, INDUSTRIAL, DEPOT, SINK].includes(u.source) && held.runs[u.id] < (s.runs[u.id] ?? 0) * 0.9995 - 0.01)
-          fault("a lock makes a machine do less", `${u.id}: ${s.runs[u.id]} and then ${held.runs[u.id]}`);
+        if (![STORAGE, INDUSTRIAL, DEPOT, SINK].includes(u.source) && !near(held.runs[u.id] ?? 0, s.runs[u.id] ?? 0))
+          fault("a lock changes what a machine makes", `${u.id}: ${s.runs[u.id]} and then ${held.runs[u.id]}`);
+      for (const l of short ? [] : q.links)
+        if (!near(held.flows[l.id] ?? 0, s.flows[l.id] ?? 0))
+          fault("a lock changes what a connection carries", `${l.from} to ${l.to}: ${s.flows[l.id]} and then ${held.flows[l.id]}`);
       q.places.forEach(unlock);
       same("lock and unlock changes something", q);
       for (const u of [...q.places, ...own.places]) delete u.most;

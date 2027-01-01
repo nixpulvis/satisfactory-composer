@@ -18,7 +18,7 @@ import {
   type Solution,
   type Stop,
 } from "satisfactory-engine/plan";
-import { type Own, ownOf } from "./lock.ts";
+import { type Lock, ownOf } from "./lock.ts";
 import { isEnough, maxBelt, mostOn } from "./belts.ts";
 import { asksOut, gatesIn, hasMost, hasRate, solverGates, timesThrough, type Gate } from "./gates.ts";
 import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
@@ -144,8 +144,8 @@ export interface Place {
   priorities?: Priorities;
   /** The outputs with a rule that the person chose in the details. The others follow from what is connected. */
   chosen?: Output[];
-  /** It is locked at the numbers that it had then, and these are the ones of the person, which come back (lock.ts). */
-  lock?: Own;
+  /** It is locked, as if the person built it: its count stays, and it still makes what it made then (lock.ts). */
+  lock?: Lock;
   /** What the person chose for the numbers here: at most, exactly or at least (signs.ts). */
   signs?: Partial<Record<Key, Sign>>;
 }
@@ -255,6 +255,11 @@ export interface Result extends Solution {
   tight: (Gate & { now: number; need?: number })[];
   /** The numbers that the plan can't keep to, each with its place or outpost: too little is possible, or what it makes too much has nowhere to go. */
   unmet: { id: string; key: Key; text: string }[];
+  /**
+   * The locked places that make more than the others need, because they made it at the lock: the rest goes to a container, a sink or out of an outpost.
+   * If that much is not possible now, it is as much of it as is possible.
+   */
+  asBuilt: string[];
 }
 export interface Short {
   id: string;
@@ -290,11 +295,8 @@ export function topSpeed({ key, blueprint, piece }: Source, max?: number): numbe
  * That is no faster than its belt. A clock speed that the person set stays, and the page says if it is too much for the belts.
  */
 function mostClock(plan: Plan, p: Place, s: Source) {
-  // At most is no reason to go faster. What is locked still wants the output that the person set.
-  const wants = (q: Place) => {
-      const { goal } = ownOf(q);
-      return !!goal && !goal.most && ownSign(ownOf(q), "goal") !== "<";
-    },
+  // At most is no reason to go faster.
+  const wants = (q: Place) => !!q.goal && !q.goal.most && ownSign(q, "goal") !== "<",
     needed = () => plan.places.some((q) => (wants(q) || Object.keys(s.piece.net).some((i) => asksOut(plan, q, i)) || asksForSome(plan, q)) && comesAfter(plan, p.id, q.id)),
     /** With at least, it can go faster if all copies together are too few for what is needed. */
     more = () => (p.limit !== undefined && signOf(p, "limit") !== ">" ? Math.max(p.clock!, topSpeed(s, maxBelt(plan))) : Math.max(p.clock!, 1)),
@@ -369,22 +371,25 @@ function withoutPassers(plan: Plan, sources: Sources): { plan: Plan; sources: So
   return { plan: { ...plan, places }, sources: new Map([...sources, ...[...off].map(makes)]) };
 }
 /**
- * How much the ends without a number make without any lock. A lock says what the machines can do at most, and it does not make others ask for more.
- * Without this, they would take all that the locked machines can do.
+ * The most that each end without a number makes while something is locked. A lock says what machines can do at most, and that is no reason for others to
+ * ask for more: without this, the ends would take all that the locked machines can do. Thus an end that is not locked makes what it makes in the plan
+ * without any lock, and a locked one what it made at the lock. A lock of an older file does not say that, and is like one that is not locked here.
  */
-function asksWithoutLocks(plan: Plan, sources: Sources): Map<string, number> {
+function mostAtEnds(plan: Plan, sources: Sources): Map<string, number> {
   if (!plan.places.some((p) => p.lock)) return new Map();
-  const ends = plan.places.filter((p) => p.goal && (p.goal.auto || ownSign(p, "goal") === "<"));
-  if (!ends.length) return new Map();
+  const ends = plan.places.filter((p) => p.goal && (p.goal.auto || ownSign(p, "goal") === "<")),
+    built = new Map(ends.flatMap((p) => (p.lock?.run === undefined ? [] : [[p.id, p.lock.run]]))),
+    planned = ends.filter((p) => !built.has(p.id));
+  if (!planned.length) return built;
   const free = { ...structuredClone(plan), places: structuredClone(plan.places).map(ownOf) };
   giveWork(free, sources);
   const { runs } = work(free, sources);
-  return new Map(ends.map((p) => [p.id, runs[p.id] ?? 0]));
+  return new Map([...built, ...planned.map((p) => [p.id, runs[p.id] ?? 0] as const)]);
 }
 export function work(whole: Plan, all: Sources): Result {
   const { plan, sources } = withoutPassers(whole, all),
     stopped = stoppedIn(plan),
-    enough = asksWithoutLocks(whole, all),
+    enough = mostAtEnds(whole, all),
     real = withBroughtIn(withoutWaiting(withoutStopped(plan, stopped))),
     /** What a place sends only to those that do not run, as "place item". */
     blocked = new Set(
@@ -477,7 +482,7 @@ function solved(
   slow: Map<string, Goal>,
   raised: Map<string, number>,
   waiting: Map<string, Waiting>,
-  /** The most that an end without a number makes, because of a lock before it. */
+  /** The most that each end without a number makes, if something is locked (mostAtEnds). */
   enough: Map<string, number>,
   off: Set<string>,
   blocked: Set<string>,
@@ -722,7 +727,7 @@ function solved(
   }
   for (const id of fillers) s.reached[id] = s.runs[id];
   for (const id of depots) s.reached[id] = 1;
-  const set = toSinks.filter((p) => !p.lock).map((p) => [p.id, p.goal!.item] as const);
+  const set = toSinks.map((p) => [p.id, p.goal!.item] as const);
   againInTurn(new Map(set));
   // What a machine makes too much of beside its other product stops it. If something that is made from that goes to a sink, more of it is made.
   // What a place makes only because the person wants that much is no reason to make more of anything.
@@ -730,17 +735,14 @@ function solved(
     users = places.filter((q) => over.some((p) => p !== q && Object.keys(s.spare[p.id]).some((i) => usersOf(p, i).some((u) => comesAfter(plan, u, q.id))))),
     sunk = new Map(users.flatMap((q) => plan.links.filter((l) => l.from === q.id && toSink(plan, sources, l)).map((l) => [q.id, l.item] as const)));
   if (sunk.size) againInTurn(new Map([...sunk, ...set]), new Map(over.map((p) => [p.id, s.runs[p.id]])));
-  // Locked machines run as in the game: if what they make has a place to go, such as a container, they use all of their clock speed. That comes after all
+  // A locked place still makes what it made at the lock, if that has a place to go: a container, a sink, or the output of its outpost. That comes after all
   // that the others ask for, thus nothing may do less for it. From the ends of the plan back to its start, as above.
   const wanted = places.flatMap((p) => {
-      if (!p.lock || off.has(p.id)) return [];
-      const { goal } = p.lock,
-        item = Object.keys(of(p.id).piece.net).find(
-          (i) =>
-            rateOf(of(p.id), i) > 0 &&
-            (plan.links.some((l) => l.from === p.id && l.item === i && toSink(plan, sources, l)) || (goal && !goal.auto && goal.item === i && leaves(p, i))),
-        );
-      return item === undefined ? [] : [{ id: p.id, item, run: Math.min(mostOf(p) * usualClock(p), waiting.get(p.id)?.run ?? Infinity) }];
+      if (p.lock?.run === undefined || off.has(p.id) || of(p.id).missing) return [];
+      const item = Object.keys(of(p.id).piece.net).find(
+        (i) => rateOf(of(p.id), i) > 0 && (leaves(p, i) || plan.links.some((l) => l.from === p.id && l.item === i && toSink(plan, sources, l))),
+      );
+      return item === undefined ? [] : [{ id: p.id, item, run: Math.min(mostRun(p), p.lock.run) }];
     }),
     asBefore = new Map([...sunk, ...set, ...wanted.map((q) => [q.id, q.item] as const)]),
     /** Let some of them do more, if nothing does less then. */
@@ -751,11 +753,15 @@ function solved(
       Object.assign(s, { runs, flows, needs, spare });
       return false;
     };
+  const tried: string[] = [];
   for (let rest = wanted.filter((q) => q.run > s.runs[q.id] + 1e-4); rest.length;) {
     const last = rest.filter(({ id: a }) => !rest.some(({ id: b }) => comesAfter(plan, a, b) && !comesAfter(plan, b, a)));
     if (!tryMore(last) && last.length > 1) for (const q of last) tryMore([q]);
+    tried.push(...last.map((q) => q.id));
     rest = rest.filter((q) => !last.includes(q));
   }
+  // An end that is locked makes what it made for the same reason. Those that make more than at the lock do that for the others.
+  const asBuilt = places.filter((p) => p.lock?.run !== undefined && (tried.includes(p.id) || enough.has(p.id)) && s.runs[p.id] < p.lock.run * 1.0005 + 1e-4).map((p) => p.id);
   const through = (id: string) => {
       const cap = extra.caps.find((c) => c.id === id);
       return cap ? Math.min(cap.rate, throughCap(cap, s)) : (s.reached[id] ?? 0) * gates.find((g) => g.id === id)!.rate;
@@ -949,8 +955,8 @@ function solved(
     };
     power += load[p.id].power;
     machines += load[p.id].machines;
-    // A lock is only the most, thus less is no fault.
-    if (p.goal && !p.lock && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
+    // An end that is locked makes what it can, and less is no fault.
+    if (p.goal && !(p.lock && p.goal.auto) && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
       const it = short.find((q) => q.id === p.id),
         why = it ? reasons(it, p) : [];
       problems.push({
@@ -1248,6 +1254,7 @@ function solved(
     least,
     stuck: tooMuch,
     unmet,
+    asBuilt,
     full: flat.spread(whenFull(flat.plan, sources, flat.flows)),
     copies,
     power,

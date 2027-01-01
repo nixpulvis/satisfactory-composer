@@ -80,6 +80,7 @@ function look({ blueprint }: Source): Inside {
       short: [],
       tight: [],
       unmet: [],
+      asBuilt: [],
       full: {},
       most: {},
       grown: {},

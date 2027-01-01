@@ -9,7 +9,8 @@ import { linkTo, withSettings } from "satisfactory-engine/plan";
 import { folder, launch, open } from "./browser.mjs";
 import { machineKey, usualRecipe } from "../src/machines.ts";
 import { mineKey } from "../src/mines.ts";
-import { STORAGE } from "../src/sinks.ts";
+import { DEPOT, SINK, STORAGE } from "../src/sinks.ts";
+import { elevatorKey } from "../src/elevator.ts";
 
 const ROOT = path.resolve(import.meta.dirname, ".."),
   files = folder(path.join(ROOT, "dist")),
@@ -275,6 +276,68 @@ const lockPlan = {
     { id: "rods", source: machineKey("Recipe_IronRod"), x: 60, y: 0, z: 60, turn: 0, node: [330, 230], limit: 3, standby: true },
   ],
   links: ["plates", "rods"].map((to) => ({ id: to, from: "smelter", fromPort: "", to, toPort: "", item: "Desc_IronIngot" })),
+};
+/** One of each kind that has details: machines with and without numbers, mines, storage with rates, a sink, a Space Elevator, and outposts with rates. */
+const everyPlan = (() => {
+  const place = (id, source, x, y, more) => ({ id, source, x: x * 60, y: 0, z: y * 60, turn: 0, node: [x * 330, y * 230], ...more }),
+    link = (from, to, item) => ({ id: `${from} ${to}`, from, fromPort: "", to, toPort: "", item }),
+    [COPPER_ORE, IRON_ORE, COPPER, IRON] = ["Desc_OreCopper", "Desc_OreIron", "Desc_CopperIngot", "Desc_IronIngot"];
+  return {
+    composer: 1,
+    drawn: true,
+    outposts: [
+      { id: "works", name: "Copper Works", node: [660, 230], rates: { in: { [COPPER_ORE]: 120 }, out: { [COPPER]: 45 } } },
+      { id: "store", name: "Store", node: [990, 690], rates: { in: { [IRON]: 1 } }, signs: { [`in ${IRON}`]: ">" } },
+      { id: "later", name: "Later", node: [990, 920], standby: true },
+    ],
+    places: [
+      place("copper", mineKey(COPPER_ORE), 0, 0),
+      place("ingots", machineKey("Recipe_IngotCopper"), 1, 0, { in: "works" }),
+      place("box", STORAGE, 2, 0, { fills: { [COPPER]: 15 }, asks: { [COPPER]: 45 } }),
+      place("sink", SINK, 3, 0, { points: 180 }),
+      place("iron", mineKey(IRON_ORE), 0, 2),
+      place("smelter", machineKey("Recipe_IngotIron"), 1, 2, { goal: { item: IRON, rate: 120 }, limit: 4, clock: 2.5 }),
+      place("plates", machineKey("Recipe_IronPlate"), 2, 2, { clock: 1, signs: { clock: "=" } }),
+      place("rods", machineKey("Recipe_IronRod"), 2, 3, { limit: 2, signs: { limit: "<" } }),
+      place("elevator", elevatorKey(1), 3, 2, { minutes: 480 }),
+      place("plating", machineKey("Recipe_SpaceElevatorPart_1"), 2, 4),
+      place("kept", STORAGE, 0, 0, { in: "store" }),
+      place("depot", DEPOT, 1, 0, { in: "store" }),
+      place("spare", STORAGE, 0, 0, { in: "later" }),
+    ],
+    links: [
+      link("copper", "ingots", COPPER_ORE),
+      link("ingots", "box", COPPER),
+      link("box", "sink", COPPER),
+      link("iron", "smelter", IRON_ORE),
+      link("smelter", "plates", IRON),
+      link("smelter", "rods", IRON),
+      link("smelter", "kept", IRON),
+      link("kept", "depot", IRON),
+      link("smelter", "spare", IRON),
+      link("plates", "plating", "Desc_IronPlate"),
+      link("plating", "elevator", "Desc_SpaceElevatorPart_1"),
+    ],
+  };
+})();
+/** Smelters for the plates of one outpost, and a container in another one, which is on standby. */
+const builtPlan = {
+  composer: 1,
+  drawn: true,
+  places: [
+    { id: "mine", source: mineKey("Desc_OreIron"), x: 0, y: 0, z: 0, turn: 0, node: [0, 0] },
+    { id: "smelter", source: machineKey("Recipe_IngotIron"), x: 60, y: 0, z: 0, turn: 0, node: [330, 0] },
+    { id: "plates", source: machineKey("Recipe_IronPlate"), x: 120, y: 0, z: 0, turn: 0, node: [0, 0], in: "one", goal: { item: "Desc_IronPlate", rate: 50 } },
+    { id: "store", source: STORAGE, x: 120, y: 0, z: 60, turn: 0, node: [0, 0], in: "two" },
+  ],
+  links: [
+    { id: "ore", from: "mine", fromPort: "", to: "smelter", toPort: "", item: "Desc_OreIron" },
+    ...["plates", "store"].map((to) => ({ id: to, from: "smelter", fromPort: "", to, toPort: "", item: "Desc_IronIngot" })),
+  ],
+  outposts: [
+    { id: "one", name: "One", node: [660, 0], drawn: true },
+    { id: "two", name: "Two", node: [660, 300], drawn: true, standby: true },
+  ],
 };
 /** Two smelters whose ingots wait: those of iron at the input of an outpost, and those of copper at an outpost in it, whose container takes them from its input already. */
 const waitingPlan = {
@@ -2065,20 +2128,99 @@ await Promise.all([
     const smelter = page.locator(".card .name", { hasText: "Smelter" });
     await smelter.click({ button: "right" });
     check("rate: the details say who needs it", (await page.locator("#details").innerText()).includes("asks for 1/min of Iron Ingot"));
+    const foot = () =>
+        page
+          .locator(".card", { has: page.locator(".name", { hasText: "Smelter" }) })
+          .locator(".foot")
+          .innerText(),
+      before = [await foot(), await page.locator("#unused").innerText()];
     await smelter.click();
     await page.keyboard.press("l");
     await page.waitForSelector("#locked");
-    check(
-      "rate: a locked one fills the container",
-      (
-        await page
-          .locator(".card", { has: page.locator(".name", { hasText: "Smelter" }) })
-          .locator(".foot")
-          .innerText()
-      ).includes("100%") && !(await page.locator("#unused").count()),
-    );
+    check("rate: a lock changes no number", JSON.stringify([await foot(), await page.locator("#unused").innerText()]) === JSON.stringify(before));
     await page.keyboard.press("l");
     check("rate: and it unlocks", !(await page.locator("#locked").count()) && (await page.locator("#unused").count()) === 1);
+  }),
+  // The details of each node open, whatever is locked or on standby. A number that one of them can't show would stop the page.
+  visit("every", "", { width: 1500, height: 1100, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(everyPlan))}` }, async (page) => {
+    const names = () => page.locator(".card .name").allInnerTexts(),
+      /** The title of the details. An outpost has its own in a field. */
+      title = async () => [(await page.locator("#details").innerText()).split("\n")[0], await page.locator("#details input").first().inputValue()],
+      /** Open the details of each card that shows, and say which of them did not come. Input and Output are those of the outpost. */
+      openAll = async () => {
+        const missed = [];
+        for (const [i, name] of (await names()).entries()) {
+          // A press first, because a right click on one of several that are chosen is for all of them.
+          await page.locator(".card .name").nth(i).click();
+          await page.locator(".card .name").nth(i).click({ button: "right" });
+          if (!["Input", "Output"].includes(name) && !(await title()).includes(name)) missed.push(name);
+        }
+        return missed;
+      },
+      /** The same for all that is in an outpost, too. */
+      sweep = async () => {
+        const missed = await openAll();
+        for (const o of everyPlan.outposts) {
+          await page.locator(".card .name", { hasText: o.name }).click();
+          await page.keyboard.press("o");
+          missed.push(...(await openAll()));
+          await page.keyboard.press("Escape");
+          await page.keyboard.press("Escape");
+        }
+        return missed;
+      },
+      all = async (key) => {
+        await page.locator(".card .name").first().click();
+        await page.keyboard.press("Control+a");
+        await page.keyboard.press(key);
+      },
+      standby = async (name) => {
+        await page.locator(".card .name", { hasText: name }).click();
+        await page.keyboard.press("s");
+      };
+    await page.waitForSelector(".card");
+    const fine = async (name, also = true) => {
+      const missed = await sweep();
+      check(`every: ${name}: ${missed}`, !missed.length && also);
+    };
+    await all("l");
+    await fine("all details open with a lock", (await names()).length === 12 && (await page.locator(".card .padlock").count()) > 5);
+    await standby("Later");
+    await standby("Store");
+    await fine("and with other outposts on standby");
+    await standby("Copper Works");
+    await standby("Space Elevator");
+    await fine("and with more of them");
+  }),
+  visit("built", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(builtPlan))}` }, async (page) => {
+    const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
+      foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " ").trim(),
+      press = async (name, key) => {
+        await card(name).locator(".name").click();
+        await page.keyboard.press(key);
+      },
+      note = async (name) => {
+        await card(name).locator(".name").click({ button: "right" });
+        return (await page.locator("#unused").innerText()).replace(/\s+/g, " ").trim();
+      };
+    await page.waitForSelector(".card");
+    const sized = [await foot("Mine"), await foot("Smelter")];
+    check(`built: three smelters for the plates: ${sized}`, sized.join() === "1 × at 62.5%,3 × at 83.3%");
+    await press("Mine", "l");
+    await press("Smelter", "l");
+    check("built: the press changes no number", [await foot("Mine"), await foot("Smelter")].join() === sized.join());
+    // The plates stop, and the container of the other outpost takes what they took.
+    await press("One", "s");
+    await press("Two", "s");
+    check(
+      `built: the smelters still make what they made: ${await foot("Smelter")}, ${await foot("Two")}`,
+      [await foot("Mine"), await foot("Smelter")].join() === sized.join() && (await card("Two").innerText()).includes("75/min"),
+    );
+    check("built: the details say why", (await note("Smelter")) === "It runs at 83.3%, as when you locked it.");
+    check("built: and those of the mine before it", (await note("Mine")) === "Only 62.5% is needed, because Smelter: Iron Ingot is locked.");
+    // Without the lock, a container asks for nothing.
+    await press("Smelter", "l");
+    check(`built: without the lock, nothing is made for a container: ${await foot("Smelter")}`, !(await foot("Smelter")).includes("83.3%"));
   }),
   visit("lock", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(lockPlan))}` }, async (page) => {
     const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),

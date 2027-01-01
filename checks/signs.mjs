@@ -324,16 +324,14 @@ for (let n = 0; n < COUNT; n++) {
     for (const p of plan.places)
       if (p.lock && held.copies[p.id].copies && (r.copies[p.id].copies !== held.copies[p.id].copies || (signOf(p, "clock") !== ">" && !LESS(held.copies[p.id].speed, p.clock))))
         faults.add(`a lock changes a ${p.source}`);
-    // Each end gets as much as before. Only what containers and sinks get is another number, because the locked machines fill them. Where something is not possible, the limits share it in another way, and so do two that make the same for one.
+    // Each end gets as much as before, a container or a sink too. Where something is not possible, the limits share it in another way, and so do two that make the same for one.
     const fine =
         !r.problems.some((q) => !q.tight) &&
         !plan.places.some((p) => p.asks && plan.links.some((l) => l.from === p.id)) &&
         !plan.links.some((l) => (r.spare[l.from][l.item] ?? 0) > 0.05 && !plan.places.find((p) => p.id === l.from).in),
       ends = plan.places.filter((p) => !plan.links.some((l) => l.from === p.id)),
       comes = (o, p) => plan.links.reduce((sum, l) => sum + (l.to === p.id ? (o.flows[l.id] ?? 0) : 0), 0);
-    for (const p of fine ? ends : [])
-      if (![SINK, STORAGE, DEPOT].includes(p.source) && Math.abs(comes(r, p) - comes(held, p)) > 0.01 + 0.0005 * comes(r, p))
-        faults.add(`a lock changes what comes to a ${p.source}`);
+    for (const p of fine ? ends : []) if (Math.abs(comes(r, p) - comes(held, p)) > 0.01 + 0.0005 * comes(r, p)) faults.add(`a lock changes what comes to a ${p.source}`);
     plan.places.forEach(unlock);
     giveWork(plan, sources);
     // The page works these out.
