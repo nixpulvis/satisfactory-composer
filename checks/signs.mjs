@@ -27,7 +27,7 @@ const ORE = Item.of("Desc_OreCopper"),
 const round = (v) => Math.round(v * 100) / 100;
 /** places: by their ids, the source and the numbers. links: "from to item". The result has what comes to each place, and what does not work. */
 function run(places, links, more = {}) {
-  const plan = { places: Object.entries(places).map(([id, [source, q]], i) => ({ id, source, x: i * 100, y: 0, z: 0, turn: 0, ...q })), links: [], ...more },
+  const plan = { places: Object.entries(places).map(([id, [source, q]], i) => ({ id, source, at: [i * 100, 0, 0], turns: 0, ...q })), links: [], ...more },
     at = (id) => plan.places.find((p) => p.id === id);
   for (const l of links) {
     const [a, b, item] = l.split(" "),

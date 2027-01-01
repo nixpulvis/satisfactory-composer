@@ -21,10 +21,10 @@ for (const [name, smelts, ore, made] of [
     item = Item.of(ore),
     mine = mineSource(mineKey(item)),
     sources = new Map([own, mine].map((s) => [s.key, s])),
-    at = { x: 0, y: 0, z: 0, turn: 0 },
+    at = { at: [0, 0, 0], turns: 0 },
     [from, to] = [mine.piece.ports.find((p) => p.out), own.piece.ports.find((p) => !p.out)],
     plan = {
-      places: [{ id: "mine", source: mine.key, ...at, z: -200 }, { id: "own", source: name, ...at, output: { item: ROD, rate: 30 } }], // prettier-ignore
+      places: [{ id: "mine", source: mine.key, ...at, at: [0, 0, -200] }, { id: "own", source: name, ...at, output: { item: ROD, rate: 30 } }], // prettier-ignore
       links: [{ id: "ore", from: "mine", fromPort: from.id, to: "own", toPort: to.id, item }],
     };
   mendLinks(plan, sources);

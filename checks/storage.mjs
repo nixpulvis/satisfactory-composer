@@ -21,7 +21,7 @@ function plan(places, lines, outposts) {
   for (const [id, { of, ...more }] of Object.entries(places)) {
     const source = String(of);
     if (!sources.has(source)) sources.set(source, { ...machineSource(machineKey(usualMachine(of))), key: source });
-    p.places.push({ id, source, x: (x += 100), y: 0, z: 0, turn: 0, ...more });
+    p.places.push({ id, source, at: [(x += 100), 0, 0], turns: 0, ...more });
   }
   for (const line of lines) {
     const [ends, of] = line.split(" of "),
@@ -263,7 +263,7 @@ carries("a loop", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: STORAGE 
   p = make({ out: new ItemMap([[INGOT, 50]]) });
   r = carries("sent out with a rate", p, [90]);
   check(out(p, r) === 50, `a rate of an output: ${out(p, r)}`);
-  p.places.push({ id: "u", source: PLATE.key, x: 900, y: 0, z: 0, turn: 0, output: { item: PLATE, rate: 20 } });
+  p.places.push({ id: "u", source: PLATE.key, at: [900, 0, 0], turns: 0, output: { item: PLATE, rate: 20 } });
   check(!connect(p, sources, p.places[1], p.places[2], INGOT), "a line out of the outpost");
   r = carries("a line out of the outpost", p, [90, 30]);
   check(out(p, r) === 30, `a line and a rate: ${out(p, r)}`);
@@ -275,19 +275,19 @@ carries("a loop", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: STORAGE 
     space = () => makeRoom(p, sources, work(p, sources).copies),
     has = () => [...stacked(p)].map((two) => two.map((q) => q.id).join(" on ")).join();
   p.manual = true;
-  Object.assign(c, { x: 200, z: 12, turn: 1 });
+  Object.assign(c, { at: [200, c.at[1], 12], turns: 1 });
   putOnTop(p);
-  check(has() === "d on c" && d.x === 200 && d.z === 12 && d.turn === 1, "the depot stands on its container");
+  check(has() === "d on c" && d.at[0] === 200 && d.at[2] === 12 && d.turns === 1, "the depot stands on its container");
   const one = asOne(p, sources);
   check(one.plan.places.length === 3 && one.plan.links.length === 1 && one.plan.places[1].source === STACK, "the layout has them as one thing");
   check(!work(p, sources).problems.some((q) => q.tight), "the two are not in each other's way");
-  Object.assign(u, { x: 200, z: 12, y: 6 });
+  u.at = [200, 6, 12];
   check(
     work(p, sources).problems.some((q) => q.tight),
     "something else in the depot is a problem",
   );
   space();
-  check(!work(p, sources).problems.some((q) => q.tight) && d.x === c.x && d.z === c.z, "the depot moves with its container");
+  check(!work(p, sources).problems.some((q) => q.tight) && d.at[0] === c.at[0] && d.at[2] === c.at[2], "the depot moves with its container");
   // Both are where they are together, and nothing stands in something else.
   const all = storageSource(STACK).factory.buildings,
     [below, above] = [stackPart(BELOW), stackPart(ONTOP)];
@@ -369,7 +369,7 @@ const COPPER = Item.of("Desc_CopperIngot"),
             );
           if (turn) {
             // The same places with the container turned.
-            p.places.find((q) => q.id === "c").turn = turn;
+            p.places.find((q) => q.id === "c").turns = turn;
             putOnTop(p);
             makeRoom(p, sources, work(p, sources).copies);
             answer = reflow(askOf(p, sources, work(p, sources), 0));
@@ -471,8 +471,8 @@ const COPPER = Item.of("Desc_CopperIngot"),
         ],
       );
     p.manual = true;
-    p.places.forEach((q, i) => Object.assign(q, { x: random(7) * 8, z: i * 24 + 8 * random(3), turn: random(4) }));
-    Object.assign(p.places.at(-1), { x: far ? 320 : 104, z: random(12) * 8 });
+    p.places.forEach((q, i) => Object.assign(q, { at: [random(7) * 8, q.at[1], i * 24 + 8 * random(3)], turns: random(4) }));
+    p.places.at(-1).at = [far ? 320 : 104, p.places.at(-1).at[1], random(12) * 8];
     makeRoom(p, sources, work(p, sources).copies);
     const r = work(p, sources),
       answer = reflow(askOf(p, sources, r, 0));
@@ -597,7 +597,7 @@ const COPPER = Item.of("Desc_CopperIngot"),
 }
 // Older plans have both as one place.
 {
-  const old = { composer: 1, places: [{ id: "m", source: INGOT, x: 0, y: 0, z: 0, turn: 0 }, { id: "s", source: STACK, x: 0, y: 0, z: 40, turn: 0 }], links: [{ id: "a", from: "m", fromPort: "", to: "s", toPort: "", item: INGOT }] }, // prettier-ignore
+  const old = { composer: 1, places: [{ id: "m", source: INGOT, at: [0, 0, 0], turns: 0 }, { id: "s", source: STACK, at: [0, 0, 40], turns: 0 }], links: [{ id: "a", from: "m", fromPort: "", to: "s", toPort: "", item: INGOT }] }, // prettier-ignore
     now = readPlan(JSON.stringify(old));
   check(now.places.map((p) => p.source).join() === [INGOT, STORAGE, DEPOT].join() && now.links.length === 2 && stacked(now).size === 1, "an older plan gets a depot of its own");
 }
@@ -611,14 +611,14 @@ const COPPER = Item.of("Desc_CopperIngot"),
         return s;
       },
       end = get(usualMachine(item)),
-      p = { places: [{ id: "p1", source: end.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 7 } }], links: [] };
+      p = { places: [{ id: "p1", source: end.key, at: [0, 0, 0], turns: 0, output: { item, rate: 7 } }], links: [] };
     fill(p, all, p.places[0], (i) => (usualMachine(i) ? get(usualMachine(i)) : undefined));
     giveWork(p, all);
     const usual = work(p, all);
     [...p.links]
       .filter((l) => sinksIt(all.get(STORAGE), l.item))
       .forEach((l, i) => {
-        const box = { id: "box" + i, source: STORAGE, x: 0, y: 0, z: 0, turn: 0 },
+        const box = { id: "box" + i, source: STORAGE, at: [0, 0, 0], turns: 0 },
           [a, b] = [l.from, l.to].map((id) => p.places.find((q) => q.id === id));
         p.places.push(box);
         p.links = p.links.filter((q) => q !== l);

@@ -24,7 +24,7 @@ const BIOMASS = Item.of("Desc_GenericBiomass"),
 /** Biomass from wood and from leaves for 100/min of Solid Biofuel, each from a container that the person fills by hand. */
 function biofuel(more = {}) {
   const p = { places: [], links: [] },
-    put = (id, source) => p.places.push({ id, source, x: p.places.length * 100, y: 0, z: 0, turn: 0, ...more[id] });
+    put = (id, source) => p.places.push({ id, source, at: [p.places.length * 100, 0, 0], turns: 0, ...more[id] });
   put("woodBox", STORAGE);
   put("leafBox", STORAGE);
   put("wood", machine("Recipe_Biomass_Wood"));
@@ -135,7 +135,7 @@ for (const share of [0, 0.25, 0.5, 0.75, 1]) collects(`${share} of leaves`, mix(
   for (const merger of [MERGER, PRIORITY]) {
     const p = biofuel();
     for (const [id, source] of Object.entries({ merger, more: machine("Recipe_Biomass_Leaves"), splitter: SPLITTER }))
-      p.places.push({ id, source, x: p.places.length * 100, y: 0, z: 0, turn: 0 });
+      p.places.push({ id, source, at: [p.places.length * 100, 0, 0], turns: 0 });
     p.links = p.links.filter((l) => l.from !== "leaves" && l.from !== "woodBox");
     join(p, "leafBox", "more", LEAVES);
     join(p, "leaves", "merger", BIOMASS);
@@ -155,7 +155,7 @@ for (const share of [0, 0.25, 0.5, 0.75, 1]) collects(`${share} of leaves`, mix(
 {
   const p = { places: [], links: [] };
   for (const [id, recipe] of Object.entries({ alumina: "Recipe_AluminaSolution", scrap: "Recipe_AluminumScrap" }))
-    p.places.push({ id, source: machine(recipe), x: p.places.length * 100, y: 0, z: 0, turn: 0 });
+    p.places.push({ id, source: machine(recipe), at: [p.places.length * 100, 0, 0], turns: 0 });
   p.places.push({ ...p.places[1], id: "other" });
   join(p, "alumina", "scrap", Item.of("Desc_AluminaSolution"));
   for (const id of ["scrap", "other"]) join(p, id, "alumina", Item.of("Desc_Water"));

@@ -18,7 +18,7 @@ const all = new Map(),
   choose = (i) => (RAW.includes(i) ? get(mineKey(i)) : usualMachine(i) && get(machineKey(usualMachine(i)))),
   /** The whole line for an item, with all that fill brings. */
   lineOf = (item, rate, spread = SPREAD.usual) => {
-    const end = { id: "end", source: get(machineKey(usualMachine(item))).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
+    const end = { id: "end", source: get(machineKey(usualMachine(item))).key, at: [0, 0, 0], turns: 0, output: { item, rate } },
       plan = { places: [end], links: [], spread };
     fill(plan, all, end, choose);
     giveWork(plan, all);
@@ -49,7 +49,7 @@ for (const spread of [SPREAD.least, SPREAD.usual, SPREAD.most]) {
   for (const rate of [20, 40]) {
     const name = `${rate} Cooling Systems with a pump, step ${spread}`,
       plan = lineOf(Item.of("Desc_CoolingSystem"), rate, spread),
-      other = { id: "other", source: get("machine:Recipe_Alternate_WetConcrete").key, x: 0, y: 0, z: 0, turn: 0, limit: 0.2 };
+      other = { id: "other", source: get("machine:Recipe_Alternate_WetConcrete").key, at: [0, 0, 0], turns: 0, limit: 0.2 };
     plan.places.push(other);
     connect(
       plan,
@@ -83,10 +83,8 @@ for (const spread of [SPREAD.least, SPREAD.usual, SPREAD.most]) {
     const [solution, scrap, silica, ingot] = [SOLUTION, SCRAP, SILICA, INGOT].map((item) => ({
         id: item.key,
         source: get(machineKey(usualMachine(item))).key,
-        x: random(20) * 8,
-        y: 0,
-        z: random(20) * 8,
-        turn: random(4),
+        at: [random(20) * 8, 0, random(20) * 8],
+        turns: random(4),
       })),
       plan = { places: [solution, scrap, silica, ingot], links: [], manual: true };
     ingot.output = { item: INGOT, rate: 240 };

@@ -29,7 +29,7 @@ import { check, finish, looks, near, tidy } from "./looks.mjs";
     if (process.argv[2] && process.argv[2] !== start) continue;
     const s = [...all.values()].find((q) => q.name.startsWith(start)),
       item = [...(s?.piece.net?.keys() ?? [])].find((i) => s.piece.net.get(i) > 0),
-      end = { id: "end", source: s?.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
+      end = { id: "end", source: s?.key, at: [0, 0, 0], turns: 0, output: { item, rate } },
       plan = { places: [end], links: [] };
     check(s, `${start}: not in the example`);
     fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
@@ -74,7 +74,7 @@ if (!process.argv[2] || process.argv[2] === "machines") {
       return all.get(key);
     },
     item = Item.of("Desc_IronPlateReinforced"),
-    end = { id: "end", source: machine(item).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 500 } },
+    end = { id: "end", source: machine(item).key, at: [0, 0, 0], turns: 0, output: { item, rate: 500 } },
     plan = { places: [end], links: [] };
   fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : machine(i)));
   const [least, usual] = [SPREAD.least, SPREAD.usual].map((spread) => {

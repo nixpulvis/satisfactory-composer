@@ -29,7 +29,7 @@ const ORE = Item.of("Desc_OreIron"),
 /** places has the source of each one, with more about it. lines are "a > b item". */
 function plan(places, lines, outposts) {
   const p = {
-      places: Object.entries(places).map(([id, [source, more]], i) => ({ id, source, x: 100 * i, y: 0, z: 0, turn: 0, ...more })),
+      places: Object.entries(places).map(([id, [source, more]], i) => ({ id, source, at: [100 * i, 0, 0], turns: 0, ...more })),
       links: [],
       ...(outposts && { outposts }),
     },
@@ -173,7 +173,7 @@ runs(
 {
   // It goes with the plan and with a copy, and a bad value goes away.
   const read = (standby) =>
-    readPlan(JSON.stringify({ composer: 1, places: [{ id: "a", source: SMELTER, x: 0, y: 0, z: 0, turn: 0, standby }], links: [], outposts: [{ id: "o", name: "O", standby }] }));
+    readPlan(JSON.stringify({ composer: 1, places: [{ id: "a", source: SMELTER, at: [0, 0, 0], turns: 0, standby }], links: [], outposts: [{ id: "o", name: "O", standby }] }));
   for (const v of [true, false, 1, "x", null]) {
     const { places, outposts } = read(v);
     check(

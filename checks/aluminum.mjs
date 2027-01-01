@@ -33,7 +33,7 @@ for (const own of [false, true])
           return s;
         },
         item = Item.of("Desc_AluminumIngot"),
-        end = { id: "end", source: get(item).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
+        end = { id: "end", source: get(item).key, at: [0, 0, 0], turns: 0, output: { item, rate } },
         plan = { places: [end], links: [], spread },
         name = `${rate} aluminum ingots from ${own ? "blueprints" : "machines"}, step ${spread}`;
       fill(plan, all, end, get);

@@ -17,7 +17,7 @@ export interface Ask {
   sources: Map<string, Omit<Source, "factory">>;
   result: Pick<Result, "copies" | "flows">;
 }
-export type Spot = Pick<Place, "id" | "x" | "y" | "z" | "turn" | "stack" | "back" | "front" | "turned">;
+export type Spot = Pick<Place, "id" | "at" | "turns" | "stack" | "back" | "front" | "turned">;
 export interface Answer extends Ways {
   key: string;
   spots: Spot[];
@@ -33,13 +33,13 @@ export function keyOf(plan: Plan, { copies, flows }: Result, edition: number): s
     step = (level?: string) => (isPlaced(plan) ? undefined : spreadOf(plan, level));
   return JSON.stringify([
     // Where the page puts the plan in order, the old places do not count.
-    places.map(({ id, source, most, standby, in: level, x, y, z, turn, stack }) => [
+    places.map(({ id, source, most, standby, in: level, at, turns, stack }) => [
       id,
       source,
       most,
       level,
       standby,
-      manual || someFixed(plan) ? [x, y, z, turn, stack] : stack?.auto ? undefined : stack,
+      manual || someFixed(plan) ? [...at, turns, stack] : stack?.auto ? undefined : stack,
     ]),
     // The answer says which openings these connections use.
     links.map((l) => ({ ...l, ...(joints.has(l.from) && { fromPort: "" }), ...(joints.has(l.to) && { toPort: "" }) })),
@@ -103,5 +103,5 @@ export function reflow({ key, plan, sources: known, result: some }: Ask): Answer
   const ways = chooseEnds(plan, sources, result),
     joints = new Set(plan.places.filter((p) => picksSides(p.source)).map((p) => p.id)),
     sides = plan.links.filter((l) => joints.has(l.from) || joints.has(l.to)).map(({ id, fromPort, toPort }) => ({ id, fromPort, toPort }));
-  return { key, sides, spots: plan.places.map(({ id, x, y, z, turn, stack, back, front, turned }) => ({ id, x, y, z, turn, stack, back, front, turned })), ...ways };
+  return { key, sides, spots: plan.places.map(({ id, at, turns, stack, back, front, turned }) => ({ id, at, turns, stack, back, front, turned })), ...ways };
 }

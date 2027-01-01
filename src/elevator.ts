@@ -1,5 +1,5 @@
 // The Space Elevator. It takes the Project Parts of one phase, as a container that is never full, and says how long the phase takes.
-import { Belt, Building, Factory, Item, Phase, number } from "satisfactory-engine/factory";
+import { Belt, Building, Factory, Item, Phase, numberFormat } from "satisfactory-engine/factory";
 import { floorOf } from "./blocks.ts";
 import { pieceOf } from "./piece.ts";
 import type { Source } from "./plan.ts";
@@ -30,7 +30,7 @@ function partsOf(minutes: number) {
 /** How long something takes, such as "8 h 20 min". */
 export const timeText = (minutes: number) =>
   partsOf(minutes)
-    .flatMap((n, i) => (n ? [`${number(n)} ${["h", "min", "s"][i]}`] : []))
+    .flatMap((n, i) => (n ? [`${numberFormat(n)} ${["h", "min", "s"][i]}`] : []))
     .join(" ");
 /** The same as a person writes it in the field: 8:05, or 8:05:30 with seconds. */
 export function timeInput(minutes: number): string {

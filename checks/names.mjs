@@ -15,7 +15,7 @@ const random = (n) => (seed = (seed * 48271) % 2147483647) % n,
     if (s) all.set(s.key, s);
     return s;
   },
-  place = (id, source, output) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...(output && { output }) }),
+  place = (id, source, output) => ({ id, source, at: [0, 0, 0], turns: 0, ...(output && { output }) }),
   /** The cards from the first column to the last one, from top to bottom, by name. */
   picture = (plan) => {
     layout(plan, all, work(plan, all), undefined);

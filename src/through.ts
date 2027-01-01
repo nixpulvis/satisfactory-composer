@@ -202,8 +202,8 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
       places: [
         ...places,
         ...hands.map(({ id, place, item }): Place => {
-          const { x, y, z, turn, in: level } = plan.places.find((p) => p.id === place)!;
-          return { id, source: `hand ${item}`, x, y, z, turn, ...(level && { in: level }) };
+          const { at, turns, in: level } = plan.places.find((p) => p.id === place)!;
+          return { id, source: `hand ${item}`, at, turns, ...(level && { in: level }) };
         }),
       ],
       links: [...plan.links.filter((l) => !isStore.has(l.from)), ...vias, ...handIn].filter((l) => !full.some((h) => h.sign === "=" && h.place === l.to && h.item === l.item)),

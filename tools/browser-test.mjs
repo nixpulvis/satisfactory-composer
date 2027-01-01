@@ -243,9 +243,9 @@ const signsPlan = {
   composer: 1,
   drawn: true,
   places: [
-    { id: "mine", source: mineKey(Item.of("Desc_OreCopper")), x: 0, y: 0, z: 0, turn: 0, node: [0, 0], limit: 1, clock: 1 },
-    { id: "smelter", source: "machine:Recipe_IngotCopper", x: 60, y: 0, z: 0, turn: 0, node: [330, 0], limit: 1 },
-    { id: "container", source: STORAGE, x: 60, y: 0, z: 60, turn: 0, node: [330, 230] },
+    { id: "mine", source: mineKey(Item.of("Desc_OreCopper")), at: [0, 0, 0], turns: 0, node: [0, 0], limit: 1, clock: 1 },
+    { id: "smelter", source: "machine:Recipe_IngotCopper", at: [60, 0, 0], turns: 0, node: [330, 0], limit: 1 },
+    { id: "container", source: STORAGE, at: [60, 0, 60], turns: 0, node: [330, 230] },
   ],
   links: ["smelter", "container"].map((to) => ({ id: to, from: "mine", fromPort: "", to, toPort: "", item: "Desc_OreCopper" })),
 };
@@ -336,7 +336,7 @@ await Promise.all([
     const turns = () =>
       page.evaluate(() =>
         JSON.parse(localStorage["satisfactory-composer"])
-          .places.map((p) => p.turn)
+          .places.map((p) => p.turns)
           .join(),
       );
     const straight = await turns();
@@ -660,7 +660,7 @@ await Promise.all([
     check("outposts: a pull connects", (await saved()).links.length === 11 && (await sums()) === numbers);
     await works.locator(".name").click({ button: "right" });
     // R rotates all that is in it, and nothing else. Four times is all the way round.
-    const spots = async () => (await saved()).places.map(({ id, in: level, x, z, turn }) => ({ id, level, at: [x, z, turn].join() })),
+    const spots = async () => (await saved()).places.map(({ id, in: level, at: [x, , z], turns }) => ({ id, level, at: [x, z, turns].join() })),
       before = await spots();
     await page.keyboard.press("r");
     await placed(page);
@@ -1100,7 +1100,7 @@ await Promise.all([
             ["p3", "IronRod", "o1"],
             ["p4", "ModularFrame", "o2", { item: "Desc_ModularFrame", rate: 5 }],
             ["p5", "IronPlateReinforced", "o2"],
-          ].map(([id, recipe, outpost, output], i) => ({ id, source: "machine:Recipe_" + recipe, in: outpost, x: 40 * i, y: 0, z: 0, turn: 0, node: [390 * (i % 3), 0], output })),
+          ].map(([id, recipe, outpost, output], i) => ({ id, source: "machine:Recipe_" + recipe, in: outpost, at: [40 * i, 0, 0], turns: 0, node: [390 * (i % 3), 0], output })),
           links: [
             ["p1", "p5", "IronPlate"],
             ["p2", "p5", "IronScrew"],
@@ -1204,11 +1204,11 @@ await Promise.all([
         JSON.stringify({
           composer: 1,
           places: [
-            { id: "p1", source: "storage", x: 0, y: 0, z: 0, turn: 0 },
-            { id: "p2", source: "storage", x: 0, y: 0, z: 32, turn: 0 },
-            { id: "p3", source: "machine:Recipe_Biomass_Wood", x: 40, y: 0, z: 0, turn: 0 },
-            { id: "p4", source: "machine:Recipe_Biomass_Leaves", x: 40, y: 0, z: 32, turn: 0 },
-            { id: "p5", source: "machine:Recipe_Biofuel", x: 80, y: 0, z: 16, turn: 0, output: { item: "Desc_Biofuel", rate: 100 } },
+            { id: "p1", source: "storage", at: [0, 0, 0], turns: 0 },
+            { id: "p2", source: "storage", at: [0, 0, 32], turns: 0 },
+            { id: "p3", source: "machine:Recipe_Biomass_Wood", at: [40, 0, 0], turns: 0 },
+            { id: "p4", source: "machine:Recipe_Biomass_Leaves", at: [40, 0, 32], turns: 0 },
+            { id: "p5", source: "machine:Recipe_Biofuel", at: [80, 0, 16], turns: 0, output: { item: "Desc_Biofuel", rate: 100 } },
           ],
           links: [
             { id: "l1", from: "p1", to: "p3", item: "Desc_Wood" },
@@ -1293,8 +1293,8 @@ await Promise.all([
           composer: 1,
           manual: true,
           places: [
-            { id: "p1", source: "example:iron-ingot", x: 0, y: 0, z: 0, turn: 0, in: "inner" },
-            { id: "p2", source: "example:iron-ingot", x: 0, y: 0, z: 32, turn: 0, in: "other" },
+            { id: "p1", source: "example:iron-ingot", at: [0, 0, 0], turns: 0, in: "inner" },
+            { id: "p2", source: "example:iron-ingot", at: [0, 0, 32], turns: 0, in: "other" },
           ],
           links: [],
           outposts: [
@@ -1333,7 +1333,7 @@ await Promise.all([
       await page.mouse.move(middle[0] + 150, middle[1], { steps: 4 });
       await page.mouse.up();
       const [p1, p2] = (await saved()).places;
-      check(`overlap: a drag moves the one that the click chose: ${[p1.x, p1.z, p2.x, p2.z]}`, p1.x === 0 && p1.z === 0 && (p2.x !== 0 || p2.z !== 32));
+      check(`overlap: a drag moves the one that the click chose: ${[p1.at, p2.at]}`, p1.at[0] === 0 && p1.at[2] === 0 && (p2.at[0] !== 0 || p2.at[2] !== 32));
     },
   ),
   visit("model", "", {}, async (page) => {
@@ -1355,7 +1355,7 @@ await Promise.all([
     const at = () =>
       page.evaluate(() =>
         JSON.parse(localStorage["satisfactory-composer"])
-          .places.map((p) => [p.x, p.z])
+          .places.map((p) => [p.at[0], p.at[2]])
           .join(" "),
       );
     const before = await at(),
@@ -1383,8 +1383,8 @@ await Promise.all([
         (localStorage["satisfactory-composer"] = JSON.stringify({
           composer: 1,
           places: [
-            { id: "p1", source: "example:wire:2", x: 58, y: 0, z: -10, turn: 2, limit: 2 },
-            { id: "p2", source: "example:stator:2", x: 0, y: 0, z: 0, turn: 0, limit: 2 },
+            { id: "p1", source: "example:wire:2", at: [58, 0, -10], turns: 2, limit: 2 },
+            { id: "p2", source: "example:stator:2", at: [0, 0, 0], turns: 0, limit: 2 },
           ],
           links: [{ id: "p1", from: "p1", fromPort: "out ConveyorBeltMk1 8 1 6", to: "p2", toPort: "in ConveyorBeltMk2 -10 6 -12", item: "Desc_Wire" }],
           manual: true,
@@ -1614,7 +1614,7 @@ await Promise.all([
       more = page.locator("#more"),
       shows = () => showsDetails(page),
       text = async () => (await more.innerText()).replace(/\s+/g, " "),
-      turns = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.map((p) => p.turn).join()), // prettier-ignore
+      turns = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.map((p) => p.turns).join()), // prettier-ignore
       click = (name, options) => card(name).locator(".name").click(options);
     check("choose: no button while nothing is chosen", !(await more.isVisible()));
     await click("Rotor Assembler");
@@ -1748,7 +1748,7 @@ await Promise.all([
           }
       },
       more = page.locator("#more"),
-      where = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.map((p) => [p.x, p.z]).join()), // prettier-ignore
+      where = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.map((p) => [p.at[0], p.at[2]]).join()), // prettier-ignore
       drag = async ([x, y]) => {
         await page.mouse.move(x, y);
         await page.mouse.down();
@@ -1916,10 +1916,10 @@ await Promise.all([
     await page.keyboard.press("Enter");
     await placed(page);
     const now = await plan();
-    check("room: a blueprint that grows moves the others away", now.manual && !(await warned()) && now.places.some((p, i) => p.z !== old[i].z));
+    check("room: a blueprint that grows moves the others away", now.manual && !(await warned()) && now.places.some((p, i) => p.at[2] !== old[i].at[2]));
     // Two in the same space, as after a drag.
     const [a, b] = now.places;
-    Object.assign(b, { x: a.x, z: a.z });
+    b.at = [a.at[0], b.at[1], a.at[2]];
     await put(now);
     check("room: says that two are in the same space", (await warned()) > 0);
     await page
@@ -2074,7 +2074,7 @@ await Promise.all([
           const { open } = JSON.parse(localStorage["satisfactory-composer plans"]);
           return JSON.parse(localStorage["satisfactory-composer" + (open && " plan " + open)]);
         }),
-      spots = ({ places }, n = 11) => places.slice(0, n).map((p) => [p.id, p.x, p.y, p.z, p.turn, p.stack?.rows, p.stack?.floors].join(" ")).join("\n"), // prettier-ignore
+      spots = ({ places }, n = 11) => places.slice(0, n).map((p) => [p.id, ...p.at, p.turns, p.stack?.rows, p.stack?.floors].join(" ")).join("\n"), // prettier-ignore
       nodes = ({ places }, n = 11) => places.slice(0, n).map((p) => p.node.join(" ")).join("\n"), // prettier-ignore
       open = (name) => page.locator(".card .name", { hasText: name }).click({ button: "right" }),
       put = async (id, v) => {
@@ -2158,7 +2158,7 @@ await Promise.all([
     const older = JSON.parse(text);
     delete older.manual;
     delete older.drawn;
-    older.places[0].z -= 80;
+    older.places[0].at[2] -= 80;
     await page.setInputFiles("#open", { name: "older.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(older)) });
     await page.waitForFunction(() => document.querySelectorAll(".tab").length === 2);
     await placed(page);
@@ -2374,7 +2374,7 @@ await Promise.all([
   }),
   visit("layout", "", {}, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
-      width = (p) => Math.max(...p.places.map((q) => q.x)) - Math.min(...p.places.map((q) => q.x)),
+      width = (p) => Math.max(...p.places.map((q) => q.at[0])) - Math.min(...p.places.map((q) => q.at[0])),
       put = async (id, v) => {
         await page.fill(id, String(v));
         await page.press(id, "Tab");
@@ -2552,7 +2552,7 @@ await Promise.all([
         saved = () =>
           page.evaluate(() =>
             JSON.parse(localStorage["satisfactory-composer"])
-              .places.map((p) => [p.x, p.z, p.turn, p.stack])
+              .places.map((p) => [p.at[0], p.at[2], p.turns, p.stack])
               .join(),
           ),
         slide = (...list) =>
@@ -2597,7 +2597,7 @@ await Promise.all([
           await page.waitForFunction((n) => document.querySelectorAll(".card").length === n, cards + n, { timeout: 10000 });
         }
         // Nor does a turn.
-        const turnNow = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.at(-1).turn),
+        const turnNow = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.at(-1).turns),
           turn = await turnNow();
         await page.keyboard.press("r");
         await page.keyboard.press("r");
@@ -2635,7 +2635,7 @@ await Promise.all([
     {
       before: () => {
         // What the live app and another preview keep: two plans, and all settings.
-        const plan = JSON.stringify({ composer: 1, places: [{ id: "p1", source: "example:motor:2", x: 0, y: 0, z: 0, turn: 0 }], links: [] });
+        const plan = JSON.stringify({ composer: 1, places: [{ id: "p1", source: "example:motor:2", at: [0, 0, 0], turns: 0 }], links: [] });
         for (const key of ["satisfactory-composer", "satisfactory-composer/pr-preview/pr-8/"])
           Object.assign(localStorage, {
             [key]: plan,
@@ -2674,7 +2674,7 @@ await Promise.all([
         if (!Object.keys(localStorage).length)
           localStorage["satisfactory-composer"] = JSON.stringify({
             composer: 1,
-            places: [{ id: "p1", source: "example:motor:2", x: 40, y: 0, z: 80, turn: 1, node: [300, 200] }],
+            places: [{ id: "p1", source: "example:motor:2", at: [40, 0, 80], turns: 1, node: [300, 200] }],
             links: [],
             manual: true,
             drawn: true,
@@ -2688,7 +2688,7 @@ await Promise.all([
         names = () => page.locator(".tab .plan-name").allInnerTexts().then(String),
         cards = (n) => page.waitForFunction((n) => document.querySelectorAll(".card").length === n, n),
         tab = (name) => page.locator(".tab .plan-name", { hasText: name }).click(),
-        spots = (text) => JSON.stringify(JSON.parse(text).places.map(({ x, z, turn, node }) => [x, z, turn, node]));
+        spots = (text) => JSON.stringify(JSON.parse(text).places.map(({ at, turns, node }) => [at[0], at[2], turns, node]));
       await cards(1);
       await placed(page);
       const first = await stored();
@@ -3706,7 +3706,7 @@ await Promise.all([
   }),
   // Silica that is left over beside Alumina Solution, together with new silica: in a merger it can wait, and without one the page puts it first.
   ...[true, false].map((merged) => {
-    const at = (id, source, more = {}) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
+    const at = (id, source, more = {}) => ({ id, source, at: [0, 0, 0], turns: 0, ...more }),
       made = (item) => machineKey(usualMachine(Item.of(item))),
       silica = (from, to) => [from, to, "Desc_Silica"],
       plan = {
@@ -3875,7 +3875,7 @@ await Promise.all([
       places = async () => ["storage", "depot"].map(async (key) => (await saved()).places.find((p) => p.source === key)),
       together = async () => {
         const [a, b] = await Promise.all(await places());
-        return a.x === b.x && a.z === b.z && a.y === b.y;
+        return a.at.join() === b.at.join();
       };
     check("storage: a depot on its output", (await page.locator(".card").count()) === 3);
     check("storage: the depot stands on the container", await together());
@@ -3902,7 +3902,7 @@ await Promise.all([
       const { places } = await saved(),
         c = places.find((p) => p.source.startsWith("storage")),
         d = places.find((p) => p.source === "depot");
-      return c.x === d.x && c.z === d.z;
+      return c.at[0] === d.at[0] && c.at[2] === d.at[2];
     };
     check("storage: an industrial one has a depot on top and another connection", (await on()) && (await saved()).links.length === 3);
     await page.keyboard.press("Escape");
@@ -3943,10 +3943,10 @@ await Promise.all([
     check("storage: three steps back", (await together()) && (await saved()).places.length === 3);
     await page.keyboard.press("Escape");
     await depot.locator(".name").click({ button: "right" });
-    const turn = (await saved()).places.map((p) => p.turn);
+    const turn = (await saved()).places.map((p) => p.turns);
     await page.locator("#chosen button", { hasText: "Rotate" }).click();
     await placed(page);
-    check("storage: both turn together", (await together()) && (await saved()).places.filter((p, i) => p.turn !== turn[i]).length === 2);
+    check("storage: both turn together", (await together()) && (await saved()).places.filter((p, i) => p.turns !== turn[i]).length === 2);
     await page.locator("#chosen button", { hasText: "Remove" }).first().click();
     await placed(page);
     check("storage: without the depot, all stays in the container", (await page.locator(".card").count()) === 2 && /180\/min/.test(await box.innerText()));
@@ -4071,7 +4071,7 @@ await Promise.all([
   }),
   visit("mixed", "", { width: 1600, height: 900 }, async (page) => {
     const { saved } = toolsOf(page),
-      place = (id, source, x, z) => ({ id, source, x, y: 0, z, turn: 0 }),
+      place = (id, source, x, z) => ({ id, source, at: [x, 0, z], turns: 0 }),
       link = (id, to, item) => ({ id, from: "box", fromPort: "", to, toPort: "", item }),
       places = [place("box", "storage", 0, 16), place("a", "depot", 40, 0), place("b", "depot", 40, 32)],
       plan = { composer: 1, manual: true, places, links: [link("1", "a", "Desc_IronIngot"), link("2", "b", "Desc_CopperIngot")] };
@@ -4115,7 +4115,7 @@ await Promise.all([
   }),
   visit("full storage", "", { width: 1600, height: 900 }, async (page) => {
     const { saved, card } = toolsOf(page),
-      place = (id, source, x, z, more) => ({ id, source, x, y: 0, z, turn: 0, ...more }),
+      place = (id, source, x, z, more) => ({ id, source, at: [x, 0, z], turns: 0, ...more }),
       link = (id, from, to, item) => ({ id, from, fromPort: "", to, toPort: "", item }),
       [iron, copper] = ["Desc_IronIngot", "Desc_CopperIngot"],
       places = [
@@ -4206,7 +4206,7 @@ await Promise.all([
       load = async (asks, more = {}) => {
         const plan = {
           composer: 1,
-          places: [...items.map((item, n) => ({ id: item, ...piece(item), x: 0, y: 0, z: n * 40, turn: 0 })), { id: "sink", source: "sink", x: 60, y: 0, z: 0, turn: 0, ...asks }],
+          places: [...items.map((item, n) => ({ id: item, ...piece(item), at: [0, 0, n * 40], turns: 0 })), { id: "sink", source: "sink", at: [60, 0, 0], turns: 0, ...asks }],
           links: items.map((item) => ({ id: `to ${item}`, from: item, to: "sink", item })),
           ...more,
         };
@@ -4855,7 +4855,7 @@ await Promise.all([
       own = (name) => fixture(name + ".sbp"),
       cards = (p) => p.locator(".card").count(),
       /** What must be the same for the other person. */
-      core = ({ places, links }) => JSON.stringify([places.map(({ id, source, x, y, z, turn, node, output, limit }) => [id, source, x, y, z, turn, node, output, limit]), links]),
+      core = ({ places, links }) => JSON.stringify([places.map(({ id, source, at, turns, node, output, limit }) => [id, source, ...at, turns, node, output, limit]), links]),
       share = async (withFiles) => {
         await page.click("#share");
         if (withFiles !== undefined) await page.setChecked("#share-files", withFiles);
@@ -4963,13 +4963,13 @@ await Promise.all([
     const damaged = {
       manual: true,
       places: [
-        { id: "a", source: "example:iron-ingot", x: 0, y: 0, z: 0, turn: 0, clock: 0, stack: { rows: -1, floors: null } },
-        { id: "b", source: "example:iron-rod:2", x: 1e12, y: "5", z: 48, turn: 9, limit: 1e9, output: {} },
-        { id: "c", source: "file:<img src=x onerror=alert(1)>", x: 80, y: 0, z: 0, turn: 0 },
+        { id: "a", source: "example:iron-ingot", at: [0, 0, 0], turns: 0, clock: 0, stack: { rows: -1, floors: null } },
+        { id: "b", source: "example:iron-rod:2", at: [1e12, "5", 48], turns: 9, limit: 1e9, output: {} },
+        { id: "c", source: "file:<img src=x onerror=alert(1)>", at: [80, 0, 0], turns: 0 },
         null,
       ],
       links: [null, { id: "l", from: "a", to: "b", item: "Desc_IronIngot" }],
-      files: [{ name: "<img src=x onerror=alert(1)>", main: "%%%" }],
+      files: [{ name: "<img src=x onerror=alert(1)>", sbp: "%%%" }],
     };
     await other(await new Plan({ name: "<img src=x>", data: damaged }).linkTo("http://site.test/"), async (page, { saved }) => {
       await page.waitForSelector("#lacking");

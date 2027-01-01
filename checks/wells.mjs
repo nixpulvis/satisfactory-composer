@@ -45,7 +45,7 @@ for (const nodes of [
         pipes = pipesFor(nodes, speed),
         name = `well ${nodes} at ${speed}${back ? ", back" : ""}`,
         shape = wellFactory(s.name, GAS, nodes, s.piece.space.max, { pipes, speed, back }),
-        p = { id: "a", source: s.key, x: 0, y: 0, z: 0, turn: 0, back, pipes },
+        p = { id: "a", source: s.key, at: [0, 0, 0], turns: 0, back, pipes },
         gates = stackOf(p, s, 2).gates(s.piece.ports[0]),
         open = shape.buildings.filter((b) => b.path && b.ends?.some((e) => !e.to));
       check(pipes.reduce((a, b) => a + b, 0) === nodes.reduce((a, b) => a + b, 0), `${name}: pipes ${pipes}`);
@@ -86,7 +86,7 @@ for (const [item, rate, ...well] of [
   [Item.of("Desc_AluminaSolution"), 960, WATER, [0, 4, 4]],
 ])
   for (const spread of [SPREAD.least, SPREAD.usual, SPREAD.most]) {
-    const end = { id: "end", source: get(machineKey(usualMachine(item))).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
+    const end = { id: "end", source: get(machineKey(usualMachine(item))).key, at: [0, 0, 0], turns: 0, output: { item, rate } },
       plan = { places: [end], links: [], spread },
       name = `${rate} ${item} from a well, step ${spread}`;
     fill(plan, all, end, choose(well));
@@ -114,7 +114,7 @@ for (const nodes of [
 for (const item of [GAS, OIL, WATER])
   for (const nodes of [[0, 6, 0], [0, 0, 8]]) check(!get(wellKey(item, nodes)).piece.notes.length, `a well says: ${get(wellKey(item, nodes)).piece.notes}`); // prettier-ignore
 {
-  const end = { id: "end", source: get(machineKey(usualMachine(Item.of("Desc_Plastic")))).key, x: 0, y: 0, z: 0, turn: 0, standby: true },
+  const end = { id: "end", source: get(machineKey(usualMachine(Item.of("Desc_Plastic")))).key, at: [0, 0, 0], turns: 0, standby: true },
     plan = { places: [end], links: [], spread: 2 };
   fill(plan, all, end, choose([OIL]));
   const r = work(plan, all);

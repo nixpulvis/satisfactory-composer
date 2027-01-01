@@ -187,7 +187,7 @@ import {
   mendLinks,
   makersOf,
   newId,
-  number,
+  numberFormat,
   copyWord,
   feedsOthers,
   onlyFor,
@@ -353,7 +353,7 @@ const fileKey = (name: string) => "file:" + name;
 async function bringFrom(list: PlanFile[]) {
   const news = list.filter((f) => {
       const old = files.get(fileKey(f.name));
-      return old?.main !== f.main || old.config !== f.config;
+      return old?.sbp !== f.sbp || old.sbpcfg !== f.sbpcfg;
     }),
     { problems, bad } = await bring(new PlanFiles(news), (name) => [fileKey(name)]);
   // The plan keeps a file that the page can't read, thus a later version of the page can.
@@ -454,11 +454,11 @@ function fail(message = "") {
   $("error").hidden = !message;
 }
 
-const points = (item: Item, n = 1) => `${number(item.sinkPoints * n)} points`;
+const points = (item: Item, n = 1) => `${numberFormat(item.sinkPoints * n)} points`;
 const makes = (s: Source) =>
   [...tradeIn(s.piece)]
     .filter(([, v]) => v > 0)
-    .map(([i, v]) => `${number(v)} ${i.name}${i.unit}`)
+    .map(([i, v]) => `${numberFormat(v)} ${i.name}${i.unit}`)
     .join(", ");
 /** What a row says about something that makes items: what goes in and what comes out, each with its rate, and its main product first. */
 function factsOf(net: ReadonlyMap<Item, number>, main: Item | undefined, power: number): Facts {
@@ -467,7 +467,7 @@ function factsOf(net: ReadonlyMap<Item, number>, main: Item | undefined, power: 
   return {
     needs: text(items.filter((i) => net.get(i)! < 0)),
     makes: text(items.filter((i) => net.get(i)! > 0).sort((a, b) => +(b === main) - +(a === main))),
-    power: power > 0 ? `${number(power)} MW` : undefined,
+    power: power > 0 ? `${numberFormat(power)} MW` : undefined,
   };
 }
 const sourceFacts = (s: Source): Facts => {
@@ -528,7 +528,7 @@ const mineOffer = (item: Item): Offer => {
       kind: "elevator",
       name: ELEVATOR_NAME,
       words: Phase.all.flatMap((q) => [q.name, ...q.needs.map(([i]) => i.name)]).join("\n"),
-      facts: () => ({ needs: item ? `${number(neededOf(key, item))} for ${phaseName(phaseNumber(key))}` : "The Project Parts of a phase" }),
+      facts: () => ({ needs: item ? `${numberFormat(neededOf(key, item))} for ${phaseName(phaseNumber(key))}` : "The Project Parts of a phase" }),
       source: () => storage(key),
     };
   },
@@ -547,7 +547,7 @@ const allOffers = (search: boolean): Offer[] => [
   ...RAW.map(mineOffer),
   // Add has a heading for each machine.
   ...MACHINES.flatMap(({ name, choices }) => choices.map((m) => ({ ...machineOffer(m), title: name }))),
-  sinkOffer(`Up to ${number(mostOn(false, maxBelt(plan)))}/min leftover parts`, "points for coupons"),
+  sinkOffer(`Up to ${numberFormat(mostOn(false, maxBelt(plan)))}/min leftover parts`, "points for coupons"),
   ...storageOffers("Leftover parts, or a rate that you set"),
   ...junctionOffers(),
   elevatorOffer(),
@@ -615,7 +615,7 @@ const byId = (id: string) => plan.places.find((p) => p.id === id)!,
       isLarge = (p?: Place) => p?.source === INDUSTRIAL;
     return places.map((p) => {
       const on = stacks.get(p);
-      if (on) return { p: { ...p, y: p.y + (isLarge(on) ? ON_INDUSTRIAL : ON_TOP) }, s: stackParts.get(ONTOP)! };
+      if (on) return { p: { ...p, at: [p.at[0], p.at[1] + (isLarge(on) ? ON_INDUSTRIAL : ON_TOP), p.at[2]] }, s: stackParts.get(ONTOP)! };
       return { p, s: below.has(p) ? stackParts.get(isLarge(p) ? INDUSTRIAL_BELOW : BELOW)! : sourceOf(p) };
     });
   },
@@ -636,7 +636,7 @@ function change(f: () => void, undo = true) {
     // A depot that does not stand on its container any more gets a place of its own.
     const now = stacked(plan);
     for (const [depot, container] of stacks)
-      if ([depot, container].every((p) => plan.places.includes(p)) && !now.has(depot) && depot.x === container.x && depot.z === container.z)
+      if ([depot, container].every((p) => plan.places.includes(p)) && !now.has(depot) && depot.at[0] === container.at[0] && depot.at[2] === container.at[2])
         beside(plan, sources, result.copies, depot, container, 1);
   }
   sortSmart(plan, sources);
@@ -752,13 +752,13 @@ const sunk = (id: string, item?: Item) => plan.links.reduce((sum, l) => sum + (l
   partsAt = (p: Place) => new ItemMap(needsOf(p.source).map(([item]) => [item, sunk(p.id, item)])),
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * item.sinkPoints, 0),
   sinkText = (id: string) => {
-    if (isJunction(byId(id).source)) return sunk(id) > 0.001 ? `${number(sunk(id))}/min` : "Empty";
+    if (isJunction(byId(id).source)) return sunk(id) > 0.001 ? `${numberFormat(sunk(id))}/min` : "Empty";
     if (isElevator(byId(id).source)) return `Phase ${phaseNumber(byId(id).source)}: ${phaseText(byId(id).source, partsAt(byId(id)))}`;
     const stores = isStorage(byId(id).source);
     if (!stores && sunk(id) <= 0.001 && plan.links.some((l) => l.to === id && result.full[l.id] > 0.001)) return "Only overflow";
     const hand = handed(id);
-    if (hand > 0.001) return (sunk(id) > 0.001 ? `${number(sunk(id))}/min, ` : "") + `${number(hand)}/min by hand`;
-    return sunk(id) > 0.001 ? (stores ? `${number(sunk(id))}/min` : `${number(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
+    if (hand > 0.001) return (sunk(id) > 0.001 ? `${numberFormat(sunk(id))}/min, ` : "") + `${numberFormat(hand)}/min by hand`;
+    return sunk(id) > 0.001 ? (stores ? `${numberFormat(sunk(id))}/min` : `${numberFormat(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
   };
 /** What a container keeps to fill it, of all items with a rate for that. */
 function fillText(p: Place): { rate: string; set?: string } | undefined {
@@ -767,7 +767,7 @@ function fillText(p: Place): { rate: string; set?: string } | undefined {
   if (!some.length) return;
   const set = some.reduce((sum, [, rate]) => sum + rate, 0),
     now = some.reduce((sum, [item, rate]) => sum + Math.min(rate, Math.max(0, sunk(id, item) - sentFrom(id, item))), 0);
-  return now > set * 0.9995 ? { rate: `${number(set)}/min` } : { rate: number(now), set: `${number(set)}/min` };
+  return now > set * 0.9995 ? { rate: `${numberFormat(set)}/min` } : { rate: numberFormat(now), set: `${numberFormat(set)}/min` };
 }
 /** Send what is left of an item to a sink near its blueprint: one that has room, or a new one. */
 function sinkRest(p: Place, item: Item | Item[], rate = item instanceof Item ? (result.spare[p.id]?.get(item) ?? 0) : 0) {
@@ -776,7 +776,7 @@ function sinkRest(p: Place, item: Item | Item[], rate = item instanceof Item ? (
     const old = idsNow();
     let to = sinkWithRoom(plan, sources, result.flows, p.in, rate);
     if (!to) {
-      to = { id: newId(plan.places), source: sink().key, x: p.x, y: 0, z: p.z, turn: 0, ...(p.in && { in: p.in }) };
+      to = { id: newId(plan.places), source: sink().key, at: [p.at[0], 0, p.at[2]], turns: 0, ...(p.in && { in: p.in }) };
       plan.places.push(to);
     }
     for (const i of [item].flat()) bad ??= connect(plan, sources, p, to, i);
@@ -1039,10 +1039,8 @@ function place(s: Source, node?: [number, number]) {
       p: Place = {
         id: newId(plan.places),
         source: s.key,
-        x: boxes.length ? Math.min(...boxes.map((b) => b.min[0])) + w / 2 : w / 2,
-        y: 0,
-        z: boxes.length ? Math.max(...boxes.map((b) => b.max[2])) + 8 + l / 2 : l / 2,
-        turn: 0,
+        at: boxes.length ? [Math.min(...boxes.map((b) => b.min[0])) + w / 2, 0, Math.max(...boxes.map((b) => b.max[2])) + 8 + l / 2] : [w / 2, 0, l / 2],
+        turns: 0,
         ...(open && { in: open }),
       };
     plan.places.push(snap(p, s));
@@ -1133,7 +1131,7 @@ function addAt(s: Source, end: End, drop: Drop) {
       own = bundlesAt(plan, open).find((b) => b.item === item && (out ? b.from : b.to) === id),
       p = ends[0] ?? waits[0] ?? own?.sends[0] ?? own?.gets[0] ?? plan.places[0],
       level = drop.port ? p.in : open,
-      q: Place = { id: newId(plan.places), source: s.key, x: p.x, y: p.y, z: p.z, turn: 0, ...(level && { in: level }) };
+      q: Place = { id: newId(plan.places), source: s.key, at: p.at, turns: 0, ...(level && { in: level }) };
     plan.places.push(q);
     if (toOutput && item) sendOut(plan, q, item, open!);
     if (id === GATE.in) takeIn(plan, q, item ?? anyOf(end.port)!, open!);
@@ -1151,7 +1149,7 @@ function addAt(s: Source, end: End, drop: Drop) {
     }
     giveWork(plan, sources);
     // While the page works out the first order, it knows a better place there.
-    if (drop.ground && plan.manual) snap(Object.assign(q, { x: drop.ground[0], z: drop.ground[1] }), s);
+    if (drop.ground && plan.manual) snap(Object.assign(q, { at: [drop.ground[0], q.at[1], drop.ground[1]] } satisfies Partial<Place>), s);
     else settle(old, p, out ? 1 : -1);
     pick(q.id);
   });
@@ -1859,7 +1857,9 @@ function partRows(id: string, parts: Parts, hidden = false): Node {
   return el(
     "div",
     { id, className: "lines", hidden },
-    rows.length ? ul(rows.map(([key, n]) => [partName(key), number(Math.round(n)) + (isLine(key) || key === "Hypertube" ? " m" : "")])) : el("p", { className: "soft" }, "None."),
+    rows.length
+      ? ul(rows.map(([key, n]) => [partName(key), numberFormat(Math.round(n)) + (isLine(key) || key === "Hypertube" ? " m" : "")]))
+      : el("p", { className: "soft" }, "None."),
   );
 }
 /** Which buildings the list has. The choice stays for the next blueprint too. */
@@ -2018,7 +2018,7 @@ function build(model: Model) {
       n = Math.max(1, copies),
       stack = stackOf(p, s, copies),
       far: [number, number, number] = [stack.columns - 1, stack.rows - 1, stack.floors - 1],
-      g = groupAt(model.root, { at: [p.x, p.y, p.z], turns: p.turn }),
+      g = groupAt(model.root, { at: p.at, turns: p.turns }),
       rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
       shapeAt = shapesOf(p, s);
     groups.set(p.id, g);
@@ -2027,7 +2027,7 @@ function build(model: Model) {
       spots = new Map<THREE.Object3D, Vec3[]>();
     for (let i = 0; i < n; i++) {
       const shape = shapeAt(i),
-        [cx, cy, cz] = toWorld({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, [0, 0, 0], stack.spot(i));
+        [cx, cy, cz] = toWorld({ ...p, at: [0, 0, 0], turns: 0 }, s, [0, 0, 0], stack.spot(i));
       spots.set(shape.g, [...(spots.get(shape.g) ?? []), [cx, cy, cz]]);
       if (!copies) continue;
       for (const path of shape.belts) items.push(path.map(([x, y, z]): Vec3 => [x + cx, y + cy, z + cz]));
@@ -2048,7 +2048,7 @@ function build(model: Model) {
       if (!port.pipe && v > 0.001) between.push(path);
     }
     model.flow(model.root, between);
-    const { min: low, max: high } = stackOf({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, copies).solid,
+    const { min: low, max: high } = stackOf({ ...p, at: [0, 0, 0], turns: 0 }, s, copies).solid,
       f = frame(g, { size: [w * stack.columns, high[1], l * stack.rows], at: [(low[0] + high[0]) / 2, high[1] / 2, (low[2] + high[2]) / 2] });
     model.addFrame(f);
     // The floor below each level, if the blueprint has none.
@@ -2305,12 +2305,10 @@ function showModel() {
       key: `plan ${tabs.id()} ${open ?? ""} ${inside ?? ""}`,
       label: `3D model of ${name}${inside ? "" : `, ${countText(placesIn(plan, open))}`}`,
       camera: {
-        az: -2.85,
-        el: 0.8,
-        dist: Math.max(piece ? 45 : 70, Math.hypot(max.x - min.x, max.z - min.z) * 1.5),
-        cx: (min.x + max.x) / 2,
-        cy: 6,
-        cz: (min.z + max.z) / 2,
+        azimuth: -2.85,
+        elevation: 0.8,
+        distance: Math.max(piece ? 45 : 70, Math.hypot(max.x - min.x, max.z - min.z) * 1.5),
+        target: [(min.x + max.x) / 2, 6, (min.z + max.z) / 2],
       },
       focus: chosenBox,
     },
@@ -2466,8 +2464,8 @@ const madeIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id
   /** The power that some places need. With generators, what those make comes first: "+2,000 - 265.8 MW". */
   powerText = (places: Place[]) => {
     const [made, needed] = [madeIn(places), powerIn(places)];
-    if (!made) return `${number(needed)} MW`;
-    return `+${number(made)}${needed ? ` - ${number(needed)}` : ""} MW`;
+    if (!made) return `${numberFormat(needed)} MW`;
+    return `+${numberFormat(made)}${needed ? ` - ${numberFormat(needed)}` : ""} MW`;
   },
   powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].power, 0),
   counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
@@ -2524,7 +2522,7 @@ function smartOutputs(p: Place): Side[] {
     return {
       item: isGeneral(rule) ? undefined : rule,
       name: ruleName(rule ?? "any"),
-      rate: [name, ...(own.length ? [`${number(own.reduce((sum, b) => sum + flowOf(b), 0))}/min`] : [])].join(" · "),
+      rate: [name, ...(own.length ? [`${numberFormat(own.reduce((sum, b) => sum + flowOf(b), 0))}/min`] : [])].join(" · "),
       fluid: false,
       joined: own.length > 0 || !!plan.belts?.some((l) => l.from === p.id && l.fromPort === port),
       port,
@@ -2607,7 +2605,7 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
           joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
         })),
     /** The power in short, if there is some. */
-    power = (needs: number, makes: number) => (makes ? [`makes ${number(makes * speed)} MW`] : needs ? [`${number(needs)} MW`] : []);
+    power = (needs: number, makes: number) => (makes ? [`makes ${numberFormat(makes * speed)} MW`] : needs ? [`${numberFormat(needs)} MW`] : []);
   cards = cardsAt(own, INSIDE).map((c): Card => {
     const { net, name, speed: at, needs, makes } = parts.get(c.id)!,
       [inputs, outputs] = [side(c.id, false, net), side(c.id, true, net)];
@@ -2679,7 +2677,7 @@ function showGraph() {
           ...q,
           held: low ? heldRate(low) : unmetAt(id, key),
           set: full || mark + q.item.rateText(rate),
-          rate: full ? mark + q.rate : number(now),
+          rate: full ? mark + q.rate : numberFormat(now),
         };
       }),
     problems = (ids: string[]) =>
@@ -2690,7 +2688,7 @@ function showGraph() {
     /** What a limit is too low for. */
     heldText = (id: string, output: boolean) =>
       result.short
-        .flatMap((q) => q.by.filter((b) => b.id === id && (b.rate !== undefined) === output).map((b) => `${sourceOf(byId(q.id)).name} needs ${number(b.rate ?? b.copies)}.`))
+        .flatMap((q) => q.by.filter((b) => b.id === id && (b.rate !== undefined) === output).map((b) => `${sourceOf(byId(q.id)).name} needs ${numberFormat(b.rate ?? b.copies)}.`))
         .join(" ");
   cards = cardsAt(plan, open).map((c): Card => {
     const at = { id: c.id, x: c.node![0], y: c.node![1] };
@@ -2767,7 +2765,7 @@ function showGraph() {
                   return {
                     ...q,
                     set: full || mark + q.item.rateText(rate),
-                    rate: full ? mark + q.rate : number(now),
+                    rate: full ? mark + q.rate : numberFormat(now),
                     ...(now < rate * 0.9995 && sign !== "<" && { held: `Only ${q.rate} is possible.` }),
                   };
                 })
@@ -2802,12 +2800,12 @@ function showGraph() {
       missing: s.missing,
       h: cardHeight(plan, sources, result, c.id),
       standby,
-      count: s.missing ? "Needs its file" : standby ? "Standby" : copies ? `${countMet ? markFor(c, "limit") : ""}${number(copies)} ×` : "Not used",
+      count: s.missing ? "Needs its file" : standby ? "Standby" : copies ? `${countMet ? markFor(c, "limit") : ""}${numberFormat(copies)} ×` : "Not used",
       speed: copies && !s.missing ? (c.clock !== undefined && clockMet && markFor(c, "clock") ? markFor(c, "clock") + percent(speed) : `at ${percent(speed)}`) : undefined,
       // A clock speed is only the highest one. If less is enough, the card shows both.
-      built: !copies || !c.built ? undefined : isBuilt(c) ? "✓" : `${number(c.built)} built`,
+      built: !copies || !c.built ? undefined : isBuilt(c) ? "✓" : `${numberFormat(c.built)} built`,
       set: {
-        count: c.limit !== undefined && (countMet || withMark(c, "limit", number(c.limit))),
+        count: c.limit !== undefined && (countMet || withMark(c, "limit", numberFormat(c.limit))),
         speed: c.clock !== undefined && (clockMet || markFor(c, "clock") + percent(c.clock)),
       },
       held: standby ? undefined : heldText(c.id, false) || unmetAt(c.id, "clock"),
@@ -2824,7 +2822,7 @@ function showGraph() {
           ...o,
           held: heldText(c.id, true) || unmetAt(c.id, "output"),
           set: full || mark + o.item.rateText(c.output!.rate),
-          rate: full ? mark + o.rate : number(run * rateOf(s, o.item)),
+          rate: full ? mark + o.rate : numberFormat(run * rateOf(s, o.item)),
         };
       }),
     };
@@ -2858,7 +2856,7 @@ function showGraph() {
       from: b.from,
       to: b.to,
       item: b.item,
-      text: shared || b.toPort || b.links.some((l) => around.has(l.id)) ? number(v) : "",
+      text: shared || b.toPort || b.links.some((l) => around.has(l.id)) ? numberFormat(v) : "",
       idle: v < 0.001,
       port: b.port,
       toPort: b.toPort,
@@ -3163,7 +3161,7 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
         spot = undefined;
         if (!(dx || dz)) return;
         change(() => {
-          for (const q of all) ((q.x += dx), (q.z += dz));
+          for (const q of all) q.at = [q.at[0] + dx, q.at[1], q.at[2] + dz];
           keepPlaces(plan);
         });
       },
@@ -3185,7 +3183,7 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
   const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -at!.y),
     to = new THREE.Vector3(),
     base = bottomOf(p),
-    was = { x: p.x, z: p.z },
+    [x, , z] = p.at,
     next = { ...base },
     // A container and the depot on it move together.
     moved3D = plan.places.filter((q) => bottomOf(q) === base).map((q) => groups.get(q.id)!);
@@ -3193,16 +3191,16 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
     e,
     (q) => {
       if (!viewer.ray(q.clientX, q.clientY).intersectPlane(plane, to)) return;
-      Object.assign(next, { x: was.x + to.x - at!.x, z: was.z + to.z - at!.z });
+      next.at = [x + to.x - at!.x, base.at[1], z + to.z - at!.z];
       snap(next, sourceOf(base));
-      for (const g of moved3D) g.position.set(next.x, g.position.y, next.z);
+      for (const g of moved3D) g.position.set(next.at[0], g.position.y, next.at[2]);
       viewer.refresh();
     },
     (_, moved) => {
       if (!moved) return click();
       spot = undefined;
       change(() => {
-        Object.assign(base, { x: next.x, z: next.z });
+        base.at = next.at;
         keepPlaces(plan);
       });
     },
@@ -3237,7 +3235,7 @@ function dropPort(id: string, port: Port, q: PointerEvent) {
   }
   const any = !items.length && isSink(sourceOf(p));
   if (it || (!items.length && !any)) return stopJoining();
-  const at = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -p.y), new THREE.Vector3());
+  const at = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -p.at[1]), new THREE.Vector3());
   askFor(
     (any ? [undefined] : items).map((item) => ({ id, item, out: port.out })),
     [q.clientX, q.clientY],
@@ -3298,10 +3296,10 @@ const wrongNumber = (v: number, { min = 0, max, whole }: NumberOptions) =>
     ? "This must be a number."
     : v < min || v > (max ?? Infinity)
       ? max === undefined
-        ? `This must be ${number(min)} or more.`
+        ? `This must be ${numberFormat(min)} or more.`
         : min === max
-          ? `This can only be ${number(min)}.`
-          : `This must be from ${number(min)} to ${number(max)}.`
+          ? `This can only be ${numberFormat(min)}.`
+          : `This must be from ${numberFormat(min)} to ${numberFormat(max)}.`
       : whole && v % 1
         ? "This must be a whole number."
         : undefined;
@@ -3741,7 +3739,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       rows = [...(goal && several ? [{ label: goal.item.name, text: withMark(p, "output", goal.item.rateText(goal.rate)), held }] : []), ...rates, ...sharesAt(p)];
     const texts = [
       ...(goal && !several ? [withMark(p, "output", goal.item.rateText(goal.rate))] : []),
-      ...(p.limit !== undefined ? [withMark(p, "limit", `${number(p.limit)} ${copyWord(p, p.limit)}`)] : []),
+      ...(p.limit !== undefined ? [withMark(p, "limit", `${numberFormat(p.limit)} ${copyWord(p, p.limit)}`)] : []),
       ...(p.clock !== undefined ? [withMark(p, "clock", percent(p.clock))] : []),
       ...(rates.length
         ? []
@@ -3749,7 +3747,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
             ...[...(p.asks ?? [])].map(([item, rate]) => withMark(p, `asks ${item}`, item.rateText(rate))),
             ...[...(p.fills ?? [])].map(([item, rate]) => `${withMark(p, `fills ${item}`, item.rateText(rate))} to fill`),
           ]),
-      ...(p.points ? [withMark(p, "points", `${number(p.points)} points/min`)] : []),
+      ...(p.points ? [withMark(p, "points", `${numberFormat(p.points)} points/min`)] : []),
       ...(p.minutes ? [withMark(p, "minutes", timeText(p.minutes))] : []),
     ];
     if (!texts.length && !rows.length) return [];
@@ -3903,7 +3901,7 @@ function rateFields(o: Outpost, out: boolean): Node[] {
       input = numberInput(`rate-${way}-${item}`, set, put, {
         check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
         props: {
-          placeholder: number(now),
+          placeholder: numberFormat(now),
           title: out ? "How much goes out. Leave it empty to send out what the others need, or what is left." : "How much comes in. Leave it empty to take what is needed.",
         },
       });
@@ -4105,7 +4103,7 @@ function itemEnds(p: Place, i: Item, out: boolean) {
       !outer &&
       i.sinkPoints &&
       (links.length || i !== mainItem(sourceOf(p))) &&
-      button(`Sink the ${links.length ? `other ${number(left)}${i.unit}` : "rest"}`, () => sinkRest(p, i, left), { className: "quiet" });
+      button(`Sink the ${links.length ? `other ${numberFormat(left)}${i.unit}` : "rest"}`, () => sinkRest(p, i, left), { className: "quiet" });
   return { ends, connect, rest: rest ? [rest] : [] };
 }
 /** Which of several connections goes in first, where the page joins them with a Priority Merger or a priority junction. */
@@ -4248,7 +4246,7 @@ const placeButtons = (p: Place) =>
     "div",
     { className: "actions" },
     ...(isSingle(p) || sourceOf(p).missing || p.id === inside ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
-    keyed("Rotate", "R", () => byHand(bottomOf(p), (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
+    keyed("Rotate", "R", () => byHand(bottomOf(p), (q) => ((q.turns = (q.turns + 1) % 4), snap(q, sourceOf(q))))),
     ...standbyButton([p]),
     ...copyButtons(),
     keyed("Remove", "Del", () => removePlace(p.id, false), { id: "remove" }),
@@ -4258,7 +4256,7 @@ function heightField(p: Place) {
   const base = bottomOf(p);
   return field(
     "Height above ground (m)",
-    numberInput("height", base.y, (v) => (base.y = v ?? 0), { props: { step: "4" }, run: (f) => byHand(base, f) }),
+    numberInput("height", base.at[1], (v) => (base.at = [base.at[0], v ?? 0, base.at[2]]), { props: { step: "4" }, run: (f) => byHand(base, f) }),
     true,
   );
 }
@@ -4309,7 +4307,7 @@ const beltField = (): Node =>
             else plan.belt = mark;
           }),
       },
-      ...Belt.speeds.map((rate, i) => el("option", { value: String(i + 1), selected: i + 1 === maxBelt(plan) }, `Mk.${i + 1} (${number(rate)}/min)`)),
+      ...Belt.speeds.map((rate, i) => el("option", { value: String(i + 1), selected: i + 1 === maxBelt(plan) }, `Mk.${i + 1} (${numberFormat(rate)}/min)`)),
     ),
     true,
   );
@@ -4322,14 +4320,14 @@ function heldPoints(p: Place): string | undefined {
   const items = sunkAt(plan, p.id);
   // Then no item is there that can bring more or less.
   return items.length && (own > p.points || items.every((i) => p.asks?.get(i)))
-    ? `The rates that are set give ${number(own)} points/min.`
-    : `Only ${number(now)} points/min is possible.`;
+    ? `The rates that are set give ${numberFormat(own)} points/min.`
+    : `Only ${numberFormat(now)} points/min is possible.`;
 }
 /** How many of an item the phase of a Space Elevator needs, and how long they take. */
 function neededRow(p: Place, item: Item): Node {
   const count = neededOf(p.source, item),
     rate = sunk(p.id, item);
-  return pair(`${number(count)} needed`, rate > 0 ? timeText(count / rate) : "");
+  return pair(`${numberFormat(count)} needed`, rate > 0 ? timeText(count / rate) : "");
 }
 /** How long the phase of a Space Elevator takes with what comes in. */
 const minutesAt = (p: Place) => minutesOf(p.source, partsAt(p));
@@ -4420,7 +4418,7 @@ function sinkInputs(p: Place, items: Item[]): Node[] {
       input = numberInput(`ask-${item}`, set, put, {
         check: (v) =>
           !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v < (p.fills?.get(item) ?? 0) ? `${item.rateText(p.fills!.get(item)!)} of it is to fill.` : undefined,
-        props: { placeholder: number(now), title: "How much it asks for. Leave it empty to take only what the others leave over." },
+        props: { placeholder: numberFormat(now), title: "How much it asks for. Leave it empty to take only what the others leave over." },
       });
     const links = plan.links.filter((l) => l.to === p.id && l.item === item),
       // The field of the points has them already.
@@ -4443,7 +4441,7 @@ function sinkInputs(p: Place, items: Item[]): Node[] {
     if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && now < set * 0.9995)
       showError(
         input,
-        p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${number(uploadOf(plan))}/min.` : `Only ${item.rateText(now)} is possible.`,
+        p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${numberFormat(uploadOf(plan))}/min.` : `Only ${item.rateText(now)} is possible.`,
       );
     // Where nothing goes on, all that comes in fills it.
     if (p.fills?.get(item) || (passesOn(p.source) && ends.length && (p.sends?.get(item) || plan.links.some((l) => l.from === p.id && l.item === item)))) addFill(fields, p, item);
@@ -4464,7 +4462,7 @@ function addFill(fields: Element, p: Place, item: Item) {
       check: (v) =>
         !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v > (p.asks?.get(item) ?? Infinity) ? `Only ${item.rateText(p.asks!.get(item)!)} comes in.` : undefined,
       props: {
-        placeholder: number(now),
+        placeholder: numberFormat(now),
         title: "How much stays here to fill it, on top of what goes on. The rates that you set after it come first. Leave it empty to keep only what is left over.",
       },
     });
@@ -4477,7 +4475,7 @@ function addFill(fields: Element, p: Place, item: Item) {
 function pointsField(p: Place): Node {
   const input = numberInput("points", p.points, (v) => (v ? (p.points = v) : delete p.points), {
       check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
-      props: { placeholder: number(pointsAt(p.id)), title: "How many points it asks for. The items without a rate bring them, all with the same rate." },
+      props: { placeholder: numberFormat(pointsAt(p.id)), title: "How many points it asks for. The items without a rate bring them, all with the same rate." },
     }),
     held = heldPoints(p),
     fields = el(
@@ -4605,7 +4603,7 @@ function priorityDetails(p: Place): Node[] {
                 () => goTo(from),
                 () => change(() => disconnect(plan, belt)),
               ),
-              rate: `${number(belt.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0))}/min`,
+              rate: `${numberFormat(belt.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0))}/min`,
             };
           })
           .concat(allAt(port, links, false));
@@ -4644,7 +4642,7 @@ function smartDetails(p: Place): Node[] {
           [...new Set(links.map((l) => l.to))]
             .map((to) => {
               const those = links.filter((l) => l.to === to);
-              return { show: linkJoint(those[0], true), rate: `${number(rateOfAll(those))}/min` };
+              return { show: linkJoint(those[0], true), rate: `${numberFormat(rateOfAll(those))}/min` };
             })
             .concat(allAt(port, links)),
           connectButton({ id: p.id, item: isGeneral(rule) ? undefined : rule, out: true, port }, links.length > 0),
@@ -4708,8 +4706,8 @@ function sinkDetails(p: Place): Node[] {
     // The fields below have the points, and the rate of a single item.
     size = [
       ...(isOnStandby(plan, p) ? ["Standby"] : items.length && all > 0.001 ? [] : [sinkText(p.id)]),
-      ...(items.length > 1 ? [counted(items.length, "item"), ...(all > 0.001 ? [`${number(all)}/min`] : [])] : []),
-      ...(items.length && !stores ? [`${number(result.load[p.id].power)} MW`] : []),
+      ...(items.length > 1 ? [counted(items.length, "item"), ...(all > 0.001 ? [`${numberFormat(all)}/min`] : [])] : []),
+      ...(items.length && !stores ? [`${numberFormat(result.load[p.id].power)} MW`] : []),
     ].join(", ");
   return [
     el("h2", {}, s.name),
@@ -4828,7 +4826,15 @@ function builtFields(p: Place): { box: HTMLInputElement; count: Node[] } {
   return {
     box,
     count: copies
-      ? [el("span", { className: "steps" }, step("−", -1, "One less is built"), el("span", {}, `${number(done)} of ${number(copies)}`), step("+", 1, "One more is built"))]
+      ? [
+          el(
+            "span",
+            { className: "steps" },
+            step("−", -1, "One less is built"),
+            el("span", {}, `${numberFormat(done)} of ${numberFormat(copies)}`),
+            step("+", 1, "One more is built"),
+          ),
+        ]
       : [],
   };
 }
@@ -4842,7 +4848,7 @@ function inMachines(places: Place[]): [Child, string][] {
     shards += factory.analysis.powerShards(speed) * copies;
     sloops += factory.machines.reduce((sum, m) => sum + m.somersloops, 0) * copies;
   }
-  return [...(shards ? [["Power Shards", number(shards)] as [Child, string]] : []), ...(sloops ? [["Somersloops", number(sloops)] as [Child, string]] : [])];
+  return [...(shards ? [["Power Shards", numberFormat(shards)] as [Child, string]] : []), ...(sloops ? [["Somersloops", numberFormat(sloops)] as [Child, string]] : [])];
 }
 /** What to place in the game, and the settings of its machines. */
 function toPlace(p: Place, s: Source): Node[] {
@@ -4866,7 +4872,7 @@ function toPlace(p: Place, s: Source): Node[] {
       "div",
       { id: "place" },
       ul([
-        [first[0].toUpperCase() + first.slice(1), number(copies) + (m && !m.nodes && purities(m).length > 1 ? `, ${m.purity}` : "") + (lines ? ` in ${lines}` : "")],
+        [first[0].toUpperCase() + first.slice(1), numberFormat(copies) + (m && !m.nodes && purities(m).length > 1 ? `, ${m.purity}` : "") + (lines ? ` in ${lines}` : "")],
         ...(single ? ([["Recipe", recipeName(single)]] as [Child, string][]) : []),
         // The machines of a blueprint can have clock speeds of their own.
         ...(clocks.size > 1
@@ -4933,7 +4939,7 @@ function placeDetails(p: Place): Node[] {
     needed = [...s.piece.net.keys()].filter((i) => s.piece.net.get(i)! < 0),
     { machines, power } = result.load[p.id],
     // What generators make is at Outputs.
-    size = [...(m || single || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${number(power)} MW`] : [])].join(", "),
+    size = [...(m || single || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${numberFormat(power)} MW`] : [])].join(", "),
     standby = isOnStandby(plan, p),
     text = copies ? size : standby ? "Standby" : made.length ? "Not used" : "Makes nothing",
     head: Node[] = [
@@ -4992,7 +4998,7 @@ function placeDetails(p: Place): Node[] {
               {
                 check: (v) => (v > 0 || Number.isNaN(v) ? undefined : `This must be more than 0. ${leave}.`),
                 props: {
-                  placeholder: number(rateNow(i)),
+                  placeholder: numberFormat(rateNow(i)),
                   title: `How much it makes in all. ${leave}.`,
                 },
               },
@@ -5014,7 +5020,7 @@ function placeDetails(p: Place): Node[] {
         withUnit(
           numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), {
             max: MOST_COUNT,
-            props: { placeholder: number(copies), title: "Leave it empty to take as many as needed. The whole plan keeps to what you set." },
+            props: { placeholder: numberFormat(copies), title: "Leave it empty to take as many as needed. The whole plan keeps to what you set." },
           }),
           copyWord(p, 2),
         ),
@@ -5121,7 +5127,7 @@ function placeDetails(p: Place): Node[] {
     // A sink can ask for points and for rates, and a container for a rate that has a part to fill it.
     // At most asks for nothing.
     asks = [
-      ...(why?.points && signOf(why, "points") !== "<" ? [`${number(why.points)} points/min`] : []),
+      ...(why?.points && signOf(why, "points") !== "<" ? [`${numberFormat(why.points)} points/min`] : []),
       ...ratesOf(new ItemMap([...(why?.asks ?? [])].filter(([i]) => signOf(why!, `asks ${i}`) !== "<"))),
     ],
     fills = ratesOf((why && fillsOf(why)) ?? new ItemMap()),
@@ -5140,7 +5146,7 @@ function placeDetails(p: Place): Node[] {
               ? ` at ${percent(why.clock!)} sets the size of the plan. `
               : asked.length
                 ? ` ${asked.join(" and ")}.`
-                : ` has a count of ${number(why.limit!)}.`,
+                : ` has a count of ${numberFormat(why.limit!)}.`,
         ]
       : ["."],
     slow = p.clock !== undefined && !badClock && copies > 0 && speed < p.clock * 0.9995,
@@ -5166,7 +5172,7 @@ function placeDetails(p: Place): Node[] {
           ? [
               button(`Use ${percent(p.clock!)} here instead`, () => change(() => (p.limit = copies)), {
                 id: "size-by",
-                title: `Set the count to ${number(copies)}, which then sets the size`,
+                title: `Set the count to ${numberFormat(copies)}, which then sets the size`,
               }),
             ]
           : []),
@@ -5177,7 +5183,7 @@ function placeDetails(p: Place): Node[] {
   if (goal && !badOutput && ownSign(p, "output") === ">" && amount > p.output!.rate * 1.0005) goal.after(el("p", { className: "note all" }, `${item.rateText(amount)} is needed.`));
   if (p.clock !== undefined && !badClock && signOf(p, "clock") === ">" && speed > p.clock * 1.0005) amounts.push(el("p", { className: "note" }, `${percent(speed)} is needed.`));
   if (p.limit !== undefined && ownSign(p, "limit") && copies !== p.limit && !standby)
-    amounts.push(el("p", { className: "note" }, `${copies < p.limit ? "Only " : ""}${number(copies)} ${copyWord(p, copies)} ${copies === 1 ? "is" : "are"} needed.`));
+    amounts.push(el("p", { className: "note" }, `${copies < p.limit ? "Only " : ""}${numberFormat(copies)} ${copyWord(p, copies)} ${copies === 1 ? "is" : "are"} needed.`));
   if (speed > 1.00001) amounts.push(el("p", { className: "soft", id: "shards" }, counted(s.factory.analysis.powerShards(speed) * copies, "Power Shard")));
 
   const parts: Node[] = [
@@ -5209,7 +5215,7 @@ function addMines() {
     for (const { p, item } of missing()) {
       let from = plan.places.find((q) => mineOf(q.source)?.item === item);
       if (!from) {
-        from = { id: newId(plan.places), source: mine(mineKey(item))!.key, x: p.x, y: 0, z: p.z, turn: 0 };
+        from = { id: newId(plan.places), source: mine(mineKey(item))!.key, at: [p.at[0], 0, p.at[2]], turns: 0 };
         plan.places.push(from);
       }
       connect(plan, sources, from, p, item);
@@ -5282,8 +5288,8 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(splitters ? [counted(splitters, storage(SPLITTER).name)] : []),
         ...(smart ? [counted(smart, storage(SMART).name)] : []),
         counted(machines, "machine"),
-        `${number(powerIn(places))} MW`,
-        ...(madeIn(places) ? [`makes ${number(madeIn(places))} MW`] : []),
+        `${numberFormat(powerIn(places))} MW`,
+        ...(madeIn(places) ? [`makes ${numberFormat(madeIn(places))} MW`] : []),
       ].join(", "),
     );
   };
@@ -5331,7 +5337,7 @@ function goneLists(places: Place[]): Node[] {
     if (mineOf(p.source)) for (const [item, v] of sourceOf(p).piece.net) add(mined, item, v * (result.runs[p.id] ?? 0));
   }
   return [
-    ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [i.name, `${number(v)}/min, ${points(i, v)}`]))] : []),
+    ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [i.name, `${numberFormat(v)}/min, ${points(i, v)}`]))] : []),
     ...(mined.size ? [el("h3", {}, "Resources"), ul(rates(new ItemMap(mined)))] : []),
   ];
 }
@@ -5565,7 +5571,7 @@ $("example").onclick = async () => {
   await loadExample();
   const s = fromExample("motor:2")!;
   change(() => {
-    const p: Place = { id: "p1", source: s.key, x: 0, y: 0, z: 0, turn: 0 };
+    const p: Place = { id: "p1", source: s.key, at: [0, 0, 0], turns: 0 };
     plan = { places: [snap(p, s)], links: [] };
     fill(plan, sources, p, standardBlueprint);
     // The example shows what an outpost is: the steel comes from its own part of the factory.

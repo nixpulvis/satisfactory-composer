@@ -61,7 +61,7 @@ function look({ factory }: Source): Inside {
 
   const nets = new Map([...[...parts].map(([id, p]) => [id, p.net] as const), [FROM, piece.net], [TO, piece.net]]),
     plan: Plan = {
-      places: [...nets.keys()].map((id) => ({ id, source: id, x: 0, y: 0, z: 0, turn: 0, ...(parts.has(id) && { in: INSIDE }) })),
+      places: [...nets.keys()].map((id) => ({ id, source: id, at: [0, 0, 0], turns: 0, ...(parts.has(id) && { in: INSIDE }) })),
       // The library follows the belts and the pipes, for the flows of the 3D model too.
       links: analysis.routes.map(({ from: { id: from } = { id: FROM }, to: { id: to } = { id: TO }, item }) => ({
         id: [from, to, item].join(" "),

@@ -1,6 +1,6 @@
 // A splitter or a merger that a person puts between others. In a plan it is a container that keeps nothing: what comes in goes on, and what can't go
 // on stays where it comes from. A merger has three inputs and one output, and a splitter has one input and three outputs.
-import { Belt as ConveyorBelt, Factory, Merger, PriorityMerger, SmartSplitter, Splitter, Item, number } from "satisfactory-engine/factory";
+import { Belt as ConveyorBelt, Factory, Merger, PriorityMerger, SmartSplitter, Splitter, Item, numberFormat } from "satisfactory-engine/factory";
 import { floorOf } from "./blocks.ts";
 import { pieceOf } from "./piece.ts";
 import { isOverflow, toSink, type Belt, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
@@ -200,7 +200,7 @@ export function splitterProblems(
       const greedy = belts.filter((b) => b.links.some((l) => takesAll(plan, sources, l))).sort((a, b) => a.flow - b.flow)[0],
         most = [...belts].sort((a, b) => b.flow - a.flow)[0];
       if (!greedy || most.flow <= greedy.flow + 0.01 || !items.some((i) => short.has(`${p.id} ${i}`))) return [];
-      const rate = (v: number) => `${number(v)}${items[0].unit}`;
+      const rate = (v: number) => `${numberFormat(v)}${items[0].unit}`;
       return [
         {
           place: p.id,

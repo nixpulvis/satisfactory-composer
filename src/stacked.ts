@@ -68,5 +68,5 @@ export function asOne(plan: Plan, sources: Sources): { plan: Plan; sources: Sour
 export function putOnTop(plan: Plan) {
   setOutputs(plan);
   setSides(plan);
-  for (const [depot, { x, y, z, turn }] of stacked(plan)) Object.assign(depot, { x, y, z, turn });
+  for (const [depot, { at, turns }] of stacked(plan)) Object.assign(depot, { at, turns });
 }

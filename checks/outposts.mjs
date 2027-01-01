@@ -43,7 +43,7 @@ import { check, finish, looks } from "./looks.mjs";
 
 const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]));
 for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
-const end = { id: "end", source: makersOf(Item.of("Desc_Motor"), all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, output: { item: Item.of("Desc_Motor"), rate: 20 } },
+const end = { id: "end", source: makersOf(Item.of("Desc_Motor"), all.values())[0].key, at: [0, 0, 0], turns: 0, output: { item: Item.of("Desc_Motor"), rate: 20 } },
   plan = { places: [end], links: [], spread: 1 };
 fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
 giveWork(plan, all);
@@ -119,7 +119,7 @@ const run = () => {
     for (const o of plan.outposts) delete o.reflow;
     return spots;
   },
-  spots = () => new Map(plan.places.map(({ id, x, y, z, turn, stack }) => [id, JSON.stringify([x, y, z, turn, stack])])),
+  spots = () => new Map(plan.places.map(({ id, at, turns, stack }) => [id, JSON.stringify([...at, turns, stack])])),
   boxOf = (places) => {
     const boxes = places.map((p) => space(p, all.get(p.source), r.copies[p.id].copies));
     return [0, 2].map((k) => [Math.min(...boxes.map((b) => b.min[k])), Math.max(...boxes.map((b) => b.max[k]))]);
@@ -158,7 +158,7 @@ for (const o of [inner, other, outer, inner])
   }
 // The slider to and fro: with enough space around, the outpost is where it was.
 {
-  for (const p of plan.places) if (!placesIn(plan, other.id).includes(p)) p.x -= 4000;
+  for (const p of plan.places) if (!placesIn(plan, other.id).includes(p)) p.at = [p.at[0] - 4000, p.at[1], p.at[2]];
   other.reflow = "level";
   run();
   const start = JSON.stringify([...spots()]);
@@ -187,12 +187,12 @@ for (const o of [inner, other, outer, inner])
   const shape = (o) => {
       const own = placesIn(plan, o.id),
         [a] = own;
-      return JSON.stringify(own.map((p) => [p.x - a.x, p.y, p.z - a.z, p.turn, p.stack]));
+      return JSON.stringify(own.map((p) => [p.at[0] - a.at[0], p.at[1], p.at[2] - a.at[2], p.turns, p.stack]));
     },
     byHand = (o) => {
       const [a] = placesIn(plan, o.id);
-      a.z += 400;
-      a.turn = (a.turn + 1) % 4;
+      a.at = [a.at[0], a.at[1], a.at[2] + 400];
+      a.turns = (a.turns + 1) % 4;
     };
   byHand(inner);
   byHand(other);
@@ -225,7 +225,7 @@ for (const o of [inner, other, outer, inner])
         a = addOutpost(p, undefined),
         b = addOutpost(p, a.id),
         add = (item, level) => {
-          const q = { id: "p" + (p.places.length + 1), source: makersOf(item, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, ...(level && { in: level }) };
+          const q = { id: "p" + (p.places.length + 1), source: makersOf(item, all.values())[0].key, at: [0, 0, 0], turns: 0, ...(level && { in: level }) };
           p.places.push(q);
           return q;
         };
@@ -287,7 +287,7 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
     p = { places: [], links: [], upload: 240 },
     o = addOutpost(p, undefined),
     put = (source, more) => {
-      const q = { id: "p" + (p.places.length + 1), source, x: 0, y: 0, z: 0, turn: 0, ...more };
+      const q = { id: "p" + (p.places.length + 1), source, at: [0, 0, 0], turns: 0, ...more };
       p.places.push(q);
       return q;
     },
@@ -344,7 +344,7 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
     look = (what, places, links, outposts = [{ id: IN, name: "Site", rates: { in: new ItemMap([[INGOT, 15]]) } }], rate = 15) => {
       const p = {
         outposts,
-        places: Object.entries(places).map(([id, [source, level]]) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...(level && { in: level }) })),
+        places: Object.entries(places).map(([id, [source, level]]) => ({ id, source, at: [0, 0, 0], turns: 0, ...(level && { in: level }) })),
         links: links.map((l) => ({ id: l, from: l.split(" ")[0], fromPort: "", to: l.split(" ")[1], toPort: "", item: INGOT })),
       };
       giveWork(p, sources);
@@ -376,7 +376,7 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   // The input rate slows the copper smelter, thus the plan is solved twice. What the container sends out counts only once.
   const COPPER = Item.of("Desc_CopperIngot"),
     copper = makersOf(COPPER, all.values())[0].key,
-    at = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
+    at = (id, source, more) => ({ id, source, at: [0, 0, 0], turns: 0, ...more }),
     p = {
       outposts: [{ id: IN, name: "Site", rates: { in: new ItemMap([[COPPER, 15]]), out: new ItemMap([[INGOT, 50]]) } }],
       places: [
@@ -408,7 +408,7 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
     ORE = Item.of("Desc_OreIron"),
     ROD = Item.of("Desc_IronRod"),
     add = (item, level) => {
-      const q = { id: "p" + (p.places.length + 1), source: makersOf(item, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, ...(level && { in: level }) };
+      const q = { id: "p" + (p.places.length + 1), source: makersOf(item, all.values())[0].key, at: [0, 0, 0], turns: 0, ...(level && { in: level }) };
       p.places.push(q);
       return q;
     },
@@ -458,7 +458,7 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   plates.output = { item: Item.of("Desc_IronPlate"), rate: 2 };
   check(solved().flows[p.links[1].id] < 44, "it sends out more than what is needed");
   // A sink outside gets all of it.
-  const sink = { id: "sink", source: SINK, x: 0, y: 0, z: 0, turn: 0 };
+  const sink = { id: "sink", source: SINK, at: [0, 0, 0], turns: 0 };
   const more = new Map([...all, [SINK, sinkSource()]]);
   p.places = [...p.places.filter((q) => q !== plates), sink];
   p.links.pop();
@@ -467,7 +467,7 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   r = work(p, more);
   check(near(r.flows[p.links[1].id], 45) && near(tradeOf(p, more, r, b.id).out.get(INGOT), 45), `${r.flows[p.links[1].id]} of 45 go to the sink`);
   // A storage in the outpost gets the rest of a set output: with a sink outside, with nothing outside, and with a place that takes only a part.
-  const box = { id: "box", source: STORAGE, in: smelter.in, x: 0, y: 0, z: 0, turn: 0 },
+  const box = { id: "box", source: STORAGE, in: smelter.in, at: [0, 0, 0], turns: 0 },
     before = copied({ places: p.places, links: p.links }),
     goalOf = () => p.places.find((q) => q.id === smelter.id);
   more.set(STORAGE, storageSource());
@@ -512,7 +512,7 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
         a = addOutpost(p),
         b = addOutpost(p, a.id),
         put = (source, level) => {
-          const q = { id: newId(p.places), source: sources.has(source) ? source : makersOf(source, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, ...(level && { in: level }) };
+          const q = { id: newId(p.places), source: sources.has(source) ? source : makersOf(source, all.values())[0].key, at: [0, 0, 0], turns: 0, ...(level && { in: level }) };
           p.places.push(q);
           return q;
         };
@@ -592,7 +592,7 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
     ROD = Item.of("Desc_IronRod"),
     sources = new Map([...all, ...[STORAGE, DEPOT].map((key) => [key, storageSource(key)])]),
     put = (source) => {
-      const q = { id: "p" + (p.places.length + 1), source, x: 0, y: 0, z: 0, turn: 0 };
+      const q = { id: "p" + (p.places.length + 1), source, at: [0, 0, 0], turns: 0 };
       p.places.push(q);
       return q;
     },
@@ -664,7 +664,7 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
     sources = new Map([...all, [SINK, sinkSource()]]),
     p = { places: [], links: [] },
     put = (source) => {
-      const q = { id: "p" + (p.places.length + 1), source, x: 0, y: 0, z: 0, turn: 0 };
+      const q = { id: "p" + (p.places.length + 1), source, at: [0, 0, 0], turns: 0 };
       p.places.push(q);
       return q;
     },
@@ -710,7 +710,7 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
       const p = {
         upload,
         outposts: [{ id: IN, name: "Site", rates }],
-        places: Object.entries(places).map(([id, [source, level, more]]) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...(level && { in: level }), ...more })),
+        places: Object.entries(places).map(([id, [source, level, more]]) => ({ id, source, at: [0, 0, 0], turns: 0, ...(level && { in: level }), ...more })),
         links: links.map((l) => ({ id: l, from: l.split(" ")[0], fromPort: "", to: l.split(" ")[1], toPort: "", item: INGOT })),
       };
       giveWork(p, sources);

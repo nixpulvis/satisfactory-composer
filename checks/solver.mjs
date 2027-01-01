@@ -22,7 +22,7 @@ function factory() {
     add = (recipe) => {
       const s = source(recipe);
       sources.set(s.key, s);
-      const p = { id: "p" + (plan.places.length + 1), source: s.key, x: 0, y: 0, z: 0, turn: 0 };
+      const p = { id: "p" + (plan.places.length + 1), source: s.key, at: [0, 0, 0], turns: 0 };
       plan.places.push(p);
       return p;
     },
@@ -202,7 +202,7 @@ for (let k = 0; k < COUNT; k++) {
   const sources = new Map(),
     plan = { places: [], links: [] },
     add = (id, s) => {
-      const p = { id, source: s.key, x: 0, y: 0, z: 0, turn: 0 };
+      const p = { id, source: s.key, at: [0, 0, 0], turns: 0 };
       sources.set(s.key, s);
       plan.places.push(p);
       return p;
@@ -230,11 +230,11 @@ for (let k = 0; k < COUNT; k++) {
 // Each output that is set and also goes to the storage is made in full, also if one is made from the other.
 {
   const sources = new Map([[STORAGE, storageSource()]]),
-    plan = { places: [{ id: "s", source: STORAGE, x: 0, y: 0, z: 0, turn: 0 }], links: [] },
+    plan = { places: [{ id: "s", source: STORAGE, at: [0, 0, 0], turns: 0 }], links: [] },
     [store] = plan.places,
     add = (item, rate) => {
       const s = source(usualMachine(item)),
-        p = { id: item.key, source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } };
+        p = { id: item.key, source: s.key, at: [0, 0, 0], turns: 0, output: { item, rate } };
       sources.set(s.key, s);
       plan.places.push(p);
       connect(plan, sources, p, store, item);
@@ -273,8 +273,8 @@ for (let k = 0; k < COUNT; k++) {
       ]),
       plan = {
         places: [
-          { id: "w", source: "waste", x: 0, y: 0, z: 0, turn: 0, limit: 1 },
-          { id: "s", source: STORAGE, x: 0, y: 0, z: 0, turn: 0 },
+          { id: "w", source: "waste", at: [0, 0, 0], turns: 0, limit: 1 },
+          { id: "s", source: STORAGE, at: [0, 0, 0], turns: 0 },
         ],
         links: [],
       };

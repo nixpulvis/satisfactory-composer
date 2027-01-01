@@ -51,7 +51,7 @@ export function productionLines(items = [Item.of("Desc_Motor"), Item.of("Desc_Co
       ["blueprints", blueprints, (i) => (RAW.includes(i) ? blueprints.get(mineKey(i)) : makersOf(i, blueprints.values())[0])],
       ["machines", machines, (i) => (RAW.includes(i) ? get(mineKey(i)) : usualMachine(i) && get(machineKey(usualMachine(i))))],
     ]) {
-      const end = { id: "end", source: choose(item).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 7 } },
+      const end = { id: "end", source: choose(item).key, at: [0, 0, 0], turns: 0, output: { item, rate: 7 } },
         plan = { places: [end], links: [] };
       fill(plan, sources, end, choose);
       const r = work(plan, sources);
@@ -81,7 +81,7 @@ export function computerPlan(tidy) {
       ["cable", machine("Cable"), 1669, 1199],
     ],
     sources = new Map(all.map(([, key]) => [key, get(key)])),
-    plan = { places: all.map(([id, source, x, y]) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, node: [x, y].map((v) => Math.round((v * CARD.w) / 240)) })), links: [] },
+    plan = { places: all.map(([id, source, x, y]) => ({ id, source, at: [0, 0, 0], turns: 0, node: [x, y].map((v) => Math.round((v * CARD.w) / 240)) })), links: [] },
     of = (id) => plan.places.find((p) => p.id === id);
   of("computer").output = { item: Item.of("Desc_Computer"), rate: 2.5 };
   for (const [from, to, item] of [

@@ -13,7 +13,7 @@ const PHASES = [1, 2, 3, 4, 5].map(elevatorKey),
   PLATING = Item.of("Desc_SpaceElevatorPart_1"),
   FRAMEWORK = Item.of("Desc_SpaceElevatorPart_2"),
   sources = new Map([[SINK, sinkSource()], [STORAGE, storageSource()], [MERGER, junctionSource(MERGER)], ...PHASES.map((key) => [key, elevatorSource(key)])]), // prettier-ignore
-  place = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
+  place = (id, source, more) => ({ id, source, at: [0, 0, 0], turns: 0, ...more }),
   /** A machine for an item, with an output of its own if there is a rate. */
   maker = (item, rate) => {
     const s = machineSource(machineKey(usualMachine(item)));

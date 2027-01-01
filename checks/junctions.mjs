@@ -29,7 +29,7 @@ function plan(places, lines, outposts) {
   for (const [id, { of, ...more }] of Object.entries(places)) {
     const source = String(of);
     if (!sources.has(source)) sources.set(source, source.startsWith("mine:") ? mineSource(source) : { ...machineSource(machineKey(usualMachine(of))), key: source });
-    p.places.push({ id, source, x: (x += 60), y: 0, z: 0, turn: 0, ...more });
+    p.places.push({ id, source, at: [(x += 60), 0, 0], turns: 0, ...more });
   }
   for (const line of lines) {
     const wrong = join(p, line);
@@ -62,7 +62,7 @@ function lies(name, p) {
     const q = copied(p);
     for (const { id, ...spot } of first.spots) Object.assign(q.places.find((o) => o.id === id), spot); // prettier-ignore
     q.manual = true;
-    if (turn !== undefined) for (const o of q.places) if ([MERGER, PRIORITY, SPLITTER, SMART].includes(o.source)) o.turn = turn;
+    if (turn !== undefined) for (const o of q.places) if ([MERGER, PRIORITY, SPLITTER, SMART].includes(o.source)) o.turns = turn;
     makeRoom(q, sources, work(q, sources).copies);
     const answer = reflow(unpacked(packed(askOf(q, sources, work(q, sources), 0))));
     for (const { id, ...side } of answer.sides) Object.assign(q.links.find((l) => l.id === id), side); // prettier-ignore
@@ -191,7 +191,7 @@ work(plan({ m: { of: MERGER }, n: { of: MERGER } }, ["m > n", "n > m"]), sources
   lies("smart, overflow", rest.p);
   check(!texts(work(rest.p, sources)).length, `smart, overflow: ${texts(work(rest.p, sources))}`);
   sources.set(SCREW.key, { ...machineSource(machineKey(usualMachine(SCREW))), key: SCREW.key });
-  rest.p.places.push({ id: "s", source: SCREW.key, x: 900, y: 0, z: 0, turn: 0 });
+  rest.p.places.push({ id: "s", source: SCREW.key, at: [900, 0, 0], turns: 0 });
   check(!join(rest.p, `s > t of ${SCREW}`), "smart: one more item");
   check(out(rest.p).includes(`center k ${SCREW}`), "smart: a new item");
   check(withBelt(rest.p, [rest.p.links.find((l) => l.to === "k")]).length === 3, "smart: the belt of a general rule goes away as one");

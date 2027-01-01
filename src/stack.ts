@@ -49,7 +49,7 @@ export function stackOf(p: Place, s: Source, copies: number) {
   const nodes = mineOf(s.key)?.nodes;
   if (nodes) {
     const pipes = p.pipes ?? pipesFor(nodes, 1);
-    return new WellStack(s.piece, pipes, sharesOf(nodes, pipes), { copies, at: [p.x, p.y, p.z], turns: p.turn, back: !!p.back });
+    return new WellStack(s.piece, pipes, sharesOf(nodes, pipes), { copies, at: p.at, turns: p.turns, back: !!p.back });
   }
   const { rows = 1, floors = 1 } = (canStack(s) && p.stack) || {},
     least = Math.ceil(copies / longest(p)),
@@ -58,8 +58,8 @@ export function stackOf(p: Place, s: Source, copies: number) {
     copies,
     ...size,
     most: p.most,
-    at: [p.x, p.y, p.z],
-    turns: p.turn,
+    at: p.at,
+    turns: p.turns,
     back: p.turned ?? p.back,
   });
 }

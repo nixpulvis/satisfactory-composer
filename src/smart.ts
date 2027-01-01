@@ -1,6 +1,6 @@
 // A Smart Splitter of the person. Each of its three outputs has one rule: an item, or one of the general rules of the game. The rules decide which
 // connections there are, thus the numbers need nothing of their own for it.
-import { SmartSplitter, type Factory, Item, number } from "satisfactory-engine/factory";
+import { SmartSplitter, type Factory, Item, numberFormat } from "satisfactory-engine/factory";
 import { withChanged } from "./blocks.ts";
 import { junctionSource, setSides, takesAll, whyFull } from "./junctions.ts";
 import { inputPort, newId, takes, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
@@ -235,7 +235,7 @@ export function smartProblems(
           less = greedy && short.has(`${p.id} ${item}`) && open.find((side) => side !== greedy && !linksOf(side, item).some((l) => takesAll(plan, sources, l)) && flow(side) > (usual.includes(side) ? flow(greedy) : 0) + 0.01); // prettier-ignore
         if (less)
           return say(
-            `The ${nameOf(greedy)} takes too much ${name}, so the ${nameOf(less)} does not get its ${number(flow(less))}${item.unit}. ` +
+            `The ${nameOf(greedy)} takes too much ${name}, so the ${nameOf(less)} does not get its ${numberFormat(flow(less))}${item.unit}. ` +
               (usual.includes(less) ? `Set the ${nameOf(greedy)} to Overflow.` : `Set the ${nameOf(less)} to ${name}, and the ${nameOf(greedy)} to Overflow.`),
           );
       }

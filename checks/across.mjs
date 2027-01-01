@@ -13,7 +13,7 @@ import { check, finish, looks } from "./looks.mjs";
 const MOST = 140;
 const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]));
 for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
-const end = { id: "end", source: makersOf(Item.of("Desc_Motor"), all.values())[0].key, x: 0, y: 0, z: 0, turn: 0 },
+const end = { id: "end", source: makersOf(Item.of("Desc_Motor"), all.values())[0].key, at: [0, 0, 0], turns: 0 },
   plan = { places: [end], links: [], spread: 1 };
 fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
 const { from } = plan.links.find((l) => l.item === Item.of("Desc_SteelPipe")),
@@ -36,7 +36,7 @@ for (let turn = 0; turn < 4; turn++) {
     [0, 600],
   ]) {
     // prettier-ignore
-    for (const p of own) Object.assign(p, { x: p.x + dx, z: p.z + dz });
+    for (const p of own) p.at = [p.at[0] + dx, p.at[1], p.at[2] + dz];
     // Turned in its place, it can stand in the others.
     const apart = !work(plan, all).problems.some((q) => q.tight),
       found = apart && lay(),
@@ -49,7 +49,7 @@ for (let turn = 0; turn < 4; turn++) {
       check(more < MOST, `${name}: ${id} is ${Math.round(more)} m longer than the straight way`);
     }
     if (found) looks(plan, all, r, name, found);
-    for (const p of own) Object.assign(p, { x: p.x - dx, z: p.z - dz });
+    for (const p of own) p.at = [p.at[0] - dx, p.at[1], p.at[2] - dz];
   }
   rotate(own, all, r.copies);
 }

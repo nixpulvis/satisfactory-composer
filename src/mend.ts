@@ -50,14 +50,14 @@ function mendPlace(p: Record<string, unknown>) {
   // Plans from before have another name for the output.
   const signs = isRecord(p.signs) && "goal" in p.signs ? Object.fromEntries(Object.entries(p.signs).map(([k, v]) => [k === "goal" ? "output" : k, v])) : p.signs,
     kept = Object.entries({ ...p, ...("goal" in p && { output: p.output ?? p.goal, goal: undefined }), signs }).filter(([k, v]) => v !== undefined && (!(k in good) || good[k](v))),
-    turn = isNumber(p.turn) && Number.isInteger(p.turn) ? ((p.turn % 4) + 4) % 4 : 0;
+    // Plans from before have the place as x, y and z, and the turns as turn.
+    [x, y, z] = Array.isArray(p.at) ? p.at : [p.x, p.y, p.z],
+    turns = p.turns ?? p.turn;
   return placeFrom({
-    ...Object.fromEntries(kept),
+    ...Object.fromEntries(kept.filter(([k]) => !["x", "y", "z", "turn"].includes(k))),
     ...(isNumber(p.limit, MOST_COUNT) && { limit: MOST_COUNT }),
-    x: distance(p.x),
-    y: distance(p.y),
-    z: distance(p.z),
-    turn,
+    at: [distance(x), distance(y), distance(z)],
+    turns: isNumber(turns) && Number.isInteger(turns) ? ((turns % 4) + 4) % 4 : 0,
   } as unknown as Place);
 }
 /** The rates that are more than nothing. */
@@ -111,7 +111,11 @@ export function mendParts(data: Partial<Record<keyof Parts, unknown>>): Parts {
     outposts: listOf(data.outposts)
       .filter((o) => isNew(o))
       .map(mendOutpost),
-    files: listOf(data.files).filter((f) => typeof f.name === "string" && typeof f.main === "string" && ["string", "undefined"].includes(typeof f.config)) as unknown as PlanFile[],
+    // Plans from before have other names for the two files.
+    files: listOf(data.files)
+      .map((f) => ({ name: f.name, sbp: f.sbp ?? f.main, sbpcfg: f.sbpcfg ?? f.config }))
+      .filter((f) => typeof f.name === "string" && typeof f.sbp === "string" && ["string", "undefined"].includes(typeof f.sbpcfg))
+      .map(({ name, sbp, sbpcfg }) => ({ name, sbp, ...(sbpcfg !== undefined && { sbpcfg }) }) as PlanFile),
   };
 }
 
@@ -124,10 +128,8 @@ function splitStacks({ places, links }: Parts) {
     const depot: Place = {
       id: newId(places),
       source: DEPOT,
-      x: p.x,
-      y: p.y,
-      z: p.z,
-      turn: p.turn,
+      at: [...p.at],
+      turns: p.turns,
       ...(p.in && { in: p.in }),
       ...(p.node && { node: [p.node[0] + CARD.w + CARD.gap, p.node[1]] }),
     };

@@ -51,7 +51,7 @@ function factory() {
       }),
     },
     put = (source, more) => {
-      const q = { id: `p${p.places.length}`, source, x: p.places.length * 100, y: 0, z: 0, turn: 0, ...more, ...(site && maybe(0.5) && { in: "o" }) };
+      const q = { id: `p${p.places.length}`, source, at: [p.places.length * 100, 0, 0], turns: 0, ...more, ...(site && maybe(0.5) && { in: "o" }) };
       p.places.push(q);
       return q;
     },

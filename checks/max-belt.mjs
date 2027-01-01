@@ -27,7 +27,7 @@ for (const [start, rate, belts] of [
 ]) {
   const s = [...all.values()].find((q) => q.name.startsWith(start)),
     item = [...s.piece.net.keys()].find((i) => s.piece.net.get(i) > 0),
-    end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
+    end = { id: "end", source: s.key, at: [0, 0, 0], turns: 0, output: { item, rate } },
     plan = { places: [end], links: [] };
   fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
   const count = () => waysOf(plan, all, work(plan, all)).strands.length;
@@ -68,7 +68,7 @@ for (const [start, rate, belts] of [
 {
   const wire = machineSource(machineKey(usualMachine(Item.of("Desc_IronScrew")))),
     some = new Map([[wire.key, wire]]),
-    p = { id: "a", source: wire.key, x: 0, y: 0, z: 0, turn: 0, limit: 1, clock: 2.5, output: { item: Item.of("Desc_IronScrew"), rate: 100 } },
+    p = { id: "a", source: wire.key, at: [0, 0, 0], turns: 0, limit: 1, clock: 2.5, output: { item: Item.of("Desc_IronScrew"), rate: 100 } },
     plan = { places: [p], links: [] };
   p.output.rate = 40 * 2.5;
   check(!work(plan, some).problems.length, "max belt: no problem without it");

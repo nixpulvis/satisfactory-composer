@@ -20,7 +20,7 @@ let lines = 0,
 
 /** A factory with an outpost for each list of items, with what makes them. Names with a slash are in the outpost before it. */
 function factory(item, rate, groups) {
-  const end = { id: "end", source: makersOf(item, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
+  const end = { id: "end", source: makersOf(item, all.values())[0].key, at: [0, 0, 0], turns: 0, output: { item, rate } },
     plan = { places: [end], links: [], outposts: [] },
     made = new Map();
   fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
@@ -107,9 +107,9 @@ for (const [kind, groups] of Object.entries({ motor, nested }))
         [middle, ...top.filter((o) => o !== middle)].forEach((o, i) => {
           const { min } = edges(f, o.id),
             by = [0, 1].map((k) => Math.round((spots[i][k] - min[k]) / 8) * 8);
-          for (const p of placesIn(f.plan, o.id)) ((p.x += by[0]), (p.z += by[1]));
+          for (const p of placesIn(f.plan, o.id)) p.at = [p.at[0] + by[0], p.at[1], p.at[2] + by[1]];
         });
-        for (const p of f.plan.places.filter((p) => !p.in)) ((p.x = 0), (p.z = -400 - 200 * f.plan.places.filter((q) => !q.in).indexOf(p)));
+        for (const p of f.plan.places.filter((p) => !p.in)) p.at = [0, p.at[1], -400 - 200 * f.plan.places.filter((q) => !q.in).indexOf(p)];
         const boxes = top.map((o) => edges(f, o.id));
         check(boxes.every((a, i) => boxes.slice(i + 1).every((b) => [0, 1].some((k) => a.max[k] <= b.min[k] || b.max[k] <= a.min[k]))), `${kind} with ${rate}/min, ${middle.name} in the middle: the outposts of this check overlap`); // prettier-ignore
         lay(f, `${kind} with ${rate}/min, ${middle.name} in the middle`);

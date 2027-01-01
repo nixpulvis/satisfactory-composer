@@ -17,11 +17,11 @@ const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647,
   one = (list) => list[int(list.length)];
 const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]));
 for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
-const spots = (places, [x, y, z] = [0, 0, 0]) => JSON.stringify(places.map((p) => [p.id, p.x - x, p.y - y, p.z - z, p.turn, p.stack])),
+const spots = (places, [x, y, z] = [0, 0, 0]) => JSON.stringify(places.map((p) => [p.id, p.at[0] - x, p.at[1] - y, p.at[2] - z, p.turns, p.stack])),
   /** What is in an outpost, measured from the first blueprint in it. */
   shape = (plan, id) => {
     const own = placesIn(plan, id);
-    return own.length ? spots(own, [own[0].x, own[0].y, own[0].z]) : "";
+    return own.length ? spots(own, own[0].at) : "";
   },
   /** The pairs that stand in each other. */
   pairs = (plan, copies) => {
@@ -35,7 +35,7 @@ let presses = 0,
   moves = 0;
 for (let n = 0; n < COUNT; n++) {
   const item = one([Item.of("Desc_Motor"), Item.of("Desc_Rotor"), Item.of("Desc_Stator")]),
-    end = { id: "end", source: makersOf(item, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 5 + int(20) } },
+    end = { id: "end", source: makersOf(item, all.values())[0].key, at: [0, 0, 0], turns: 0, output: { item, rate: 5 + int(20) } },
     plan = { places: [end], links: [], outposts: [], spread: int(5) },
     levels = () => [undefined, ...plan.outposts.map((o) => o.id)];
   fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
@@ -54,7 +54,7 @@ for (let n = 0; n < COUNT; n++) {
   for (let press = 0; press < 4; press++) {
     for (let i = 0; i < 3; i++) {
       const p = one(plan.places);
-      Object.assign(p, { x: p.x + 8 * (int(31) - 15), z: p.z + 8 * (int(31) - 15), turn: int(4) });
+      Object.assign(p, { at: [p.at[0] + 8 * (int(31) - 15), p.at[1], p.at[2] + 8 * (int(31) - 15)], turns: int(4) });
       if (int(3) === 0) p.stack = { rows: 1 + int(3), floors: 1 + int(2), ...(int(2) && { auto: true }) };
       snap(p, all.get(p.source));
     }
@@ -78,7 +78,7 @@ for (let n = 0; n < COUNT; n++) {
     for (const o of [plan, ...plan.outposts]) o.fixed = int(2) === 0;
     for (let i = 0; i < 3; i++) {
       const p = one(plan.places);
-      Object.assign(p, { x: p.x + 8 * (int(31) - 15), z: p.z + 8 * (int(31) - 15), turn: int(4) });
+      Object.assign(p, { at: [p.at[0] + 8 * (int(31) - 15), p.at[1], p.at[2] + 8 * (int(31) - 15)], turns: int(4) });
       snap(p, all.get(p.source));
     }
     const level = one(levels().filter((id) => placesIn(plan, id).length)),
