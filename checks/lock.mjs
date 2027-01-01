@@ -5,8 +5,8 @@ import { lock, lockable, unlock } from "../src/lock.ts";
 import { machineKey, machineSource } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
-import { connect, dropRates, giveWork, work } from "../src/plan.ts";
-import { SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
+import { connect, giveWork, work } from "../src/plan.ts";
+import { DEPOT, SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { check, finish } from "./looks.mjs";
 
 const ORE = "Desc_OreIron",
@@ -21,6 +21,7 @@ const ORE = "Desc_OreIron",
     ...[SMELTER, PLATES, RODS, PLATINGS].map((k) => [k, machineSource(k)]),
     [SINK, sinkSource()],
     [STORAGE, storageSource(STORAGE)],
+    [DEPOT, storageSource(DEPOT)],
     [ELEVATOR, elevatorSource(ELEVATOR)],
   ]),
   same = (what, a, b) => check(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`);
@@ -52,6 +53,7 @@ function make(places, links, outposts) {
       const { copies, speed, efficiency = 1 } = r.copies[id];
       return `${copies} at ${+(speed * 100).toFixed(1)}%, ${+(efficiency * 100).toFixed(1)}%`;
     },
+    problems: () => r.problems.map((q) => q.text),
     red: (id) => r.unmet.filter((q) => q.id === id).map((q) => q.text),
   };
 }
@@ -70,12 +72,10 @@ for (const rods of [undefined, { limit: 3 }, { limit: 9 }]) {
   f.plan.outposts[0].standby = true;
   delete f.plan.outposts[1].standby;
   f.now();
-  if (!rods) same("a container gets all of it", [f.to("y"), f.is("a"), f.red("a")], [75, "3 at 83.3%, 100%", []]);
-  else if (rods.limit === 3) {
-    // As in the game, machines wait while their output is full, and they take no more than they use.
-    same("rods take 45 of 75", [f.to("y"), f.to("a"), f.is("a"), f.is("m")], [45, 45, "3 at 83.3%, 60%", "1 at 37.5%, 100%"]);
-    same("it says so", f.red("a"), ["The efficiency is only 60%. 30/min of Iron Ingot has nowhere to go."]);
-  } else same("more rods get no more than 75", [f.to("y"), f.is("a")], [75, "3 at 83.3%, 100%"]);
+  if (!rods) same("a container gets all of it", [f.to("y"), f.is("a")], [75, "3 at 83.3%, 100%"]);
+  else if (rods.limit === 3) same("rods take 45 of 75, and the smelters go slower", [f.to("y"), f.is("a"), f.is("m")], [45, "3 at 50%, 100%", "1 at 37.5%, 100%"]);
+  else same("more rods get no more than 75", [f.to("y"), f.is("a")], [75, "3 at 83.3%, 100%"]);
+  same("the count is exact, and the clock speed is the most", f.at("a").signs, { limit: "=", clock: "<" });
   // The plan goes in a file and comes back.
   const back = readPlan(JSON.stringify({ composer: 1, ...f.plan }));
   assert.deepEqual(back.places.find((p) => p.id === "a").lock, { clock: 1 });
@@ -103,19 +103,36 @@ for (const rods of [undefined, { limit: 3 }, { limit: 9 }]) {
   const f = make({ a: [SMELTER, { goal: { item: INGOT, rate: 20 }, limit: 1, clock: 1, signs: { clock: "=" } }] }, []);
   same("an output of 20", [f.is("a"), f.red("a")], ["1 at 100%, 66.7%", []]);
 }
-// What comes to a sink, a container and a Space Elevator.
-for (const [key, source, item, more, own] of [
-  ["sink", SINK, PLATE, { points: 120 }, { points: 120 }],
-  ["container", STORAGE, PLATE, { asks: { [PLATE]: 20 }, signs: { [`asks ${PLATE}`]: ">" } }, { asks: { [PLATE]: 20 }, signs: { [`asks ${PLATE}`]: ">" } }],
-  ["elevator", ELEVATOR, PLATING, { minutes: 50 }, { minutes: 50 }],
+// What always had to work still does, thus the lock changes nothing.
+for (const [name, own, is] of [
+  ["a clock speed of exactly 50%", { limit: 2, clock: 0.5, signs: { clock: "=" } }, "2 at 50%, 100%"],
+  ["a clock speed of at least 50%", { limit: 2, clock: 0.5, signs: { clock: ">" } }, "2 at 50%, 100%"],
+  ["an output of exactly 45", { limit: 2, goal: { item: INGOT, rate: 45 }, signs: { goal: "=" } }, "2 at 75%, 100%"],
+  ["an output of at least 45", { limit: 2, goal: { item: INGOT, rate: 45 }, signs: { goal: ">" } }, "2 at 75%, 100%"],
 ]) {
-  const f = make({ a: [item === PLATE ? PLATES : PLATINGS], k: [source, more] }, [`a k ${item}`]),
-    before = f.to("k");
-  f.lock("k");
-  same(`${key}: the same comes`, f.to("k"), before);
-  same(`${key}: exactly that`, [f.at("k").lock, +f.at("k").asks[item].toFixed(2), f.at("k").signs], [own, before, { [`asks ${item}`]: "=" }]);
-  unlock(f.at("k"));
-  same(`${key}: back`, [f.at("k").points, f.at("k").minutes, f.at("k").asks, f.at("k").signs], [own.points, own.minutes, own.asks, own.signs]);
+  const f = make({ a: [SMELTER, own], x: [PLATES, { goal: { item: PLATE, rate: 10 } }], c: [STORAGE] }, [`a x ${INGOT}`, `a c ${INGOT}`]),
+    before = [f.is("a"), f.to("x"), f.to("c")];
+  same(name, before[0], is);
+  f.lock("a");
+  same(`${name} with a lock`, [f.is("a"), f.to("x"), f.to("c"), f.at("a").signs.clock], [...before, "="]);
+}
+// A sink, a container, a depot and a Space Elevator have no machines to lock.
+{
+  const f = make({ a: [PLATES], k: [STORAGE, { asks: { [PLATE]: 20 } }], s: [SINK, { points: 6 }], d: [DEPOT], b: [PLATINGS], e: [ELEVATOR, { minutes: 50 }] }, [
+      `a k ${PLATE}`,
+      `a s ${PLATE}`,
+      `k d ${PLATE}`,
+      `b e ${PLATING}`,
+    ]),
+    before = ["k", "s", "d", "e"].map(f.to);
+  f.lock("k", "s", "d", "e");
+  same(
+    "nothing is locked",
+    f.plan.places.map((p) => !!p.lock),
+    Array(6).fill(false),
+  );
+  f.lock("a", "b");
+  same("the same comes to them", ["k", "s", "d", "e"].map(f.to), before);
 }
 // An outpost locks all in it that works. Nothing else has numbers to lock.
 {
@@ -128,15 +145,13 @@ for (const [key, source, item, more, own] of [
   same("only what works", f.plan.places.map((p) => !!p.lock), [false, true, false]); // prettier-ignore
   same("its output is there again", (unlock(f.at("a")), f.at("a").goal), { item: INGOT, rate: 45 });
 }
-// A rate goes away with its connection, also behind a lock.
+// The clock speed is only the most, thus less is no fault.
 {
-  const f = make({ a: [PLATES], k: [STORAGE, { asks: { [PLATE]: 20 } }] }, [`a k ${PLATE}`]);
-  f.lock("k");
-  const old = f.plan.links;
-  f.plan.links = [];
-  dropRates(f.plan, old);
-  unlock(f.at("k"));
-  same("no rate", f.at("k").asks, undefined);
+  const f = make({ m: [MINE, { limit: 1, clock: 1 }], a: [SMELTER], x: [PLATES, { clock: 1 }] }, [`m a ${ORE}`, `a x ${INGOT}`]);
+  f.lock("a", "x");
+  f.at("m").clock = 0.5;
+  f.now();
+  same("half of it", [f.is("a"), f.is("x"), f.problems()], ["4 at 50%, 100%", "4 at 50%, 100%", []]);
 }
 // A file that somebody changed by hand.
 {
@@ -144,4 +159,4 @@ for (const [key, source, item, more, own] of [
     bad = (lock) => readPlan(JSON.stringify({ composer: 1, ...f.plan, places: [{ ...f.plan.places[0], lock }] })).places[0].lock;
   same("bad numbers", [bad(3), bad({ clock: "x", limit: 2, x: 5 })], [undefined, { limit: 2 }]);
 }
-finish("A lock keeps the numbers of now, and gives back the ones of the person.");
+finish("A lock keeps the count and the clock speed of now, and gives back the ones of the person.");

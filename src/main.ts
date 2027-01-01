@@ -1,7 +1,7 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-engine/viewer.css";
-import { lock, lockable, ownOf, unlock } from "./lock";
+import { canLock, lock, lockable, ownOf, unlock } from "./lock";
 import { LAYERS, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added, type Blueprint } from "satisfactory-engine/blueprint";
 import {
   MAT,
@@ -243,14 +243,9 @@ import {
 /** If a number that shows is one of the person, and not only there because of a lock. */
 function isOwn(q: Place | Outpost, key: Key): boolean {
   if (!("source" in q) || !q.lock) return true;
-  const [name, item] = key.split(/ (.*)/),
-    near = (now: number, own?: number) => own !== undefined && Math.abs(now - own) < own * 0.0005;
-  if (name === "fills") return true;
-  if (name === "asks") return near(sunk(q.id, item), q.lock.asks?.[item]);
-  if (name === "points") return near(pointsAt(q.id), q.lock.points);
-  if (name === "minutes") return near(minutesAt(q), q.lock.minutes);
-  if (name === "goal") return !!q.lock.goal && near(result.runs[q.id] * rateOf(sourceOf(q), q.lock.goal.item), q.lock.goal.rate);
-  return near(q[name as "limit"]!, q.lock[name as "limit"]);
+  const near = (now: number, own?: number) => own !== undefined && Math.abs(now - own) < own * 0.0005;
+  if (key === "goal") return !!q.lock.goal && near(result.runs[q.id] * rateOf(sourceOf(q), q.lock.goal.item), q.lock.goal.rate);
+  return near(q[key as "limit"]!, q.lock[key as "limit"]);
 }
 
 /** A field with its unit in it. */
@@ -2773,7 +2768,6 @@ function showGraph() {
         standby,
         count: standby ? "Standby" : sinkText(c.id),
         fill: fillText(c),
-        locked,
         ...(c.points && !standby && { set: { count: true, speed: false }, held: heldPoints(c) }),
         ...(c.minutes && !standby && { set: { count: true, speed: false }, held: heldTime(c) }),
         warn: problems([c.id]),
@@ -2793,13 +2787,12 @@ function showGraph() {
                   if (rate === undefined || standby) return q;
                   const now = sunk(c.id, q.item),
                     sign = signOf(c, `asks ${q.item}`),
-                    isSet = isOwn(c, `asks ${q.item}`),
-                    full = !isSet || isMet(now, rate, sign),
+                    full = isMet(now, rate, sign),
                     mark = markFor(c, `asks ${q.item}`);
                   return {
                     ...q,
-                    set: full ? isSet : mark + rateText(q.item, rate),
-                    rate: full ? (isSet ? mark : "") + q.rate : number(now),
+                    set: full || mark + rateText(q.item, rate),
+                    rate: full ? mark + q.rate : number(now),
                     ...(now < rate * 0.9995 && sign !== "<" && { held: `Only ${q.rate} is possible.` }),
                   };
                 })
@@ -4284,13 +4277,15 @@ const isLocked = (all: (Place | Outpost)[]) => {
 function lockButton(all: (Place | Outpost)[]): Node[] {
   const some = lockable(plan, sources, result, all),
     on = isLocked(all);
-  if (all.every((q) => "source" in q && isJunction(q.source))) return [];
+  if (all.every((q) => "source" in q && !canLock(q))) return [];
   return [
     keyed("Lock", "L", () => change(() => some.forEach((p) => (on ? unlock(p) : lock(plan, sources, result, p)))), {
       id: "lock",
       ariaPressed: String(on),
       disabled: !some.length,
-      title: some.length ? "Set all its numbers to exactly what they are now. Unlock it, and your own numbers come back." : "It has no numbers to lock now.",
+      title: some.length
+        ? "Keep the count as it is now, and the clock speed as the most. Unlock it, and your own numbers come back."
+        : "It does not work now, so it has no numbers to lock.",
     }),
   ];
 }
@@ -4460,7 +4455,6 @@ const phaseFields = (p: Place): Node =>
         "select",
         {
           id: "phase",
-          disabled: !!p.lock,
           onchange: (e: Event) => {
             const phase = +(e.target as HTMLSelectElement).value;
             storage(elevatorKey(phase));
@@ -4762,7 +4756,6 @@ function junctionDetails(p: Place): Node[] {
 const elevatorDetails = (p: Place): Node[] => [
   el("h2", {}, ELEVATOR_NAME),
   ...standbyNote(p),
-  ...lockNote(p),
   ...warnings(result.problems.filter((q) => q.place === p.id)),
   phaseFields(p),
   ...sinkInputs(p, itemsAt(p)),
@@ -4786,7 +4779,6 @@ function sinkDetails(p: Place): Node[] {
     el("h2", {}, s.name),
     ...(size ? [el("p", { className: "soft" }, size)] : []),
     ...standbyNote(p),
-    ...lockNote(p),
     ...(items.length ? [] : [el("p", { className: "soft" }, "Drag an output here. It takes what the other connections leave over, or a rate that you set.")]),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(p.source === DEPOT ? [depotSpeed()] : []),

@@ -521,6 +521,9 @@ function solved(
     aims = (p: Place): Goal | undefined => {
       if (off.has(p.id) || of(p.id).missing || (p.goal && isAsked(p, p.goal.item))) return;
       if (slow.has(p.id)) return slow.get(p.id);
+      // A lock keeps what it makes now, thus the others don't get a part of that.
+      if (p.lock && p.goal?.most && p.limit && p.clock && signOf(p, "clock") === "<")
+        return { item: p.goal.item, rate: rateOf(sources.get(p.source)!, p.goal.item) * p.limit * usualClock(p) };
       if (p.goal?.most) return { ...p.goal, rate: p.goal.rate * usualClock(p) };
       // At most is a limit, and then an end makes what it would make without a number.
       if (p.goal && !passes(p) && ownSign(p, "goal") === "<") return { item: p.goal.item, rate: rateOf(sources.get(p.source)!, p.goal.item) * usualClock(p), most: true };
@@ -606,7 +609,7 @@ function solved(
     /** The depots at the output of a container that fills. They come before that, and get only what is there, thus they are never a problem. */
     depots = new Set(asks.filter((q) => past.before.has(`${q.place} ${q.item}`)).map((q) => q.id)),
     /** The ends without a number of the person. They grow with what is there, thus they come after what fills a container. */
-    free = new Set(places.filter((p) => p.goal?.most && p.limit === undefined && !slow.has(p.id)).map((p) => p.id)),
+    free = new Set(places.filter((p) => p.goal?.most && (p.lock ?? p).limit === undefined && !slow.has(p.id)).map((p) => p.id)),
     ranked = filling && fillers.size > 0 && free.size > 0;
   // Copies that can go faster than what the person set do that only for what is needed, and not for the ends that grow by themselves.
   const faster = stops.filter((q, i) => q.limit !== undefined && places[i].limit !== undefined && usualClock(places[i]) < clock(places[i]) && signOf(places[i], "clock") === ">");
@@ -900,7 +903,8 @@ function solved(
     };
     power += load[p.id].power;
     machines += load[p.id].machines;
-    if (p.goal && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
+    // A lock is only the most, thus less is no fault.
+    if (p.goal && !p.lock && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
       const it = short.find((q) => q.id === p.id),
         why = it ? reasons(it, p) : [];
       problems.push({
@@ -1363,19 +1367,15 @@ export const feedsOthers = (plan: Plan, sources: Sources, id: string) => {
 };
 /** A rate of a sink or a storage goes away with its connection. One that had none yet, such as that of a copy, stays. before has the old connections. */
 export function dropRates(plan: Plan, before: Joint[]) {
-  const old = { links: before },
-    drop = (own: Pick<Place, "points" | "asks" | "fills">, p: Place) => {
-      if (own.points && before.some((l) => l.to === p.id) && !plan.links.some((l) => l.to === p.id)) delete own.points;
-      for (const key of ["asks", "fills"] as const) {
-        const byHand = key === "asks",
-          some = Object.entries(own[key] ?? {}).filter(([i]) => isJoined(plan, p, i, byHand) || !isJoined(old, p, i, byHand));
-        if (some.length) own[key] = Object.fromEntries(some);
-        else delete own[key];
-      }
-    };
+  const old = { links: before };
   for (const p of plan.places) {
-    drop(p, p);
-    if (p.lock) drop(p.lock, p);
+    if (p.points && before.some((l) => l.to === p.id) && !plan.links.some((l) => l.to === p.id)) delete p.points;
+    for (const key of ["asks", "fills"] as const) {
+      const byHand = key === "asks",
+        some = Object.entries(p[key] ?? {}).filter(([i]) => isJoined(plan, p, i, byHand) || !isJoined(old, p, i, byHand));
+      if (some.length) p[key] = Object.fromEntries(some);
+      else delete p[key];
+    }
   }
 }
 /** What waits at the input of an outpost goes to what takes the item from that input. */

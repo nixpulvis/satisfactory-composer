@@ -4,6 +4,7 @@ import type { OwnFile } from "./loaders.ts";
 import { isElevator, neededOf } from "./elevator.ts";
 import { DEPOT, STACK, STORAGE, UPLOADS, passesOn, sunkAt } from "./sinks.ts";
 import { HUES, SPREAD } from "./outposts.ts";
+import { canLock } from "./lock.ts";
 import { isSign } from "./signs.ts";
 import { CARD, MOST_COUNT, newId, type Belt, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
 
@@ -46,9 +47,15 @@ function mendPlace(p: Record<string, unknown>) {
     brings: (v) => isRecord(v) && Object.values(v).every((ids) => Array.isArray(ids) && ids.every(isId)),
   };
   // The numbers behind a lock are the same kind as those of a node.
-  const isOwn = ([k, v]: [string, unknown]) => ["limit", "clock", "goal", "asks", "points", "minutes", "signs"].includes(k) && good[k](v),
+  const isOwn = ([k, v]: [string, unknown]) => ["limit", "clock", "goal", "signs"].includes(k) && good[k](v),
     kept = Object.entries(p).flatMap(([k, v]): [string, unknown][] =>
-      k === "lock" ? (isRecord(v) ? [[k, Object.fromEntries(Object.entries(v).filter(isOwn))]] : []) : !(k in good) || good[k](v) ? [[k, v]] : [],
+      k === "lock"
+        ? isRecord(v) && canLock({ source: p.source as string })
+          ? [[k, Object.fromEntries(Object.entries(v).filter(isOwn))]]
+          : []
+        : !(k in good) || good[k](v)
+          ? [[k, v]]
+          : [],
     ),
     turn = isNumber(p.turn) && Number.isInteger(p.turn) ? ((p.turn % 4) + 4) % 4 : 0;
   return {

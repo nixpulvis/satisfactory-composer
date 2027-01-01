@@ -2065,7 +2065,7 @@ await Promise.all([
     );
     await press("Plate", "s");
     await press("Rod", "s");
-    check(`lock: it waits: ${await foot("Smelter")}`, (await foot("Smelter")).endsWith("at 83.3% 60% efficiency") && (await foot("Rod")).startsWith("3 ×"));
+    check(`lock: it goes slower: ${await foot("Smelter")}`, (await foot("Smelter")) === "3 × at 50%" && (await foot("Rod")).startsWith("3 ×"));
     await placed(page);
     await page.reload();
     await page.waitForSelector(".card .padlock");

@@ -327,7 +327,7 @@ for (let n = 0; n < COUNT; n++) {
       !plan.places.some((p) => p.asks && plan.links.some((l) => l.from === p.id)) &&
       !plan.links.some((l) => (r.spare[l.from][l.item] ?? 0) > 0.05 && !plan.places.find((p) => p.id === l.from).in);
     for (const p of fine ? plan.places : [])
-      if (p.lock && (r.copies[p.id].copies !== held.copies[p.id].copies || !LESS(r.runs[p.id], held.runs[p.id]) || !LESS(held.runs[p.id], r.runs[p.id])))
+      if (r.copies[p.id].copies !== held.copies[p.id].copies || !LESS(r.runs[p.id], held.runs[p.id]) || !LESS(held.runs[p.id], r.runs[p.id]))
         faults.add(`a lock changes a ${p.source}`);
     if (fine && !plan.links.every((l) => LESS(r.flows[l.id] ?? 0, held.flows[l.id] ?? 0) && LESS(held.flows[l.id] ?? 0, r.flows[l.id] ?? 0))) faults.add("a lock changes a flow");
     plan.places.forEach(unlock);
