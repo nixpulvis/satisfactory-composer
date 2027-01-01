@@ -2539,7 +2539,18 @@ await Promise.all([
     // If all tabs fit, a finger moves one at once.
     const client = await page.context().newCDPSession(page),
       touch = (type, x) => client.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: 20 }] }),
+      /** While the page is busy, Chromium can take a touch back (pointercancel), and then nothing moves. A person does it again, and so does this. */
       swipe = async (name, by, wait) => {
+        for (let i = 0; i < 5; i++) {
+          await page.evaluate(() => {
+            window.cancelled = false;
+            addEventListener("pointercancel", () => (window.cancelled = true), { once: true });
+          });
+          await swipeOnce(name, by, wait);
+          if (!(await page.evaluate(() => window.cancelled))) return;
+        }
+      },
+      swipeOnce = async (name, by, wait) => {
         const q = await box(name),
           x = q.x + q.width / 2;
         // The first touch and the first move go out together. On a slow computer, an answer between them can take longer than a hold.
