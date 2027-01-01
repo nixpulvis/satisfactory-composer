@@ -1,5 +1,7 @@
 // At most, exactly and at least: what each number of the person does with each sign, and what happens with what is then too much. Then random
 // factories with all of them. For more of these: COUNT=10000 SEED=2 node checks/signs.mjs
+import assert from "node:assert/strict";
+import { lock, lockable, unlock } from "../src/lock.ts";
 import { elevatorKey, elevatorSource } from "../src/elevator.ts";
 import { gatesIn, timesThrough } from "../src/gates.ts";
 import { machineKey, machineSource } from "../src/machines.ts";
@@ -41,6 +43,9 @@ function run(places, links, more = {}) {
     to: (id) => round(plan.links.reduce((sum, l) => sum + (l.to === id ? (r.flows[l.id] ?? 0) : 0), 0)),
     at: (id) => `${r.copies[id].copies} at ${round(r.copies[id].speed * 100)}%`,
     unmet: r.unmet.map((q) => `${q.id} ${q.key}: ${q.text}`).join(" "),
+    waits: Object.entries(r.copies)
+      .flatMap(([id, { efficiency, why }]) => (efficiency === undefined ? [] : [`${id} ${round(efficiency * 100)}%: ${why}`]))
+      .join(" "),
   };
 }
 const same = (what, now, wanted) => check(JSON.stringify(now) === JSON.stringify(wanted), `${what}: ${JSON.stringify(now)}, not ${JSON.stringify(wanted)}`),
@@ -98,7 +103,7 @@ for (const [sign, some, all] of [
   same(`a container with ${sign} 15, and nothing left over`, both(mine({ limit: 1 }, undefined, asks(15, sign))), [30, some]);
   const f = mine(FULL, undefined, asks(15, sign));
   same(`a container with ${sign} 15, and 90 left over`, both(f), [30, all]);
-  same(`a container with ${sign} 15 says what has no place`, f.unmet, sign === ">" ? "" : `m clock: 75/min of Copper Ore has nowhere to go.`);
+  same(`a container with ${sign} 15 says what has no place`, f.waits, sign === ">" ? "" : `m 37.5%: 75/min of Copper Ore has nowhere to go.`);
 }
 // A container that passes the item on counts all that comes in.
 for (const [sign, m, wanted] of [
@@ -206,7 +211,7 @@ same("at most 1 node, and it must go faster", count(1, "<", 240), "1 at 200%");
   same("50 comes in for two containers", h.to("c") + h.to("d"), 50);
   // What the second container refuses must not stay in the first one.
   const k = run({ m: [MINE, FULL], a: [STORAGE, { fills: { [ORE]: 10 }, ...signs({ [`fills ${ORE}`]: "<" }) }], b: [STORAGE, asks(15, "<")] }, [`m a ${ORE}`, `a b ${ORE}`]);
-  same("two containers in a line", [k.to("a"), k.to("b"), k.unmet], [25, 15, "m clock: 95/min of Copper Ore has nowhere to go."]);
+  same("two containers in a line", [k.to("a"), k.to("b"), k.waits], [25, 15, "m 20.83%: 95/min of Copper Ore has nowhere to go."]);
 }
 
 // ---- Random factories ----
@@ -275,7 +280,8 @@ for (let n = 0; n < COUNT; n++) {
     for (const p of plan.places) {
       const { net } = sources.get(p.source).piece,
         s = (key) => signOf(p, key),
-        { copies, speed } = r.copies[p.id];
+        { copies, speed, efficiency = 1 } = r.copies[p.id];
+      if (Object.keys(net).length && Math.abs(copies * speed * efficiency - r.runs[p.id]) > 0.01) faults.add("the copies, the speed and the efficiency are not what it makes");
       for (const [item, v] of Object.entries(net)) {
         const moved = flow(p.id, item, v > 0 ? "from" : "to"),
           rest = r[v > 0 ? "spare" : "needs"][p.id]?.[item] ?? 0;
@@ -310,8 +316,27 @@ for (let n = 0; n < COUNT; n++) {
       const through = plan.links.reduce((sum, l) => sum + timesThrough(plan, g, l) * (r.flows[l.id] ?? 0), 0);
       if (g.sign !== ">" && !LESS(through, g.rate)) faults.add("more than the rate of an outpost");
     }
+    // A lock on all of it changes no number, and without the lock, each number of the person is there again.
+    const before = JSON.parse(JSON.stringify(plan));
+    for (const p of lockable(plan, sources, r, plan.places)) lock(plan, sources, r, p);
+    giveWork(plan, sources);
+    const held = work(plan, sources);
+    // Where something is not possible, the limits share it in another way.
+    const fine =
+      !r.problems.some((q) => !q.tight) &&
+      !plan.places.some((p) => p.asks && plan.links.some((l) => l.from === p.id)) &&
+      !plan.links.some((l) => (r.spare[l.from][l.item] ?? 0) > 0.05 && !plan.places.find((p) => p.id === l.from).in);
+    for (const p of fine ? plan.places : [])
+      if (p.lock && (r.copies[p.id].copies !== held.copies[p.id].copies || !LESS(r.runs[p.id], held.runs[p.id]) || !LESS(held.runs[p.id], r.runs[p.id])))
+        faults.add(`a lock changes a ${p.source}`);
+    if (fine && !plan.links.every((l) => LESS(r.flows[l.id] ?? 0, held.flows[l.id] ?? 0) && LESS(held.flows[l.id] ?? 0, r.flows[l.id] ?? 0))) faults.add("a lock changes a flow");
+    plan.places.forEach(unlock);
+    giveWork(plan, sources);
+    // The page works these out.
+    for (const p of [...plan.places, ...before.places]) delete p.most;
+    assert.deepEqual(plan, before);
   } catch (e) {
-    faults.add(String(e));
+    faults.add(process.env.SHOW ? e.stack.slice(0, 500) : String(e));
   }
   if (faults.size) bad++;
   for (const f of faults) wrong.set(f, [...(wrong.get(f) ?? []), made]);
@@ -322,6 +347,11 @@ finish("Each number is the most, the least or exactly what the person wants");
 if (process.env.CASE) {
   const made = JSON.parse(process.env.CASE),
     { plan, r } = run(...made);
+  if (process.env.LOCK) {
+    for (const p of lockable(plan, sources, r, plan.places)) lock(plan, sources, r, p);
+    giveWork(plan, sources);
+    Object.assign(r, work(plan, sources));
+  }
   console.log(
     plan.links.map((l) => `${l.from}>${l.to} ${round(r.flows[l.id] ?? 0)}`).join(", "),
     JSON.stringify(r.copies),

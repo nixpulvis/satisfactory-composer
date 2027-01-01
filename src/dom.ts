@@ -73,6 +73,13 @@ export function svg<K extends keyof SVGElementTagNameMap>(tag: K, props: Record<
   return e;
 }
 
+/** A padlock, for what is locked. */
+export function padlock() {
+  const s = svg("svg", { class: "padlock", viewBox: "0 0 20 20", role: "img", "aria-label": "Locked" });
+  s.append(svg("path", { d: "M4.5 9h11v8h-11zM7 9V6a3 3 0 0 1 6 0v3" }));
+  return s;
+}
+
 export const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform);
 /** A press with the right button. On a Mac, Control and a click is the same. */
 export const isRight = (e: PointerEvent) => e.button === 2 || (MAC && e.button === 0 && e.ctrlKey);

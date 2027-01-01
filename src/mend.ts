@@ -45,7 +45,11 @@ function mendPlace(p: Record<string, unknown>) {
     gets: (v) => isRecord(v) && Object.values(v).every(isId),
     brings: (v) => isRecord(v) && Object.values(v).every((ids) => Array.isArray(ids) && ids.every(isId)),
   };
-  const kept = Object.entries(p).filter(([k, v]) => !(k in good) || good[k](v)),
+  // The numbers behind a lock are the same kind as those of a node.
+  const isOwn = ([k, v]: [string, unknown]) => ["limit", "clock", "goal", "asks", "points", "minutes", "signs"].includes(k) && good[k](v),
+    kept = Object.entries(p).flatMap(([k, v]): [string, unknown][] =>
+      k === "lock" ? (isRecord(v) ? [[k, Object.fromEntries(Object.entries(v).filter(isOwn))]] : []) : !(k in good) || good[k](v) ? [[k, v]] : [],
+    ),
     turn = isNumber(p.turn) && Number.isInteger(p.turn) ? ((p.turn % 4) + 4) % 4 : 0;
   return {
     ...Object.fromEntries(kept),

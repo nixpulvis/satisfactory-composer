@@ -1,0 +1,147 @@
+// A lock: the numbers of now stay when something else changes, and the numbers of the person come back after it.
+import assert from "node:assert/strict";
+import { elevatorKey, elevatorSource } from "../src/elevator.ts";
+import { lock, lockable, unlock } from "../src/lock.ts";
+import { machineKey, machineSource } from "../src/machines.ts";
+import { readPlan } from "../src/mend.ts";
+import { mineKey, mineSource } from "../src/mines.ts";
+import { connect, dropRates, giveWork, work } from "../src/plan.ts";
+import { SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
+import { check, finish } from "./looks.mjs";
+
+const ORE = "Desc_OreIron",
+  INGOT = "Desc_IronIngot",
+  PLATE = "Desc_IronPlate",
+  PLATING = "Desc_SpaceElevatorPart_1",
+  MINE = mineKey(ORE),
+  [SMELTER, PLATES, RODS, PLATINGS] = ["IngotIron", "IronPlate", "IronRod", "SpaceElevatorPart_1"].map((r) => machineKey("Recipe_" + r)),
+  ELEVATOR = elevatorKey(1),
+  sources = new Map([
+    [MINE, mineSource(MINE)],
+    ...[SMELTER, PLATES, RODS, PLATINGS].map((k) => [k, machineSource(k)]),
+    [SINK, sinkSource()],
+    [STORAGE, storageSource(STORAGE)],
+    [ELEVATOR, elevatorSource(ELEVATOR)],
+  ]),
+  same = (what, a, b) => check(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`);
+function make(places, links, outposts) {
+  const plan = {
+      places: Object.entries(places).map(([id, [source, more]], i) => ({ id, source, x: i * 100, y: 0, z: 0, turn: 0, ...more })),
+      links: [],
+      ...(outposts && { outposts }),
+    },
+    at = (id) => plan.places.find((p) => p.id === id);
+  for (const l of links) {
+    const [from, to, item] = l.split(" "),
+      wrong = connect(plan, sources, at(from), at(to), item);
+    if (wrong) throw new Error(wrong);
+  }
+  let r;
+  const now = () => (giveWork(plan, sources), (r = work(plan, sources)));
+  now();
+  return {
+    plan,
+    at,
+    now,
+    lock: (...ids) => {
+      for (const p of lockable(plan, sources, r, ids.map((id) => at(id) ?? plan.outposts.find((o) => o.id === id)))) lock(plan, sources, r, p); // prettier-ignore
+      now();
+    },
+    to: (id) => +plan.links.reduce((sum, l) => sum + (l.to === id ? (r.flows[l.id] ?? 0) : 0), 0).toFixed(2),
+    is: (id) => {
+      const { copies, speed, efficiency = 1 } = r.copies[id];
+      return `${copies} at ${+(speed * 100).toFixed(1)}%, ${+(efficiency * 100).toFixed(1)}%`;
+    },
+    red: (id) => r.unmet.filter((q) => q.id === id).map((q) => q.text),
+  };
+}
+
+// One line for two outposts. The first one sets its size, and the second one gets the same.
+for (const rods of [undefined, { limit: 3 }, { limit: 9 }]) {
+  const f = make(
+    { m: [MINE], a: [SMELTER, { clock: 1 }], x: [PLATES, { goal: { item: PLATE, rate: 50 }, in: "one" }], y: rods ? [RODS, { ...rods, in: "two" }] : [STORAGE, { in: "two" }] },
+    [`m a ${ORE}`, `a x ${INGOT}`, `a y ${INGOT}`],
+    [{ id: "one", name: "One" }, { id: "two", name: "Two", standby: true }], // prettier-ignore
+  );
+  const own = JSON.stringify(f.plan.places.map(({ most: _, ...p }) => p));
+  f.lock("a");
+  same("a lock changes nothing", [f.is("a"), f.is("m"), f.to("x")], ["3 at 83.3%, 100%", "1 at 62.5%, 100%", 75]);
+  same("it has the numbers of the person", f.at("a").lock, { clock: 1 });
+  f.plan.outposts[0].standby = true;
+  delete f.plan.outposts[1].standby;
+  f.now();
+  if (!rods) same("a container gets all of it", [f.to("y"), f.is("a"), f.red("a")], [75, "3 at 83.3%, 100%", []]);
+  else if (rods.limit === 3) {
+    // As in the game, machines wait while their output is full, and they take no more than they use.
+    same("rods take 45 of 75", [f.to("y"), f.to("a"), f.is("a"), f.is("m")], [45, 45, "3 at 83.3%, 60%", "1 at 37.5%, 100%"]);
+    same("it says so", f.red("a"), ["The efficiency is only 60%. 30/min of Iron Ingot has nowhere to go."]);
+  } else same("more rods get no more than 75", [f.to("y"), f.is("a")], [75, "3 at 83.3%, 100%"]);
+  // The plan goes in a file and comes back.
+  const back = readPlan(JSON.stringify({ composer: 1, ...f.plan }));
+  assert.deepEqual(back.places.find((p) => p.id === "a").lock, { clock: 1 });
+  f.plan.places.forEach(unlock);
+  f.plan.outposts[0].standby = undefined;
+  f.plan.outposts[1].standby = true;
+  f.now();
+  same("the numbers of the person are back", JSON.stringify(f.plan.places.map(({ most: _, ...p }) => p)), own);
+}
+// The same without a lock, with numbers that the person set exactly.
+{
+  const f = make({ m: [MINE, { limit: 1, clock: 0.5, signs: { clock: "=" } }], a: [SMELTER, { limit: 3, clock: 1, signs: { clock: "=" } }] }, [`m a ${ORE}`]);
+  same("too little comes in", [f.is("a"), f.red("a")], ["3 at 100%, 66.7%", ["The efficiency is only 66.7%. Not enough comes in."]]);
+  f.lock("a");
+  same("the same with a lock", [f.is("a"), f.red("a")], ["3 at 100%, 66.7%", ["The efficiency is only 66.7%. Not enough comes in."]]);
+}
+// A line where each one waits for the next one.
+{
+  const exact = { limit: 2, clock: 1, signs: { clock: "=" } },
+    f = make({ m: [MINE, { ...exact, limit: 1 }], a: [SMELTER, exact], x: [PLATES, { limit: 1, clock: 1, signs: { clock: "=" } }] }, [`m a ${ORE}`, `a x ${INGOT}`]);
+  same("all of them wait", [f.is("m"), f.is("a"), f.is("x")], ["1 at 100%, 25%", "2 at 100%, 50%", "1 at 100%, 100%"]);
+}
+// An output of the person is no fault.
+{
+  const f = make({ a: [SMELTER, { goal: { item: INGOT, rate: 20 }, limit: 1, clock: 1, signs: { clock: "=" } }] }, []);
+  same("an output of 20", [f.is("a"), f.red("a")], ["1 at 100%, 66.7%", []]);
+}
+// What comes to a sink, a container and a Space Elevator.
+for (const [key, source, item, more, own] of [
+  ["sink", SINK, PLATE, { points: 120 }, { points: 120 }],
+  ["container", STORAGE, PLATE, { asks: { [PLATE]: 20 }, signs: { [`asks ${PLATE}`]: ">" } }, { asks: { [PLATE]: 20 }, signs: { [`asks ${PLATE}`]: ">" } }],
+  ["elevator", ELEVATOR, PLATING, { minutes: 50 }, { minutes: 50 }],
+]) {
+  const f = make({ a: [item === PLATE ? PLATES : PLATINGS], k: [source, more] }, [`a k ${item}`]),
+    before = f.to("k");
+  f.lock("k");
+  same(`${key}: the same comes`, f.to("k"), before);
+  same(`${key}: exactly that`, [f.at("k").lock, +f.at("k").asks[item].toFixed(2), f.at("k").signs], [own, before, { [`asks ${item}`]: "=" }]);
+  unlock(f.at("k"));
+  same(`${key}: back`, [f.at("k").points, f.at("k").minutes, f.at("k").asks, f.at("k").signs], [own.points, own.minutes, own.asks, own.signs]);
+}
+// An outpost locks all in it that works. Nothing else has numbers to lock.
+{
+  const f = make(
+    { m: [MINE], a: [SMELTER, { in: "o", goal: { item: INGOT, rate: 45 } }], b: [SMELTER, { in: "o", standby: true }] },
+    [`m a ${ORE}`, `m b ${ORE}`],
+    [{ id: "o", name: "O" }],
+  );
+  f.lock("o");
+  same("only what works", f.plan.places.map((p) => !!p.lock), [false, true, false]); // prettier-ignore
+  same("its output is there again", (unlock(f.at("a")), f.at("a").goal), { item: INGOT, rate: 45 });
+}
+// A rate goes away with its connection, also behind a lock.
+{
+  const f = make({ a: [PLATES], k: [STORAGE, { asks: { [PLATE]: 20 } }] }, [`a k ${PLATE}`]);
+  f.lock("k");
+  const old = f.plan.links;
+  f.plan.links = [];
+  dropRates(f.plan, old);
+  unlock(f.at("k"));
+  same("no rate", f.at("k").asks, undefined);
+}
+// A file that somebody changed by hand.
+{
+  const f = make({ a: [SMELTER] }, []),
+    bad = (lock) => readPlan(JSON.stringify({ composer: 1, ...f.plan, places: [{ ...f.plan.places[0], lock }] })).places[0].lock;
+  same("bad numbers", [bad(3), bad({ clock: "x", limit: 2, x: 5 })], [undefined, { limit: 2 }]);
+}
+finish("A lock keeps the numbers of now, and gives back the ones of the person.");

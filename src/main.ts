@@ -1,6 +1,7 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-engine/viewer.css";
+import { lock, lockable, ownOf, unlock } from "./lock";
 import { LAYERS, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added, type Blueprint } from "satisfactory-engine/blueprint";
 import {
   MAT,
@@ -50,7 +51,7 @@ import {
 } from "satisfactory-engine/plan";
 import { createBackground } from "./background";
 import { closeChooser, openChooser, type Choice, type Facts } from "./chooser";
-import { $, el, follow, hoverPanel, isRight, MAC, openDialog, pullLine, selectFields, splitButton, type Child } from "./dom";
+import { $, el, follow, hoverPanel, isRight, MAC, openDialog, padlock, pullLine, selectFields, splitButton, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
   GATE,
@@ -239,6 +240,19 @@ import {
   usualSign,
 } from "./plan";
 
+/** If a number that shows is one of the person, and not only there because of a lock. */
+function isOwn(q: Place | Outpost, key: Key): boolean {
+  if (!("source" in q) || !q.lock) return true;
+  const [name, item] = key.split(/ (.*)/),
+    near = (now: number, own?: number) => own !== undefined && Math.abs(now - own) < own * 0.0005;
+  if (name === "fills") return true;
+  if (name === "asks") return near(sunk(q.id, item), q.lock.asks?.[item]);
+  if (name === "points") return near(pointsAt(q.id), q.lock.points);
+  if (name === "minutes") return near(minutesAt(q), q.lock.minutes);
+  if (name === "goal") return !!q.lock.goal && near(result.runs[q.id] * rateOf(sourceOf(q), q.lock.goal.item), q.lock.goal.rate);
+  return near(q[name as "limit"]!, q.lock[name as "limit"]);
+}
+
 /** A field with its unit in it. */
 const withUnit = (input: HTMLElement, unit: string) => el("span", { className: "unit" }, input, el("span", { ariaHidden: "true" }, unit));
 /**
@@ -247,7 +261,16 @@ const withUnit = (input: HTMLElement, unit: string) => el("span", { className: "
  */
 function withSign(unit: HTMLElement, owners: (Place | Outpost)[], key: Key, sign: Sign | undefined, take?: () => void) {
   const input = unit.querySelector("input")!,
-    set = !!input.value,
+    isLocked = owners.some((q) => "source" in q && q.lock);
+  if (isLocked) {
+    // The numbers are the ones of now. Only those of the person show as set.
+    input.value = owners.every((q) => isOwn(q, key)) ? input.value || (key === "goal" ? "" : input.placeholder) : "";
+    input.disabled = true;
+    unit.classList.add("signed");
+    unit.append(el("span", { className: "sign" }, padlock()));
+    return unit;
+  }
+  const set = !!input.value,
     disabled = !set && !take,
     choose = (to: Sign, number = input.value) =>
       change(() => {
@@ -2683,6 +2706,7 @@ function showGraph() {
         title: c.name,
         h: rowsHeight(t.in.size, t.out.size),
         ...(pathTo(plan, c.id).some((o) => o.standby) ? { standby: true, count: "Standby" } : { count: places.length ? countText(places) : "Empty" }),
+        locked: isLocked([c]),
         warn: problems([c.id, ...outpostsIn(plan, c.id).map((o) => o.id), ...places.map((p) => p.id)]),
         inputs: [
           ...withRates(c.id, false, side(c.id, false, t.in)),
@@ -2700,10 +2724,11 @@ function showGraph() {
     }
     const s = sourceOf(c),
       standby = isOnStandby(plan, c),
-      { copies, speed } = result.copies[c.id],
-      // With at most or at least, it can be another number than the one of the person.
-      countMet = copies === c.limit,
-      clockMet = c.clock !== undefined && isMet(speed, c.clock, signOf(c, "clock")),
+      { copies, speed, efficiency, byOutput, why = "" } = result.copies[c.id],
+      // With at most or at least, it can be another number than the one of the person. A lock has only numbers that are met.
+      countMet = !!c.lock || copies === c.limit,
+      clockMet = !!c.lock || (c.clock !== undefined && isMet(speed, c.clock, signOf(c, "clock"))),
+      locked = !!c.lock,
       net = (out: boolean) =>
         side(
           c.id,
@@ -2723,6 +2748,7 @@ function showGraph() {
         standby,
         count: standby ? "Standby" : sinkText(c.id),
         fill: fillText(c),
+        locked,
         ...(c.points && !standby && { set: { count: true, speed: false }, held: heldPoints(c) }),
         ...(c.minutes && !standby && { set: { count: true, speed: false }, held: heldTime(c) }),
         warn: problems([c.id]),
@@ -2742,12 +2768,13 @@ function showGraph() {
                   if (rate === undefined || standby) return q;
                   const now = sunk(c.id, q.item),
                     sign = signOf(c, `asks ${q.item}`),
-                    full = isMet(now, rate, sign),
+                    isSet = isOwn(c, `asks ${q.item}`),
+                    full = !isSet || isMet(now, rate, sign),
                     mark = markFor(c, `asks ${q.item}`);
                   return {
                     ...q,
-                    set: full || mark + rateText(q.item, rate),
-                    rate: full ? mark + q.rate : number(now),
+                    set: full ? isSet : mark + rateText(q.item, rate),
+                    rate: full ? (isSet ? mark : "") + q.rate : number(now),
                     ...(now < rate * 0.9995 && sign !== "<" && { held: `Only ${q.rate} is possible.` }),
                   };
                 })
@@ -2782,19 +2809,23 @@ function showGraph() {
       missing: s.missing,
       h: cardHeight(plan, sources, result, c.id),
       standby,
-      count: s.missing ? "Needs its file" : standby ? "Standby" : copies ? `${countMet ? markFor(c, "limit") : ""}${number(copies)} ×` : "Not used",
-      speed: copies && !s.missing ? (c.clock !== undefined && clockMet && markFor(c, "clock") ? markFor(c, "clock") + percent(speed) : `at ${percent(speed)}`) : undefined,
+      locked,
+      ...(efficiency !== undefined && !byOutput && !standby && { efficiency: { text: percent(efficiency) + (c.built ? "" : " efficiency"), why } }),
+      count: s.missing ? "Needs its file" : standby ? "Standby" : copies ? `${countMet && !locked ? markFor(c, "limit") : ""}${number(copies)} ×` : "Not used",
+      speed:
+        copies && !s.missing ? (c.clock !== undefined && clockMet && !locked && markFor(c, "clock") ? markFor(c, "clock") + percent(speed) : `at ${percent(speed)}`) : undefined,
       // A clock speed is only the highest one. If less is enough, the card shows both.
       built: !copies || !c.built ? undefined : isBuilt(c) ? "✓" : `${number(c.built)} built`,
       set: {
-        count: c.limit !== undefined && (countMet || withMark(c, "limit", number(c.limit))),
-        speed: c.clock !== undefined && (clockMet || markFor(c, "clock") + percent(c.clock)),
+        count: c.limit !== undefined && isOwn(c, "limit") && (countMet || withMark(c, "limit", number(c.limit))),
+        speed: c.clock !== undefined && isOwn(c, "clock") && (clockMet || markFor(c, "clock") + percent(c.clock)),
       },
-      held: standby ? undefined : heldText(c.id, false) || unmetAt(c.id, "clock"),
+      held: standby ? undefined : heldText(c.id, false),
       warn: problems([c.id]),
       inputs: net(false),
       outputs: net(true).map((o) => {
         const all = outputRun(c, s);
+        if (c.lock?.goal?.item === o.item && !standby) return { ...o, set: isOwn(c, "goal") };
         if (!all || standby || o.item !== c.goal!.item) return o;
         // The output is the most that it makes, thus the card shows both numbers if it makes less.
         const run = result.runs[c.id] ?? 0,
@@ -3718,8 +3749,8 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       go: () => goTo(g.outpost),
       clear: () => setRate(plan, g.outpost, g.item, g.out),
     }));
-  const ofPlaces = places.flatMap((p) => {
-    const held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)) || !!heldTime(p) || result.unmet.some((q) => q.id === p.id),
+  const ofPlaces = places.map(ownOf).flatMap((p) => {
+    const held = !p.lock && (short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)) || !!heldTime(p) || result.unmet.some((q) => q.id === p.id)),
       goal = p.goal && !p.goal.auto ? p.goal : undefined,
       several = Object.values(tradeIn(sourceOf(p).piece)).filter((v) => v > 0).length > 1,
       rates = ratesAt(p),
@@ -3738,7 +3769,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       ...(p.minutes ? [withMark(p, "minutes", timeText(p.minutes))] : []),
     ];
     if (!texts.length && !rows.length) return [];
-    return [{ name: sourceOf(p).name, text: texts.join(", "), held, rows, go: () => goTo(p.id), clear: () => free(p) }];
+    return [{ name: sourceOf(p).name, text: texts.join(", "), held, rows, go: () => goTo(p.id), clear: p.lock ? undefined : () => free(byId(p.id)) }];
   });
   const some = [...ofGates, ...ofPlaces];
   if (!some.length) return [];
@@ -3759,19 +3790,21 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
               "span",
               { className: held ? "held" : "set" },
               text,
-              button("×", () => change(clear), { className: "off", ariaLabel: `Clear ${name}${rows.length === 1 ? ` ${rows[0].label}` : ""}`, title: "Clear" }),
+              ...(!clear
+                ? []
+                : [button("×", () => change(clear), { className: "off", ariaLabel: `Clear ${name}${rows.length === 1 ? ` ${rows[0].label}` : ""}`, title: "Clear" })]),
             ),
           ),
           ...rows.map((q) => el("div", { className: "pair rate" }, el("span", {}, q.label), el("span", { className: q.held ? "held" : "set" }, q.text))),
         ),
       ),
     ),
-    ...(some.length > 1 ? [button("Clear all", () => change(() => some.forEach((q) => q.clear())), { id: "clear-all", className: "quiet" })] : []),
+    ...(some.length > 1 ? [button("Clear all", () => change(() => some.forEach((q) => q.clear?.())), { id: "clear-all", className: "quiet" })] : []),
   ];
 }
 /** One clock speed for all that the person chose. */
 function sharedClock(places: Place[]): Node[] {
-  const some = places.filter((p) => Object.values(tradeIn(sourceOf(p).piece)).some((v) => v > 0));
+  const some = places.filter((p) => !p.lock && Object.values(tradeIn(sourceOf(p).piece)).some((v) => v > 0));
   if (!some.length) return [];
   const top = Math.min(...some.map((p) => topSpeed(sourceOf(p), maxBelt(plan)))),
     same = <T>(f: (p: Place) => T) => (some.every((p) => f(p) === f(some[0])) ? f(some[0]) : undefined),
@@ -3838,6 +3871,7 @@ function severalDetails(): Node[] {
           "div",
           { className: "actions" },
           ...standbyButton(many.map((id) => byId(id) ?? outpostOf(plan, id)!)),
+          ...lockButton(many.map((id) => byId(id) ?? outpostOf(plan, id)!)),
           copyButton(),
           keyed("Remove", "Del", () => removeAll(many)),
         ),
@@ -3952,6 +3986,7 @@ function outpostDetails(o: Outpost): Node[] {
           ...(o.id === open ? [] : [keyed("Open", "O", () => enter(o.id), { className: "primary" })]),
           ...(places.length ? [keyed("Rotate", "R", () => rotateOutpost(o.id))] : []),
           ...standbyButton([o]),
+          ...lockButton([o]),
           copyButton(),
           keyed("Remove", "Del", () => removeAll([o.id]), { title: "This removes the blueprints in it too." }),
         ),
@@ -4084,7 +4119,8 @@ function itemEnds(p: Place, i: string, out: boolean) {
           ]
         : []),
     ],
-    left = out ? (result.spare[p.id]?.[i] ?? 0) || notMade(p, i) : 0,
+    { rest: stuck } = result.copies[p.id],
+    left = out ? (result.spare[p.id]?.[i] ?? 0) || (stuck?.item === i && stuck.rate) || notMade(p, i) : 0,
     rest =
       left > 0.01 &&
       !outer &&
@@ -4214,6 +4250,25 @@ function standbyButton(all: (Place | Outpost)[]): Node[] {
     ),
   ];
 }
+/** If something is locked, and nothing in it could be locked too. */
+const isLocked = (all: (Place | Outpost)[]) => {
+  const some = lockable(plan, sources, result, all);
+  return some.length > 0 && some.every((p) => p.lock);
+};
+/** Locks all of these at their numbers, or unlocks them if all of them are locked. What does not work now has no numbers to lock. */
+function lockButton(all: (Place | Outpost)[]): Node[] {
+  const some = lockable(plan, sources, result, all),
+    on = isLocked(all);
+  if (!some.length) return [];
+  return [
+    keyed("Lock", "L", () => change(() => some.forEach((p) => (on ? unlock(p) : lock(plan, sources, result, p)))), {
+      id: "lock",
+      ariaPressed: String(on),
+      title: "Set all its numbers to exactly what they are now. Unlock it, and your own numbers come back.",
+    }),
+  ];
+}
+const lockNote = (p: Place): Node[] => (p.lock ? [el("p", { className: "soft", id: "locked" }, padlock(), " Locked. Unlock it to change its numbers.")] : []);
 /** If something works only when an outpost around it does, the name of that outpost. */
 function standbyNote({ in: level }: Place | Outpost): Node[] {
   const o = pathTo(plan, level).find((q) => q.standby);
@@ -4236,6 +4291,7 @@ const placeButtons = (p: Place) =>
     ...(isSingle(p) || sourceOf(p).missing || p.id === inside ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
     keyed("Rotate", "R", () => byHand(bottomOf(p), (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
     ...standbyButton([p]),
+    ...lockButton([p]),
     copyButton(),
     keyed("Remove", "Del", () => removePlace(p.id, false), { id: "remove" }),
   );
@@ -4378,6 +4434,7 @@ const phaseFields = (p: Place): Node =>
         "select",
         {
           id: "phase",
+          disabled: !!p.lock,
           onchange: (e: Event) => {
             const phase = +(e.target as HTMLSelectElement).value;
             storage(elevatorKey(phase));
@@ -4679,6 +4736,7 @@ function junctionDetails(p: Place): Node[] {
 const elevatorDetails = (p: Place): Node[] => [
   el("h2", {}, ELEVATOR_NAME),
   ...standbyNote(p),
+  ...lockNote(p),
   ...warnings(result.problems.filter((q) => q.place === p.id)),
   phaseFields(p),
   ...sinkInputs(p, itemsAt(p)),
@@ -4702,6 +4760,7 @@ function sinkDetails(p: Place): Node[] {
     el("h2", {}, s.name),
     ...(size ? [el("p", { className: "soft" }, size)] : []),
     ...standbyNote(p),
+    ...lockNote(p),
     ...(items.length ? [] : [el("p", { className: "soft" }, "Drag an output here. It takes what the other connections leave over, or a rate that you set.")]),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(p.source === DEPOT ? [depotSpeed()] : []),
@@ -4913,7 +4972,7 @@ function placeDetails(p: Place): Node[] {
   const s = sourceOf(p),
     m = mineOf(p.source),
     recipe = recipeOf(p.source),
-    { copies, speed } = result.copies[p.id],
+    { copies, speed, efficiency, why: waits } = result.copies[p.id],
     feeders = onlyFor(plan, sources, p.id).length,
     made = Object.keys(tradeIn(s.piece)).filter((i) => rateOf(s, i) > 0),
     fuels = raw.has(baseOf(p.source)) ? fuelsOf(raw.get(baseOf(p.source))!) : [],
@@ -4928,6 +4987,7 @@ function placeDetails(p: Place): Node[] {
       // The count and the clock speed are in the fields.
       ...(text ? [el("p", { className: "soft" }, text)] : []),
       ...standbyNote(p),
+      ...lockNote(p),
       // What a limit holds back shows at the fields.
       ...warnings(result.problems.filter((q) => q.place === p.id && !q.short)),
     ];
@@ -4943,17 +5003,18 @@ function placeDetails(p: Place): Node[] {
     leave = `Leave it empty to make as much as ${feeds ? "the others need" : "possible"}`,
     // What an empty field means.
     // If a clock speed sets the size, the green numbers in the graph say enough.
-    note = standby
-      ? ""
-      : !p.goal
-        ? (["limit", "clock"] as const).some((key) => p[key] !== undefined && (ownSign(p, key) ?? "<") !== "<")
-          ? ""
-          : "As much as the others need."
-        : !p.goal.most || (result.grown[p.id] ?? p.id) !== p.id
-          ? ""
-          : p.id in result.most
-            ? "As much as possible."
-            : `One ${copyWord(p, 1)}, because no count is set.`,
+    note =
+      standby || p.lock
+        ? ""
+        : !p.goal
+          ? (["limit", "clock"] as const).some((key) => p[key] !== undefined && (ownSign(p, key) ?? "<") !== "<")
+            ? ""
+            : "As much as the others need."
+          : !p.goal.most || (result.grown[p.id] ?? p.id) !== p.id
+            ? ""
+            : p.id in result.most
+              ? "As much as possible."
+              : `One ${copyWord(p, 1)}, because no count is set.`,
     set = p.goal && !p.goal.auto,
     /** The sign that a number for this item has, or would have. */
     signAs = (i: string) => {
@@ -4968,7 +5029,7 @@ function placeDetails(p: Place): Node[] {
           withUnit(
             numberInput(
               k ? `goal-${i}` : "goal",
-              i !== item || p.goal?.most ? undefined : p.goal?.rate,
+              p.lock ? (p.lock.goal?.item === i && isOwn(p, "goal") ? p.lock.goal.rate : undefined) : i !== item || p.goal?.most ? undefined : p.goal?.rate,
               (v) => {
                 // An empty field of another item changes nothing.
                 if (!v && i !== item) return;
@@ -5052,7 +5113,7 @@ function placeDetails(p: Place): Node[] {
         ];
       }),
     ),
-    settings: Node[] = [...(kind.length ? [el("div", { className: "fields" }, ...kind)] : [])],
+    settings: Node[] = kind.length ? [el("fieldset", { className: "fields", disabled: !!p.lock }, ...kind)] : [],
     // The output comes first, and then how it is made.
     amounts: Node[] = [el("div", { className: "fields" }, limit, ...(made.length ? [clock] : []))],
     short = result.short.find((q) => q.id === p.id),
@@ -5094,13 +5155,14 @@ function placeDetails(p: Place): Node[] {
       ...(most.goal === p.id
         ? [`${rateText(p.goal!.item, p.goal!.rate)} needs ${most.copies} ${copyWord(p, most.copies)}.`]
         : [button(sourceOf(byId(most.goal)).name, () => goTo(most.goal)), ` needs ${most.copies} ${copyWord(p, most.copies)} here.`]),
-      ...(made.length && most.speed <= top ? [" ", button(`Overclock to ${percent(faster)}`, () => change(() => (p.clock = faster)), { id: "overclock" })] : []),
+      ...(made.length && most.speed <= top && !p.lock ? [" ", button(`Overclock to ${percent(faster)}`, () => change(() => (p.clock = faster)), { id: "overclock" })] : []),
     );
   }
-  const badGoal = unmetAt(p.id, "goal"),
-    badClock = unmetAt(p.id, "clock");
+  const badGoal = unmetAt(p.id, "goal");
   if (goal && badGoal) showError(goal.querySelector("input")!, badGoal);
-  if (badClock) showError(clock.querySelector("input")!, badClock);
+  // What the machines show in the game. An output of the person that is lower is no fault.
+  if (efficiency !== undefined && !standby)
+    amounts.push(el("p", { id: "efficiency", className: unmetAt(p.id, "clock") ? "error" : "note" }, `Efficiency ${percent(efficiency)}. ${waits}`));
   const why = sizedBy(p),
     // An output and a count decide before all clock speeds.
     byClock = why && why.limit === undefined && !asksForSome(plan, why) && !fillsOf(why) && !makesAll(why),
@@ -5130,7 +5192,7 @@ function placeDetails(p: Place): Node[] {
                 : ` has a count of ${number(why.limit!)}.`,
         ]
       : ["."],
-    slow = p.clock !== undefined && !badClock && copies > 0 && speed < p.clock * 0.9995,
+    slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,
     // It makes less than the output that is set, and that is no error, because the others do not need more.
     less = !!goal && !standby && !short && !low && !badGoal && outputRun(p, s) !== undefined && !makesAll(p),
     full = p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995;
@@ -5149,7 +5211,7 @@ function placeDetails(p: Place): Node[] {
         { className: "note", id: "unused" },
         `Only ${percent(speed)} is needed`,
         ...(makesAll(p) ? [` for ${rateText(item, p.goal!.rate)}.`] : because),
-        ...(byClock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)
+        ...(byClock && !p.lock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)
           ? [
               button(`Use ${percent(p.clock!)} here instead`, () => change(() => (p.limit = copies)), {
                 id: "size-by",
@@ -5162,7 +5224,7 @@ function placeDetails(p: Place): Node[] {
   }
   // At least is not enough for the others.
   if (goal && !badGoal && ownSign(p, "goal") === ">" && amount > p.goal!.rate * 1.0005) goal.after(el("p", { className: "note all" }, `${rateText(item, amount)} is needed.`));
-  if (p.clock !== undefined && !badClock && signOf(p, "clock") === ">" && speed > p.clock * 1.0005) amounts.push(el("p", { className: "note" }, `${percent(speed)} is needed.`));
+  if (p.clock !== undefined && signOf(p, "clock") === ">" && speed > p.clock * 1.0005) amounts.push(el("p", { className: "note" }, `${percent(speed)} is needed.`));
   if (p.limit !== undefined && ownSign(p, "limit") && copies !== p.limit && !standby)
     amounts.push(el("p", { className: "note" }, `${copies < p.limit ? "Only " : ""}${number(copies)} ${copyWord(p, copies)} ${copies === 1 ? "is" : "are"} needed.`));
   if (speed > 1.00001) amounts.push(el("p", { className: "soft", id: "shards" }, counted(pieceShards(s.piece, speed) * copies, "Power Shard")));

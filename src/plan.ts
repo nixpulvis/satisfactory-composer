@@ -18,6 +18,7 @@ import {
   type Solution,
   type Stop,
 } from "satisfactory-engine/plan";
+import type { Own } from "./lock.ts";
 import { isEnough, maxBelt, mostOn } from "./belts.ts";
 import { asksOut, gatesIn, hasMost, hasRate, solverGates, timesThrough, type Gate } from "./gates.ts";
 import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
@@ -143,6 +144,8 @@ export interface Place {
   priorities?: Priorities;
   /** The outputs with a rule that the person chose in the details. The others follow from what is connected. */
   chosen?: Output[];
+  /** It is locked at the numbers that it had then, and these are the ones of the person, which come back (lock.ts). */
+  lock?: Own;
   /** What the person chose for the numbers here: at most, exactly or at least (signs.ts). */
   signs?: Partial<Record<Key, Sign>>;
 }
@@ -229,8 +232,12 @@ export const newId = (used: { id: string }[]) => {
 };
 
 export interface Result extends Solution {
-  /** The copies of each place, and their speed. */
-  copies: Record<string, { copies: number; speed: number }>;
+  /**
+   * The copies of each place, and their speed. With a clock speed that the person set exactly or at least, they can wait for a part of the time, as in
+   * the game: then efficiency is the part of the time that they work, why says what they wait for, rest is what has nowhere to go, and byOutput if that is
+   * only an output that the person set.
+   */
+  copies: Record<string, { copies: number; speed: number; efficiency?: number; why?: string; byOutput?: boolean; rest?: { item: string; rate: number } }>;
   power: number;
   machines: number;
   /** The machines of each place, with the power that they need, and the power that its generators make. */
@@ -377,23 +384,34 @@ export function work(whole: Plan, all: Sources): Result {
   const slow = new Map<string, Goal>(),
     /** How much the places do at least whose clock speed makes whole copies do more than what is needed. */
     raised = new Map<string, number>(),
+    /** The places at a clock speed of the person that have to wait, because an item that they make has nowhere to go, and how much they do with that. */
+    waiting = new Map<string, Waiting>(),
     /** The flows past the mergers and splitters are what the next solution needs. */
     solveIt = () => {
-      const r = solved(real, first, flat, slow, raised, stopped, blocked);
+      const r = solved(real, first, flat, slow, raised, waiting, stopped, blocked);
       if (!first.held.length) return r;
       const { flows } = flat;
       // What fills another container can bring a user its items on another way. A container keeps nothing for that.
-      if (first.fills.length) solved(real, first, flat, slow, raised, stopped, blocked, false);
-      return solved(real, pastStorage(flat.plan, sources, flows, flat.flows), flat, slow, raised, stopped, blocked);
+      if (first.fills.length) solved(real, first, flat, slow, raised, waiting, stopped, blocked, false);
+      return solved(real, pastStorage(flat.plan, sources, flows, flat.flows), flat, slow, raised, waiting, stopped, blocked);
     };
   let r = solveIt();
   // A machine that only a depot takes from makes no more than that uploads, and one for a sink in an outpost no more than comes in there, if the
   // person set no output. Where a depot gets its items on several ways, less on one of them leaves room on the others, thus it takes some turns.
-  for (let turn = 0, more = true; more && turn < 10; turn++) {
+  // What waits takes less too, thus what comes before it waits in the next turn.
+  for (let turn = 0, more = true; more && turn < 10 + waiting.size; turn++) {
     more = false;
     for (const p of real.places) {
+      const stuck = r.stuck[p.id];
+      if (stuck) {
+        const run = Math.max(0, r.runs[p.id] - stuck.part);
+        if (run < (waiting.get(p.id)?.run ?? Infinity) - 1e-6) {
+          waiting.set(p.id, { run, item: stuck.item });
+          more = true;
+        }
+      }
       // All of its copies work at the clock speed that the person set, thus a number of copies that only follows from that is known after the others.
-      if (p.clock !== undefined && !stopped.has(p.id) && signOf(p, "clock") !== "<" && (p.limit === undefined || signOf(p, "limit") !== "=")) {
+      if (p.clock !== undefined && !waiting.has(p.id) && !stopped.has(p.id) && signOf(p, "clock") !== "<" && (p.limit === undefined || signOf(p, "limit") !== "=")) {
         const s = sources.get(p.source),
           run = r.runs[p.id] ?? 0,
           least = s && run > 1e-6 ? r.copies[p.id].copies * Math.min(p.clock, topSpeed(s)) : 0;
@@ -426,6 +444,10 @@ export function work(whole: Plan, all: Sources): Result {
   }
   return r;
 }
+interface Waiting {
+  run: number;
+  item: string;
+}
 /** Solve a plan where the containers are only at the ends, and put what goes through them back. */
 function solved(
   real: Plan,
@@ -433,10 +455,11 @@ function solved(
   flat: Flat,
   slow: Map<string, Goal>,
   raised: Map<string, number>,
+  waiting: Map<string, Waiting>,
   off: Set<string>,
   blocked: Set<string>,
   filling = true,
-): Result & { over: ReturnType<typeof limitSinks>; least: Record<string, number> } {
+): Result & { over: ReturnType<typeof limitSinks>; least: Record<string, number>; stuck: Record<string, { part: number; item: string }> } {
   let { plan } = past;
   const sources = past.sources;
   const places = plan.places.filter((p) => sources.has(p.source)),
@@ -524,14 +547,15 @@ function solved(
       const sign = ownSign(p, "goal"),
         byOutput = sign && sign !== "<" && passes(p) ? outputOf(p)! : 0,
         copies = p.limit !== undefined && signOf(p, "limit") !== "<" ? p.limit : 0,
-        byClock = p.clock !== undefined && signOf(p, "clock") !== "<" ? Math.max(more, copies * usualClock(p)) : 0;
+        byClock = p.clock !== undefined && signOf(p, "clock") !== "<" ? Math.min(Math.max(more, copies * usualClock(p)), waiting.get(p.id)?.run ?? Infinity) : 0;
       return Math.max(byOutput, byClock);
     },
     least = Object.fromEntries(places.flatMap((p) => (leastOf(p) > 0 ? [[p.id, leastOf(p)]] : []))),
+    mostRun = (p: Place) => Math.min(count(p), output(p), waiting.get(p.id)?.run ?? Infinity),
     stops = places.map((p) => ({
       id: p.id,
       piece: pieceIn(sources.get(p.source)!),
-      limit: Math.min(count(p), output(p)) < Infinity ? Math.min(count(p), output(p)) : undefined,
+      limit: mostRun(p) < Infinity ? mostRun(p) : undefined,
       least: least[p.id],
       // What there is at least sets the size of the factory, as a limit does.
       size: off.has(p.id) ? undefined : Math.max(leastOf(p, 0), mostOf(p) === Infinity ? (p.limit ?? 0) * usualClock(p) : 0) || undefined,
@@ -713,6 +737,7 @@ function solved(
     s.flows[l.id] = 0;
   }
   // What goes out of an outpost is left over in the plan, or goes to a sink there.
+  const sent = new Map<string, number>();
   for (const l of extra.links) {
     const out = s.flows[l.id] ?? 0,
       gate = gates.find((g) => g.id === l.to)!;
@@ -724,7 +749,10 @@ function solved(
       plan.links.filter((q) => q.from === l.from && toSink(plan, sources, q) && leavesFrom(gate, q)),
     );
     for (const q of sinks) s.flows[q.id] = (s.flows[q.id] ?? 0) + out / sinks.length;
-    if (!sinks.length && out > 1e-6) s.spare[l.from][l.item] = (s.spare[l.from][l.item] ?? 0) + out;
+    if (!sinks.length && out > 1e-6) {
+      s.spare[l.from][l.item] = (s.spare[l.from][l.item] ?? 0) + out;
+      sent.set(`${l.from} ${l.item}`, (sent.get(`${l.from} ${l.item}`) ?? 0) + out);
+    }
     for (const q of sinks) if (out > 1e-6) s.runs[q.to] ||= 1;
   }
   // The solver gives all sinks the same. Those past the edge of an outpost get no more than its rate, beside what the machines there take. The rest goes
@@ -783,7 +811,32 @@ function solved(
         now = copiesOf(run, { clock: Math.min(usual, clock(p)) });
       return now.copies > have ? copiesOf(run, { clock: clock(p), have }) : now;
     },
-    copies = Object.fromEntries(places.map((p) => [p.id, copiesAt(p, s.runs[p.id])])),
+    /** At a clock speed that the person set, they all have that speed, and those that can't work all the time wait. */
+    atClock = (p: Place): Result["copies"][string] => {
+      const run = s.runs[p.id],
+        now = copiesAt(p, run);
+      if (p.clock === undefined || signOf(p, "clock") === "<" || off.has(p.id) || of(p.id).missing) return now;
+      const n = now.copies || (signOf(p, "limit") !== "<" && p.limit) || 0,
+        all = n * usualClock(p);
+      if (!n || run > all * 0.9995) return now;
+      const wait = waiting.get(p.id),
+        rest = wait && (all - wait.run) * rateOf(of(p.id), wait.item);
+      return {
+        copies: n,
+        speed: usualClock(p),
+        efficiency: run / all,
+        ...(rest && { rest: { item: wait.item, rate: rest } }),
+        ...(!rest && run > output(p) * 0.9995 && { byOutput: true }),
+        why: rest
+          ? `${number(rest)}${unit(wait.item)} of ${itemName(wait.item)} has nowhere to go.`
+          : run > output(p) * 0.9995
+            ? `Its output is ${number(p.goal!.rate)}${unit(p.goal!.item)}.`
+            : Object.values(of(p.id).piece.net).some((v) => v < 0)
+              ? "Not enough comes in."
+              : "Not all of it can go out.",
+      };
+    },
+    copies = Object.fromEntries(places.map((p) => [p.id, atClock(p)])),
     asked = new Map(all.map((q) => [q.id, q.goal?.rate ?? 0])),
     low = shortfalls(all, links, s, caps, mixes).map(({ id, by }): Short & { needs: Map<string, number> } => {
       const rate = asked.get(id)!;
@@ -794,7 +847,8 @@ function solved(
         gates: gates.filter((g) => by.some((q) => q.id === g.id)),
         stores: past.held.filter((h) => by.some((q) => q.id === h.id)),
         by: by
-          .filter((q) => places.some((p) => p.id === q.id))
+          // What waits says so itself.
+          .filter((q) => places.some((p) => p.id === q.id) && !waiting.has(q.id))
           .map((q) => {
             const p = places.find((o) => o.id === q.id)!;
             return {
@@ -837,9 +891,13 @@ function solved(
     machines = 0;
   for (const p of places) if (of(p.id).missing) problems.push({ place: p.id, text: `${of(p.id).name} needs its file. Add the .sbp file with this name.` });
   for (const p of places) {
-    const { copies: n, speed } = copies[p.id],
+    const { copies: n, speed, efficiency = 1 } = copies[p.id],
       { piece, name } = of(p.id);
-    load[p.id] = { power: n * piecePower(piece, speed), makes: n * speed * piece.production, machines: n * piece.machines.reduce((a, g) => a + g.count, 0) };
+    load[p.id] = {
+      power: n * piecePower(piece, speed) * efficiency,
+      makes: n * speed * efficiency * piece.production,
+      machines: n * piece.machines.reduce((a, g) => a + g.count, 0),
+    };
     power += load[p.id].power;
     machines += load[p.id].machines;
     if (p.goal && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
@@ -944,24 +1002,30 @@ function solved(
     },
     /** What a place has left that has a connection, but no place to go. */
     stuckAt = (p: Place) =>
-      Object.entries(s.spare[p.id] ?? {}).flatMap(([item, rate]) =>
-        rate > 0.01 && !leaves(p, item) && (blocked.has(`${p.id} ${item}`) || real.links.some((l) => l.from === p.id && l.item === item)) ? [{ item, rate }] : [],
-      ),
+      Object.entries(s.spare[p.id] ?? {}).flatMap(([item, all]) => {
+        const rate = all - (sent.get(`${p.id} ${item}`) ?? 0),
+          goesOut = leaves(p, item) || extra.caps.some((c) => gates.find((g) => g.id === c.id)!.out && c.rest?.some((q) => q.stop === p.id && q.item === item));
+        return rate > 0.01 && !goesOut && (blocked.has(`${p.id} ${item}`) || real.links.some((l) => l.from === p.id && l.item === item)) ? [{ item, rate }] : [];
+      }),
     nowhere = ({ item, rate }: { item: string; rate: number }) => `${number(rate)}${unit(item)} of ${itemName(item)} has nowhere to go.`;
+  const tooMuch: Record<string, { part: number; item: string }> = {};
   for (const p of places) {
-    const low = least[p.id];
+    const low = least[p.id],
+      { efficiency, byOutput, why } = copies[p.id];
+    if (efficiency !== undefined && !byOutput) miss(p.id, "clock", `The efficiency is only ${number(Math.round(efficiency * 1000) / 10)}%. ${why}`, of(p.id).name);
     if (!low) continue;
     const sign = ownSign(p, "goal"),
-      key = sign && sign !== "<" && passes(p) && outputOf(p)! > low - 1e-6 ? "goal" : "clock",
-      { copies: n, speed } = copies[p.id];
-    if (s.runs[p.id] < low * 0.9995)
-      miss(
-        p.id,
-        key,
-        `Only ${key === "goal" ? `${number(s.runs[p.id] * rateOf(of(p.id), p.goal!.item))}${unit(p.goal!.item)}` : `${number(Math.round((n ? speed : 0) * 1000) / 10)}%`} is possible.`,
-        of(p.id).name,
-      );
-    for (const q of stuckAt(p).slice(0, 1)) miss(p.id, key, nowhere(q), of(p.id).name);
+      left = stuckAt(p);
+    // An output is how much it makes, and a clock speed is how fast it works while it does not wait.
+    if (!(sign && sign !== "<" && passes(p) && outputOf(p)! > low - 1e-6)) {
+      for (const { item, rate } of left) {
+        const part = rate / rateOf(of(p.id), item);
+        if (part > (tooMuch[p.id]?.part ?? 0)) tooMuch[p.id] = { part, item };
+      }
+      continue;
+    }
+    if (s.runs[p.id] < low * 0.9995) miss(p.id, "goal", `Only ${number(s.runs[p.id] * rateOf(of(p.id), p.goal!.item))}${unit(p.goal!.item)} is possible.`, of(p.id).name);
+    for (const q of left.slice(0, 1)) miss(p.id, "goal", nowhere(q), of(p.id).name);
   }
   for (const g of gates) {
     if (!g.sign || g.sign === "<" || tight.some((q) => q.id === g.id)) continue;
@@ -1132,6 +1196,7 @@ function solved(
     ...s,
     over: [...unsent, ...kept],
     least,
+    stuck: tooMuch,
     unmet,
     full: flat.spread(whenFull(flat.plan, sources, flat.flows)),
     copies,
@@ -1251,7 +1316,7 @@ export function rateAt(plan: Plan, p: Place, s: Source, port: Port, { copies, fl
     same = s.piece.ports.filter((q) => q.out === port.out && itemAt(plan, p, s, q) === item),
     used = same.filter((q) => linksAt(plan, p, q).length);
   if (!item || (used.length && !links.length)) return 0;
-  const all = Math.abs(s.piece.net[item] ?? 0) * copies[p.id].copies * copies[p.id].speed;
+  const all = Math.abs(s.piece.net[item] ?? 0) * copies[p.id].copies * copies[p.id].speed * (copies[p.id].efficiency ?? 1);
   return Math.max(
     all / (used.length || same.length),
     links.reduce((sum, l) => sum + (flows[l.id] ?? 0), 0),
@@ -1298,15 +1363,19 @@ export const feedsOthers = (plan: Plan, sources: Sources, id: string) => {
 };
 /** A rate of a sink or a storage goes away with its connection. One that had none yet, such as that of a copy, stays. before has the old connections. */
 export function dropRates(plan: Plan, before: Joint[]) {
-  const old = { links: before };
+  const old = { links: before },
+    drop = (own: Pick<Place, "points" | "asks" | "fills">, p: Place) => {
+      if (own.points && before.some((l) => l.to === p.id) && !plan.links.some((l) => l.to === p.id)) delete own.points;
+      for (const key of ["asks", "fills"] as const) {
+        const byHand = key === "asks",
+          some = Object.entries(own[key] ?? {}).filter(([i]) => isJoined(plan, p, i, byHand) || !isJoined(old, p, i, byHand));
+        if (some.length) own[key] = Object.fromEntries(some);
+        else delete own[key];
+      }
+    };
   for (const p of plan.places) {
-    if (p.points && before.some((l) => l.to === p.id) && !plan.links.some((l) => l.to === p.id)) delete p.points;
-    for (const key of ["asks", "fills"] as const) {
-      const byHand = key === "asks",
-        some = Object.entries(p[key] ?? {}).filter(([i]) => isJoined(plan, p, i, byHand) || !isJoined(old, p, i, byHand));
-      if (some.length) p[key] = Object.fromEntries(some);
-      else delete p[key];
-    }
+    drop(p, p);
+    if (p.lock) drop(p.lock, p);
   }
 }
 /** What waits at the input of an outpost goes to what takes the item from that input. */

@@ -250,6 +250,17 @@ const signsPlan = {
   ],
   links: ["smelter", "container"].map((to) => ({ id: to, from: "mine", fromPort: "", to, toPort: "", item: "Desc_OreCopper" })),
 };
+/** A smelter for plates, and for rods that are on standby. */
+const lockPlan = {
+  composer: 1,
+  drawn: true,
+  places: [
+    { id: "smelter", source: machineKey("Recipe_IngotIron"), x: 0, y: 0, z: 0, turn: 0, node: [0, 0], clock: 1 },
+    { id: "plates", source: machineKey("Recipe_IronPlate"), x: 60, y: 0, z: 0, turn: 0, node: [330, 0], goal: { item: "Desc_IronPlate", rate: 50 } },
+    { id: "rods", source: machineKey("Recipe_IronRod"), x: 60, y: 0, z: 60, turn: 0, node: [330, 230], limit: 3, standby: true },
+  ],
+  links: ["plates", "rods"].map((to) => ({ id: to, from: "smelter", fromPort: "", to, toPort: "", item: "Desc_IronIngot" })),
+};
 /** Two smelters whose ingots wait: those of iron at the input of an outpost, and those of copper at an outpost in it, whose container takes them from its input already. */
 const waitingPlan = {
   composer: 1,
@@ -343,8 +354,8 @@ await Promise.all([
     await half(page, "Plan");
     const tops = await page.locator(".actions button").evaluateAll((l) => l.map((b) => b.offsetTop));
     check(
-      `details: the buttons are in two lines of two, with the last one below: ${tops}`,
-      tops.length === 5 && tops[0] === tops[1] && tops[2] === tops[3] && tops[1] < tops[2] && tops[3] < tops[4],
+      `details: the buttons are in three lines of two: ${tops}`,
+      tops.length === 6 && tops[0] === tops[1] && tops[2] === tops[3] && tops[4] === tops[5] && tops[1] < tops[2] && tops[3] < tops[4],
     );
     check("details: tell the machines and the power", (await sizeOf(page)) === "9 at 92.6%" && /54 machines, 158\.4 MW/.test(await text("#chosen")));
     // The keys on the buttons.
@@ -2022,6 +2033,40 @@ await Promise.all([
     await page.keyboard.press("s");
     check("waiting: and it runs again after it", (await foot("Smelter: Iron Ingot")) === made);
   }),
+  visit("lock", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(lockPlan))}` }, async (page) => {
+    const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
+      foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " ").trim(),
+      press = async (name, key) => {
+        await card(name).locator(".name").click();
+        await page.keyboard.press(key);
+      },
+      green = (name) => card(name).locator(".foot .set").count();
+    await page.waitForSelector(".card");
+    check("lock: the clock speed is the one of the person", (await foot("Smelter")) === "3 × at 83.3% of 100%" && (await green("Smelter")) === 1);
+    await press("Smelter", "l");
+    check("lock: the numbers stay, but they are not green", (await foot("Smelter")) === "3 × at 83.3%" && !(await green("Smelter")));
+    await card("Smelter").locator(".name").click({ button: "right" });
+    check("lock: nothing can change", (await page.locator("#goal, #limit, #clock, #recipe").evaluateAll((l) => l.length === 4 && l.every((e) => e.matches(":disabled")))) === true);
+    check(
+      "lock: the fields show the numbers",
+      (await page.locator("#limit").getAttribute("placeholder")) === "3" && (await page.locator("#clock").getAttribute("placeholder")) === "83.3",
+    );
+    await press("Plate", "s");
+    await press("Rod", "s");
+    check(`lock: it waits: ${await foot("Smelter")}`, (await foot("Smelter")).endsWith("at 83.3% 60% efficiency") && (await foot("Rod")).startsWith("3 ×"));
+    await placed(page);
+    await page.reload();
+    await page.waitForSelector(".card .padlock");
+    await press("Smelter", "l");
+    check("lock: the number of the person is back", (await foot("Smelter")) === "2 × at 75% of 100%" && !(await page.locator(".padlock").count()));
+    // What is on standby has no numbers to lock.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("l");
+    check("lock: all that works", (await page.locator(".card .padlock").count()) === 2);
+    await page.keyboard.press("l");
+    check("lock: and back", !(await page.locator(".card .padlock").count()) && (await green("Smelter")) === 1);
+  }),
   visit("signs", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(signsPlan))}` }, async (page) => {
     const { saved } = toolsOf(page),
       card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
@@ -2043,7 +2088,8 @@ await Promise.all([
     await page.fill("#ask-Desc_OreCopper", "15");
     await page.press("#ask-Desc_OreCopper", "Enter");
     await open("Copper Ore Mine");
-    check("signs: the field says what has no place", /75\/min of Copper Ore has nowhere to go/.test(await page.locator("#details .error").innerText()));
+    check("signs: the field says what has no place", /75\/min of Copper Ore has nowhere to go/.test(await page.locator("#efficiency.error").innerText()));
+    check("signs: the card shows the efficiency", /\b37\.5% efficiency$/.test(await foot("Copper Ore Mine")));
     await open("Storage Container");
     await sign("ask-Desc_OreCopper").selectOption(">");
     check("signs: at least takes the rest", (await foot("Storage Container")) === "90/min" && /left over, it is 90\/min/.test(await page.locator("#details").innerText()));

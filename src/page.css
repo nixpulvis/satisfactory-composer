@@ -1643,6 +1643,31 @@ input[aria-invalid="true"] {
 .unit > .sign.unset {
   color: var(--soft);
 }
+/* A lock. The numbers of it are not green, because the person did not set them. */
+.padlock {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.12em;
+  fill: none;
+  stroke: #ffc94d;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.card.locked .name {
+  position: relative;
+  padding-inline-end: 36px;
+}
+.name .padlock {
+  position: absolute;
+  inset: 11px 12px auto auto;
+}
+fieldset.fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 /* The list of the browser, which fits on each screen, below our own sign. */
 .sign select {
   position: absolute;
