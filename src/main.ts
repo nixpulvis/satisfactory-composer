@@ -2,9 +2,9 @@
 import * as THREE from "three";
 import "satisfactory-engine/viewer.css";
 import { LAYERS, fromDrop, fromInput, kindOf, type Added } from "satisfactory-engine/blueprint";
-import { Belt, Building, Hypertube, Lift, Line, Machine, Pipe, PowerLine, type Factory } from "satisfactory-engine/factory";
+import { Belt, Building, Hypertube, Lift, Line, Machine, Pipe, Plan as SharedPlan, PowerLine, type Factory, type PlanFile } from "satisfactory-engine/factory";
 import { MATERIALS, Model, beltParts, cssColor, box, Viewer, frame, merge, repeat, groupAt, type PortLine, type Vec3 } from "satisfactory-engine/model";
-import { Item, Phase, hasPlan, linkTo, planIn } from "satisfactory-engine/plan";
+import { Item, Phase } from "satisfactory-engine/plan";
 import { RECIPES, pieceOf, type Port } from "./keyed";
 import { createBackground } from "./background";
 import { closeChooser, openChooser, type Choice, type Facts } from "./chooser";
@@ -54,7 +54,7 @@ import {
 } from "./outposts";
 import { gatesIn, setRate } from "./gates";
 import { INSIDE, insideOf, type Inside } from "./inside";
-import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } from "./loaders";
+import { PickedFiles, PlanFiles, sameName, type BlueprintLoader } from "./loaders";
 import { mixable, withShare } from "./mix";
 import { mendParts, readPlan } from "./mend";
 import { MINERS, RAW, groundOf, inWells, mineKey, mineName, mineOf, mineShape, mineSource, purities, wellKey, type Mine } from "./mines";
@@ -278,7 +278,7 @@ const sources = new Map<string, Source>(),
   /** The last layouts by their key, for Undo and for changes that move nothing. */
   answers = new Map<string, Answer>(),
   /** The files that a person added, to save them with the plan. */
-  files = new Map<string, OwnFile>();
+  files = new Map<string, PlanFile>();
 /** Another file with the same name came in. What the page knows about the old one does not count for it. */
 let edition = 0;
 const addSource = (key: string, name: string, file: Factory, built?: number) => {
@@ -328,7 +328,7 @@ async function bring(loader: BlueprintLoader, keysFor: (name: string) => string[
 }
 const fileKey = (name: string) => "file:" + name;
 /** The files in a plan. Another plan can have another file with the same name. */
-async function bringFrom(list: OwnFile[]) {
+async function bringFrom(list: PlanFile[]) {
   const news = list.filter((f) => {
       const old = files.get(fileKey(f.name));
       return old?.main !== f.main || old.config !== f.config;
@@ -780,10 +780,10 @@ const filesFor = (places: Place[]) => {
   const used = new Set(places.map((p) => baseOf(p.source)));
   return [...files].filter(([k]) => used.has(k)).map(([, f]) => f);
 };
-/** The plan as text. Without the files, it has the blueprints of the person only by their names. */
-const toFile = (withFiles = true) => JSON.stringify({ composer: 1, ...plan, ...(withFiles && { files: filesFor(plan.places) }) });
+/** The plan with its name and the files of the person, for a file or a link. */
+const shared = (): SharedPlan<Plan & { files: PlanFile[] }> => new SharedPlan({ name: tabs.name(), data: { ...plan, files: filesFor(plan.places) } });
 /** Get the blueprints, the machines and the mines that some places need. This gives the places that have theirs. old is the plan that they come to. */
-async function withSources({ places, links, files: own = [] }: Pick<Plan, "places" | "links"> & { files?: OwnFile[] }, ...old: Plan[]) {
+async function withSources({ places, links, files: own = [] }: Pick<Plan, "places" | "links"> & { files?: PlanFile[] }, ...old: Plan[]) {
   await loadExample();
   fail((await bringFrom(own)).join(" "));
   putMissing({ places, links }, ...old);
@@ -826,7 +826,7 @@ async function fromFile(text: string) {
 /** All that belongs to one plan while another one shows. */
 interface Visit {
   plan: Plan;
-  files: [string, OwnFile][];
+  files: [string, PlanFile][];
   past: string[];
   next: string[];
   open?: string;
@@ -837,7 +837,7 @@ interface Visit {
 }
 const isEmpty = () => !plan.places.length && !plan.outposts?.length,
   tabs = createTabs<Visit>($("plans"), KEY, {
-    text: () => toFile(),
+    text: () => shared().write(),
     empty: () => isEmpty(),
     emptyText(text) {
       try {
@@ -896,7 +896,7 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
 /** What is in the clipboard, as text. Thus it also goes to another plan, and to another window. */
 interface Copied extends Clip {
   composer: 1;
-  files: OwnFile[];
+  files: PlanFile[];
   /** The plan and the outpost that it is from. */
   from: string;
 }
@@ -5388,7 +5388,7 @@ $<HTMLInputElement>("fixed").onchange = (e) =>
     else delete o.fixed;
   });
 function savePlan(withFiles = true) {
-  const a = el("a", { href: URL.createObjectURL(new Blob([toFile(withFiles)], { type: "application/json" })), download: `${tabs.name()}.json` });
+  const a = el("a", { href: URL.createObjectURL(new Blob([shared().write({ files: withFiles })], { type: "application/json" })), download: `${tabs.name()}.json` });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -5407,7 +5407,7 @@ $("share").onclick = () =>
     async function make() {
       const n = ++last;
       copy.disabled = true;
-      const url = await linkTo(location.href, { name: tabs.name(), text: toFile(include.checked) });
+      const url = await shared().linkTo(location.href, { files: include.checked });
       if (n !== last) return;
       link.value = url;
       copy.disabled = false;
@@ -5472,13 +5472,13 @@ async function openShared(name: string, text: string) {
 }
 /** Open the plan of a link. The address loses it, so that the page does not open it again when it loads again. */
 async function openLink() {
-  const { hash } = location;
-  if (!hasPlan(hash)) return;
+  const { href } = location;
+  if (!SharedPlan.isLink(href)) return;
   history.replaceState(null, "", location.pathname + location.search);
   const bad = "This link has no plan that Composer can read. A part of it can be missing. Ask for it again, or for the plan as a file.";
   try {
-    const { name, text } = await planIn(hash);
-    if (!(await openShared(name, text))) fail(bad);
+    const link = await SharedPlan.fromLink(href);
+    if (!(await openShared(link.name, link.write()))) fail(bad);
   } catch (e) {
     console.error(e);
     fail(bad);

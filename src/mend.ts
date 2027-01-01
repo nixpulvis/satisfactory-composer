@@ -1,6 +1,5 @@
 // Makes a plan from outside safe to use. A link or a file can be damaged, or somebody changed it by hand, and one bad number must not stop the page.
-import { Belt as ConveyorBelt } from "satisfactory-engine/factory";
-import type { OwnFile } from "./loaders.ts";
+import { Belt as ConveyorBelt, Plan as SharedPlan, type PlanData, type PlanFile } from "satisfactory-engine/factory";
 import { isElevator, neededOf } from "./elevator.ts";
 import { DEPOT, STACK, STORAGE, UPLOADS, passesOn, sunkAt } from "./sinks.ts";
 import { HUES, SPREAD } from "./outposts.ts";
@@ -80,7 +79,7 @@ const mendOutpost = ({ node, in: up, drawn, standby, id, name, spread, fixed, re
     ...(HUES[hue as number] !== undefined && { hue }),
   }) as Outpost;
 
-type Parts = Pick<Plan, "places" | "links" | "belts"> & { outposts: Outpost[]; files: OwnFile[] };
+type Parts = Pick<Plan, "places" | "links" | "belts"> & { outposts: Outpost[]; files: PlanFile[] };
 /** The parts of a plan, without what the page can't use. */
 export function mendParts(data: Partial<Record<keyof Parts, unknown>>): Parts {
   const ids = new Set<unknown>(),
@@ -107,7 +106,7 @@ export function mendParts(data: Partial<Record<keyof Parts, unknown>>): Parts {
     outposts: listOf(data.outposts)
       .filter((o) => isNew(o))
       .map(mendOutpost),
-    files: listOf(data.files).filter((f) => typeof f.name === "string" && typeof f.main === "string" && ["string", "undefined"].includes(typeof f.config)) as unknown as OwnFile[],
+    files: listOf(data.files).filter((f) => typeof f.name === "string" && typeof f.main === "string" && ["string", "undefined"].includes(typeof f.config)) as unknown as PlanFile[],
   };
 }
 
@@ -135,9 +134,7 @@ function splitStacks({ places, links }: Parts) {
 /** The plan in some text. It throws if the text is not a plan. */
 export function readPlan(text: string): Plan & Parts {
   // Older plans have another name for the example.
-  const data = JSON.parse(text.replaceAll('"guide:', '"example:'));
-  // Older plans have the first name of Composer.
-  if (!isRecord(data) || (data.composer ?? data.planner) !== 1 || !Array.isArray(data.places) || !Array.isArray(data.links)) throw new Error("not a plan");
+  const { data } = SharedPlan.read<PlanData & Record<string, unknown>>(text.replaceAll('"guide:', '"example:'));
   const parts = mendParts(data);
   // A plan can be empty, but not all of it bad.
   if (data.places.length && !parts.places.length) throw new Error("not a plan");

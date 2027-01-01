@@ -28,8 +28,6 @@ const same = (a, b, text) => check(JSON.stringify(a) === JSON.stringify(b), `${t
     same(sorted(plan[k]), sorted(v), `a good plan keeps its ${k}`);
   }
 }
-// Older plans have the first name of Composer.
-same(readPlan(JSON.stringify({ planner: 1, places: [place("a")], links: [] })).places.length, 1, "a plan with the old name");
 // In older plans, all outposts have the step of the factory.
 for (const spread of [undefined, 4]) same(readPlan(text({ places: [], outposts: [{ id: "o", name: "O" }], spread })).outposts[0].spread, spread ?? 2, "the step of an old outpost");
 // Bad values go, and the rest stays.

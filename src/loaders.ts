@@ -1,19 +1,13 @@
 // The ways that blueprint files come into the page. Each one is a loader, and the page does the same with what any of them brings.
 import { BlueprintError, type Added } from "satisfactory-engine/blueprint";
-import { Factory } from "satisfactory-engine/factory";
+import { Factory, type PlanFile } from "satisfactory-engine/factory";
 
-/** A blueprint file as text, as a plan has it. */
-export interface OwnFile {
-  name: string;
-  main: string;
-  config?: string;
-}
 export interface Loaded {
-  blueprints: { file: OwnFile; factory: Factory }[];
+  blueprints: { file: PlanFile; factory: Factory }[];
   /** What the page could not read, for the person. */
   problems: string[];
   /** The files with these problems. */
-  bad: OwnFile[];
+  bad: PlanFile[];
 }
 export interface BlueprintLoader {
   load(): Promise<Loaded>;
@@ -27,7 +21,7 @@ const toText = (b: ArrayBuffer) => {
   toBuffer = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
 
 /** Read all files, and go on after one that is not a blueprint. */
-function readAll(files: OwnFile[]): Loaded {
+function readAll(files: PlanFile[]): Loaded {
   const all: Loaded = { blueprints: [], problems: [], bad: [] };
   for (const file of files)
     try {
@@ -43,8 +37,8 @@ function readAll(files: OwnFile[]): Loaded {
 
 /** The files that a plan has in it. */
 export class PlanFiles implements BlueprintLoader {
-  private readonly files: OwnFile[];
-  constructor(files: OwnFile[]) {
+  private readonly files: PlanFile[];
+  constructor(files: PlanFile[]) {
     this.files = files;
   }
   async load() {
@@ -64,7 +58,7 @@ export class PickedFiles implements BlueprintLoader {
       files = await Promise.all(
         this.added
           .filter((a) => /\.sbp$/i.test(a.path))
-          .map(async ({ path, file }): Promise<OwnFile> => {
+          .map(async ({ path, file }): Promise<PlanFile> => {
             const config = await configs.get(stem(path))?.arrayBuffer();
             return { name: stem(path).split("/").at(-1)!, main: toText(await file.arrayBuffer()), ...(config && { config: toText(config) }) };
           }),

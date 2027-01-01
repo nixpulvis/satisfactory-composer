@@ -4,8 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Factory } from "satisfactory-engine/factory";
-import { linkTo } from "satisfactory-engine/plan";
+import { Factory, Plan } from "satisfactory-engine/factory";
 import { folder, launch, open } from "./browser.mjs";
 import { machineKey, usualRecipe } from "../src/machines.ts";
 import { mineKey } from "../src/mines.ts";
@@ -4043,7 +4042,7 @@ await Promise.all([
       place = (id, source, x, z) => ({ id, source, x, y: 0, z, turn: 0 }),
       link = (id, to, item) => ({ id, from: "box", fromPort: "", to, toPort: "", item }),
       places = [place("box", "storage", 0, 16), place("a", "depot", 40, 0), place("b", "depot", 40, 32)],
-      plan = { planner: 1, manual: true, places, links: [link("1", "a", "Desc_IronIngot"), link("2", "b", "Desc_CopperIngot")] };
+      plan = { composer: 1, manual: true, places, links: [link("1", "a", "Desc_IronIngot"), link("2", "b", "Desc_CopperIngot")] };
     await page
       .locator("input[type=file]")
       .first()
@@ -4606,8 +4605,9 @@ await Promise.all([
     await placed(page);
     check("power: an own file keeps its fuel", /Rocket Fuel 4.17 m³/.test(await text(card("My Plant"))));
     // A plan with only the name of the file, and the file after that.
-    const bare = JSON.stringify({ ...JSON.parse(await mine()), files: [] }).replaceAll("file:My Plant", "file:Other Plant");
-    await page.goto(await linkTo("http://site.test/", { name: "Bare", text: bare }));
+    const bare = Plan.read((await mine()).replaceAll("file:My Plant", "file:Other Plant"));
+    bare.name = "Bare";
+    await page.goto(await bare.linkTo("http://site.test/", { files: false }));
     await page.waitForSelector("text=Add 1 blueprint file");
     check("power: asks for the file by its name, without the fuel", (await page.locator("#lacking").innerText()) === "Other Plant");
     await page.setInputFiles("#file", { name: "Other Plant.sbp", mimeType: "application/octet-stream", buffer: fs.readFileSync(fixture("My Plant.sbp")) });
@@ -4929,7 +4929,6 @@ await Promise.all([
     });
     // Somebody changed the plan by hand, or a program damaged it. The page shows what it can.
     const damaged = {
-      composer: 1,
       manual: true,
       places: [
         { id: "a", source: "example:iron-ingot", x: 0, y: 0, z: 0, turn: 0, clock: 0, stack: { rows: -1, floors: null } },
@@ -4940,7 +4939,7 @@ await Promise.all([
       links: [null, { id: "l", from: "a", to: "b", item: "Desc_IronIngot" }],
       files: [{ name: "<img src=x onerror=alert(1)>", main: "%%%" }],
     };
-    await other(await linkTo("http://site.test/", { name: "<img src=x>", text: JSON.stringify(damaged) }), async (page, { saved }) => {
+    await other(await new Plan({ name: "<img src=x>", data: damaged }).linkTo("http://site.test/"), async (page, { saved }) => {
       await page.waitForSelector("#lacking");
       await page.locator("dialog button", { hasText: "Later" }).click();
       check("share: a damaged plan shows what is good in it", (await cards(page)) === 3 && (await drawsModel(page)));

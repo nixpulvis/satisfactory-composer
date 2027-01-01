@@ -574,7 +574,7 @@ const COPPER = "Desc_CopperIngot",
 }
 // Older plans have both as one place.
 {
-  const old = { planner: 1, places: [{ id: "m", source: INGOT, x: 0, y: 0, z: 0, turn: 0 }, { id: "s", source: STACK, x: 0, y: 0, z: 40, turn: 0 }], links: [{ id: "a", from: "m", fromPort: "", to: "s", toPort: "", item: INGOT }] }, // prettier-ignore
+  const old = { composer: 1, places: [{ id: "m", source: INGOT, x: 0, y: 0, z: 0, turn: 0 }, { id: "s", source: STACK, x: 0, y: 0, z: 40, turn: 0 }], links: [{ id: "a", from: "m", fromPort: "", to: "s", toPort: "", item: INGOT }] }, // prettier-ignore
     now = readPlan(JSON.stringify(old));
   check(now.places.map((p) => p.source).join() === [INGOT, STORAGE, DEPOT].join() && now.links.length === 2 && stacked(now).size === 1, "an older plan gets a depot of its own");
 }
