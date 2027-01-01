@@ -325,8 +325,8 @@ await Promise.all([
     await half(page, "Plan");
     const tops = await page.locator(".actions button").evaluateAll((l) => l.map((b) => b.offsetTop));
     check(
-      `details: the buttons are in two lines of two, with the last one below: ${tops}`,
-      tops.length === 5 && tops[0] === tops[1] && tops[2] === tops[3] && tops[1] < tops[2] && tops[3] < tops[4],
+      `details: the buttons are in three lines of two: ${tops}`,
+      tops.length === 6 && [0, 2, 4].every((i) => tops[i] === tops[i + 1]) && tops[1] < tops[2] && tops[3] < tops[4],
     );
     check("details: tell the machines and the power", (await sizeOf(page)) === "9 at 92.6%" && /54 machines, 158\.4 MW/.test(await text("#chosen")));
     // The keys on the buttons.
@@ -356,7 +356,17 @@ await Promise.all([
     check("paste: a copy adds nothing", (await count()) === 11 && /Copied/.test(await text("#hint")));
     await page.keyboard.press("ControlOrMeta+v");
     check("paste: Ctrl+V adds the copy", (await reach(12)) && (await count()) === 12 && /Rotor Assembler/.test(await text("#chosen h2")));
+    await page.keyboard.press("ControlOrMeta+x");
+    check("cut: Ctrl+X removes it", (await reach(11)) && (await count()) === 11 && /^Cut/.test(await text("#hint")));
+    await page.keyboard.press("ControlOrMeta+v");
+    check("cut: and Ctrl+V brings it back", (await reach(12)) && /Rotor Assembler/.test(await text("#chosen h2")));
+    await page.click("#more");
+    await page.click("#cut");
+    check("cut: the button does the same", (await reach(11)) && /^Cut/.test(await text("#hint")));
     await page.click("#undo");
+    check("cut: Undo brings it back", await reach(12));
+    for (let i = 0; i < 3; i++) await page.click("#undo");
+    check("cut: and all is as before", await reach(11));
     // Two that are connected, with the button, into another plan.
     await press("Coal Mine");
     await page.locator(".card .name", { hasText: "Steel Ingot Foundry" }).click({ modifiers: ["Shift"] });
@@ -862,9 +872,11 @@ await Promise.all([
     await outposts.locator(".name").click();
     await copyHere(page);
     await shut();
-    const copy = page.locator(".card.outpost", { hasText: "copy" });
     await spaced();
     plan = await saved();
+    const [first, second] = plan.outposts,
+      copy = page.locator(`.card.outpost[data-id="${second.id}"]`);
+    check(`inputs: a copy has the same name: ${second.name}`, second.name === first.name);
     check(
       `inputs: a copy has an input for any item: ${await copy.innerText()}`,
       plan.links.length === 2 &&
@@ -886,7 +898,7 @@ await Promise.all([
     const plates = card("Rotor Assembler");
     await drop(dot(plates, "out", "Rotor"), copy);
     await page.click("#undo");
-    const original = page.locator(".card.outpost").filter({ hasNotText: "copy" });
+    const original = page.locator(`.card.outpost[data-id="${first.id}"]`);
     await drop(dot(plates, "out", "Rotor"), original);
     plan = await saved();
     check("inputs: a drag onto the outpost makes a new input", plan.places.some((p) => p.brings?.Desc_Rotor) && /Rotor/.test(await original.innerText()));
@@ -2576,6 +2588,26 @@ await Promise.all([
         await page.evaluate(() => window.release());
         await page.waitForFunction(() => JSON.parse(localStorage["satisfactory-composer"]).manual, undefined, { timeout: 60000 });
         await page.click("#undo");
+        // A copy does not wait for the belts of the one before.
+        await placed(page);
+        await page.evaluate(() => (window.held = []));
+        const cards = await page.locator(".card").count();
+        await page.locator(".card .name", { hasText: "Stator Assembler" }).first().click();
+        for (const n of [1, 2, 3]) {
+          await copyHere(page);
+          await page.waitForFunction((n) => document.querySelectorAll(".card").length === n, cards + n, { timeout: 10000 });
+        }
+        // Nor does a turn.
+        const turnNow = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.at(-1).turn),
+          turn = await turnNow();
+        await page.keyboard.press("r");
+        await page.keyboard.press("r");
+        check("busy: Rotate does not wait for the belts", (await turnNow()) === (turn + 2) % 4);
+        check("busy: copies do not wait for the belts", (await page.locator("#model").getAttribute("aria-busy")) === "true");
+        await page.evaluate(() => window.release());
+        await placed(page);
+        check("busy: the copies stand in nothing else", !(await page.locator(".card.warned").count()));
+        for (let i = 0; i < 5; i++) await page.click("#undo");
       }
       await placed(page);
       check(`${what}: the sign goes away`, !(await page.locator("#working").isVisible()));

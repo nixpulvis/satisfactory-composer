@@ -68,6 +68,7 @@ check([outer, inner, other].map((o) => o.spread).join() === "1,1,1", "a new outp
   // One that comes from the clipboard has its own settings.
   a.fixed = true;
   const [d] = paste(p, copyOf(p, [b.id]), a.id, () => "x");
+  check(d.name === b.name, `a copy of ${b.name} has the name ${d.name}`);
   check(d.in === a.id && !d.fixed && d.spread === 0, "a pasted outpost gets the settings of where it comes to");
   check([p, a, b].map((o) => o.spread).join() === "3,4,0", `a new outpost has not the step of the outpost around it, but ${b.spread}`);
 }
