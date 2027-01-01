@@ -1563,7 +1563,11 @@ export function usualSign(plan: Plan, sources: Sources, q: Place | Outpost, key:
   const [way, item] = key.split(/ (.*)/),
     own = plan.links.filter((l) => timesThrough(plan, { outpost: q.id, item, out: way === "out" }, l));
   if (way === "out") return own.every((l) => toSink(plan, sources, l)) ? "=" : "<";
-  return plan.places.some((p) => p.in && broughtIn(plan, p, q.id)[item]) ? "=" : "<";
+  // Without a rate, it is what one would mean.
+  const at = q.rates?.in?.[item]
+    ? plan
+    : { ...plan, outposts: plan.outposts!.map((o) => (o.id === q.id ? { ...o, rates: { ...o.rates, in: { ...o.rates?.in, [item]: Infinity } } } : o)) };
+  return plan.places.some((p) => p.in && broughtIn(at, p, q.id)[item]) ? "=" : "<";
 }
 /** If a connection goes to a storage, also past mergers and splitters. One of these that leads nowhere keeps the item back, as a storage does. */
 const toStorage = (plan: Plan, l: Pick<Joint, "to" | "item">, seen: string[] = []): boolean => {

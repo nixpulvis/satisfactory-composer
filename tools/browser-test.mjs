@@ -1976,7 +1976,7 @@ await Promise.all([
       foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " ");
     await placed(page);
     await open("Copper Ore Mine");
-    check("signs: an empty field has none", !(await page.locator(".unit:has(#goal) .sign").count()) && (await sign("limit").count()) === 1);
+    check("signs: an empty field has the one that its number would have", (await sign("goal").inputValue()) === "=" && (await sign("limit").inputValue()) === "=");
     check("signs: a clock speed is at most", (await sign("clock").inputValue()) === "<" && (await foot("Storage Container")).startsWith("Nothing"));
     await sign("clock").selectOption("=");
     check(
@@ -2006,12 +2006,18 @@ await Promise.all([
       `signs: a key changes it: ${JSON.stringify(now)}`,
       now.asks.Desc_OreCopper === 90 && now.signs["asks Desc_OreCopper"] === "=" && (await page.inputValue("#ask-Desc_OreCopper")) === "90",
     );
-    // The sign goes with its number.
+    // The sign stays for the next number, and does nothing until then. It can also come before the number.
+    const mine = async () => (await saved()).places.find((p) => p.id === "mine");
     await open("Copper Ore Mine");
     await page.fill("#clock", "");
     await page.press("#clock", "Enter");
     await placed(page);
-    check("signs: a removed number has none", !JSON.stringify((await saved()).places.find((p) => p.id === "mine")).includes("signs"));
+    check("signs: an empty field keeps its sign", (await mine()).clock === undefined && (await sign("clock").inputValue()) === "=" && !/=/.test(await foot("Copper Ore Mine")));
+    await sign("goal").selectOption(">");
+    await page.fill("#goal", "45");
+    await page.press("#goal", "Enter");
+    await placed(page);
+    check(`signs: a sign before its number: ${JSON.stringify(await mine())}`, (await mine()).signs.goal === ">" && (await mine()).goal.rate === 45);
   }),
   // Only Reflow and Arrange put things in order. Nobody moved anything here, and still all of it stays.
   visit("stays", "", {}, async (page) => {

@@ -1639,6 +1639,10 @@ input[aria-invalid="true"] {
   color: var(--set);
   pointer-events: auto;
 }
+/* Without a number, it says what one would mean. */
+.unit > .sign.unset {
+  color: var(--soft);
+}
 /* The list of the browser, which fits on each screen, below our own sign. */
 .sign select {
   position: absolute;
