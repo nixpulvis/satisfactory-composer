@@ -27,6 +27,7 @@ import { HANDFUL, pastStorage, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
 import {
   DEPOT_NAME,
+  asksForSome,
   asksOf,
   withBroughtIn,
   isJunction,
@@ -45,9 +46,10 @@ import {
   PRIORITY,
   SMART,
 } from "./sinks.ts";
-import { firstRule, OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
+import { disconnect, firstRule, OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
 import { pipesFor } from "./wells.ts";
 import { limitDepots } from "./uploads.ts";
+import { elevatorKey, isElevator, itemsOf, neededOf, phaseOf } from "./elevator.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
@@ -116,6 +118,8 @@ export interface Place {
   mix?: Record<string, Record<string, number>>;
   /** Only for a sink: how many points it asks for in a minute (asksOf in sinks.ts). */
   points?: number;
+  /** Only for a Space Elevator: in how many minutes its phase must be complete (asksOf in sinks.ts). */
+  minutes?: number;
   /** Only for a Smart Splitter: what each output lets through. */
   rules?: Rules;
   /** At a Priority Merger, the priority of each input that is not low. */
@@ -255,9 +259,7 @@ export function topSpeed({ key, blueprint, piece }: Source, max?: number): numbe
  */
 function mostClock(plan: Plan, p: Place, s: Source) {
   const needed = () =>
-      plan.places.some(
-        (q) => ((q.goal && !q.goal.most) || Object.keys(s.piece.net).some((i) => hasRate(plan, q, i)) || asksOf(plan, q) || q.points) && comesAfter(plan, p.id, q.id),
-      ),
+      plan.places.some((q) => ((q.goal && !q.goal.most) || Object.keys(s.piece.net).some((i) => hasRate(plan, q, i)) || asksForSome(plan, q)) && comesAfter(plan, p.id, q.id)),
     clock = p.clock ?? (mineOf(p.source) && p.limit !== undefined && needed() ? topSpeed(s, maxBelt(plan)) : 1);
   return clock > 1 ? Math.min(clock, topSpeed(s)) : clock;
 }
@@ -375,7 +377,7 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
       if (slow.has(p.id)) return slow.get(p.id);
       if (p.goal?.most) return { ...p.goal, rate: p.goal.rate * clock(p) };
       if (!p.goal || !passes(p)) return p.goal;
-      if (places.some((q) => ((q.goal && !passes(q)) || asksOf(plan, q) || q.points) && comesAfter(plan, p.id, q.id))) return;
+      if (places.some((q) => ((q.goal && !passes(q)) || asksForSome(plan, q)) && comesAfter(plan, p.id, q.id))) return;
       return { item: p.goal.item, rate: rateOf(sources.get(p.source)!, p.goal.item), most: true };
     },
     last = lowInputs(places, plan.links),
@@ -773,6 +775,13 @@ function solved(real: Plan, past: Past, flat: Flat, slow: Map<string, Goal>, fil
   for (const p of plan.places.filter((p) => isStorage(p.source))) {
     const into = [...new Set(plan.links.filter((l) => l.to === p.id && carries(l)).map((l) => l.item))];
     if (into.length < 2) continue;
+    if (isElevator(p.source)) {
+      // It has an input for each part, thus only those that come on one belt are in the way of each other.
+      const ports = plan.links.filter((l) => l.to === p.id && carries(l)).map((l) => [l.toPort, l.item]);
+      if (ports.some(([port, item]) => ports.some(([q, other]) => q === port && other !== item)))
+        problems.push({ place: p.id, text: `When the ${of(p.id).name} has enough of one item, that item stops the others on its belt. Give each item a belt of its own.` });
+      continue;
+    }
     if (!passesOn(p.source)) {
       problems.push({ place: p.id, text: `When the ${of(p.id).name} is full of one item, that item stops the others on its belt. Give each item a depot of its own.` });
       continue;
@@ -904,8 +913,21 @@ export function portFor(plan: Plan, place: Place, s: Source, item: string, out: 
 }
 /** The input for an item that comes on this belt. At a Priority Merger, each belt has an input of its own: the one in wish, if that is free. */
 export function inputPort(plan: Plan, place: Place, s: Source, item: string, belt: Pick<Joint, "from" | "fromPort" | "to">, wish?: string): Port | undefined {
-  const id = place.source === PRIORITY && inputFor(plan, place, belt, wish);
+  // All that is on one belt goes into one input of a Space Elevator.
+  const same = isElevator(place.source) && plan.links.find((l) => l.to === place.id && l.from === belt.from && l.fromPort === belt.fromPort)?.toPort,
+    id = same || (place.source === PRIORITY && inputFor(plan, place, belt, wish));
   return id ? s.piece.ports.find((q) => q.id === id) : portFor(plan, place, s, item, false);
+}
+/** Choose the phase of a Space Elevator. The connections and the rates of parts that this phase does not need go away. */
+export function setPhase(plan: Plan, p: Place, phase: number) {
+  p.source = elevatorKey(phase);
+  disconnect(
+    plan,
+    plan.links.filter((l) => l.to === p.id && !neededOf(p.source, l.item)),
+  );
+  const asks = Object.entries(p.asks ?? {}).filter(([item]) => neededOf(p.source, item));
+  if (asks.length) p.asks = Object.fromEntries(asks);
+  else delete p.asks;
 }
 /** Join each connection again whose opening is not there any more, because the blueprint has a new version. It goes to the opening for its item. */
 export function mendLinks(plan: Plan, sources: Sources) {
@@ -1043,7 +1065,7 @@ export function giveWork(plan: Plan, sources: Sources) {
   for (const p of plan.places) {
     const s = sources.get(p.source),
       item = s && mainItem(s);
-    if (item && !plan.places.some((q) => (q.goal || asksOf(plan, q) || q.fills || q.points) && comesAfter(plan, p.id, q.id))) p.goal = workOf(p, s, item);
+    if (item && !plan.places.some((q) => (q.goal || asksForSome(plan, q) || q.fills) && comesAfter(plan, p.id, q.id))) p.goal = workOf(p, s, item);
   }
 }
 /** The places that only feed this one, directly or through others. One that also sends something out of its outpost is not one of them. */
@@ -1182,8 +1204,9 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
     const p = todo.shift()!;
     if (done.has(p.id)) continue;
     done.add(p.id);
-    for (const [item, v] of Object.entries(sources.get(p.source)!.piece.net)) {
-      if (v >= 0 || plan.links.some((l) => l.to === p.id && l.item === item)) continue;
+    const { net } = sources.get(p.source)!.piece;
+    for (const item of isElevator(p.source) ? itemsOf(p.source) : Object.keys(net).filter((i) => net[i] < 0)) {
+      if (plan.links.some((l) => l.to === p.id && l.item === item)) continue;
       // One that comes after this place gives something back, such as water. That is less than what goes in, thus another source comes first, and the
       // connection for what comes back follows below. Without another source, the page says how much is missing.
       const makers = plan.places.filter((q) => q.id !== p.id && (sources.get(q.source)?.piece.net[item] ?? 0) > 0),
@@ -1210,6 +1233,19 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
       if (to) connect(plan, sources, p, to, item);
     }
   }
+}
+/**
+ * After fill, for a Space Elevator without a time. It takes what is left over, thus it gets nothing of a part that is also in another part of its phase.
+ * Then it gets the time that its other parts take.
+ */
+export function giveTime(plan: Plan, sources: Sources, p: Place) {
+  if (p.minutes) return;
+  const { flows } = work(plan, sources),
+    times = phaseOf(p.source)
+      .needs.filter(([item]) => isJoined(plan, p, item))
+      .map(([item, count]) => count / plan.links.reduce((sum, l) => sum + (l.to === p.id && l.item === item ? (flows[l.id] ?? 0) : 0), 0)),
+    some = times.filter((t) => t < Infinity);
+  if (some.length && some.length < times.length) p.minutes = Math.ceil(Math.max(...some) - 1e-6);
 }
 /** Leave out what fill brought and nothing needs, because another place has enough left over. old has the places from before, which all stay. */
 export function leaveIdle(plan: Plan, sources: Sources, old: Set<string>) {
@@ -1533,6 +1569,7 @@ export function cardHeight(plan: Plan, sources: Sources, result: Result, id: str
   if (isSink(sources.get(p.source))) {
     const waiting = waitingAt(plan, p).length,
       has = storedAt(plan, p).length + waiting;
+    if (isElevator(p.source)) return rowsHeight(itemsOf(p.source).length, 0);
     if (p.source === SMART) return rowsHeight(has + 1, 3);
     if (p.source === PRIORITY) return rowsHeight(3, Math.max(1, has));
     return passesOn(p.source) ? rowsHeight(has + 1, Math.max(1, has)) : rowsHeight(sunkAt(plan, id).length + waiting + 1, 0);

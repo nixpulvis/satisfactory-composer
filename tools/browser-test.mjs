@@ -887,6 +887,86 @@ await Promise.all([
       check(`rows: two outposts have what goes between them in the same order: ${out} to ${into}`, out.length === 3 && out.join() === into.filter((n) => out.includes(n)).join());
     },
   ),
+  visit("elevator", "", {}, async (page) => {
+    const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
+      card = page.locator(".card", { hasText: "Space Elevator" }),
+      text = async () => (await card.innerText()).replace(/\s+/g, " "),
+      time = async () => (await page.locator("#phase-time").evaluate((i) => i.value || i.placeholder)) || (await page.locator("#phase-note").innerText());
+    await page.click("#add");
+    await page.fill(".chooser [type=search]", "Smart Plating");
+    await page.locator(".choices button:visible", { hasText: /^Smart Plating/ }).first().click(); // prettier-ignore
+    await placed(page);
+    await page.locator(".card", { hasText: "Smart Plating" }).locator(".end.out .dot").click();
+    await page.locator(".choices button", { hasText: /^Space Elevator/ }).click();
+    await placed(page);
+    check(`elevator: a card says how long its phase takes: ${await text()}`, /Smart Plating 2\/min.*Phase 1: 25 min/.test(await text()));
+    await card.locator(".name").click({ button: "right" });
+    check(`elevator: the details have the time too: ${await time()}`, (await time()) === "0:25");
+    await page.selectOption("#phase", "2");
+    await placed(page);
+    check(`elevator: another phase needs more parts: ${await time()}`, (await time()) === "1 of 3 parts come in");
+    check("elevator: its card has all of them", /Smart Plating.*Versatile Framework.*Automated Wiring/.test(await text()) && !/Any item/.test(await text()));
+    for (const name of ["Versatile Framework", "Automated Wiring"]) {
+      await page.click(`[aria-label="Connect ${name}"]`);
+      await page.locator(".choices button:visible", { hasText: new RegExp(`: ${name}`) }).first().click(); // prettier-ignore
+      await placed(page);
+      await card.locator(".name").click({ button: "right" });
+    }
+    // 1,000 Smart Plating at 2/min take the longest.
+    check(`elevator: the slowest part decides: ${await time()}`, (await time()) === "8:20");
+    check("elevator: all three are connected", (await saved()).links.length === 3 && (await drawsModel(page)));
+    const setTime = async (id, v) => {
+      await page.fill(id, v);
+      await page.press(id, "Tab");
+      await placed(page);
+    };
+    await setTime("#phase-time", "8:75");
+    check(
+      "elevator: a text that is no time changes nothing",
+      /Write hours and minutes/.test(await page.locator("#phase-time-error").innerText()) && !(await saved()).places.some((p) => p.minutes),
+    );
+    await setTime("#phase-time", "2:30");
+    const written = (await saved()).places.find((p) => p.minutes)?.minutes;
+    await setTime("#phase-time", "2:30:15");
+    check(`elevator: a time can have seconds: ${await text()}`, (await time()) === "2:30:15" && /Phase 2: 2 h 30 min 15 s/.test(await text()));
+    await setTime("#phase-time", "2.5");
+    check(`elevator: 2:30 and 2.5 are the same: ${written}`, written === 150 && (await saved()).places.some((p) => p.minutes === 150));
+    check(
+      `elevator: a set time decides the rates: ${await time()}, ${await text()}`,
+      (await time()) === "2:30" && /Smart Plating 6\.67\/min.*Phase 2: 2 h 30 min/.test(await text()),
+    );
+    // A count that is too low for it.
+    const plating = page.locator(".card", { hasText: "Assembler: Smart Plating" });
+    await plating.locator(".name").click({ button: "right" });
+    await setTime("#limit", "1");
+    await card.locator(".name").click({ button: "right" });
+    check("elevator: it says if a time is not possible", /It takes at least 8 h 20 min\./.test(await page.locator("#phase-time-error").innerText()));
+    await plating.locator(".name").click({ button: "right" });
+    await setTime("#limit", "");
+    await page.click("#way button");
+    const list = async () => (await page.locator("#constraints").innerText()).replace(/\s+/g, " ");
+    check(`elevator: the time is one of the constraints: ${await list()}`, /Space Elevator 2 h 30 min/.test(await list()));
+    await page.click('[aria-label="Clear Space Elevator"]');
+    await placed(page);
+    await card.locator(".name").click({ button: "right" });
+    check(`elevator: without it, the machines decide again: ${await time()}`, (await time()) === "8:20");
+    await page.selectOption("#phase", "3");
+    await placed(page);
+    check(
+      `elevator: it has only the inputs of its phase: ${await text()}`,
+      (await saved()).links.length === 1 && !/Smart Plating|Automated Wiring/.test((await text()) + (await page.locator("#asks").innerText())),
+    );
+    await page.getByRole("button", { name: "Add automatically" }).click();
+    await placed(page);
+    check(`elevator: all that it needs comes: ${await time()}`, /^\d+:\d+$/.test(await time()) && (await page.getByRole("button", { name: "Add automatically" }).count()) === 0);
+    await page.click("#undo");
+    await placed(page);
+    await page.click("#undo");
+    await placed(page);
+    check("elevator: Undo brings the others back", (await saved()).links.length === 3);
+    await page.click("#way [aria-current]");
+    check("elevator: the plan has it too", /Phase 2: Construction Dock\s+8 h 20 min/.test(await page.locator("#phases").innerText()));
+  }),
   visit(
     "mix",
     "",
@@ -1662,7 +1742,7 @@ await Promise.all([
     await page.waitForFunction(() => JSON.parse(localStorage["satisfactory-composer"]).places.length === 13);
     await placed(page);
     check("stays: a copy stands in nothing else", (await saved()).places.length === 13 && !(await page.locator(".card.warned").count()) && !(await moved(first)));
-    await page.getByRole("button", { name: "Add all that it needs" }).click();
+    await page.getByRole("button", { name: "Add automatically" }).click();
     await placed(page);
     const more = await saved();
     check(`stays: all that it needs finds a place: ${more.places.length} blueprints`, more.places.length > 13 && !(await page.locator(".card.warned").count()));
@@ -2939,7 +3019,7 @@ await Promise.all([
     // The machines come before the heading of the blueprints.
     await page.locator('.choices button:not([data-part="Blueprints"] ~ *)', { hasText: "Aluminum Ingot" }).first().click();
     await openDetails(page);
-    await page.locator("#chosen .primary", { hasText: "Add all" }).click();
+    await page.locator("#chosen .primary", { hasText: "Add automatically" }).click();
     await placed(page);
     const cards = await page.locator(".card").allInnerTexts();
     check(
@@ -2954,7 +3034,7 @@ await Promise.all([
     await page.waitForTimeout(100);
     await page.locator('.choices [data-part="Blueprints"] ~ button').first().click();
     await openDetails(page);
-    await page.locator("#chosen .primary", { hasText: "Add all" }).click();
+    await page.locator("#chosen .primary", { hasText: "Add automatically" }).click();
     await page.waitForTimeout(200);
     await page.locator("#close").click();
     await page.click("#way [aria-current]");
@@ -3730,6 +3810,8 @@ await Promise.all([
           links: items.map((item) => ({ id: `to ${item}`, from: item, to: "sink", item })),
           ...more,
         };
+        // The page must not save the plan before over this one.
+        await placed(page);
         await page.evaluate((p) => (localStorage["satisfactory-composer"] = JSON.stringify(p)), plan);
         await page.reload();
         await placed(page);
@@ -4118,7 +4200,7 @@ await Promise.all([
     await page.waitForFunction(() => document.getElementById("limit").placeholder !== "1");
     check(`power: as many as the output needs: ${await sizeOf(page)}`, (await sizeOf(page)) === "20 at 100%" && /300\/min/.test(await chosen()));
     check("power: the output is in MW", /MW/.test(await text(page.locator("label:has(#goal)"))));
-    await page.getByRole("button", { name: "Add all that it needs" }).click();
+    await page.getByRole("button", { name: "Add automatically" }).click();
     await placed(page);
     check("power: brings the coal and the water", (await saved()).places.length === 3 && (await saved()).links.length === 2);
     check(`power: the plan shows what it makes minus what it needs: ${await text(page.locator("#way"))}`, /\+1,500 - [\d.,]+ MW/.test(await text(page.locator("#way"))));
@@ -4200,7 +4282,8 @@ await Promise.all([
     const others = await page.locator(".choices h3").allInnerTexts();
     check(
       `machines: what has no recipe has a tab: ${others}`,
-      others.join() === "Sinks and storage,Mergers and splitters" && (await choice(/^(AWESOME Sink|Storage Container|Conveyor Merger|Smart Splitter)/).count()) === 4,
+      others.join() === "Sinks and storage,Mergers and splitters,Project Assembly" &&
+        (await choice(/^(AWESOME Sink|Storage Container|Conveyor Merger|Smart Splitter)/).count()) === 4,
     );
     check(`machines: the sink has its rate and power: ${await row(/^AWESOME/)}`, /30 MW Up to 1,?200\/min .* → points/.test(await row(/^AWESOME/)));
     await tab("Base").click();
@@ -4311,7 +4394,7 @@ await Promise.all([
     );
     // All that a machine needs comes from machines and mines.
     await openDetails(page);
-    await page.locator("#chosen .primary", { hasText: "Add all" }).click();
+    await page.locator("#chosen .primary", { hasText: "Add automatically" }).click();
     check("machines: get their ore from a mine", (await saved()).places.at(-1).source.startsWith("mine:Desc_OreIron"));
     // The purity of the node is in the details, thus the list has one mine.
     await card("Smelter: Iron Ingot").locator(".end.in .dot").click();

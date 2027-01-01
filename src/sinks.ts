@@ -3,6 +3,7 @@
 import type { Blueprint, Building } from "satisfactory-engine/blueprint";
 import { BELTS, RECIPES, isFluid, itemName, pieceOf, sinkPoints } from "satisfactory-engine/plan";
 import { maxBelt, mostOn } from "./belts.ts";
+import { isElevator, neededOf, phaseOf, whyNotInPhase } from "./elevator.ts";
 import type { Place, Plan, Source } from "./plan";
 
 export const SINK = "sink";
@@ -54,8 +55,9 @@ export const GENERAL: Record<string, string> = { any: "Any item", undefined: "An
 export const isGeneral = (rule?: string) => !!rule && Object.hasOwn(GENERAL, rule);
 /** One where the page chooses the opening of each belt. At a Smart Splitter and a Priority Merger, the person does. */
 export const picksSides = (key?: string) => key === MERGER || key === SPLITTER;
+/** A Space Elevator is one too: it keeps what comes, and stops an item that it has enough of. */
 const STORAGES = [STORAGE, INDUSTRIAL, DEPOT, STACK, INDUSTRIAL_STACK, BELOW, INDUSTRIAL_BELOW, ONTOP];
-export const isStorage = (key?: string) => STORAGES.includes(key ?? "");
+export const isStorage = (key?: string) => STORAGES.includes(key ?? "") || isElevator(key);
 /** It takes any part and gives no points for it: a storage, a merger or a splitter. */
 export const takesParts = (key?: string) => isStorage(key) || isJunction(key);
 /** A container brings on what comes to it, and so do a merger and a splitter. From a depot, nothing comes back. */
@@ -176,7 +178,7 @@ export function stackPart(key: typeof BELOW | typeof INDUSTRIAL_BELOW | typeof O
   };
 }
 /** If this sink or this storage takes an item. */
-export const sinksIt = (s: Source, item: string) => isSink(s) && (takesParts(s.key) ? !isFluid(item) : sinkPoints(item) > 0);
+export const sinksIt = (s: Source, item: string) => isSink(s) && (isElevator(s.key) ? neededOf(s.key, item) > 0 : takesParts(s.key) ? !isFluid(item) : sinkPoints(item) > 0);
 
 /** The items that come to a sink, each one once. */
 export const sunkAt = (plan: Plan, id: string) => [...new Set(plan.links.filter((l) => l.to === id).map((l) => l.item))];
@@ -245,7 +247,7 @@ function broughtIn(plan: Plan, p: Place): Record<string, number> {
           ends = rate ? endsIn(o.id, item) : undefined;
         if (!ends) return [];
         const all = [...ends],
-          free = all.filter(([q]) => !q.asks?.[item] && !q.points),
+          free = all.filter(([q]) => !q.asks?.[item] && !q.points && !q.minutes),
           left = rate - all.reduce((sum, [q, times]) => sum + times * (q.asks?.[item] ?? 0), 0);
         return free.some(([q]) => q.id === p.id) && left > 1e-6 ? [left / free.reduce((sum, [, times]) => sum + times, 0)] : [];
       });
@@ -257,30 +259,38 @@ function broughtIn(plan: Plan, p: Place): Record<string, number> {
 export function withBroughtIn(plan: Plan): Plan {
   if (!plan.outposts?.some((o) => o.rates?.in)) return plan;
   const placed = plan.places.map((p) => {
-    const more = p.points ? {} : broughtIn(plan, p);
+    const more = p.points || p.minutes ? {} : broughtIn(plan, p);
     return Object.keys(more).length ? { ...p, asks: { ...more, ...p.asks } } : p;
   });
   return { ...plan, places: placed, asked: true };
 }
 /**
  * How much of each item a sink or a storage asks for in a minute: the rates that the person set. If the person set points, the items without a rate
- * bring the rest of them, all with the same rate. A rate counts only with a connection. The input rate of an outpost can ask for more items.
+ * bring the rest of them, all with the same rate. If the person set a time for a Space Elevator, the parts without a rate come just fast enough for it.
+ * A rate counts only with a connection. The input rate of an outpost can ask for more items.
  */
 export function asksOf(plan: Plan, p: Place): Record<string, number> | undefined {
   const { id, source, points } = p,
     some = Object.entries(p.asks ?? {}).filter(([i]) => isJoined(plan, p, i, true)),
-    all = { ...(!points && broughtIn(plan, p)), ...Object.fromEntries(some) },
+    all = { ...(!points && !p.minutes && broughtIn(plan, p)), ...Object.fromEntries(some) },
     asks = Object.keys(all).length ? all : undefined;
   // It can't ask for more than it uploads.
   if (source === DEPOT && asks) return shareOf(asks, uploadOf(plan));
+  if (p.minutes && isElevator(source)) {
+    const parts = phaseOf(source).needs.filter(([i]) => !asks?.[i] && isJoined(plan, p, i));
+    return parts.length ? { ...asks, ...Object.fromEntries(parts.map(([i, count]) => [i, count / p.minutes!])) } : asks;
+  }
   if (!points) return asks;
   const free = sunkAt(plan, id).filter((i) => !asks?.[i] && sinkPoints(i) > 0),
     rest = points - Object.entries(asks ?? {}).reduce((sum, [i, rate]) => sum + rate * sinkPoints(i), 0),
     each = rest / free.reduce((sum, i) => sum + sinkPoints(i), 0);
   return rest > 1e-6 && free.length ? { ...asks, ...Object.fromEntries(free.map((i) => [i, each])) } : asks;
 }
+/** If a sink or a storage asks for a rate of something, in any way. */
+export const asksForSome = (plan: Plan, p: Place) => !!(asksOf(plan, p) || p.points);
 /** What the person can do with an item that a sink does not take. */
 export function whyNotSunk(item: string, s?: Source): string {
+  if (s && isElevator(s.key)) return whyNotInPhase(s.key, item);
   if (takesParts(s?.key)) return `A ${s!.name} takes no fluids.`;
   if (!isFluid(item)) return `An ${SINK_NAME} doesn't take ${itemName(item)}.`;
   const packed = Object.values(RECIPES).find((r) => r.machine === "Packager" && r.in.some(([i]) => i === item) && sinkPoints(r.out[0][0]));
