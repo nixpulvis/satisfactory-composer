@@ -62,7 +62,7 @@ function limits({ plan, sources }) {
       { net } = sources.get(p.source).piece,
       what = one(["output", "count", "clock"]),
       item = Object.keys(net).find((i) => net[i] > 0);
-    if (what === "output") p.goal = { item, rate: Math.round(net[item] * (0.2 + random() * 8) * 10) / 10 };
+    if (what === "output") p.output = { item, rate: Math.round(net[item] * (0.2 + random() * 8) * 10) / 10 };
     if (what === "count") p.limit = 1 + Math.floor(random() * 6);
     if (what === "clock") p.clock = one([0.5, 0.75, 1, 1.5, 2, 2.5]);
     set.push(p);
@@ -73,7 +73,7 @@ const tell = ({ plan, sources }, r) =>
   plan.places
     .map(
       (p) =>
-        `${p.id} ${sources.get(p.source).name}${p.goal && !p.goal.auto ? ` out=${p.goal.rate}` : p.goal ? " end" : ""}${p.limit ? ` n=${p.limit}` : ""}${p.clock ? ` c=${p.clock}` : ""} run=${+r.runs[p.id].toFixed(3)}`,
+        `${p.id} ${sources.get(p.source).name}${p.output && !p.output.auto ? ` out=${p.output.rate}` : p.output ? " end" : ""}${p.limit ? ` n=${p.limit}` : ""}${p.clock ? ` c=${p.clock}` : ""} run=${+r.runs[p.id].toFixed(3)}`,
     )
     .join("; ") +
   " | " +
@@ -128,7 +128,7 @@ for (let k = 0; k < COUNT; k++) {
       rule(v > 0 ? sum <= all + 0.01 : !moved.length || sum <= all + 0.01, "the flows do not fit", say);
     }
   }
-  const ends = plan.places.filter((p) => p.goal?.most);
+  const ends = plan.places.filter((p) => p.output?.most);
   if (!set.length) {
     rule(
       ends.every((p) => r.runs[p.id] > 0.999 || r.problems.some((q) => q.place === p.id)),
@@ -145,14 +145,14 @@ for (let k = 0; k < COUNT; k++) {
   }
   // An output at the end of a line is made, or the page says what holds it back.
   for (const p of set)
-    if (p.goal && !p.goal.most && !full(p) && !ends.some((e) => comesAfter(plan, p.id, e.id)) && !plan.links.some((l) => l.from === p.id && l.item === p.goal.item))
+    if (p.output && !p.output.most && !full(p) && !ends.some((e) => comesAfter(plan, p.id, e.id)) && !plan.links.some((l) => l.from === p.id && l.item === p.output.item))
       rule(
         r.short.some((q) => q.id === p.id),
         "an output is not made, and nothing says why",
         say,
       );
   // One clock speed changes the size to the nearest whole copies, and no more.
-  if (set.length === 1 && set[0].clock && !set[0].limit && !(set[0].goal && !set[0].goal.most) && !set[0].goal) {
+  if (set.length === 1 && set[0].clock && !set[0].limit && !(set[0].output && !set[0].output.most) && !set[0].output) {
     const [p] = set,
       { clock } = p;
     delete p.clock;
@@ -164,7 +164,7 @@ for (let k = 0; k < COUNT; k++) {
   const apart = plan.places.filter((p) => !set.some((q) => joined(plan, p.id).has(q.id)));
   if (apart.length) {
     const old = set.map((p) => ({ ...p }));
-    for (const p of set) for (const k of ["limit", "clock", "goal"]) delete p[k];
+    for (const p of set) for (const k of ["limit", "clock", "output"]) delete p[k];
     giveWork(plan, sources);
     const free = work(plan, sources);
     rule(
@@ -172,7 +172,7 @@ for (let k = 0; k < COUNT; k++) {
       "a number changes another factory",
       () => `${say()} FREE ${tell(f, free)}`,
     );
-    set.forEach((p, i) => (delete p.goal, Object.assign(p, old[i])));
+    set.forEach((p, i) => (delete p.output, Object.assign(p, old[i])));
   }
   // The order of the places and the lines changes nothing.
   const other = work({ ...plan, places: [...plan.places].reverse(), links: [...plan.links].reverse() }, sources);
@@ -189,7 +189,7 @@ for (let k = 0; k < COUNT; k++) {
     [store] = plan.places,
     add = (item, rate) => {
       const s = source(usualRecipe(item)),
-        p = { id: item, source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate } };
+        p = { id: item, source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } };
       sources.set(s.key, s);
       plan.places.push(p);
       connect(plan, sources, p, store, item);

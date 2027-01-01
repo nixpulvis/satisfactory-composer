@@ -20,7 +20,7 @@ const ORE = "Desc_OreIron",
   sources = new Map([...[STORAGE, DEPOT].map((k) => [k, storageSource(k)]), ...[MERGER, PRIORITY, SPLITTER, SMART].map((k) => [k, junctionSource(k)]), [SINK, sinkSource()]]),
   mine = (purity, machine, more = {}, item = ORE) => ({ of: mineKey(item, purity, machine), ...more }),
   smelter = (more = {}) => ({ of: INGOT, ...more }),
-  makes = (rate) => ({ goal: { item: INGOT, rate } });
+  makes = (rate) => ({ output: { item: INGOT, rate } });
 function plan(places, lines, outposts) {
   const p = { places: [], links: [], ...(outposts && { outposts }) };
   let x = 0;
@@ -108,10 +108,10 @@ function lies(name, p) {
   lies("one after the other", p);
 }
 // Nothing stays in them: a rate that is more than the others need is only a limit, unless a container takes the rest.
-carries("a limit", plan({ a: mine("normal", "MinerMk1", { goal: { item: ORE, rate: 120 } }), m: { of: MERGER }, s: smelter(makes(30)) }, ["a > m", "m > s"]), [30, 30]);
+carries("a limit", plan({ a: mine("normal", "MinerMk1", { output: { item: ORE, rate: 120 } }), m: { of: MERGER }, s: smelter(makes(30)) }, ["a > m", "m > s"]), [30, 30]);
 carries(
   "a container after it",
-  plan({ a: mine("normal", "MinerMk1", { goal: { item: ORE, rate: 120 } }), m: { of: MERGER }, s: smelter(makes(30)), c: { of: STORAGE } }, ["a > m", "m > s", "m > c"]),
+  plan({ a: mine("normal", "MinerMk1", { output: { item: ORE, rate: 120 } }), m: { of: MERGER }, s: smelter(makes(30)), c: { of: STORAGE } }, ["a > m", "m > s", "m > c"]),
   [120, 30, 90],
 );
 // Storage comes before a sink, also behind a merger.
@@ -199,7 +199,7 @@ work(plan({ m: { of: MERGER }, n: { of: MERGER } }, ["m > n", "n > m"]), sources
   stops("no output", made(["t > x"]), "No output is for Copper Ore");
   stops("nothing there", made(["t > x"], { right: COPPER }), "The right output for Copper Ore is not connected");
   stops("not for it", made(["t > x"], { left: "any" }), `Copper Ore can block the left output, because ${sources.get(INGOT).name} does not take it`);
-  const full = { a: mine("normal", "MinerMk2", { goal: { item: ORE, rate: 120 } }), x: smelter(makes(90)) };
+  const full = { a: mine("normal", "MinerMk2", { output: { item: ORE, rate: 120 } }), x: smelter(makes(90)) };
   {
     const { p, t } = made(["t > x", `t > y of ${COPPER}`], {}, full);
     setRule(p, sources, t, "right", ORE);
@@ -251,7 +251,11 @@ for (const [need, bad] of [
   [30, false],
   [90, true],
 ]) {
-  const p = plan({ a: mine("normal", "MinerMk2", { goal: { item: ORE, rate: 120 } }), t: { of: SPLITTER }, x: smelter(makes(need)), k: { of: SINK } }, ["a > t", "t > x", "t > k"]);
+  const p = plan({ a: mine("normal", "MinerMk2", { output: { item: ORE, rate: 120 } }), t: { of: SPLITTER }, x: smelter(makes(need)), k: { of: SINK } }, [
+    "a > t",
+    "t > x",
+    "t > k",
+  ]);
   carries(`a sink beside ${need}`, p, [120, need, 120 - need], bad && "takes too much");
 }
 // More than one belt can carry.
@@ -437,7 +441,7 @@ carries(
           p: { of: SCRAP },
           q: { of: SILICA },
           m: { of: merger },
-          f: { of: ALUMINUM, goal: { item: ALUMINUM, rate: 240 } },
+          f: { of: ALUMINUM, output: { item: ALUMINUM, rate: 240 } },
         },
         [`r > p of ${SOLUTION}`, `p > f of ${SCRAP}`, `r > m of ${SILICA}`, `q > m of ${SILICA}`, `m > f of ${SILICA}`],
       );

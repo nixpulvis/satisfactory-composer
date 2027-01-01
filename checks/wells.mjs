@@ -85,7 +85,7 @@ for (const [item, rate, ...well] of [
   ["Desc_AluminaSolution", 960, WATER, [0, 4, 4]],
 ])
   for (const spread of [SPREAD.least, SPREAD.usual, SPREAD.most]) {
-    const end = { id: "end", source: get(machineKey(usualRecipe(item))).key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate } },
+    const end = { id: "end", source: get(machineKey(usualRecipe(item))).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
       plan = { places: [end], links: [], spread },
       name = `${rate} ${item} from a well, step ${spread}`;
     fill(plan, all, end, choose(well));
@@ -93,7 +93,7 @@ for (const [item, rate, ...well] of [
     tidy(plan, all, work(plan, all));
     const r = work(plan, all),
       p = plan.places.find((q) => mineOf(q.source)?.nodes);
-    check(near(r.reached.end, 1), `${name}: makes ${r.reached.end} of its goal`);
+    check(near(r.reached.end, 1), `${name}: makes ${r.reached.end} of its output`);
     check(!r.problems.some((q) => !q.sink), `${name}: ${JSON.stringify(r.problems)}`);
     check(!!p, `${name}: has no well`);
     several += +(p.pipes.length * r.copies[p.id].copies > 1);

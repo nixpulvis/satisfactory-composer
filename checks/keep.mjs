@@ -34,7 +34,7 @@ let presses = 0,
   moves = 0;
 for (let n = 0; n < COUNT; n++) {
   const item = one(["Desc_Motor", "Desc_Rotor", "Desc_Stator"]),
-    end = { id: "end", source: makersOf(item, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate: 5 + int(20) } },
+    end = { id: "end", source: makersOf(item, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 5 + int(20) } },
     plan = { places: [end], links: [], outposts: [], spread: int(5) },
     levels = () => [undefined, ...plan.outposts.map((o) => o.id)];
   fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));

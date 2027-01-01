@@ -2232,7 +2232,7 @@ function showModel() {
   sign = 0;
   $("working").hidden = true;
   const now = JSON.stringify([
-    plan.places.map((p) => ({ ...p, node: 0, limit: 0, goal: 0 })),
+    plan.places.map((p) => ({ ...p, node: 0, limit: 0, output: 0 })),
     plan.links,
     plan.outposts?.map((o) => ({ ...o, node: 0 })),
     result.copies,
@@ -2756,17 +2756,11 @@ function showGraph() {
       inputs: net(false),
       outputs: net(true).map((o) => {
         const all = outputRun(c, s);
-        if (!all || standby || o.item !== c.goal!.item) return o;
+        if (!all || o.item !== c.output!.item) return o;
         // The output is the most that it makes, thus the card shows both numbers if it makes less.
         const run = result.runs[c.id] ?? 0,
-          full = isMet(run, all, usualOr(c, "goal")),
-          mark = markFor(c, "goal");
-        return {
-          ...o,
-          held: heldText(c.id, true) || unmetAt(c.id, "goal"),
-          set: full || mark + rateText(o.item, c.goal!.rate),
-          rate: full ? mark + o.rate : number(run * rateOf(s, o.item)),
-        };
+          full = run > all * 0.9995;
+        return { ...o, held: heldText(c.id, true), set: full || rateText(o.item, c.output!.rate), ...(!full && { rate: number(run * rateOf(s, o.item)) }) };
       }),
     };
   });
@@ -3554,7 +3548,7 @@ function recipeField(p: Place, recipe: string) {
               has = (id: string) => s.piece.ports.some((q) => q.id === id);
             p.source = s.key;
             plan.links = plan.links.filter((l) => (l.from !== p.id || has(l.fromPort)) && (l.to !== p.id || has(l.toPort)));
-            if (p.goal && !(rateOf(s, p.goal.item) > 0)) delete p.goal;
+            if (p.output && !(rateOf(s, p.output.item) > 0)) delete p.output;
           }),
       },
       ...recipes.map((r) => el("option", { value: r, selected: r === recipe }, RECIPES[r].name)),
@@ -3574,7 +3568,7 @@ function fuelField(p: Place, fuels: string[]) {
             if (!to) return;
             p.source = to.key;
             plan.links = plan.links.filter((l) => (l.from !== p.id || to.piece.net[l.item] > 0) && (l.to !== p.id || to.piece.net[l.item] < 0));
-            if (p.goal && !(rateOf(to, p.goal.item) > 0)) delete p.goal;
+            if (p.output && !(rateOf(to, p.output.item) > 0)) delete p.output;
           }),
       },
       ...fuels.map((i) => el("option", { value: i, selected: i === (fuelIn(p.source) ?? fuels[0]) }, itemName(i))),
@@ -3588,13 +3582,13 @@ function notMade(p: Place, item: string): number {
   if (isOnStandby(plan, p) || ownSign(p, "goal") === "<") return 0;
   const why = sizedBy(p),
     { speed } = result.copies[p.id];
-  if (p.goal?.item !== item || !outputRun(p, sourceOf(p)) || makesAll(p) || (p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995)) return 0;
+  if (p.output?.item !== item || !outputRun(p, sourceOf(p)) || makesAll(p) || (p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995)) return 0;
   // What comes before it can hold it back too.
-  return why && comesAfter(plan, why.id, p.id) ? 0 : p.goal.rate - rateOf(sourceOf(p), item) * (result.runs[p.id] ?? 0);
+  return why && comesAfter(plan, why.id, p.id) ? 0 : p.output.rate - rateOf(sourceOf(p), item) * (result.runs[p.id] ?? 0);
 }
 /** The other place that says how large the factory after this one is: with its output or its count, or without them with its clock speed. */
 function sizedBy(p: Place): Place | undefined {
-  const ends = plan.places.filter((q) => q.goal?.most && comesAfter(plan, p.id, q.id)),
+  const ends = plan.places.filter((q) => q.output?.most && comesAfter(plan, p.id, q.id)),
     grown = ends.map((q) => result.grown[q.id]).find((id) => id && id !== p.id);
   if (grown) return byId(grown);
   const held = plan.places.find((q) => {
@@ -3618,8 +3612,7 @@ function free(p: Place) {
   delete p.points;
   delete p.minutes;
   delete p.mix;
-  delete p.signs;
-  if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: rateOf(sourceOf(p), p.goal.item), auto: true, most: true };
+  if (p.output && !p.output.auto) p.output = { item: p.output.item, rate: rateOf(sourceOf(p), p.output.item), auto: true, most: true };
 }
 /** The clock speed that a field without a number shows. */
 const speedOf = ({ id }: Place) => (result.copies[id].copies ? result.copies[id].speed : 1);
@@ -3680,15 +3673,15 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       clear: () => setRate(plan, g.outpost, g.item, g.out),
     }));
   const ofPlaces = places.flatMap((p) => {
-    const held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)) || !!heldTime(p) || result.unmet.some((q) => q.id === p.id),
-      goal = p.goal && !p.goal.auto ? p.goal : undefined,
+    const held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)) || !!heldTime(p),
+      output = p.output && !p.output.auto ? p.output : undefined,
       several = Object.values(tradeIn(sourceOf(p).piece)).filter((v) => v > 0).length > 1,
       rates = ratesAt(p),
-      rows = [...(goal && several ? [{ label: itemName(goal.item), text: withMark(p, "goal", rateText(goal.item, goal.rate)), held }] : []), ...rates, ...sharesAt(p)];
+      rows = [...(output && several ? [{ label: itemName(output.item), text: rateText(output.item, output.rate), held }] : []), ...rates, ...sharesAt(p)];
     const texts = [
-      ...(goal && !several ? [withMark(p, "goal", rateText(goal.item, goal.rate))] : []),
-      ...(p.limit !== undefined ? [withMark(p, "limit", `${number(p.limit)} ${copyWord(p, p.limit)}`)] : []),
-      ...(p.clock !== undefined ? [withMark(p, "clock", percent(p.clock))] : []),
+      ...(output && !several ? [rateText(output.item, output.rate)] : []),
+      ...(p.limit !== undefined ? [`${number(p.limit)} ${copyWord(p, p.limit)}`] : []),
+      ...(p.clock !== undefined ? [percent(p.clock)] : []),
       ...(rates.length
         ? []
         : [
@@ -4891,7 +4884,7 @@ function placeDetails(p: Place): Node[] {
   if (!copies && !made.length) head.push(el("p", { className: "soft" }, "It has no machine with a recipe, thus it does not count in the numbers."));
 
   // What it is, what it must make, and how many there can be.
-  const item = p.goal?.item ?? made[0],
+  const item = p.output?.item ?? made[0],
     kind = [...(recipe ? [recipeField(p, recipe)] : []), ...(fuels.length > 1 ? [fuelField(p, fuels)] : []), ...(m ? mineFields(p, m) : [])];
   // Without a number of the person, the field shows what it makes for the others.
   const feeds = feedsOthers(plan, sources, p.id),
@@ -4900,38 +4893,32 @@ function placeDetails(p: Place): Node[] {
     leave = `Leave it empty to make as much as ${feeds ? "the others need" : "possible"}`,
     // What an empty field means.
     // If a clock speed sets the size, the green numbers in the graph say enough.
-    note = standby
-      ? ""
-      : !p.goal
-        ? (["limit", "clock"] as const).some((key) => p[key] !== undefined && (ownSign(p, key) ?? "<") !== "<")
-          ? ""
-          : "As much as the others need."
-        : !p.goal.most || (result.grown[p.id] ?? p.id) !== p.id
-          ? ""
-          : p.id in result.most
-            ? "As much as possible."
-            : `One ${copyWord(p, 1)}, because no count is set.`,
-    set = p.goal && !p.goal.auto,
-    /** The sign that a number for this item has, or would have. */
-    signAs = (i: string) => {
-      const q = { ...p, goal: { item: i, rate: 1 } };
-      return set && i !== item ? usualSign(plan, sources, { ...q, signs: undefined }, "goal") : usualOr(q, "goal");
-    },
+    note = !p.output
+      ? "As much as the others need."
+      : !p.output.most || (result.grown[p.id] ?? p.id) !== p.id
+        ? ""
+        : p.id in result.most
+          ? "As much as possible."
+          : `One ${copyWord(p, 1)}, because no count is set.`,
     // One number sets them all, because a machine makes its items together.
     outputs = made.map((i, k) =>
       field(
         itemName(i),
-        withSign(
-          withUnit(
-            numberInput(
-              k ? `goal-${i}` : "goal",
-              i !== item || p.goal?.most ? undefined : p.goal?.rate,
-              (v) => {
-                // An empty field of another item changes nothing.
-                if (!v && i !== item) return;
-                if (i !== item) setSign(p, "goal");
-                // At the end of a line, no other blueprint says how much is needed (giveWork takes this away in the middle of one).
-                p.goal = v ? { item: i, rate: v } : { item: i, rate: rateOf(s, i), auto: true, most: true };
+        withUnit(
+          numberInput(
+            k ? `goal-${i}` : "goal",
+            i !== item || p.output?.most ? undefined : p.output?.rate,
+            (v) => {
+              // An empty field of another item changes nothing.
+              if (!v && i !== item) return;
+              // At the end of a line, no other blueprint says how much is needed (giveWork takes this away in the middle of one).
+              p.output = v ? { item: i, rate: v } : { item: i, rate: rateOf(s, i), auto: true, most: true };
+            },
+            {
+              check: (v) => (v > 0 || Number.isNaN(v) ? undefined : `This must be more than 0. ${leave}.`),
+              props: {
+                placeholder: number(rateNow(i)),
+                title: `The most that it makes in all. ${leave}.`,
               },
               {
                 check: (v) => (v > 0 || Number.isNaN(v) ? undefined : `This must be more than 0. ${leave}.`),
@@ -5023,7 +5010,7 @@ function placeDetails(p: Place): Node[] {
     const others = short.by.filter((b) => b.id !== p.id);
     showError(
       goal.querySelector("input")!,
-      `Only ${rateText(p.goal!.item, short.can)} is possible.`,
+      `Only ${rateText(p.output!.item, short.can)} is possible.`,
       ...short.gates.flatMap((g) => [
         " ",
         button(outpostOf(plan, g.outpost)!.name, () => goTo(g.outpost)),
@@ -5043,7 +5030,7 @@ function placeDetails(p: Place): Node[] {
     showError(
       limit.querySelector("input")!,
       ...(most.goal === p.id
-        ? [`${rateText(p.goal!.item, p.goal!.rate)} needs ${most.copies} ${copyWord(p, most.copies)}.`]
+        ? [`${rateText(p.output!.item, p.output!.rate)} needs ${most.copies} ${copyWord(p, most.copies)}.`]
         : [button(sourceOf(byId(most.goal)).name, () => goTo(most.goal)), ` needs ${most.copies} ${copyWord(p, most.copies)} here.`]),
       ...(made.length && most.speed <= top ? [" ", button(`Overclock to ${percent(faster)}`, () => change(() => (p.clock = faster)), { id: "overclock" })] : []),
     );
@@ -5073,7 +5060,7 @@ function placeDetails(p: Place): Node[] {
           ", because ",
           button(sourceOf(why).name, () => goTo(why.id)),
           makesAll(why)
-            ? ` has an output of ${rateText(why.goal!.item, why.goal!.rate)}.`
+            ? ` has an output of ${rateText(why.output!.item, why.output!.rate)}.`
             : byClock
               ? ` at ${percent(why.clock!)} sets the size of the plan. `
               : asked.length
@@ -5099,7 +5086,7 @@ function placeDetails(p: Place): Node[] {
         "p",
         { className: "note", id: "unused" },
         `Only ${percent(speed)} is needed`,
-        ...(makesAll(p) ? [` for ${rateText(item, p.goal!.rate)}.`] : because),
+        ...(makesAll(p) ? [` for ${rateText(item, p.output!.rate)}.`] : because),
         ...(byClock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)
           ? [
               button(`Use ${percent(p.clock!)} here instead`, () => change(() => (p.limit = copies)), {

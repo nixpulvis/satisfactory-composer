@@ -16,7 +16,7 @@ const same = (a, b, text) => check(JSON.stringify(a) === JSON.stringify(b), `${t
 // A good plan comes back as it was.
 {
   const places = [
-      place("a", { x: -12.5, y: 4, z: 88, turn: 3, limit: 0, clock: 2.5, built: 2, node: [-40, 12.5], in: "o", goal: { item: "Desc_Wire", rate: 0.5, most: true }, stack: { rows: 2, floors: 3, auto: true }, back: true, most: { x: 2 } }), // prettier-ignore
+      place("a", { x: -12.5, y: 4, z: 88, turn: 3, limit: 0, clock: 2.5, built: 2, node: [-40, 12.5], in: "o", output: { item: "Desc_Wire", rate: 0.5, most: true }, stack: { rows: 2, floors: 3, auto: true }, back: true, most: { x: 2 } }), // prettier-ignore
       place("b", { limit: 1.5 }),
     ],
     links = [{ id: "a", from: "a", fromPort: "1", to: "b", toPort: "", item: "Desc_Wire", way: "belt" }],
@@ -28,13 +28,15 @@ const same = (a, b, text) => check(JSON.stringify(a) === JSON.stringify(b), `${t
     same(sorted(plan[k]), sorted(v), `a good plan keeps its ${k}`);
   }
 }
+// In older plans, the output is the goal.
+same(readPlan(text({ places: [place("a", { goal: { item: "Desc_Wire", rate: 30 } })] })).places[0], { ...place("a"), output: { item: "Desc_Wire", rate: 30 } }, "a plan with a goal"); // prettier-ignore
 // In older plans, all outposts have the step of the factory.
 for (const spread of [undefined, 4]) same(readPlan(text({ places: [], outposts: [{ id: "o", name: "O" }], spread })).outposts[0].spread, spread ?? 2, "the step of an old outpost");
 // Bad values go, and the rest stays.
 {
   const bad = [NaN, null, "5", {}, [], -Infinity, 1e300, -3, true],
     clean = JSON.stringify(place("a"));
-  for (const k of ["limit", "clock", "goal", "stack", "node", "built"])
+  for (const k of ["limit", "clock", "output", "stack", "node", "built"])
     for (const v of bad) {
       const [p] = readPlan(text({ places: [place("a", { [k]: v })] })).places;
       // The page can have any clock speed and any mark for what is built. A count that is too high becomes the highest one.

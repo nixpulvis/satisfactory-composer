@@ -21,7 +21,7 @@ for (const s of plants)
       for (const spread of [SPREAD.least, SPREAD.usual, SPREAD.most]) {
         const { clock, ...rest } = more,
           all = new Map([[s.key, s]]),
-          end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item: POWER, rate }, ...rest },
+          end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item: POWER, rate }, ...rest },
           plan = { places: [end], links: [], spread },
           name = `${rate} MW of ${s.name} ${JSON.stringify(more)}, step ${spread}`;
         fill(plan, all, end, (i) => all.set(mineKey(i), mineSource(mineKey(i))).get(mineKey(i)));

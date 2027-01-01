@@ -15,7 +15,7 @@ const FAR = 100_000,
   isPoint = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every((n) => isNumber(n, -1e6, 1e6)),
   distance = (v: unknown) => (isNumber(v, -FAR, FAR) ? v : 0),
   isWhole = (v: unknown) => isNumber(v, 1, 1000) && Number.isInteger(v),
-  isGoal = (v: unknown) => isRecord(v) && typeof v.item === "string" && isNumber(v.rate, 0),
+  isOutput = (v: unknown) => isRecord(v) && typeof v.item === "string" && isNumber(v.rate, 0),
   isStack = (v: unknown) => isRecord(v) && isWhole(v.rows) && isWhole(v.floors);
 
 const isSigns = (v: unknown) => isRecord(v) && Object.values(v).every(isSign);
@@ -26,7 +26,7 @@ function mendPlace(p: Record<string, unknown>) {
     standby: (v) => v === true,
     clock: (v) => isNumber(v) && v > 0,
     built: (v) => isNumber(v, 0),
-    goal: isGoal,
+    output: isOutput,
     stack: isStack,
     most: isRecord,
     node: isPoint,
@@ -44,7 +44,8 @@ function mendPlace(p: Record<string, unknown>) {
     gets: (v) => isRecord(v) && Object.values(v).every(isId),
     brings: (v) => isRecord(v) && Object.values(v).every((ids) => Array.isArray(ids) && ids.every(isId)),
   };
-  const kept = Object.entries(p).filter(([k, v]) => !(k in good) || good[k](v)),
+  // Plans from before have another name for the output.
+  const kept = Object.entries("goal" in p ? { ...p, output: p.output ?? p.goal, goal: undefined } : p).filter(([k, v]) => v !== undefined && (!(k in good) || good[k](v))),
     turn = isNumber(p.turn) && Number.isInteger(p.turn) ? ((p.turn % 4) + 4) % 4 : 0;
   return {
     ...Object.fromEntries(kept),

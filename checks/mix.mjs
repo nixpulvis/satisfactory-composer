@@ -29,7 +29,7 @@ function biofuel(more = {}) {
   put("wood", machine("Recipe_Biomass_Wood"));
   put("leaves", machine("Recipe_Biomass_Leaves"));
   put("fuel", machine("Recipe_Biofuel"));
-  at(p, "fuel").goal ??= { item: FUEL, rate: 100 };
+  at(p, "fuel").output ??= { item: FUEL, rate: 100 };
   join(p, "woodBox", "wood", WOOD);
   join(p, "leafBox", "leaves", LEAVES);
   join(p, "wood", "fuel", BIOMASS);
@@ -104,7 +104,7 @@ for (const share of [0, 0.25, 0.5, 0.75, 1]) collects(`${share} of leaves`, mix(
     old = new Set(p.places.map((q) => q.id));
   paste(p, structuredClone({ places: p.places, links: p.links, outposts: [] }), addOutpost(p).id, newId);
   giveWork(p, sources);
-  const copy = p.places.find((q) => !old.has(q.id) && q.goal?.item === FUEL),
+  const copy = p.places.find((q) => !old.has(q.id) && q.output?.item === FUEL),
     r = work(p, sources);
   check(
     p.links.filter((l) => l.to === copy.id).every((l) => near(r.flows[l.id], 100)),

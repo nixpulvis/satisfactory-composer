@@ -26,7 +26,7 @@ const pick = (list) => list[Math.floor(random() * list.length)],
   many = (n) => Math.floor(random() * n);
 
 /** If the person set nothing at the end of a line. */
-const isFree = (q) => q.goal?.most && q.limit === undefined;
+const isFree = (q) => q.output?.most && q.limit === undefined;
 
 function factory() {
   const items = maybe(0.4) ? [INGOT, COPPER] : [INGOT],
@@ -47,12 +47,12 @@ function factory() {
       return q;
     },
     list = (n, make) => Array.from({ length: n }, make),
-    goal = (item, rates) => maybe(0.5) && { goal: { item, rate: pick(rates) } },
+    output = (item, rates) => maybe(0.5) && { output: { item, rate: pick(rates) } },
     boxes = list(1 + many(3), () => put(STORAGE)),
     rests = [...list(many(3), () => put(DEPOT)), ...list(+maybe(0.3), () => put(SINK))];
   for (const item of items) {
-    const makers = list(1 + +maybe(0.25), () => put(item, { ...goal(item, [30, 60, 90, 180]), ...(maybe(0.3) && { limit: pick([1, 2, 3.5, 6]) }) })),
-      ends = [...rests, ...list(many(3), () => put(users[item], goal(users[item], [10, 20, 40, 80])))],
+    const makers = list(1 + +maybe(0.25), () => put(item, { ...output(item, [30, 60, 90, 180]), ...(maybe(0.3) && { limit: pick([1, 2, 3.5, 6]) }) })),
+      ends = [...rests, ...list(many(3), () => put(users[item], output(users[item], [10, 20, 40, 80])))],
       join = (a, b) => b && a !== b && connect(p, sources, a, b, item);
     for (const m of makers) {
       join(m, pick(boxes));
@@ -108,7 +108,7 @@ for (let n = 0; n < COUNT; n++) {
         say(now < rate + 0.01, `${now} of ${item} go ${way}, and only ${rate} can`);
       }
     for (const q of p.places)
-      if (items.includes(q.source) && q.goal?.auto && !q.sends && !(q.in && o.rates.out?.[q.source]))
+      if (items.includes(q.source) && q.output?.auto && !q.sends && !(q.in && o.rates.out?.[q.source]))
         say(!(r.spare[q.id]?.[q.source] > 0.01), `${q.id} makes ${r.spare[q.id]?.[q.source]} for nothing`);
   }
   for (const q of p.places) {
@@ -125,7 +125,7 @@ for (let n = 0; n < COUNT; n++) {
     if (items.includes(q.source)) {
       const made = 30 * r.runs[q.id];
       say(Math.abs(made - out(q, q.source)) < 0.01, `${q.id} loses something`);
-      say(made < Math.min(30 * (q.limit ?? Infinity), q.goal && !q.goal.auto ? q.goal.rate : Infinity) + 0.01, `${q.id} makes too much`);
+      say(made < Math.min(30 * (q.limit ?? Infinity), q.output && !q.output.auto ? q.output.rate : Infinity) + 0.01, `${q.id} makes too much`);
     }
     for (const [item, rate] of Object.entries((q.source === STORAGE && q.asks) || {})) {
       const less = isFed(q.id, item) && sum("to", q.id, item) < rate - 0.1;

@@ -17,7 +17,7 @@ const PHASES = [1, 2, 3, 4, 5].map(elevatorKey),
   maker = (item, rate) => {
     const s = machineSource(machineKey(usualRecipe(item)));
     sources.set(s.key, s);
-    return place(item, s.key, rate && { goal: { item, rate } });
+    return place(item, s.key, rate && { output: { item, rate } });
   },
   join = (plan, from, to, item) => connect(plan, sources, ...[from, to].map((id) => plan.places.find((p) => p.id === id)), item),
   same = (have, want, what) => check(JSON.stringify(have) === JSON.stringify(want), `${what}: ${JSON.stringify(have)} and not ${JSON.stringify(want)}`),
@@ -74,7 +74,7 @@ for (const [i, key] of PHASES.entries()) {
   setPhase(plan, e, 2);
   join(plan, PLATING, "e", PLATING);
   // A rate of the person makes the machine larger, as at a container.
-  delete plan.places[0].goal;
+  delete plan.places[0].output;
   e.asks = { [PLATING]: 20 };
   r = now();
   same(Math.round(rates(plan, r)[PLATING] * 1e6) / 1e6, 20, "a rate that it asks for");

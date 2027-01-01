@@ -18,7 +18,7 @@ const all = new Map(),
   choose = (i) => (RAW.includes(i) ? get(mineKey(i)) : usualRecipe(i) && get(machineKey(usualRecipe(i)))),
   /** The whole line for an item, with all that fill brings. */
   lineOf = (item, rate, spread = SPREAD.usual) => {
-    const end = { id: "end", source: get(machineKey(usualRecipe(item))).key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate } },
+    const end = { id: "end", source: get(machineKey(usualRecipe(item))).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
       plan = { places: [end], links: [], spread };
     fill(plan, all, end, choose);
     giveWork(plan, all);
@@ -89,7 +89,7 @@ for (const spread of [SPREAD.least, SPREAD.usual, SPREAD.most]) {
         turn: random(4),
       })),
       plan = { places: [solution, scrap, silica, ingot], links: [], manual: true };
-    ingot.goal = { item: INGOT, rate: 240 };
+    ingot.output = { item: INGOT, rate: 240 };
     connect(plan, all, solution, scrap, SOLUTION);
     connect(plan, all, scrap, ingot, SCRAP);
     connect(plan, all, solution, ingot, SILICA);

@@ -44,15 +44,15 @@ function carries(name, p, want, more = {}) {
   check(Object.values(r.flows).length === p.links.length, `${name}: a line that nobody made`);
   return r;
 }
-const plates = (rate) => ({ of: PLATE, goal: { item: PLATE, rate } });
+const plates = (rate) => ({ of: PLATE, output: { item: PLATE, rate } });
 
 let r = carries("one user", plan({ m: { of: INGOT }, c: { of: STORAGE }, u: plates(40) }, ["m > c", "c > u"]), [60, 60], { m: 2, c: 1 });
 check(!r.problems.some((q) => !q.tight), `one user: ${r.problems.map((q) => q.text)}`);
-carries("the rest stays", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: { of: STORAGE }, u: plates(40) }, ["m > c", "c > u"]), [90, 60]);
+carries("the rest stays", plan({ m: { of: INGOT, output: { item: INGOT, rate: 90 } }, c: { of: STORAGE }, u: plates(40) }, ["m > c", "c > u"]), [90, 60]);
 carries("two containers", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: STORAGE }, u: plates(20) }, ["m > c", "c > d", "d > u"]), [30, 30, 30]);
 carries(
   "a depot takes the rest",
-  plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: { of: STORAGE }, d: { of: DEPOT }, u: plates(40) }, ["m > c", "c > d", "c > u"]),
+  plan({ m: { of: INGOT, output: { item: INGOT, rate: 90 } }, c: { of: STORAGE }, d: { of: DEPOT }, u: plates(40) }, ["m > c", "c > d", "c > u"]),
   [90, 30, 60],
   { d: 1 },
 );
@@ -74,12 +74,12 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
   r = carries("filling", plan({ m: { of: INGOT }, c: box(), u: plates(40) }, lines), [75, 60], { m: 2.5 });
   check(!r.problems.some((q) => !q.tight) && Object.keys(r.flows).length === 2, `filling: ${r.problems.map((q) => q.text)}`);
   carries("filling, and more goes on", plan({ m: { of: INGOT }, c: box(), u: plates(80) }, lines), [135, 120]);
-  carries("filling, and more is left over", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: box(), u: plates(40) }, lines), [90, 60]);
+  carries("filling, and more is left over", plan({ m: { of: INGOT, output: { item: INGOT, rate: 90 } }, c: box(), u: plates(40) }, lines), [90, 60]);
   carries("filling two in a row, the last one first", plan({ m: { of: INGOT, limit: 1 }, c: box(), d: box(), u: plates(10) }, ["m > c", "c > d", "d > u"]), [30, 30, 15]);
   carries("filling two in a row, with a little more", plan({ m: { of: INGOT, limit: 1 }, c: box(), d: box(), u: plates(5) }, ["m > c", "c > d", "d > u"]), [30, 22.5, 7.5]);
   carries(
     "an input and a sink beside it",
-    plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: { of: STORAGE, asks: { [INGOT]: 60 } }, s: { of: SINK } }, ["m > c", "m > s"]),
+    plan({ m: { of: INGOT, output: { item: INGOT, rate: 90 } }, c: { of: STORAGE, asks: { [INGOT]: 60 } }, s: { of: SINK } }, ["m > c", "m > s"]),
     [60, 30],
   );
   r = work(plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 60 } }), u: plates(36) }, lines), sources);
@@ -94,7 +94,7 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
     r.problems.some((q) => q.place === "c" && q.text === "Storage Container gets only 85 of 100/min of Iron Ingot."),
     `an input gets less: ${r.problems.map((q) => q.text)}`,
   );
-  carries("filling beside a sink", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: box(), u: plates(40), s: { of: SINK } }, [...lines, "c > s"]), [90, 60, 30]);
+  carries("filling beside a sink", plan({ m: { of: INGOT, output: { item: INGOT, rate: 90 } }, c: box(), u: plates(40), s: { of: SINK } }, [...lines, "c > s"]), [90, 60, 30]);
   carries("filling alone", plan({ m: { of: INGOT }, c: box() }, ["m > c"]), [15], { m: 0.5 });
   carries("filling the second of two", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: box(), u: plates(40) }, ["m > c", "c > d", "d > u"]), [75, 75, 60]);
   carries("filling, with a rate for all", plan({ m: { of: INGOT }, c: box({ asks: { [INGOT]: 100 } }), u: plates(40) }, lines), [100, 60]);
@@ -160,7 +160,7 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
   const slow = (rate, ...rest) => Object.assign(plan(...rest), { upload: rate }),
     d = { of: DEPOT },
     box = { of: STORAGE },
-    m = { of: INGOT, goal: { item: INGOT, rate: 90 } };
+    m = { of: INGOT, output: { item: INGOT, rate: 90 } };
   carries("a slow depot", slow(15, { m: { of: INGOT }, d }, ["m > d"]), [15], { m: 0.5 });
   carries("a depot faster than one machine", slow(60, { m: { of: INGOT }, d }, ["m > d"]), [30], { m: 1 });
   carries("a slow depot after many machines", slow(60, { m: { of: INGOT, limit: 6 }, d }, ["m > d"]), [60], { m: 2 });
@@ -176,7 +176,7 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
   carries("two slow depots", slow(30, { m, d, e: d, c: box }, ["m > d", "m > e", "m > c"]), [30, 30, 30]);
   carries(
     "a slow depot of two items",
-    slow(30, { m, n: { of: "Desc_CopperIngot", goal: { item: "Desc_CopperIngot", rate: 90 } }, d }, ["m > d", "n > d of Desc_CopperIngot"]),
+    slow(30, { m, n: { of: "Desc_CopperIngot", output: { item: "Desc_CopperIngot", rate: 90 } }, d }, ["m > d", "n > d of Desc_CopperIngot"]),
     [15, 15],
   );
   // An extractor without a number has nothing for a depot beside its machine. That must not break the shares.
@@ -194,7 +194,7 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: { [IN
       two = (copper, up, more = {}, c) =>
         slow(
           up,
-          { m, n: { of: COPPER, goal: { item: COPPER, rate: copper } }, d: { ...d, ...more }, ...(c && { c }) },
+          { m, n: { of: COPPER, output: { item: COPPER, rate: copper } }, d: { ...d, ...more }, ...(c && { c }) },
           c ? ["m > c", `n > c of ${COPPER}`, "c > d", `c > d of ${COPPER}`] : ["m > d", `n > d of ${COPPER}`],
         );
     carries("a slow depot of two items that come at other rates", two(30, 15), [7.5, 7.5]);
@@ -237,7 +237,11 @@ carries("a loop", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: STORAGE 
 // Out of an outpost, from the container in it.
 {
   const make = (rates) => {
-      const p = plan({ m: { of: INGOT, in: "o", goal: { item: INGOT, rate: 90 } }, c: { of: STORAGE, in: "o" } }, ["m > c"], [{ id: "o", name: "Site", ...(rates && { rates }) }]);
+      const p = plan(
+        { m: { of: INGOT, in: "o", output: { item: INGOT, rate: 90 } }, c: { of: STORAGE, in: "o" } },
+        ["m > c"],
+        [{ id: "o", name: "Site", ...(rates && { rates }) }],
+      );
       sendOut(p, p.places[1], INGOT, "o");
       return p;
     },
@@ -247,7 +251,7 @@ carries("a loop", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: STORAGE 
   p = make({ out: { [INGOT]: 50 } });
   r = carries("sent out with a rate", p, [90]);
   check(out(p, r) === 50, `a rate of an output: ${out(p, r)}`);
-  p.places.push({ id: "u", source: PLATE, x: 900, y: 0, z: 0, turn: 0, goal: { item: PLATE, rate: 20 } });
+  p.places.push({ id: "u", source: PLATE, x: 900, y: 0, z: 0, turn: 0, output: { item: PLATE, rate: 20 } });
   check(!connect(p, sources, p.places[1], p.places[2], INGOT), "a line out of the outpost");
   r = carries("a line out of the outpost", p, [90, 30]);
   check(out(p, r) === 30, `a line and a rate: ${out(p, r)}`);
@@ -330,8 +334,8 @@ const COPPER = "Desc_CopperIngot",
 }
 // Where a belt with several items parts, a Smart Splitter sorts them. Nothing that the page draws stands in something else.
 {
-  const u = (rate) => ({ of: PLATE, goal: { item: PLATE, rate } }),
-    w = (rate) => ({ of: WIRE, goal: { item: WIRE, rate } }),
+  const u = (rate) => ({ of: PLATE, output: { item: PLATE, rate } }),
+    w = (rate) => ({ of: WIRE, output: { item: WIRE, rate } }),
     ingots = { m: { of: INGOT }, n: { of: COPPER } },
     into = ["m > c", `n > c of ${COPPER}`],
     /** What each splitter lets through, such as "item Iron Ingot > u". */
@@ -402,8 +406,8 @@ const COPPER = "Desc_CopperIngot",
     {
       a: u(20),
       b: w(30),
-      e: { of: "Desc_Cement", goal: { item: "Desc_Cement", rate: 15 } },
-      f: { of: "Desc_CopperSheet", goal: { item: "Desc_CopperSheet", rate: 10 } },
+      e: { of: "Desc_Cement", output: { item: "Desc_Cement", rate: 15 } },
+      f: { of: "Desc_CopperSheet", output: { item: "Desc_CopperSheet", rate: 10 } },
       q: { of: DEPOT },
     },
     ["c > a", `c > b of ${COPPER}`, "c > e of Desc_Stone", `c > f of ${COPPER}`, "c > q of Desc_Stone"],
@@ -416,15 +420,15 @@ const COPPER = "Desc_CopperIngot",
 // A sink beside a depot gets only the overflow. Its belt is fast enough for when the depot is full.
 {
   const all = ["m > c", "c > d", "c > s"],
-    p = plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: { of: STORAGE }, d: { of: DEPOT }, s: { of: SINK }, u: plates(20) }, [...all, "c > u"]),
+    p = plan({ m: { of: INGOT, output: { item: INGOT, rate: 90 } }, c: { of: STORAGE }, d: { of: DEPOT }, s: { of: SINK }, u: plates(20) }, [...all, "c > u"]),
     r = carries("the depot first", p, [90, 60, 0, 30], { s: 1 });
   check(p.links.map((l) => r.full[l.id]).join() === "90,0,60,30", `when the depot is full: ${p.links.map((l) => r.full[l.id])}`);
-  carries("the depot first, without a container", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, d: { of: DEPOT }, s: { of: SINK } }, ["m > d", "m > s"]), [90, 0], {
+  carries("the depot first, without a container", plan({ m: { of: INGOT, output: { item: INGOT, rate: 90 } }, d: { of: DEPOT }, s: { of: SINK } }, ["m > d", "m > s"]), [90, 0], {
     s: 1,
   });
-  carries("a sink after a depot with a rate", plan({ m: { of: INGOT, goal: { item: INGOT, rate: 90 } }, c: { of: STORAGE }, d: { of: DEPOT, asks: { [INGOT]: 20 } }, s: { of: SINK } }, all), [90, 20, 70]); // prettier-ignore
+  carries("a sink after a depot with a rate", plan({ m: { of: INGOT, output: { item: INGOT, rate: 90 } }, c: { of: STORAGE }, d: { of: DEPOT, asks: { [INGOT]: 20 } }, s: { of: SINK } }, all), [90, 20, 70]); // prettier-ignore
   const texts = (kind, lines) =>
-    work(plan({ m: { of: INGOT, goal: { item: INGOT, rate: 700 } }, n: { of: COPPER, goal: { item: COPPER, rate: 700 } }, c: { of: kind } }, lines), sources).problems.map(
+    work(plan({ m: { of: INGOT, output: { item: INGOT, rate: 700 } }, n: { of: COPPER, output: { item: COPPER, rate: 700 } }, c: { of: kind } }, lines), sources).problems.map(
       (q) => q.text,
     );
   check(
@@ -442,7 +446,7 @@ const COPPER = "Desc_CopperIngot",
       far = n % 2 > 0,
       p = plan(
         {
-          ...Object.fromEntries(own.map((of) => [of, { of, goal: { item: of, rate: 20 }, ...(far && { in: "o" }) }])),
+          ...Object.fromEntries(own.map((of) => [of, { of, output: { item: of, rate: 20 }, ...(far && { in: "o" }) }])),
           c: { of: random(2) ? STORAGE : SINK, ...(far && { in: "h" }) },
         },
         own.map((of) => `${of} > c of ${of}`),
@@ -474,18 +478,18 @@ const COPPER = "Desc_CopperIngot",
     stops = (what) => `When the storage is full of ${what}, that stops the other items on the belt from the Storage Container.`;
   say("two depots", { d, e: d }, both, stops("Iron Ingot and Copper Ingot"), [INGOT, COPPER]);
   say("two depots and a sink", { d, e: d, s: { of: SINK } }, [...both, "c > s", `c > s of ${COPPER}`], "");
-  say("a depot and a machine", { d, u: { of: WIRE, goal: { item: WIRE, rate: 30 } } }, ["c > d", `c > u of ${COPPER}`], stops("Iron Ingot"), [INGOT]);
-  say("a depot with a rate", { d: { ...d, asks: { [INGOT]: 20 } }, u: { of: WIRE, goal: { item: WIRE, rate: 30 } } }, ["c > d", `c > u of ${COPPER}`], stops("Iron Ingot"), [
+  say("a depot and a machine", { d, u: { of: WIRE, output: { item: WIRE, rate: 30 } } }, ["c > d", `c > u of ${COPPER}`], stops("Iron Ingot"), [INGOT]);
+  say("a depot with a rate", { d: { ...d, asks: { [INGOT]: 20 } }, u: { of: WIRE, output: { item: WIRE, rate: 30 } } }, ["c > d", `c > u of ${COPPER}`], stops("Iron Ingot"), [
     INGOT,
   ]);
-  say("through one more container", { b: { of: STORAGE }, d, u: { of: WIRE, goal: { item: WIRE, rate: 30 } } }, ["c > b", "b > d", `c > u of ${COPPER}`], stops("Iron Ingot"), [
+  say("through one more container", { b: { of: STORAGE }, d, u: { of: WIRE, output: { item: WIRE, rate: 30 } } }, ["c > b", "b > d", `c > u of ${COPPER}`], stops("Iron Ingot"), [
     INGOT,
   ]);
   // A container with a rate to fill it gets more than goes on.
   {
     const c = { of: STORAGE, fills: { [INGOT]: 100 } },
       u = plates(40),
-      v = { of: WIRE, goal: { item: WIRE, rate: 30 } },
+      v = { of: WIRE, output: { item: WIRE, rate: 30 } },
       lines = ["c > u", `c > v of ${COPPER}`];
     say("a container that fills", { c, u, v }, lines, stops("Iron Ingot"), [INGOT]);
     say(
@@ -515,8 +519,8 @@ const COPPER = "Desc_CopperIngot",
   for (let n = 0; n < 250; n++) {
     const count = [random(), random()],
       places = Object.fromEntries([
-        ...[INGOT, COPPER, more[2]].slice(0, 1 + Math.floor(count[0] * 3)).map((of) => [of, { of, ...(random() < 0.5 && { goal: { item: of, rate: 120 } }) }]),
-        ...[PLATE, WIRE, more[0], more[1]].filter(() => random() < 0.6).map((of) => [of, { of, goal: { item: of, rate: 30 } }]),
+        ...[INGOT, COPPER, more[2]].slice(0, 1 + Math.floor(count[0] * 3)).map((of) => [of, { of, ...(random() < 0.5 && { output: { item: of, rate: 120 } }) }]),
+        ...[PLATE, WIRE, more[0], more[1]].filter(() => random() < 0.6).map((of) => [of, { of, output: { item: of, rate: 30 } }]),
         ...["c", "e"].slice(0, 1 + Math.round(count[1])).map((id) => [id, { of: random() < 0.5 ? STORAGE : INDUSTRIAL }]),
         ["d", { of: DEPOT }],
         ["s", { of: SINK }],
@@ -588,7 +592,7 @@ const COPPER = "Desc_CopperIngot",
         return s;
       },
       end = get(usualRecipe(item)),
-      p = { places: [{ id: "p1", source: end.key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate: 7 } }], links: [] };
+      p = { places: [{ id: "p1", source: end.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 7 } }], links: [] };
     fill(p, all, p.places[0], (i) => (usualRecipe(i) ? get(usualRecipe(i)) : undefined));
     giveWork(p, all);
     const usual = work(p, all);
@@ -612,7 +616,7 @@ const COPPER = "Desc_CopperIngot",
 {
   const COAL = "Desc_Coal",
     WATER = "Desc_Water",
-    make = (goal, { asks, rates } = {}) => {
+    make = (output, { asks, rates } = {}) => {
       const g = machineSource(machineKey(burning("GeneratorCoal", COAL)));
       sources.set("generator", { ...g, key: "generator" });
       for (const i of [COAL, WATER]) sources.set(i, { ...mineSource(mineKey(i)), key: i });
@@ -622,7 +626,7 @@ const COPPER = "Desc_CopperIngot",
           w: { of: WATER },
           c: { of: STORAGE, ...(asks && { asks: { [COAL]: asks } }) },
           d: { of: DEPOT },
-          g: { of: "generator", in: "o", ...(goal && { goal: { item: POWER, rate: goal } }) },
+          g: { of: "generator", in: "o", ...(output && { output: { item: POWER, rate: output } }) },
         },
         [`m > c of ${COAL}`, `c > g of ${COAL}`, `c > d of ${COAL}`, `w > g of ${WATER}`],
         [{ id: "o", name: "Power", ...(rates && { rates }) }],

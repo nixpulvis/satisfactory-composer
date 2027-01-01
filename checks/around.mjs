@@ -20,7 +20,7 @@ let lines = 0,
 
 /** A factory with an outpost for each list of items, with what makes them. Names with a slash are in the outpost before it. */
 function factory(item, rate, groups) {
-  const end = { id: "end", source: makersOf(item, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate } },
+  const end = { id: "end", source: makersOf(item, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
     plan = { places: [end], links: [], outposts: [] },
     made = new Map();
   fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));

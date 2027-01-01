@@ -1088,7 +1088,7 @@ await Promise.all([
             ["p3", "IronRod", "o1"],
             ["p4", "ModularFrame", "o2", { item: "Desc_ModularFrame", rate: 5 }],
             ["p5", "IronPlateReinforced", "o2"],
-          ].map(([id, recipe, outpost, goal], i) => ({ id, source: "machine:Recipe_" + recipe, in: outpost, x: 40 * i, y: 0, z: 0, turn: 0, node: [390 * (i % 3), 0], goal })),
+          ].map(([id, recipe, outpost, output], i) => ({ id, source: "machine:Recipe_" + recipe, in: outpost, x: 40 * i, y: 0, z: 0, turn: 0, node: [390 * (i % 3), 0], output })),
           links: [
             ["p1", "p5", "IronPlate"],
             ["p2", "p5", "IronScrew"],
@@ -1196,7 +1196,7 @@ await Promise.all([
             { id: "p2", source: "storage", x: 0, y: 0, z: 32, turn: 0 },
             { id: "p3", source: "machine:Recipe_Biomass_Wood", x: 40, y: 0, z: 0, turn: 0 },
             { id: "p4", source: "machine:Recipe_Biomass_Leaves", x: 40, y: 0, z: 32, turn: 0 },
-            { id: "p5", source: "machine:Recipe_Biofuel", x: 80, y: 0, z: 16, turn: 0, goal: { item: "Desc_Biofuel", rate: 100 } },
+            { id: "p5", source: "machine:Recipe_Biofuel", x: 80, y: 0, z: 16, turn: 0, output: { item: "Desc_Biofuel", rate: 100 } },
           ],
           links: [
             { id: "l1", from: "p1", to: "p3", item: "Desc_Wood" },
@@ -1856,8 +1856,8 @@ await Promise.all([
         composer: 1,
         places: [
           { id: "a", source: "example:steel-ingot", x: 0, z: 0, ...at },
-          { id: "b", source: "example:steel-pipe:4", x: 80, z: -40, ...at, goal: { item: "Desc_SteelPipe", rate: 15 } },
-          { id: "c", source: "example:steel-beam:4", x: 80, z: 40, ...at, goal: { item: "Desc_SteelPlate", rate: 60 } },
+          { id: "b", source: "example:steel-pipe:4", x: 80, z: -40, ...at, output: { item: "Desc_SteelPipe", rate: 15 } },
+          { id: "c", source: "example:steel-beam:4", x: 80, z: 40, ...at, output: { item: "Desc_SteelPlate", rate: 60 } },
         ],
         links: [link("ab", "a", "b", "in ConveyorBeltMk2 -16 2 -6"), link("ac", "a", "c", "in ConveyorBeltMk3 -16 2 -6")],
       }),
@@ -3683,7 +3683,7 @@ await Promise.all([
           at("solution", made("Desc_AluminaSolution")),
           at("scrap", made("Desc_AluminumScrap")),
           at("silica", made("Desc_Silica")),
-          at("ingot", made("Desc_AluminumIngot"), { goal: { item: "Desc_AluminumIngot", rate: 240 } }),
+          at("ingot", made("Desc_AluminumIngot"), { output: { item: "Desc_AluminumIngot", rate: 240 } }),
           ...(merged ? [at("merger", "merger")] : []),
         ],
         links: [
@@ -4087,8 +4087,8 @@ await Promise.all([
       link = (id, from, to, item) => ({ id, from, fromPort: "", to, toPort: "", item }),
       [iron, copper] = ["Desc_IronIngot", "Desc_CopperIngot"],
       places = [
-        place("m", "machine:Recipe_IngotIron", 0, 0, { goal: { item: iron, rate: 30 } }),
-        place("n", "machine:Recipe_IngotCopper", 0, 40, { goal: { item: copper, rate: 30 } }),
+        place("m", "machine:Recipe_IngotIron", 0, 0, { output: { item: iron, rate: 30 } }),
+        place("n", "machine:Recipe_IngotCopper", 0, 40, { output: { item: copper, rate: 30 } }),
         place("box", "storage", 40, 16),
         place("a", "depot", 80, 0),
         place("b", "depot", 80, 32),
@@ -4823,7 +4823,7 @@ await Promise.all([
       own = (name) => fixture(name + ".sbp"),
       cards = (p) => p.locator(".card").count(),
       /** What must be the same for the other person. */
-      core = ({ places, links }) => JSON.stringify([places.map(({ id, source, x, y, z, turn, node, goal, limit }) => [id, source, x, y, z, turn, node, goal, limit]), links]),
+      core = ({ places, links }) => JSON.stringify([places.map(({ id, source, x, y, z, turn, node, output, limit }) => [id, source, x, y, z, turn, node, output, limit]), links]),
       share = async (withFiles) => {
         await page.click("#share");
         if (withFiles !== undefined) await page.setChecked("#share-files", withFiles);
@@ -4932,7 +4932,7 @@ await Promise.all([
       manual: true,
       places: [
         { id: "a", source: "example:iron-ingot", x: 0, y: 0, z: 0, turn: 0, clock: 0, stack: { rows: -1, floors: null } },
-        { id: "b", source: "example:iron-rod:2", x: 1e12, y: "5", z: 48, turn: 9, limit: 1e9, goal: {} },
+        { id: "b", source: "example:iron-rod:2", x: 1e12, y: "5", z: 48, turn: 9, limit: 1e9, output: {} },
         { id: "c", source: "file:<img src=x onerror=alert(1)>", x: 80, y: 0, z: 0, turn: 0 },
         null,
       ],

@@ -41,7 +41,7 @@ import { check, finish, looks } from "./looks.mjs";
 
 const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]));
 for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
-const end = { id: "end", source: makersOf("Desc_Motor", all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, goal: { item: "Desc_Motor", rate: 20 } },
+const end = { id: "end", source: makersOf("Desc_Motor", all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, output: { item: "Desc_Motor", rate: 20 } },
   plan = { places: [end], links: [], spread: 1 };
 fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
 giveWork(plan, all);
@@ -242,15 +242,15 @@ for (const o of [inner, other, outer, inner])
   check(out(b) === 0 && out(a) === undefined, `an output that goes out shows ${out(b)}, and ${out(a)} one level up`);
   check(bundlesAt(p, b.id).some((q) => q.to === GATE.out && q.sends[0] === smelter) && !bundlesAt(p, a.id).length, "the connection to the output is not at its level"); // prettier-ignore
   // More than the others need goes out, and changes nothing for them.
-  rods.goal = { item: "Desc_IronRod", rate: solved().runs[rods.id] * all.get(rods.source).piece.net["Desc_IronRod"] };
-  smelter.goal = { item: INGOT, rate: inside + 50 };
+  rods.output = { item: "Desc_IronRod", rate: solved().runs[rods.id] * all.get(rods.source).piece.net["Desc_IronRod"] };
+  smelter.output = { item: INGOT, rate: inside + 50 };
   let r = solved();
   check(near(out(b), 50) && near(r.flows[p.links[0].id], inside), `${out(b)} of 50 go out, and ${r.flows[p.links[0].id]} of ${inside} stay`);
   check(!r.problems.some((q) => /left over/.test(q.text)), "what goes out is a problem");
   sendOut(p, smelter, INGOT, a.id);
   check(near(out(a), 50) && near(out(b), 50), "it does not go out of both outposts");
   // Outside, it is one machine of the outpost, also if all of it is in use.
-  delete smelter.goal;
+  delete smelter.output;
   check(endsFor(p, all, solved(), a.id, INGOT, true)[0] === smelter, "a connection does not start at what the person sent out");
   const plates = add("Desc_IronPlate");
   connect(p, all, smelter, plates, INGOT);
@@ -314,7 +314,7 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   check(work(p, sources).tight[0]?.need > 20, `${kind}: nothing says that the input is too low`);
   delete end.asks;
   // As with a rate of its own, a set output is the most that is made. What the sink does not take goes to one outside.
-  smelter.goal = { item: INGOT, rate: 90 };
+  smelter.output = { item: INGOT, rate: 90 };
   look("a set output", [20], 20);
   const outside = put(kind);
   connect(p, sources, smelter, outside, INGOT);
@@ -322,12 +322,12 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   // A machine in the outpost takes its part first.
   const rods = put(makersOf(ROD, all.values())[0].key, { in: o.id });
   connect(p, sources, smelter, rods, INGOT);
-  rods.goal = { item: ROD, rate: 5 };
+  rods.output = { item: ROD, rate: 5 };
   look("beside a machine", [15, 70], 90);
   // Two of them share the rate.
   p.links = p.links.filter((l) => l.to === end.id);
   p.places = [smelter, end];
-  delete smelter.goal;
+  delete smelter.output;
   connect(p, sources, smelter, put(kind, { id: "twin", in: o.id }), INGOT);
   look("two share it", [10, 10], 20);
 }
@@ -439,10 +439,10 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   connect(p, all, smelter, plates, INGOT);
   r = solved();
   check(near(r.flows[p.links[1].id], 45), `${r.flows[p.links[1].id]} of 45 go to the plates`);
-  plates.goal = { item: "Desc_IronPlate", rate: 1000 };
+  plates.output = { item: "Desc_IronPlate", rate: 1000 };
   r = solved();
   check(near(r.flows[p.links[1].id], 45) && r.short[0]?.gates[0]?.outpost === b.id && r.tight[0]?.need > 45, "nothing says that the output is too low");
-  plates.goal = { item: "Desc_IronPlate", rate: 2 };
+  plates.output = { item: "Desc_IronPlate", rate: 2 };
   check(solved().flows[p.links[1].id] < 44, "it sends out more than what is needed");
   // A sink outside gets all of it.
   const sink = { id: "sink", source: SINK, x: 0, y: 0, z: 0, turn: 0 };
@@ -473,15 +473,15 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
     };
   p.places = p.places.filter((q) => q.id !== rods.id);
   p.links = p.links.filter((l) => l.to !== rods.id);
-  goalOf().goal = { item: INGOT, rate: 90 };
+  goalOf().output = { item: INGOT, rate: 90 };
   look("a storage inside and a sink outside", 45, 45, 90);
   p.links = p.links.filter((l) => l.id !== toSink);
   p.places = p.places.filter((q) => q.id !== "sink");
   look("a storage inside", 45, 45, 90);
-  goalOf().goal.rate = 30;
+  goalOf().output.rate = 30;
   look("a storage inside, and too little for the rate", 0, 30, 30);
-  goalOf().goal.rate = 90;
-  p.places.push(sink, { ...plates, goal: { item: "Desc_IronPlate", rate: 20 } });
+  goalOf().output.rate = 90;
+  p.places.push(sink, { ...plates, output: { item: "Desc_IronPlate", rate: 20 } });
   connect(p, more, goalOf(), sink, INGOT);
   connect(p, more, goalOf(), plates, INGOT);
   look("a storage inside, a sink and a machine outside", 60, 30, 90);
@@ -612,9 +612,9 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   depot.asks = { [INGOT]: 10 };
   look("two storages", 20, 45, 10);
   delete depot.asks;
-  smelter.goal = { item: INGOT, rate: 100 };
+  smelter.output = { item: INGOT, rate: 100 };
   look("the rest of a set output", 20, 45, 35);
-  delete smelter.goal;
+  delete smelter.output;
   smelter.limit = 0.5;
   const few = work(p, sources);
   check(few.problems.some((q) => q.place === box.id && q.short) && few.short.some((q) => q.id === box.id), "nothing says that a storage gets too little");
@@ -697,7 +697,7 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   look("in, out and in", { in: { [INGOT]: 40 } }, 120, { ...back, d: [DEPOT, IN] }, ["a b", "b c", "c d"], [20, 20, 20]);
   look("in, out and in, to a machine", { in: { [INGOT]: 100 } }, 120, { ...back, d: [makersOf("Desc_IronPlate", all.values())[0].key, IN] }, ["a b", "b c", "c d"], [50, 50, 50]);
   look("out, in and out", { out: { [INGOT]: 20 } }, 120, { a: [smelter, IN], b: [STORAGE], c: [STORAGE, IN], d: [SINK] }, ["a b", "b c", "c d"], [10, 10, 10]);
-  const fills = { a: [smelter], b: [STORAGE, IN], c: [smelter, undefined, { goal: { item: INGOT, rate: 90 } }], d: [STORAGE, undefined, { fills: { [INGOT]: 20 } }], e: [DEPOT] };
+  const fills = { a: [smelter], b: [STORAGE, IN], c: [smelter, undefined, { output: { item: INGOT, rate: 90 } }], d: [STORAGE, undefined, { fills: { [INGOT]: 20 } }], e: [DEPOT] };
   look("a depot after a rate", { in: { [INGOT]: 15 } }, 240, fills, ["a b", "b e", "c d", "d e"], [15, 15, 90, 90]);
   // The container takes all that the rate lets in, and keeps what the depot does not upload.
   look("a depot on two ways", { in: { [INGOT]: 40 } }, 15, { a: [smelter], b: [STORAGE, IN], c: [DEPOT] }, ["a b", "a c", "b c"], [40, 7.5, 7.5]);

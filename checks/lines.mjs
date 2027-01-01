@@ -51,7 +51,7 @@ export function productionLines(items = ["Desc_Motor", "Desc_Computer", "Desc_Mo
       ["blueprints", blueprints, (i) => (RAW.includes(i) ? blueprints.get(mineKey(i)) : makersOf(i, blueprints.values())[0])],
       ["machines", machines, (i) => (RAW.includes(i) ? get(mineKey(i)) : usualRecipe(i) && get(machineKey(usualRecipe(i))))],
     ]) {
-      const end = { id: "end", source: choose(item).key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate: 7 } },
+      const end = { id: "end", source: choose(item).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 7 } },
         plan = { places: [end], links: [] };
       fill(plan, sources, end, choose);
       const r = work(plan, sources);
@@ -83,7 +83,7 @@ export function computerPlan(tidy) {
     sources = new Map(all.map(([, key]) => [key, get(key)])),
     plan = { places: all.map(([id, source, x, y]) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, node: [x, y].map((v) => Math.round((v * CARD.w) / 240)) })), links: [] },
     of = (id) => plan.places.find((p) => p.id === id);
-  of("computer").goal = { item: "Desc_Computer", rate: 2.5 };
+  of("computer").output = { item: "Desc_Computer", rate: 2.5 };
   for (const [from, to, item] of [
     ["oil", "residue", "LiquidOil"],
     ["residue", "fuel", "HeavyOilResidue"],

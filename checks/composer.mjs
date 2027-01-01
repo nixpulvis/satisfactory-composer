@@ -159,7 +159,7 @@ for (const { id, name } of EXAMPLES) {
           const plan = {
             places: [
               { id: "a", source: mine, x, y: 0, z, turn },
-              { id: "b", source: id, x: 0, y: 0, z: 0, turn: 0, goal: { item: "Desc_IronIngot", rate } },
+              { id: "b", source: id, x: 0, y: 0, z: 0, turn: 0, output: { item: "Desc_IronIngot", rate } },
             ],
             links: [{ id: "l", from: "a", fromPort: from, to: "b", toPort: to, item: "Desc_OreIron", way: "belt" }],
           };
@@ -194,7 +194,7 @@ for (const { id, name } of EXAMPLES) {
     port = sources.get(smelter).piece.ports.find((p) => !p.out),
     out = sources.get(mine).piece.ports[0],
     link = (to) => ({ id: "to " + to, from: "a", fromPort: out.id, to, toPort: port.id, item: "Desc_OreIron", way: "belt" }),
-    row = (id, more) => ({ id, source: smelter, x: 0, y: 0, z: 0, turn: 0, goal: { item: "Desc_IronIngot", rate: 240 }, ...more });
+    row = (id, more) => ({ id, source: smelter, x: 0, y: 0, z: 0, turn: 0, output: { item: "Desc_IronIngot", rate: 240 }, ...more });
   for (const gap of [8, 4, 2, 0])
     for (const aside of [0, 8])
       for (const rows of [1, 2])
@@ -452,7 +452,7 @@ for (const { id, name } of EXAMPLES) {
     for (const [a, b, item] of joints) connect(plan, withSink, at(a), at(b), "Desc_" + item);
     if (count) {
       at("scrap").limit = count;
-      at("casing").goal = { item: "Desc_AluminumCasing", rate: 60 };
+      at("casing").output = { item: "Desc_AluminumCasing", rate: 60 };
     }
     giveWork(plan, withSink);
     const r = work(plan, withSink),
@@ -475,7 +475,7 @@ for (const [rate, machines, sunk] of [
       return all.get(s.key);
     },
     item = "Desc_AluminumIngot",
-    end = { id: "end", source: choose(item).key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate } },
+    end = { id: "end", source: choose(item).key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
     plan = { places: [end], links: [] };
   fill(plan, all, end, choose);
   useBeside(plan, all, new Set(["end"]), () => {
@@ -512,7 +512,7 @@ for (const [rate, machines, sunk] of [
         place = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
         // More than the other one uses.
         rate1 = made - (user?.piece.net[item] ?? 0),
-        plan = { places: [place("a", s.key, { goal: { item, rate: rate1 } }), place("s", SINK)], links: [] };
+        plan = { places: [place("a", s.key, { output: { item, rate: rate1 } }), place("s", SINK)], links: [] };
       if (user) {
         plan.places.push(place("b", user.key, { limit: 1 }));
         connect(plan, all, plan.places[0], plan.places[2], item);
@@ -546,7 +546,7 @@ for (const [rate, machines, sunk] of [
 for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
   const ids = Object.keys(makes),
     sources = new Map(ids.map((k) => [k, { key: k, name: k, factory: exampleFactory(k), piece: pieceOf(exampleFactory(k)) }])),
-    end = { id: "end", source: id, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate } },
+    end = { id: "end", source: id, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
     plan = { places: [end], links: [] };
   fill(plan, sources, end, (i) => makersOf(i, sources.values())[0]);
   const r = work(plan, sources);
@@ -650,20 +650,20 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
     coal = burning("GeneratorCoal", "Desc_Coal"),
     of = ({ plan }, item) => plan.places.find((p) => mineOf(p.source)?.item === item).id;
   const one = plant(coal);
-  check(one.plan.places[0].goal?.item === POWER && near(one.r.load.p1.makes, 75) && one.r.copies.p1.copies === 1, `one coal generator makes ${one.r.load.p1.makes} MW`);
-  const big = plant(coal, { goal: { item: POWER, rate: 1000 } });
+  check(one.plan.places[0].output?.item === POWER && near(one.r.load.p1.makes, 75) && one.r.copies.p1.copies === 1, `one coal generator makes ${one.r.load.p1.makes} MW`);
+  const big = plant(coal, { output: { item: POWER, rate: 1000 } });
   check(near(big.r.load.p1.makes, 1000) && big.r.copies.p1.copies === 14, `${big.r.copies.p1.copies} coal generators make ${big.r.load.p1.makes} MW`);
   check(near(big.r.runs[of(big, "Desc_Coal")] * 120, 200) && near(big.r.runs[of(big, "Desc_Water")] * 120, 600), "1,000 MW need 200 coal and 600 m³ of water");
   check(!big.r.problems.some((q) => !q.tight), `1,000 MW: ${big.r.problems.map((q) => q.text)}`);
-  const fast = plant(coal, { goal: { item: POWER, rate: 1000 }, clock: 2.5 });
+  const fast = plant(coal, { output: { item: POWER, rate: 1000 }, clock: 2.5 });
   check(fast.r.copies.p1.copies === 6 && near(fast.r.load.p1.makes, 1000), `${fast.r.copies.p1.copies} fast coal generators make ${fast.r.load.p1.makes} MW`);
-  const few = plant(coal, { goal: { item: POWER, rate: 1000 }, limit: 4 });
+  const few = plant(coal, { output: { item: POWER, rate: 1000 }, limit: 4 });
   check(near(few.r.load.p1.makes, 300) && few.r.problems.some((q) => /only 300 of 1,000 MW/.test(q.text)), `4 of 14 coal generators: ${few.r.problems.map((q) => q.text)}`);
   // Oil, fuel, power.
-  const fuel = plant(burning("GeneratorFuel", "Desc_LiquidFuel"), { goal: { item: POWER, rate: 2500 } });
+  const fuel = plant(burning("GeneratorFuel", "Desc_LiquidFuel"), { output: { item: POWER, rate: 2500 } });
   check(near(fuel.r.load.p1.makes, 2500) && fuel.plan.places.length > 2, `10 fuel generators make ${fuel.r.load.p1.makes} MW`);
   // The waste goes on, and it does not say how large the plant is.
-  const uranium = plant(burning("GeneratorNuclear", "Desc_NuclearFuelRod"), { goal: { item: POWER, rate: 5000 } }),
+  const uranium = plant(burning("GeneratorNuclear", "Desc_NuclearFuelRod"), { output: { item: POWER, rate: 5000 } }),
     s = get(machineKey("Recipe_NonFissileUranium"));
   uranium.plan.places.push({ id: "waste", source: s.key, x: 0, y: 0, z: 400, turn: 0 });
   check(!connect(uranium.plan, all, uranium.plan.places[0], uranium.plan.places.at(-1), "Desc_NuclearWaste"), "nuclear waste does not connect");
@@ -758,13 +758,13 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
   ])
     for (const stack of stacks ? [undefined, { rows: 2, floors: 2 }] : [undefined]) {
       const s = choose(item),
-        end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate } },
+        end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate } },
         plan = { places: [end], links: [] };
       fill(plan, all, end, choose);
       giveWork(plan, all);
       if (stack) for (const p of plan.places) if (!mineOf(p.source)) p.stack = stack;
       const r = work(plan, all);
-      check(near(r.reached.end, 1), `${s.name}: makes ${r.reached.end} of its goal`);
+      check(near(r.reached.end, 1), `${s.name}: makes ${r.reached.end} of its output`);
       if (item === "Desc_Motor") {
         const count = (i) => r.copies[plan.places.find((p) => p.source === choose(i).key).id].copies;
         check(
@@ -785,7 +785,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
   const open = new Set(["Desc_GenericBiomass", "Desc_Wood", "Desc_Leaves", "Desc_Mycelia", "Desc_FicsiteIngot"]);
   for (const recipe of MACHINES.filter((m) => m.machine.startsWith("Generator")).flatMap((m) => m.recipes)) {
     const s = get(machineKey(recipe)),
-      end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item: POWER, rate: 1000 } },
+      end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item: POWER, rate: 1000 } },
       plan = { places: [end], links: [] };
     fill(plan, all, end, choose);
     for (const p of plan.places)
@@ -793,7 +793,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
         check(v >= 0 || open.has(i) || plan.links.some((l) => l.to === p.id && l.item === i), `${s.name}: nothing brings ${Item.of(i).name} for ${all.get(p.source).name}`);
     giveWork(plan, all);
     const { reached } = work(plan, all);
-    check(near(reached.end, 1), `${s.name}: makes ${reached.end} of its goal`);
+    check(near(reached.end, 1), `${s.name}: makes ${reached.end} of its output`);
   }
   check(usualRecipe("Desc_CompactedCoal") === "Recipe_Alternate_EnrichedCoal", `Compacted Coal: ${usualRecipe("Desc_CompactedCoal")}`);
   check(usualRecipe("Desc_CrystalShard") === "Recipe_SyntheticPowerShard", `Power Shard: ${usualRecipe("Desc_CrystalShard")}`);
@@ -859,7 +859,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
     for (const stack of [undefined, { rows: 2, floors: 2 }]) {
       const s = [...all.values()].find((q) => q.name.startsWith(start)),
         item = Object.keys(s.piece.net).find((i) => s.piece.net[i] > 0),
-        end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate: 2 * s.piece.net[item] } },
+        end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 2 * s.piece.net[item] } },
         plan = { places: [end], links: [] };
       fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
       if (stack) for (const p of plan.places) p.stack = stack;
@@ -912,7 +912,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   for (const start of ["Motor Assembler", "Computer", "Aluminum Ingot"]) {
     const s = [...all.values()].find((q) => q.name.startsWith(start)),
       item = Object.keys(s.piece.net).find((i) => s.piece.net[i] > 0),
-      end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate: 2 * s.piece.net[item] } },
+      end = { id: "end", source: s.key, x: 0, y: 0, z: 0, turn: 0, output: { item, rate: 2 * s.piece.net[item] } },
       plan = { places: [end], links: [] };
     fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
     const r = work(plan, all);
@@ -957,7 +957,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
     key = (item) => machineKey(usualRecipe(item)),
     coal = mineSource(mineKey("Desc_Coal")),
     at = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
-    plan = { places: [at("coal", coal.key), at("steel", key("Desc_SteelIngot")), at("pipe", key("Desc_SteelPipe"), { goal: { item: "Desc_SteelPipe", rate: 160 } }), at("beam", key("Desc_SteelPlate"), { goal: { item: "Desc_SteelPlate", rate: 15 } })], links: [] }, // prettier-ignore
+    plan = { places: [at("coal", coal.key), at("steel", key("Desc_SteelIngot")), at("pipe", key("Desc_SteelPipe"), { output: { item: "Desc_SteelPipe", rate: 160 } }), at("beam", key("Desc_SteelPlate"), { output: { item: "Desc_SteelPlate", rate: 15 } })], links: [] }, // prettier-ignore
     of = (id) => plan.places.find((p) => p.id === id),
     size = () => {
       giveWork(plan, all);
@@ -978,24 +978,24 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
     check(near(r.copies.coal.copies * r.copies.coal.speed * 120, need) && r.copies.coal.copies <= limit, `mines: ${JSON.stringify(r.copies.coal)} with ${limit} nodes`);
   }
   // The second end has no rate, thus it takes all that is left.
-  delete of("beam").goal;
+  delete of("beam").output;
   const two = size();
   check(near(two.runs.coal, 6 * 2.5) && near(two.runs.pipe, free.runs.pipe), `mines: ${JSON.stringify(two.runs)} do not use all`);
   // A number that the page chose in a plan from before stays, if the factory would change without it.
-  of("beam").goal = { item: "Desc_SteelPlate", rate: 15, auto: true };
+  of("beam").output = { item: "Desc_SteelPlate", rate: 15, auto: true };
   const old = size();
-  check(after(old) === after(free) && !of("beam").goal.most, `mines: a plan from before changes to ${after(old)}`);
+  check(after(old) === after(free) && !of("beam").output.most, `mines: a plan from before changes to ${after(old)}`);
   delete of("coal").limit;
-  check(after(size()) === after(free) && of("beam").goal.most, "mines: without a limit, the number of a plan from before must go");
-  of("beam").goal = { item: "Desc_SteelPlate", rate: 15 };
+  check(after(size()) === after(free) && of("beam").output.most, "mines: without a limit, the number of a plan from before must go");
+  of("beam").output = { item: "Desc_SteelPlate", rate: 15 };
   // Without an output that is set, the nodes of a mine go no faster than 100%, as all other machines.
-  const set = ["pipe", "beam"].map((id) => of(id).goal);
-  for (const id of ["pipe", "beam"]) delete of(id).goal;
+  const set = ["pipe", "beam"].map((id) => of(id).output);
+  for (const id of ["pipe", "beam"]) delete of(id).output;
   of("coal").limit = 6;
   const calm = size();
   check(calm.copies.coal.copies === 6 && near(calm.copies.coal.speed, 1), `mines: ${JSON.stringify(calm.copies.coal)} without an output`);
   delete of("coal").limit;
-  ["pipe", "beam"].forEach((id, i) => (of(id).goal = set[i]));
+  ["pipe", "beam"].forEach((id, i) => (of(id).output = set[i]));
   // Without more speed, there is less, and the page says so.
   Object.assign(of("coal"), { limit: 1, clock: 1 });
   const less = size();
@@ -1007,10 +1007,10 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
 
   // An output is the most that a place makes in all, with what goes to the others.
   {
-    const p = { places: [at("steel", key("Desc_SteelIngot"), { goal: { item: "Desc_SteelIngot", rate: 90 } }), at("pipe", key("Desc_SteelPipe"))], links: [] },
+    const p = { places: [at("steel", key("Desc_SteelIngot"), { output: { item: "Desc_SteelIngot", rate: 90 } }), at("pipe", key("Desc_SteelPipe"))], links: [] },
       [ingot, pipe] = p.places,
-      ingots = (goal) => {
-        Object.assign(pipe, { goal });
+      ingots = (output) => {
+        Object.assign(pipe, { output });
         giveWork(p, all);
         const r = work(p, all);
         return { r, made: r.runs.steel * all.get(ingot.source).piece.net.Desc_SteelIngot };
@@ -1049,7 +1049,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
       [board, computer, "CircuitBoard"],
     ])
       connect(p, from, a, b, `Desc_${item}`);
-    recycled.goal = { item: "Desc_Plastic", rate: 1000 };
+    recycled.output = { item: "Desc_Plastic", rate: 1000 };
     giveWork(p, from);
     const r = work(p, from),
       made = r.runs[recycled.id] * from.get(recycled.source).piece.net.Desc_Plastic;
@@ -1071,7 +1071,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
       full.copies.a.speed > 1.9999 && full.grown.c === "a" && near(full.runs.c / usual.runs.c, full.runs.a / usual.runs.a),
       `clock: a loop gives ${JSON.stringify([usual.copies, full.copies, full.grown])}`,
     );
-    plastic.goal = { item: "Desc_Plastic", rate: 1000 };
+    plastic.output = { item: "Desc_Plastic", rate: 1000 };
     const made = () => work(p, loop).runs.a * loop.get(plastic.source).piece.net.Desc_Plastic;
     check(near(made(), 1000), `output: a loop makes ${made()} of 1000`);
     // Without another end, it makes all of it too.
@@ -1082,11 +1082,11 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   }
 
   // Blueprints can go faster too. A limit that is too low says what is missing, and a speed that is high enough repairs it.
-  const goal = { item: "Desc_SteelIngot", rate: 450 },
+  const output = { item: "Desc_SteelIngot", rate: 450 },
     steel = of("steel");
   plan.links = plan.links.filter((l) => l.to === "steel");
   plan.places = plan.places.filter((p) => ["coal", "steel"].includes(p.id));
-  Object.assign(steel, { goal, limit: undefined, clock: undefined });
+  Object.assign(steel, { output, limit: undefined, clock: undefined });
   const usual = size();
   steel.clock = 2;
   const over = size();

@@ -140,17 +140,17 @@ export interface Link {
   /** What it brings goes in before the rest, such as water that comes back. */
   first?: boolean;
 }
-export interface Goal {
+export interface OutputRate {
   item: string;
   rate: number;
-  /** As much as the limits of the plan permit, after all other goals. */
+  /** As much as the limits of the plan permit, after all other outputs. */
   most?: boolean;
 }
 export interface Cap extends Omit<LibraryCap, "rest"> {
   rest?: { node: string; item: string }[];
 }
-export interface NodeOptions extends Omit<LibraryOptions, "goal" | "open" | "stuck"> {
-  goal?: Goal;
+export interface NodeOptions extends Omit<LibraryOptions, "output" | "open" | "stuck"> {
+  output?: OutputRate;
   open?: string[];
   stuck?: string[];
 }
@@ -184,9 +184,9 @@ export class PlanNetwork {
     return {
       ...rest,
       nodes: Object.fromEntries(
-        Object.entries(nodes).map(([id, { goal, open, stuck, limit, full }]): [string, LibraryOptions] => [
+        Object.entries(nodes).map(([id, { output, open, stuck, limit, full }]): [string, LibraryOptions] => [
           id,
-          { limit, full, goal: goal && keyed(goal), open: open?.map(Item.of), stuck: stuck?.map(Item.of) },
+          { limit, full, output: output && keyed(output), open: open?.map(Item.of), stuck: stuck?.map(Item.of) },
         ]),
       ),
       caps: caps.map((cap): LibraryCap => ({ ...cap, rest: cap.rest?.map(keyed) })),

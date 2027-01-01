@@ -99,7 +99,7 @@ export function mergerProblems(plan: Plan, sources: Sources, flows: Record<strin
         const into = belts.flatMap((links) => {
             const own = links.filter((l) => l.item === item && flows[l.id] > 0.01),
               from = own.flatMap((l) => makers(l)),
-              left = from.filter(({ p, s }) => mainItem(s) !== item && p.goal?.item !== item);
+              left = from.filter(({ p, s }) => mainItem(s) !== item && p.output?.item !== item);
             return from.length ? [{ links, left, onlyLeft: left.length === from.length, level: levelAt(p, links[0].toPort) }] : [];
           }),
           fresh = into.filter((b) => !b.onlyLeft),
