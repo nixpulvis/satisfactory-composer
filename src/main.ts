@@ -24,10 +24,8 @@ import {
 } from "satisfactory-engine/model";
 import {
   Item,
-  BELTS,
   MOST_CLOCK,
   RECIPES,
-  PHASES,
   SINK_POWER,
   hasPlan,
   isGenerator,
@@ -4271,7 +4269,7 @@ const beltField = (): Node =>
             else plan.belt = mark;
           }),
       },
-      ...BELTS.map((rate, i) => el("option", { value: String(i + 1), selected: i + 1 === maxBelt(plan) }, `Mk.${i + 1} (${perMinute(rate, false)})`)),
+      ...Belt.speeds.map((rate, i) => el("option", { value: String(i + 1), selected: i + 1 === maxBelt(plan) }, `Mk.${i + 1} (${number(rate)}/min)`)),
     ),
     true,
   );
