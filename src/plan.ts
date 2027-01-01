@@ -37,6 +37,7 @@ import {
   withBroughtIn,
   isJunction,
   isOnStandby,
+  waitsOnStandby,
   isSink,
   isStorage,
   passesOn,
@@ -311,8 +312,8 @@ export const rateOf = ({ piece }: Source, item: string): number => tradeIn(piece
 /** For the solver, power is an item as each other. */
 const pieceIn = ({ piece }: Source): Piece => (piece.production > 0 ? { ...piece, net: tradeIn(piece) } : piece);
 /**
- * The places that do not run because of a standby: those on standby, and those that send all that they make only to such places, thus their belts are
- * full. A container still fills up.
+ * The places that do not run because of a standby: those on standby, and those that send all that they make only to such places, or to the inputs of
+ * outposts on standby, thus their belts are full. A container still fills up.
  */
 function stoppedIn(plan: Plan): Set<string> {
   const all = new Set(plan.places.filter((p) => isOnStandby(plan, p)).map((p) => p.id));
@@ -320,7 +321,8 @@ function stoppedIn(plan: Plan): Set<string> {
     size = all.size;
     for (const p of plan.places) {
       const out = plan.links.filter((l) => l.from === p.id);
-      if (!out.length || !out.every((l) => all.has(l.to)) || Object.keys(p.sends ?? {}).some((i) => isOpen(plan, p, i))) continue;
+      if (!out.every((l) => all.has(l.to)) || Object.keys(p.sends ?? {}).some((i) => isOpen(plan, p, i) && !waitsOnStandby(plan, p, i))) continue;
+      if (!out.length && !Object.keys(p.brings ?? {}).some((i) => waitsOnStandby(plan, p, i))) continue;
       if (!isStorage(p.source)) all.add(p.id);
     }
   }
@@ -328,11 +330,27 @@ function stoppedIn(plan: Plan): Set<string> {
 }
 /** The plan without the connections to places that do not run. What only they would take is no work for the others, and what else takes the item gets all of it. */
 const withoutStopped = (plan: Plan, stopped: Set<string>): Plan => (stopped.size ? { ...plan, links: plan.links.filter((l) => !stopped.has(l.to)) } : plan);
+/** The plan where nothing goes out of an outpost that only waits at the inputs of outposts on standby. */
+const withoutWaiting = (plan: Plan): Plan => ({
+  ...plan,
+  places: plan.places.map((p) => {
+    const some = Object.entries(p.sends ?? {}),
+      sends = some.filter(([item]) => !(isOpen(plan, p, item) && waitsOnStandby(plan, p, item)));
+    return sends.length < some.length ? { ...p, sends: Object.fromEntries(sends) } : p;
+  }),
+});
 export function work(plan: Plan, sources: Sources): Result {
   const stopped = stoppedIn(plan),
-    real = withBroughtIn(withoutStopped(plan, stopped)),
+    real = withBroughtIn(withoutWaiting(withoutStopped(plan, stopped))),
     /** What a place sends only to those that do not run, as "place item". */
-    blocked = new Set(plan.links.filter((l) => stopped.has(l.to) && !real.links.some((q) => q.from === l.from && q.item === l.item)).map((l) => `${l.from} ${l.item}`)),
+    blocked = new Set(
+      [
+        ...plan.links.filter((l) => stopped.has(l.to)),
+        ...plan.places.flatMap((p) => Object.keys(p.brings ?? {}).flatMap((item) => (waitsOnStandby(plan, p, item) ? [{ from: p.id, item }] : []))),
+      ]
+        .filter((l) => !real.links.some((q) => q.from === l.from && q.item === l.item))
+        .map((l) => `${l.from} ${l.item}`),
+    ),
     flat = pastJunctions(real, sources),
     first = pastStorage(flat.plan, sources);
   // What a container asks for is all that comes to it. Thus the part that it keeps is known only after the others have theirs.

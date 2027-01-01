@@ -162,6 +162,39 @@ runs(
   plan({ m: [MINE, { in: "o", sends: { [ORE]: "o" } }], a: [SMELTER, off] }, ["m > a"], [{ id: "o", name: "O", rates: { out: { [ORE]: 60 } } }]),
   { m: 0, a: 0 },
 );
+// What only waits at the input of an outpost on standby is not needed, also if it goes out of an outpost on the way there.
+{
+  const outposts = (o) => [
+    { id: "o", name: "O", ...o },
+    { id: "i", name: "I", in: "o" },
+    { id: "s", name: "S" },
+  ];
+  for (const to of ["o", "i"])
+    for (const more of [{}, { in: "s", sends: { [INGOT]: "s" } }]) {
+      const waits = (ids, o, lines = ["m > a"]) => plan({ m: [MINE], a: [SMELTER, { ...more, brings: { [INGOT]: ids } }], c: [PLATES, off] }, lines, outposts(o)),
+        name = `waiting at ${to} with ${JSON.stringify(more)}`;
+      runs(name, waits([to]), { a: 1 });
+      runs(`${name} on standby`, waits([to], off), { m: 0, a: 0 });
+      runs(`${name} on standby, and at another one`, waits([to, "x"], off), { a: 1 });
+      runs(`${name} on standby, beside a machine on standby`, waits([to], off, ["m > a", "a > c"]), { m: 0, a: 0 });
+    }
+}
+{
+  // The other product still stops a machine.
+  const PLASTIC = machineKey("Recipe_Plastic"),
+    RESIDUE = "Desc_HeavyOilResidue",
+    p = (o) =>
+      plan(
+        { r: [PLASTIC, { in: "s", sends: { [RESIDUE]: "s" }, brings: { [RESIDUE]: ["o"] } }], k: [STORAGE] },
+        ["r > k Desc_Plastic"],
+        [
+          { id: "o", name: "O", ...o },
+          { id: "s", name: "S" },
+        ],
+      );
+  runs("a product that waits", p(), { r: 1 });
+  runs("a product that waits at one on standby", p(off), { r: 1 }, /of Heavy Oil Residue left over/);
+}
 // Containers and mergers have no power in the game, thus they work in an outpost on standby too.
 {
   const o = [{ id: "o", name: "O", standby: true }],
