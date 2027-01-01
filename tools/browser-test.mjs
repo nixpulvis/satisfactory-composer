@@ -2253,9 +2253,12 @@ await Promise.all([
     check(`built: the smelters fill the container: ${full}`, full.slice(0, 2).join() === "1 × at 75% of 100%,3 × at 100%" && (await card("Two").innerText()).includes("90/min"));
     const why = await note("Mine");
     check(`built: the details of the mine say why: ${why}`, why === "Only 75% is needed, because Smelter: Iron Ingot is locked.");
-    // Without the lock, nothing is built, and a container asks for nothing.
+    // Without the lock, they are as large as the plates need them, which are on standby now: a machine goes no faster because the next one stops.
     await press("Smelter", "l");
-    check(`built: without the lock, the smelters are not there: ${await foot("Smelter")}`, !(await foot("Smelter")).startsWith("3 ×"));
+    check(
+      `built: without the lock, the smelters are as for the plates: ${await foot("Smelter")}`,
+      (await foot("Smelter")) === "3 × at 83.3% of 100%" && (await card("Two").innerText()).includes("75/min"),
+    );
   }),
   visit("evenly", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(evenPlan))}` }, async (page) => {
     const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),

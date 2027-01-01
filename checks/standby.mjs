@@ -5,7 +5,9 @@ import { mineKey, mineSource } from "../src/mines.ts";
 import { readPlan } from "../src/mend.ts";
 import { copyOf } from "../src/outposts.ts";
 import { connect, fill, giveWork, newId, work } from "../src/plan.ts";
+import { lock } from "../src/lock.ts";
 import { elevatorKey, elevatorSource } from "../src/elevator.ts";
+import { copied } from "../src/saved.ts";
 import { asksOf, DEPOT, MERGER, SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { check, finish } from "./looks.mjs";
@@ -54,6 +56,13 @@ function runs(name, p, wish, problem) {
   for (const [id, n] of Object.entries(wish)) check(near(r.runs[id], n), `${name}: ${id} runs ${r.runs[id]}, not ${n}`);
   check(problem ? texts.some((t) => problem.test(t)) : !texts.length, `${name}: the problems are ${JSON.stringify(texts)}`);
   return r;
+}
+/** How many machines of one run while nothing is on standby. */
+function whileOn(p, id) {
+  const on = copied(p);
+  for (const q of [...on.places, ...(on.outposts ?? [])]) delete q.standby;
+  giveWork(on, sources);
+  return work(on, sources).runs[id];
 }
 const off = { standby: true },
   rate = (item, n) => ({ output: { item, rate: n } });
@@ -128,24 +137,33 @@ for (const a of [{}, rate(INGOT, 90)])
       giveWork(p, sources);
       check(work(p, sources).runs.a > 0, `${name}: it does not work again`);
     }
-  // A container beside it gets all.
+  // A container beside it gets what the Space Elevator took: the machine goes no faster.
   const beside = plan({ a: [ASSEMBLER, { limit: 1, clock: 1 }], e: [ELEVATOR, { minutes: 50, ...off }], s: [STORAGE] }, [`a > e ${PLATING}`, `a > s ${PLATING}`]),
-    r = runs("a container beside the Space Elevator", beside, { a: 1 });
+    r = runs("a container beside the Space Elevator", beside, { a: 0.5 });
+  check(near(whileOn(beside, "a"), 0.5), `beside the Space Elevator, it runs ${whileOn(beside, "a")} while all is on`);
   check(r.flows[beside.links[1].id] > 0 && !r.flows[beside.links[0].id], `the container gets ${r.flows[beside.links[1].id]}`);
 }
-// What else takes the item gets all of it, as if the one on standby was not connected.
-for (const [name, store, take] of [
-  ["a container", STORAGE, {}],
-  ["a sink", SINK, {}],
-  ["a container with a rate", STORAGE, { asks: new ItemMap([[ORE, 120]]) }],
+// What else takes the item gets it. As in the game, the mine goes no faster because the smelter stops: a container or a sink gets the 30/min that
+// the smelter took. A rate still gets what it asks for.
+for (const [name, store, take, most] of [
+  ["a container", STORAGE, {}, 0.25],
+  ["a sink", SINK, {}, 0.25],
+  ["a container with a rate", STORAGE, { asks: new ItemMap([[ORE, 120]]) }, 1],
 ]) {
   const beside = (more, lines) => plan({ m: [MINE], a: [SMELTER, more], c: [PLATES, rate(PLATE, 40)], s: [store, take] }, ["m > s", ...lines]),
     alone = work(beside({}, []), sources).runs.m;
   check(alone > 0, `${name}: the mine alone runs ${alone}`);
-  runs(`${name} beside one on standby`, plan({ m: [MINE], a: [SMELTER, off], s: [store, take] }, ["m > a", "m > s"]), { m: alone, a: 0 });
+  runs(`${name} beside one on standby`, plan({ m: [MINE], a: [SMELTER, off], s: [store, take] }, ["m > a", "m > s"]), { m: Math.min(alone, most), a: 0 });
   // Also if the line stops later: after another machine, or after a merger.
-  runs(`${name} beside a line that stops`, plan({ m: [MINE], a: [SMELTER], c: [PLATES, off], s: [store, take] }, ["m > a", "a > c", "m > s"]), { m: alone, a: 0, c: 0 });
-  runs(`${name} beside a merger that stops`, plan({ m: [MINE], g: [MERGER], a: [SMELTER, off], s: [store, take] }, ["m > g", `g > a ${ORE}`, "m > s"]), { m: alone, a: 0 });
+  runs(`${name} beside a line that stops`, plan({ m: [MINE], a: [SMELTER], c: [PLATES, off], s: [store, take] }, ["m > a", "a > c", "m > s"]), {
+    m: Math.min(alone, most),
+    a: 0,
+    c: 0,
+  });
+  runs(`${name} beside a merger that stops`, plan({ m: [MINE], g: [MERGER], a: [SMELTER, off], s: [store, take] }, ["m > g", `g > a ${ORE}`, "m > s"]), {
+    m: Math.min(alone, most),
+    a: 0,
+  });
 }
 // A container before it still fills up.
 runs("a container before one on standby", plan({ m: [MINE], s: [STORAGE], a: [SMELTER, off] }, ["m > s", `s > a ${ORE}`]), { m: 1, a: 0 });
@@ -156,7 +174,39 @@ runs("a container before one on standby", plan({ m: [MINE], s: [STORAGE], a: [SM
     RESIDUE = Item.of("Desc_HeavyOilResidue");
   for (const key of [PLASTIC, FUEL]) sources.set(key, machineSource(key));
   const p = plan({ r: [PLASTIC], f: [FUEL, off], k: [STORAGE] }, [`r > f ${RESIDUE}`, "r > k Desc_Plastic"]);
-  runs("a product for one on standby", p, { r: 1, f: 0 }, /of Heavy Oil Residue left over/);
+  // It is as large as the machine on standby needs it.
+  runs("a product for one on standby", p, { r: 6, f: 0 }, /of Heavy Oil Residue left over/);
+  check(near(whileOn(p, "r"), 6), `a product for one on standby: it runs ${whileOn(p, "r")} while all is on`);
+}
+{
+  // A machine goes no faster because the next one is on standby, and thus it takes nothing from the others: two smelters make 40/min, 30/min
+  // for the plates and 10/min for the rods that the screws need. Without the screws, the rods go to the container, and the plates stay.
+  const RODS = "machine:Recipe_IronRod",
+    SCREWS = "machine:Recipe_Screw",
+    ROD = Item.of("Desc_IronRod");
+  for (const key of [RODS, SCREWS]) sources.set(key, machineSource(key));
+  Object.assign(ITEM, { [RODS]: ROD, [SCREWS]: Item.of("Desc_IronScrew") });
+  for (const locked of [[], ["a"], ["a", "r"], ["a", "r", "c"]]) {
+    const p = plan({ m: [MINE], a: [SMELTER, { limit: 2, clock: 2 / 3 }], c: [PLATES], r: [RODS], w: [SCREWS, { limit: 1 }], k: [STORAGE] }, [
+        "m > a",
+        "a > c",
+        "a > r",
+        "r > w",
+        "r > k",
+        "c > k",
+        "w > k",
+      ]),
+      at = (id) => p.places.find((q) => q.id === id),
+      name = `screws on standby, with a lock on ${JSON.stringify(locked)}`,
+      before = runs(`before ${name}`, p, { a: 4 / 3, c: 1, r: 2 / 3, w: 1 });
+    for (const id of locked) lock(p, sources, before, at(id));
+    runs(`a lock before ${name}`, p, { a: 4 / 3, c: 1, r: 2 / 3, w: 1 });
+    at("w").standby = true;
+    giveWork(p, sources);
+    const r = runs(name, p, { m: 1 / 3, a: 4 / 3, c: 1, r: 2 / 3, w: 0 }),
+      to = (a, b) => r.flows[p.links.find((l) => l.from === a && l.to === b).id] ?? 0;
+    check(near(to("a", "c"), 30) && near(to("r", "k"), 10) && near(to("c", "k"), 20), `${name}: ${[to("a", "c"), to("r", "k"), to("c", "k")]}`);
+  }
 }
 // An outpost has nothing to send then, and its rate is no problem.
 runs(
