@@ -752,6 +752,11 @@ function whenPlaced(f: () => void) {
   later.push(f);
   if (!waiting) runLater();
 }
+/** The same for what does not need the belts. Where all have their places, it does not wait for them. Thus several changes can come quickly one after the other. */
+function withPlaces(f: () => void) {
+  if (isPlaced(plan)) f();
+  else whenPlaced(f);
+}
 function runLater() {
   while (!waiting && later.length) later.shift()!();
 }
@@ -946,13 +951,17 @@ const levelNow = () => `${tabs.id()} ${open ?? ""}`;
 /** The last copy of this page, for screens without keys. */
 let copied: string | undefined;
 const COPY = MAC ? "⌘C" : "Ctrl+C",
+  CUT = MAC ? "⌘X" : "Ctrl+X",
   PASTE = MAC ? "⌘V" : "Ctrl+V";
-function copyChosen() {
-  const ids = chosen ? [chosen] : many;
+const chosenIds = () => (chosen ? [chosen] : many);
+const pasteHint = (word: string) => (matchMedia("(hover: none)").matches ? `${word}. Press Add to paste it.` : `${word}. ${PASTE} pastes it, also in another plan.`);
+/** word is what the page says that it did. */
+function copyChosen(word = "Copied") {
+  const ids = chosenIds();
   if (!ids.length) return;
   const clip = copyOf(plan, ids),
     text: Copied = { composer: 1, from: levelNow(), ...clip, files: filesFor(clip.places) };
-  say(matchMedia("(hover: none)").matches ? "Copied. Press Add to paste it." : `Copied. ${PASTE} pastes it, also in another plan.`);
+  say(pasteHint(word));
   return (copied = JSON.stringify(text));
 }
 /** Tell something for a moment. */
@@ -978,7 +987,7 @@ async function pasteText(text: string, node?: [number, number]) {
   data = { ...data, ...mendParts(data) };
   const places = await withSources(data, plan, ...parsed(past, next));
   if (!places.length && !data.outposts.length) return;
-  whenPlaced(() =>
+  const add = () =>
     change(() => {
       const old = idsNow(),
         top = paste(plan, { ...data, places }, open, newId),
@@ -997,8 +1006,8 @@ async function pasteText(text: string, node?: [number, number]) {
         drawn();
       } else for (const c of top) delete c.node;
       pick(...top.map((c) => c.id));
-    }),
-  );
+    });
+  withPlaces(add);
 }
 /** If the person writes in a field, marked a text or has a question open, the browser copies and pastes by itself. */
 const FIELDS = "input:not([type=checkbox], [type=range]), select",
@@ -1009,24 +1018,40 @@ addEventListener("copy", (e) => {
   e.clipboardData!.setData("text/plain", text);
   e.preventDefault();
 });
+addEventListener("cut", (e) => {
+  const text = isText(e) ? undefined : copyChosen("Cut");
+  if (!text) return;
+  e.clipboardData!.setData("text/plain", text);
+  e.preventDefault();
+  removeAll(chosenIds());
+});
 addEventListener("paste", (e) => {
   if (!isText(e)) pasteText(e.clipboardData!.getData("text/plain"));
 });
-/** The button does the same as the keys. */
-const copyButton = () =>
+/** Copy without the keys. */
+function copyByButton() {
+  getSelection()?.removeAllRanges();
+  copied = undefined;
+  document.execCommand("copy");
+  // A browser that copies nothing without a marked text.
+  const text = copied ? undefined : copyChosen();
+  if (text) navigator.clipboard?.writeText(text).catch(() => {});
+}
+/** The buttons do the same as the keys. */
+const copyButtons = () => [
+  keyed("Copy", COPY, () => copyByButton(), { id: "copy" }),
   keyed(
-    "Copy",
-    COPY,
+    "Cut",
+    CUT,
     () => {
-      getSelection()?.removeAllRanges();
-      copied = undefined;
-      document.execCommand("copy");
-      // A browser that copies nothing without a marked text.
-      const text = copied ? undefined : copyChosen();
-      if (text) navigator.clipboard?.writeText(text).catch(() => {});
+      copyByButton();
+      if (!copied) return;
+      removeAll(chosenIds());
+      say(pasteHint("Cut"));
     },
-    { id: "copy" },
-  );
+    { id: "cut" },
+  ),
+];
 
 /** Put a blueprint beside all others. node is the place of its card, if the person chose one. */
 function place(s: Source, node?: [number, number]) {
@@ -3493,7 +3518,7 @@ function keyed(text: string, key: string, onclick: () => void, props: Record<str
   return b;
 }
 /** The names of the keys that are not a letter. */
-const KEYS: Record<string, string> = { Del: "Delete Backspace", "⌘C": "Meta+C", "Ctrl+C": "Control+C" };
+const KEYS: Record<string, string> = { Del: "Delete Backspace", "⌘C": "Meta+C", "Ctrl+C": "Control+C", "⌘X": "Meta+X", "Ctrl+X": "Control+X" };
 const warnings = (l: Result["problems"]) =>
   l.map(({ place, text, sink: item, rate, tight, first }) => {
     const w = el("p", { className: "warn" }, text);
@@ -3832,7 +3857,7 @@ function severalDetails(): Node[] {
           "div",
           { className: "actions" },
           ...standbyButton(many.map((id) => byId(id) ?? outpostOf(plan, id)!)),
-          copyButton(),
+          ...copyButtons(),
           keyed("Remove", "Del", () => removeAll(many)),
         ),
       ],
@@ -3946,7 +3971,7 @@ function outpostDetails(o: Outpost): Node[] {
           ...(o.id === open ? [] : [keyed("Open", "O", () => enter(o.id), { className: "primary" })]),
           ...(places.length ? [keyed("Rotate", "R", () => rotateOutpost(o.id))] : []),
           ...standbyButton([o]),
-          copyButton(),
+          ...copyButtons(),
           keyed("Remove", "Del", () => removeAll([o.id]), { title: "This removes the blueprints in it too." }),
         ),
         button("Take apart", () => change(() => dissolve(plan, o.id)), { className: "quiet", title: "Remove the outpost, but keep the blueprints" }),
@@ -4181,11 +4206,11 @@ function itemRow(p: Place, i: string, out: boolean, rate: number) {
 }
 /** The person puts a place somewhere. All others stay where they are, thus they need their places first. */
 const byHand = (p: Place, f: (p: Place) => void) =>
-  whenPlaced(() => {
+  withPlaces(() => {
     if (byId(p.id)) change(() => f(byId(p.id)));
   });
 const rotateOutpost = (id: string) =>
-  whenPlaced(() => {
+  withPlaces(() => {
     if (outpostOf(plan, id)) change(() => rotate(placesIn(plan, id), sources, result.copies));
   });
 /** Puts all of these on standby, or takes them off it if all of them are. Nothing if none of them can be that. */
@@ -4230,7 +4255,7 @@ const placeButtons = (p: Place) =>
     ...(isSingle(p) || sourceOf(p).missing || p.id === inside ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
     keyed("Rotate", "R", () => byHand(bottomOf(p), (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
     ...standbyButton([p]),
-    copyButton(),
+    ...copyButtons(),
     keyed("Remove", "Del", () => removePlace(p.id, false), { id: "remove" }),
   );
 /** How high it stands. */
