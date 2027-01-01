@@ -2887,8 +2887,8 @@ await Promise.all([
     // The list goes on for a moment after the finger, until the next touch. Two long ones bring it back to the start, also on a slow computer, where the
     // finger stops before it lets go and throws nothing.
     for (let i = 0; i < 2; i++) {
-      await touch("touchStart", 200);
-      for (let x = 200; x <= 580; x += 20) await touch("touchMove", x);
+      // All at once, as in swipe, so that the first touch never becomes a hold.
+      await Promise.all([touch("touchStart", 200), ...Array.from({ length: 19 }, (_, k) => touch("touchMove", 220 + 20 * k))]);
       await page.waitForTimeout(100);
       await touch("touchEnd");
     }
