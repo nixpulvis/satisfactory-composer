@@ -311,7 +311,10 @@ await Promise.all([
     check("details: Build stays open for the next blueprint", (await page.isVisible("#place")) && !(await page.isVisible("#limit")));
     await half(page, "Plan");
     const tops = await page.locator(".actions button").evaluateAll((l) => l.map((b) => b.offsetTop));
-    check(`details: the buttons are in two lines of two: ${tops}`, tops.length === 4 && tops[0] === tops[1] && tops[2] === tops[3] && tops[1] < tops[2]);
+    check(
+      `details: the buttons are in two lines of two, with the last one below: ${tops}`,
+      tops.length === 5 && tops[0] === tops[1] && tops[2] === tops[3] && tops[1] < tops[2] && tops[3] < tops[4],
+    );
     check("details: tell the machines and the power", (await sizeOf(page)) === "9 at 92.6%" && /54 machines, 158\.4 MW/.test(await text("#chosen")));
     // The keys on the buttons.
     await page.keyboard.press("b");
@@ -1701,6 +1704,54 @@ await Promise.all([
     await page.getByRole("button", { name: "Make room" }).first().click();
     await placed(page);
     check("room: one press moves them apart", !(await warned()));
+  }),
+  visit("standby", "", { width: 1600, height: 1000 }, async (page) => {
+    const foot = (name) =>
+        page
+          .locator(".card", { has: page.locator(".name", { hasText: name }) })
+          .locator(".foot b")
+          .innerText(),
+      press = (name, o) => page.locator(".card .name", { hasText: name }).first().click(o),
+      undo = () => page.click("#undo");
+    await page.click("#example");
+    await placed(page);
+    const rotor = await foot("Rotor Assembler");
+    await press("Rotor Assembler");
+    await page.keyboard.press("s");
+    check(`standby: S turns a blueprint off: ${await foot("Rotor Assembler")}`, (await foot("Rotor Assembler")) === "Standby" && !(await showsDetails(page)));
+    check(`standby: what needs it stops: ${await foot("Motor Assembler")}`, (await foot("Motor Assembler")) === "Not used");
+    await press("Rotor Assembler", { button: "right" });
+    check("standby: the button shows it", (await page.getAttribute("#standby", "aria-pressed")) === "true" && !(await page.locator("#details .error").count()));
+    await placed(page);
+    await page.reload();
+    await page.waitForSelector(".card");
+    check("standby: it stays after a reload", (await foot("Rotor Assembler")) === "Standby");
+    await press("Rotor Assembler", { button: "right" });
+    await page.click("#standby");
+    check("standby: a second press turns it on", (await foot("Rotor Assembler")) === rotor);
+    // An outpost, and what is in it.
+    await press("Steel Works", { button: "right" });
+    await page.keyboard.press("s");
+    check("standby: an outpost", (await foot("Steel Works")) === "Standby" && (await foot("Stator Assembler")) === "Not used");
+    await page.keyboard.press("o");
+    const inside = await page.locator(".card:not(.gate) .foot b").allInnerTexts();
+    check(`standby: all in the outpost: ${inside}`, inside.length > 1 && inside.every((t) => t === "Standby"));
+    await page.locator(".card:not(.gate) .name").first().click({ button: "right" });
+    check("standby: the details name the outpost", (await page.locator("#standby-by").innerText()) === "On standby with Steel Works.");
+    await page.click("#standby-by button");
+    check("standby: and lead to it", (await page.inputValue("#outpost-title")) === "Steel Works");
+    await page.keyboard.press("s");
+    check("standby: the outpost works again", (await foot("Steel Works")) !== "Standby");
+    // Several at the same time: one that is on goes off with the others.
+    await press("Rotor Assembler");
+    await page.keyboard.press("s");
+    await press("Stator Assembler", { modifiers: ["Shift"] });
+    await page.keyboard.press("s");
+    check("standby: several", (await foot("Rotor Assembler")) === "Standby" && (await foot("Stator Assembler")) === "Standby");
+    await page.keyboard.press("s");
+    check("standby: several on again", (await foot("Rotor Assembler")) === rotor && (await foot("Stator Assembler")) !== "Standby");
+    await undo();
+    check("standby: Undo brings it back", (await foot("Rotor Assembler")) === "Standby");
   }),
   // Only Reflow and Arrange put things in order. Nobody moved anything here, and still all of it stays.
   visit("stays", "", {}, async (page) => {

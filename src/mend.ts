@@ -22,6 +22,7 @@ const FAR = 100_000,
 function mendPlace(p: Record<string, unknown>) {
   const good: Record<string, (v: unknown) => boolean> = {
     limit: (v) => isNumber(v, 0),
+    standby: (v) => v === true,
     clock: (v) => isNumber(v) && v > 0,
     built: (v) => isNumber(v, 0),
     goal: isGoal,
@@ -58,13 +59,14 @@ function mendRates(rates: unknown): Outpost["rates"] {
   });
   return sides.length ? Object.fromEntries(sides) : undefined;
 }
-const mendOutpost = ({ node, in: up, drawn, id, name, spread, fixed, reflow, hue, rates }: Record<string, unknown>) =>
+const mendOutpost = ({ node, in: up, drawn, standby, id, name, spread, fixed, reflow, hue, rates }: Record<string, unknown>) =>
   ({
     id,
     name: typeof name === "string" ? name : "Outpost",
     ...(isId(up) && { in: up }),
     ...(isPoint(node) && { node }),
     ...(drawn === true && { drawn }),
+    ...(standby === true && { standby }),
     ...(isNumber(spread) && { spread }),
     ...(fixed === true && { fixed }),
     ...((reflow === "level" || reflow === "all") && { reflow }),

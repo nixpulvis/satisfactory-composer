@@ -134,6 +134,8 @@ import {
   GENERAL,
   isGeneral,
   UPLOADS,
+  canStandBy,
+  isOnStandby,
   isSink,
   isStorage,
   passesOn,
@@ -1820,7 +1822,7 @@ function build(model: Model) {
     floor.renderOrder = areas.length + 1;
     model.root.add(floor, line);
     areas.push({ id: o.id, box: new THREE.Box3(new THREE.Vector3(min.x, -1, min.z), new THREE.Vector3(max.x, 0, max.z)), parts: [floor, line] });
-    model.label(o.name, [min.x + w / 2, 0, max.z], { sub: "Outpost", color: on ? "#fa9549" : color });
+    model.label(o.name, [min.x + w / 2, 0, max.z], { sub: pathTo(plan, o.id).some((q) => q.standby) ? "Outpost, standby" : "Outpost", color: on ? "#fa9549" : color });
   }
   for (const { p, s } of bodies(placesIn(plan, open))) {
     const { min, max } = s.piece,
@@ -1873,7 +1875,7 @@ function build(model: Model) {
     else if (!isSingle(p)) f.material = BLUEPRINT;
     const top = toWorld(p, s, [(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2], [far[0] / 2, far[1] / 2, far[2]]);
     model.label(s.name, top, {
-      sub: s.missing ? "Needs its file" : isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "",
+      sub: s.missing ? "Needs its file" : isOnStandby(plan, p) ? "Standby" : isSink(s) ? sinkText(p.id) : copies ? `${copies} × at ${percent(speed)}` : "",
       color: p.id === chosen ? "#fa9549" : undefined,
     });
     for (const port of s.piece.ports) {
@@ -2484,13 +2486,14 @@ function showGraph() {
         color: colorOf(plan, c.id),
         title: c.name,
         h: rowsHeight(t.in.size, t.out.size),
-        count: places.length ? countText(places) : "Empty",
+        ...(pathTo(plan, c.id).some((o) => o.standby) ? { standby: true, count: "Standby" } : { count: places.length ? countText(places) : "Empty" }),
         warn: problems([c.id, ...outpostsIn(plan, c.id).map((o) => o.id), ...places.map((p) => p.id)]),
         inputs: withRates(c.id, false, side(c.id, false, t.in)),
         outputs: withRates(c.id, true, side(c.id, true, t.out)),
       };
     }
     const s = sourceOf(c),
+      standby = isOnStandby(plan, c),
       { copies, speed } = result.copies[c.id],
       net = (out: boolean) =>
         side(
@@ -2508,9 +2511,10 @@ function showGraph() {
         kind: "sink",
         title: s.name,
         h: cardHeight(plan, sources, result, c.id),
-        count: sinkText(c.id),
+        standby,
+        count: standby ? "Standby" : sinkText(c.id),
         fill: fillText(c),
-        ...(c.points && { set: { count: true, speed: false }, held: heldPoints(c) }),
+        ...(c.points && !standby && { set: { count: true, speed: false }, held: heldPoints(c) }),
         ...(c.minutes && { set: { count: true, speed: false }, held: heldTime(c) }),
         warn: problems([c.id]),
         inputs:
@@ -2527,7 +2531,7 @@ function showGraph() {
                   if (handed(c.id, q.item) > 0.001) return { ...q, rate: "By hand" };
                   const rate = c.asks?.[q.item],
                     full = rate !== undefined && sunk(c.id, q.item) > rate * 0.9995;
-                  return rate === undefined
+                  return rate === undefined || standby
                     ? q
                     : { ...q, set: full || rateText(q.item, rate), ...(!full && { rate: number(sunk(c.id, q.item)), held: `Only ${q.rate} is possible.` }) };
                 })
@@ -2552,17 +2556,18 @@ function showGraph() {
       title: s.name,
       missing: s.missing,
       h: cardHeight(plan, sources, result, c.id),
-      count: s.missing ? "Needs its file" : copies ? `${number(copies)} ×` : "Not used",
+      standby,
+      count: s.missing ? "Needs its file" : standby ? "Standby" : copies ? `${number(copies)} ×` : "Not used",
       speed: copies && !s.missing ? `at ${percent(speed)}` : undefined,
       // A clock speed is only the highest one. If less is enough, the card shows both.
       built: !copies || !c.built ? undefined : isBuilt(c) ? "✓" : `${number(c.built)} built`,
       set: { count: c.limit !== undefined, speed: c.clock !== undefined && (speed > c.clock * 0.9995 || percent(c.clock)) },
-      held: heldText(c.id, false),
+      held: standby ? undefined : heldText(c.id, false),
       warn: problems([c.id]),
       inputs: net(false),
       outputs: net(true).map((o) => {
         const all = outputRun(c, s);
-        if (!all || o.item !== c.goal!.item) return o;
+        if (!all || standby || o.item !== c.goal!.item) return o;
         // The output is the most that it makes, thus the card shows both numbers if it makes less.
         const run = result.runs[c.id] ?? 0,
           full = run > all * 0.9995;
@@ -3377,6 +3382,7 @@ function fuelField(p: Place, fuels: string[]) {
 const makesAll = (p: Place) => (result.runs[p.id] ?? 0) > (outputRun(p, sourceOf(p)) ?? Infinity) * 0.9995;
 /** The part of a set output that a place could make, but nothing takes it. A sink can take it. */
 function notMade(p: Place, item: string): number {
+  if (isOnStandby(plan, p)) return 0;
   const why = sizedBy(p),
     { speed } = result.copies[p.id];
   if (p.goal?.item !== item || !outputRun(p, sourceOf(p)) || makesAll(p) || (p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995)) return 0;
@@ -3563,6 +3569,7 @@ function severalDetails(): Node[] {
         el(
           "div",
           { className: "actions" },
+          ...standbyButton(many.map((id) => byId(id) ?? outpostOf(plan, id)!)),
           copyButton(),
           keyed("Remove", "Del", () => removeAll(many)),
         ),
@@ -3658,6 +3665,7 @@ function outpostDetails(o: Outpost): Node[] {
   return [
     el("h2", { title: "Rename" }, name),
     places.length ? sizeText(places) : el("p", { className: "soft" }, "It is empty. Drag cards onto it, or open it and add some."),
+    ...standbyNote(o),
     ...tabbed(
       [
         ...rateFields(o, true),
@@ -3672,6 +3680,7 @@ function outpostDetails(o: Outpost): Node[] {
           { className: "actions" },
           ...(o.id === open ? [] : [keyed("Open", "O", () => enter(o.id), { className: "primary" })]),
           ...(places.length ? [keyed("Rotate", "R", () => rotateOutpost(o.id))] : []),
+          ...standbyButton([o]),
           copyButton(),
           keyed("Remove", "Del", () => removeAll([o.id]), { title: "This removes the blueprints in it too." }),
         ),
@@ -3891,12 +3900,48 @@ const rotateOutpost = (id: string) =>
   whenPlaced(() => {
     if (outpostOf(plan, id)) change(() => rotate(placesIn(plan, id), sources, result.copies));
   });
+/** Puts all of these on standby, or takes them off it if all of them are. Nothing if none of them can be that. */
+function standbyButton(all: (Place | Outpost)[]): Node[] {
+  const some = all.filter((q) => !("source" in q) || canStandBy(q)),
+    on = some.every((q) => q.standby);
+  if (!some.length) return [];
+  return [
+    keyed(
+      "Standby",
+      "S",
+      () =>
+        change(() => {
+          for (const q of some) {
+            if (on) delete q.standby;
+            else q.standby = true;
+          }
+        }),
+      { id: "standby", ariaPressed: String(on), title: "On standby, it makes nothing, takes nothing and needs no power. Its connections stay." },
+    ),
+  ];
+}
+/** If something works only when an outpost around it does, the name of that outpost. */
+function standbyNote({ in: level }: Place | Outpost): Node[] {
+  const o = pathTo(plan, level).find((q) => q.standby);
+  return o
+    ? [
+        el(
+          "p",
+          { className: "soft", id: "standby-by" },
+          "On standby with ",
+          button(o.name, () => goTo(o.id)),
+          ".",
+        ),
+      ]
+    : [];
+}
 const placeButtons = (p: Place) =>
   el(
     "div",
     { className: "actions" },
     ...(isSingle(p) || sourceOf(p).missing || p.id === inside ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
     keyed("Rotate", "R", () => byHand(bottomOf(p), (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
+    ...standbyButton([p]),
     copyButton(),
     keyed("Remove", "Del", () => removePlace(p.id, false), { id: "remove" }),
   );
@@ -3964,7 +4009,7 @@ const beltField = (): Node =>
 function heldPoints(p: Place): string | undefined {
   const now = pointsAt(p.id),
     own = Object.entries(p.asks ?? {}).reduce((sum, [i, rate]) => sum + rate * sinkPoints(i), 0);
-  if (!p.points || Math.abs(now - p.points) < p.points * 0.0005) return;
+  if (!p.points || isOnStandby(plan, p) || Math.abs(now - p.points) < p.points * 0.0005) return;
   const items = sunkAt(plan, p.id);
   // Then no item is there that can bring more or less.
   return items.length && (own > p.points || items.every((i) => p.asks?.[i]))
@@ -4081,7 +4126,7 @@ function sinkInputs(p: Place, items: string[]): Node[] {
       ...(hand ? [el("p", { className: "soft" }, "Nothing brings it here, so put it in by hand.")] : []),
       endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)]), ...(isElevator(p.source) ? [neededRow(p, item)] : [])),
     );
-    if (set !== undefined && now < set * 0.9995)
+    if (set !== undefined && !isOnStandby(plan, p) && now < set * 0.9995)
       showError(
         input,
         p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${number(uploadOf(plan))}/min.` : `Only ${rateText(item, now)} is possible.`,
@@ -4340,13 +4385,14 @@ function sinkDetails(p: Place): Node[] {
     all = sunk(p.id),
     // The fields below have the points, and the rate of a single item.
     size = [
-      ...(items.length && all > 0.001 ? [] : [sinkText(p.id)]),
+      ...(isOnStandby(plan, p) ? ["Standby"] : items.length && all > 0.001 ? [] : [sinkText(p.id)]),
       ...(items.length > 1 ? [counted(items.length, "item"), ...(all > 0.001 ? [`${number(all)}/min`] : [])] : []),
       ...(items.length && !stores ? [`${number(result.load[p.id].power)} MW`] : []),
     ].join(", ");
   return [
     el("h2", {}, s.name),
     ...(size ? [el("p", { className: "soft" }, size)] : []),
+    ...standbyNote(p),
     ...(items.length ? [] : [el("p", { className: "soft" }, "Drag an output here. It takes what the other connections leave over, or a rate that you set.")]),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(p.source === DEPOT ? [depotSpeed()] : []),
@@ -4566,11 +4612,13 @@ function placeDetails(p: Place): Node[] {
     { machines, power } = result.load[p.id],
     // What generators make is at Outputs.
     size = [...(m || recipe || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${number(power)} MW`] : [])].join(", "),
-    text = copies ? size : made.length ? "Not used" : "Makes nothing",
+    standby = isOnStandby(plan, p),
+    text = copies ? size : standby ? "Standby" : made.length ? "Not used" : "Makes nothing",
     head: Node[] = [
       placeTitle(p),
       // The count and the clock speed are in the fields.
       ...(text ? [el("p", { className: "soft" }, text)] : []),
+      ...standbyNote(p),
       // What a limit holds back shows at the fields.
       ...warnings(result.problems.filter((q) => q.place === p.id && !q.short)),
     ];
@@ -4586,13 +4634,15 @@ function placeDetails(p: Place): Node[] {
     leave = `Leave it empty to make as much as ${feeds ? "the others need" : "possible"}`,
     // What an empty field means.
     // If a clock speed sets the size, the green numbers in the graph say enough.
-    note = !p.goal
-      ? "As much as the others need."
-      : !p.goal.most || (result.grown[p.id] ?? p.id) !== p.id
-        ? ""
-        : p.id in result.most
-          ? "As much as possible."
-          : `One ${copyWord(p, 1)}, because no count is set.`,
+    note = standby
+      ? ""
+      : !p.goal
+        ? "As much as the others need."
+        : !p.goal.most || (result.grown[p.id] ?? p.id) !== p.id
+          ? ""
+          : p.id in result.most
+            ? "As much as possible."
+            : `One ${copyWord(p, 1)}, because no count is set.`,
     // One number sets them all, because a machine makes its items together.
     outputs = made.map((i, k) =>
       field(
@@ -4670,8 +4720,8 @@ function placeDetails(p: Place): Node[] {
     // The output comes first, and then how it is made.
     amounts: Node[] = [el("div", { className: "fields" }, limit, ...(made.length ? [clock] : []))],
     short = result.short.find((q) => q.id === p.id),
-    // The goals that this limit holds back, of this place or of others.
-    holds = result.short.flatMap((q) => q.by.filter((b) => b.id === p.id).map((b) => ({ ...b, goal: q.id }))),
+    // The goals that this limit holds back, of this place or of others. On standby, they say it themselves.
+    holds = (standby ? [] : result.short).flatMap((q) => q.by.filter((b) => b.id === p.id).map((b) => ({ ...b, goal: q.id }))),
     held = holds.filter((b) => b.rate === undefined),
     low = holds.filter((b) => b.rate !== undefined).sort((a, b) => b.rate! - a.rate!)[0];
   // One output has the note at its field. It is about all of them if there are more.
@@ -4692,7 +4742,11 @@ function placeDetails(p: Place): Node[] {
         button(outpostOf(plan, g.outpost)!.name, () => goTo(g.outpost)),
         ` ${g.out ? "sends out" : "takes in"} only ${rateText(g.item, g.rate)} of ${itemName(g.item)}.`,
       ]),
-      ...others.flatMap(({ id, rate }) => [" ", button(sourceOf(byId(id)).name, () => goTo(id)), ` is limited to ${limitText(byId(id), rate !== undefined)}.`]),
+      ...others.flatMap(({ id, rate }) => [
+        " ",
+        button(sourceOf(byId(id)).name, () => goTo(id)),
+        isOnStandby(plan, byId(id)) ? " is on standby." : ` is limited to ${limitText(byId(id), rate !== undefined)}.`,
+      ]),
     );
   }
   if (held.length) {
@@ -4734,7 +4788,7 @@ function placeDetails(p: Place): Node[] {
       : ["."],
     slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,
     // It makes less than the output that is set, and that is no error, because the others do not need more.
-    less = !!goal && !short && !low && outputRun(p, s) !== undefined && !makesAll(p),
+    less = !!goal && !standby && !short && !low && outputRun(p, s) !== undefined && !makesAll(p),
     full = p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995;
   if (less)
     goal.after(

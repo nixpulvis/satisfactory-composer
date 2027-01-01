@@ -74,6 +74,8 @@ export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => 
     }
     const sent = makers.filter((p) => outOf(plan, p, item).some((o) => o.id === outpost)),
       unused = makers.filter((p) => !plan.links.some((l) => l.from === p.id && l.item === item));
+    // An outpost on standby sends nothing, and that is no problem.
+    if (pathTo(plan, outpost).some((o) => o.standby)) continue;
     stops.push({ id, piece: { net: { [item]: -rate, [id]: rate } }, goal: { item: id, rate } });
     for (const p of sent.length || unused.length ? new Set([...sent, ...unused]) : makers) links.push({ id: `${id} ${p.id}`, from: p.id, to: id, item });
   }
