@@ -1,0 +1,297 @@
+// At most, exactly and at least: what each number of the person does with each sign, and what happens with what is then too much. Then random
+// factories with all of them. For more of these: COUNT=10000 SEED=2 node checks/signs.mjs
+import { elevatorKey, elevatorSource } from "../src/elevator.ts";
+import { gatesIn, timesThrough } from "../src/gates.ts";
+import { machineKey, machineSource } from "../src/machines.ts";
+import { mineKey, mineSource } from "../src/mines.ts";
+import { connect, giveWork, work } from "../src/plan.ts";
+import { signOf } from "../src/signs.ts";
+import { DEPOT, MERGER, SINK, SPLITTER, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
+import { junctionSource } from "../src/junctions.ts";
+import { check, finish } from "./looks.mjs";
+
+const ORE = "Desc_OreCopper",
+  INGOT = "Desc_CopperIngot",
+  WIRE = "Desc_Wire",
+  MINE = mineKey(ORE),
+  SMELTER = machineKey("Recipe_IngotCopper"),
+  WIRES = machineKey("Recipe_Wire"),
+  sources = new Map([
+    [MINE, mineSource(MINE)],
+    ...[SMELTER, WIRES].map((k) => [k, machineSource(k)]),
+    ...[STORAGE, DEPOT].map((k) => [k, storageSource(k)]),
+    ...[MERGER, SPLITTER].map((k) => [k, junctionSource(k)]),
+    [SINK, sinkSource()],
+  ]);
+const round = (v) => Math.round(v * 100) / 100;
+/** places: by their ids, the source and the numbers. links: "from to item". The result has what comes to each place, and what does not work. */
+function run(places, links, more = {}) {
+  const plan = { places: Object.entries(places).map(([id, [source, q]], i) => ({ id, source, x: i * 100, y: 0, z: 0, turn: 0, ...q })), links: [], ...more },
+    at = (id) => plan.places.find((p) => p.id === id);
+  for (const l of links) {
+    const [a, b, item] = l.split(" "),
+      wrong = connect(plan, sources, at(a), at(b), item);
+    if (wrong) throw new Error(wrong);
+  }
+  giveWork(plan, sources);
+  const r = work(plan, sources);
+  return {
+    plan,
+    r,
+    to: (id) => round(plan.links.reduce((sum, l) => sum + (l.to === id ? (r.flows[l.id] ?? 0) : 0), 0)),
+    at: (id) => `${r.copies[id].copies} at ${round(r.copies[id].speed * 100)}%`,
+    unmet: r.unmet.map((q) => `${q.id} ${q.key}: ${q.text}`).join(" "),
+  };
+}
+const same = (what, now, wanted) => check(JSON.stringify(now) === JSON.stringify(wanted), `${what}: ${JSON.stringify(now)}, not ${JSON.stringify(wanted)}`),
+  signs = (o) => ({ signs: o }),
+  goal = (rate, sign, item = ORE) => ({ goal: { item, rate }, ...(sign && signs({ goal: sign })) }),
+  LINE = [`m s ${ORE}`, `m c ${ORE}`],
+  /** A mine with a smelter and a container. */
+  mine = (m, s = { limit: 1 }, c = {}) => run({ m: [MINE, m], s: [SMELTER, s], c: [STORAGE, c] }, LINE),
+  both = (f) => [f.to("s"), f.to("c")],
+  off = { limit: 1, standby: true };
+
+// The output and the clock speed of a mine that can make 120.
+for (const [what, m, on, standby] of [
+  ["a clock of at most 100%", { limit: 1, clock: 1 }, [30, 0], [0, 120]],
+  ["a clock of exactly 100%", { limit: 1, clock: 1, ...signs({ clock: "=" }) }, [30, 90], [0, 120]],
+  ["a clock of exactly 250%", { limit: 1, clock: 2.5, ...signs({ clock: "=" }) }, [30, 270], [0, 300]],
+  ["a clock of exactly 50% without a count", { clock: 0.5, ...signs({ clock: "=" }) }, [30, 30], [0, 60]],
+  ["a clock of at least 50%", { limit: 1, clock: 0.5, ...signs({ clock: ">" }) }, [30, 30], [0, 60]],
+  ["an output of at least 60", goal(60, ">"), [30, 30], [0, 60]],
+  ["an output of exactly 60", goal(60, "="), [30, 30], [0, 60]],
+  ["an output of at most 60", goal(60, "<"), [30, 0], [0, 60]],
+  ["an output without a sign", goal(60), [30, 30], [0, 60]],
+]) {
+  const [a, b] = [mine(m), mine(m, off)];
+  same(what, both(a), on);
+  same(`${what}, with the smelter on standby`, both(b), standby);
+  check(!a.unmet && !b.unmet, `${what}: ${a.unmet}${b.unmet}`);
+}
+// At least is less than what is needed.
+same("at least 60 where 90 is needed", both(mine(goal(60, ">"), { limit: 3, goal: { item: INGOT, rate: 90 } })), [90, 0]);
+same("at most 60 where 90 is needed", both(mine(goal(60, "<"), { limit: 3, goal: { item: INGOT, rate: 90 } })), [60, 0]);
+same("at least 25%, and the nodes go as fast as they must", mine({ limit: 1, clock: 0.25, ...signs({ clock: ">" }) }, { goal: { item: INGOT, rate: 240 } }).at("m"), "1 at 200%");
+// The end of a line without a number grows until a set number is in use, as it always did. Then nothing is left over.
+same("an end takes what the clock speed makes", both(mine({ limit: 1, clock: 1, ...signs({ clock: "=" }) }, {})), [120, 0]);
+same("an end takes what the output is at least", both(mine(goal(60, ">"), {})), [60, 0]);
+same("an end does not make a node faster", mine({ limit: 1, clock: 0.5, ...signs({ clock: ">" }) }, {}).at("m"), "1 at 50%");
+
+// The count is how many there are, and not how much they do.
+const count = (limit, sign, rate) => mine({ limit, ...signs({ limit: sign }) }, { goal: { item: INGOT, rate } }).at("m");
+same("exactly 4 nodes", count(4, "=", 60), "4 at 12.5%");
+same("at most 4 nodes", count(4, "<", 60), "1 at 50%");
+same("at least 4 nodes", count(4, ">", 60), "4 at 12.5%");
+same("at least 1 node", count(1, ">", 240), "2 at 100%");
+same("at most 1 node", mine({ limit: 1, clock: 1, ...signs({ limit: "<" }) }, { goal: { item: INGOT, rate: 240 } }).at("m"), "1 at 100%");
+same("as many nodes at exactly 50% as needed", mine({ clock: 0.5, ...signs({ clock: "=" }) }, { goal: { item: INGOT, rate: 130 } }).at("m"), "3 at 50%");
+
+// What a container does with what is left over.
+const FULL = { limit: 1, clock: 1, ...signs({ clock: "=" }) },
+  asks = (rate, sign) => ({ asks: { [ORE]: rate }, ...signs({ [`asks ${ORE}`]: sign }) });
+for (const [sign, some, all] of [
+  ["<", 0, 15],
+  ["=", 15, 15],
+  [">", 15, 90],
+]) {
+  same(`a container with ${sign} 15, and nothing left over`, both(mine({ limit: 1 }, undefined, asks(15, sign))), [30, some]);
+  const f = mine(FULL, undefined, asks(15, sign));
+  same(`a container with ${sign} 15, and 90 left over`, both(f), [30, all]);
+  same(`a container with ${sign} 15 says what has no place`, f.unmet, sign === ">" ? "" : `m clock: 75/min of Copper Ore has nowhere to go.`);
+}
+// A container that passes the item on counts all that comes in.
+for (const [sign, m, wanted] of [
+  ["<", {}, [30, 30]],
+  ["=", {}, [40, 30]],
+  [">", {}, [40, 30]],
+  ["<", FULL, [40, 30]],
+  ["=", FULL, [40, 30]],
+  [">", FULL, [120, 30]],
+]) {
+  const f = run({ m: [MINE, m], c: [STORAGE, asks(40, sign)], s: [SMELTER, { limit: 1 }] }, [`m c ${ORE}`, `c s ${ORE}`]);
+  same(`a container with ${sign} 40 before a smelter${m === FULL ? ", and a mine in full" : ""}`, [f.to("c"), f.to("s")], wanted);
+}
+for (const [sign, m, wanted] of [
+  ["<", {}, 30],
+  ["=", {}, 45],
+  [">", {}, 45],
+  ["<", FULL, 45],
+  ["=", FULL, 45],
+  [">", FULL, 120],
+]) {
+  const f = run({ m: [MINE, m], c: [STORAGE, { fills: { [ORE]: 15 }, ...signs({ [`fills ${ORE}`]: sign }) }], s: [SMELTER, { limit: 1 }] }, [`m c ${ORE}`, `c s ${ORE}`]);
+  same(`a container that fills with ${sign} 15${m === FULL ? ", and a mine in full" : ""}`, [f.to("c"), f.to("s")], [wanted, 30]);
+}
+// Two containers share what is left, and one that is at its most leaves the rest to the other.
+{
+  const f = run({ m: [MINE, FULL], c: [STORAGE, asks(15, "<")], d: [STORAGE] }, [`m c ${ORE}`, `m d ${ORE}`]);
+  same("one container is at its most", [f.to("c"), f.to("d"), f.unmet], [15, 105, ""]);
+}
+// The points of a sink, and the time of a Space Elevator, where less is more.
+{
+  const sink = (sign, m) => run({ m: [SMELTER, m], k: [SINK, { points: 60, ...signs({ points: sign }) }], w: [WIRES, { limit: 1 }] }, [`m k ${INGOT}`, `m w ${INGOT}`]).to("k"),
+    all = { limit: 2, clock: 1, ...signs({ clock: "=" }) };
+  same("60 points from ingots of 6", ["<", "=", ">"].map((s) => sink(s, {})), [0, 10, 10]); // prettier-ignore
+  same("60 points, and more is left over", ["<", "=", ">"].map((s) => sink(s, all)), [10, 10, 45]); // prettier-ignore
+  const PLATING = "Desc_SpaceElevatorPart_1",
+    key = elevatorKey(1),
+    maker = machineKey("Recipe_SpaceElevatorPart_1");
+  sources.set(key, elevatorSource(key)).set(maker, machineSource(maker));
+  const time = (sign, m) => run({ m: [maker, m], e: [key, { minutes: 50, ...signs({ minutes: sign }) }] }, [`m e ${PLATING}`]).to("e");
+  same("50 parts in 50 minutes", ["<", "=", ">"].map((s) => time(s, {})), [1, 1, 1]); // prettier-ignore
+  same("50 parts in 50 minutes, and more is left over", ["<", "=", ">"].map((s) => time(s, all)), [4, 1, 1]); // prettier-ignore
+}
+// The rates of an outpost.
+{
+  const site = (way, item, rate, sign) => ({ outposts: [{ id: "o", name: "Site", rates: { [way]: { [item]: rate } }, ...(sign && signs({ [`${way} ${item}`]: sign })) }] }),
+    come = (sign, c) => {
+      const f = run({ m: [MINE], s: [SMELTER, { limit: 1, in: "o" }], ...(c && { c: [STORAGE, { in: "o" }] }) }, c ? LINE : LINE.slice(0, 1), site("in", ORE, 50, sign));
+      return [f.to("s"), ...(c ? [f.to("c")] : []), f.unmet];
+    };
+  same("at most 50 comes in", come("<", true), [30, 0, ""]);
+  same("exactly 50 comes in", come("=", true), [30, 20, ""]);
+  same("at least 50 comes in", come(">", true), [30, 20, ""]);
+  same("exactly 50 can't come in", come("=", false), [30, "o in Desc_OreCopper: Only 30/min is possible."]);
+  const go = (sign, limit) => {
+    const f = run({ s: [SMELTER, { in: "o" }], w: [WIRES, { limit }], c: [STORAGE] }, [`s w ${INGOT}`, `s c ${INGOT}`], site("out", INGOT, 50, sign));
+    return [f.to("w"), f.to("c")];
+  };
+  same("at most 50 goes out", [go("<", 1), go("<", 4)], [[15, 0], [50, 0]]); // prettier-ignore
+  same("exactly 50 goes out", [go("=", 1), go("=", 4)], [[15, 35], [50, 0]]); // prettier-ignore
+  same("at least 50 goes out", [go(">", 1), go(">", 4)], [[15, 35], [60, 0]]); // prettier-ignore
+  const all = (sign) => run({ m: [MINE], c: [STORAGE, { in: "o" }] }, [`m c ${ORE}`], site("in", ORE, 50, sign)).to("c");
+  same("what comes in where only a container is", [undefined, "<", "=", ">"].map(all), [50, 50, 50, 50]); // prettier-ignore
+}
+// What can't be.
+same("a mine can't make 200", mine({ limit: 1, clock: 1, ...goal(200, ">") }).unmet, "m goal: Only 120/min is possible.");
+same("nothing takes the rest", run({ m: [MINE, goal(60, ">")], s: [SMELTER, { limit: 1 }] }, LINE.slice(0, 1)).unmet, "m goal: 30/min of Copper Ore has nowhere to go.");
+same("nothing is wrong with at most", run({ m: [MINE, goal(60, "<")], s: [SMELTER, { limit: 1 }] }, LINE.slice(0, 1)).unmet, "");
+{
+  // A merger and a splitter on the way change nothing.
+  const f = run({ m: [MINE, FULL], j: [SPLITTER], s: [SMELTER, { limit: 1 }], c: [STORAGE] }, [`m j ${ORE}`, `j s ${ORE}`, `j c ${ORE}`]);
+  same("past a splitter", both(f), [30, 90]);
+}
+
+// ---- Random factories ----
+const COUNT = +(process.env.COUNT ?? 1500);
+let seed = +(process.env.SEED ?? 1) * 7919;
+/** The same numbers in each run (mulberry32). */
+function random() {
+  let t = (seed += 0x6d2b79f5);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const pick = (list) => list[Math.floor(random() * list.length)],
+  maybe = (part) => random() < part,
+  sign = () => pick(["<", "=", ">"]);
+function numbers(item, rates) {
+  const q = { signs: {} };
+  if (maybe(0.35)) ((q.goal = { item, rate: pick(rates) }), (q.signs.goal = sign()));
+  if (maybe(0.35)) ((q.limit = pick([1, 2, 4])), (q.signs.limit = sign()));
+  if (maybe(0.35)) ((q.clock = pick([0.5, 0.8, 1, 1.5])), (q.signs.clock = sign()));
+  return q;
+}
+function factory() {
+  const site = maybe(0.3),
+    places = {},
+    links = new Set(),
+    put = (id, source, q = {}) => ((places[id] = [source, { ...q, ...(site && maybe(0.5) && { in: "o" }) }]), id),
+    store = (id, item) => {
+      const q = { signs: {} },
+        source = pick([STORAGE, STORAGE, DEPOT, ...(item === ORE ? [] : [SINK])]);
+      if (maybe(0.5)) ((q.asks = { [item]: pick([5, 15, 50]) }), (q.signs[`asks ${item}`] = sign()));
+      else if (source === SINK && maybe(0.5)) ((q.points = pick([20, 100])), (q.signs.points = sign()));
+      return put(id, source, q);
+    },
+    mines = [put("m0", MINE, numbers(ORE, [30, 60, 200])), ...(maybe(0.3) ? [put("m1", MINE, numbers(ORE, [30, 60, 200]))] : [])],
+    smelters = [put("s0", SMELTER, numbers(INGOT, [20, 60, 150])), ...(maybe(0.4) ? [put("s1", SMELTER, numbers(INGOT, [20, 60]))] : [])],
+    wires = maybe(0.6) ? [put("w", WIRES, numbers(WIRE, [20, 60, 150]))] : [];
+  for (const s of smelters) links.add(`${pick(mines)} ${s} ${ORE}`);
+  for (const m of mines) if (maybe(0.5)) links.add(`${m} ${store(`c${m}`, ORE)} ${ORE}`);
+  for (const w of wires) links.add(`${pick(smelters)} ${w} ${INGOT}`);
+  for (const s of smelters) if (maybe(0.5)) links.add(`${s} ${store(`c${s}`, INGOT)} ${INGOT}`);
+  // A container on the way.
+  if (wires.length && maybe(0.3)) {
+    const q = { signs: {} };
+    if (maybe(0.5)) ((q.fills = { [INGOT]: pick([5, 20]) }), (q.signs[`fills ${INGOT}`] = sign()));
+    if (maybe(0.4)) ((q.asks = { [INGOT]: pick([25, 60]) }), (q.signs[`asks ${INGOT}`] = sign()));
+    put("box", STORAGE, q);
+    links.add(`s0 box ${INGOT}`).add(`box w ${INGOT}`);
+  }
+  const rates = { in: {}, out: {} },
+    own = {};
+  for (const [way, item] of [["in", ORE], ["in", INGOT], ["out", INGOT]]) if (maybe(0.3)) ((rates[way][item] = pick([15, 50, 100])), (own[`${way} ${item}`] = sign())); // prettier-ignore
+  return [places, [...links], site ? { outposts: [{ id: "o", name: "Site", rates, signs: own }] } : {}];
+}
+const wrong = new Map();
+let bad = 0;
+for (let n = 0; n < COUNT; n++) {
+  const made = factory(),
+    faults = new Set();
+  try {
+    const { plan, r } = run(...made),
+      LESS = (a, b) => a <= b * 1.0005 + 0.01,
+      flow = (id, item, end) => plan.links.reduce((sum, l) => sum + (l[end] === id && l.item === item ? (r.flows[l.id] ?? 0) : 0), 0),
+      says = (id) => r.problems.some((q) => q.place === id) || r.unmet.some((q) => q.id === id);
+    for (const l of plan.links) if (!((r.flows[l.id] ?? 0) > -1e-6)) faults.add("a flow is no number or less than nothing");
+    for (const p of plan.places) {
+      const { net } = sources.get(p.source).piece,
+        s = (key) => signOf(p, key),
+        { copies, speed } = r.copies[p.id];
+      for (const [item, v] of Object.entries(net)) {
+        const moved = flow(p.id, item, v > 0 ? "from" : "to"),
+          rest = r[v > 0 ? "spare" : "needs"][p.id]?.[item] ?? 0;
+        if (Math.abs(moved + rest - Math.abs(v) * r.runs[p.id]) > 0.02) faults.add(`${v > 0 ? "what it makes" : "what it needs"} is not what moves`);
+      }
+      if (Object.keys(net).length) {
+        const out = p.goal && !p.goal.auto ? [net[p.goal.item] * r.runs[p.id], p.goal.rate, p.signs?.goal] : undefined;
+        if (out && out[2] !== ">" && !LESS(out[0], out[1])) faults.add("more than the output");
+        if (out && out[2] !== "<" && !LESS(out[1], out[0]) && !says(p.id)) faults.add("less than the output, and it does not say so");
+        if (p.limit && s("limit") !== ">" && copies > p.limit) faults.add("more than the count");
+        if (p.limit && copies && s("limit") !== "<" && copies < p.limit) faults.add("less than the count");
+        if (p.clock && s("clock") !== ">" && !LESS(speed, p.clock)) faults.add("faster than the clock");
+        if (p.clock && copies && s("clock") !== "<" && !LESS(p.clock, speed) && !says(p.id)) faults.add("slower than the clock, and it does not say so");
+        if (r.least[p.id] && Object.keys(r.spare[p.id]).some((i) => r.spare[p.id][i] > 0.05 && plan.links.some((l) => l.from === p.id && l.item === i)) && !p.in && !says(p.id))
+          faults.add("something is left over, and it does not say so");
+      }
+      for (const [item, rate] of Object.entries(p.asks ?? {})) {
+        const comes = flow(p.id, item, "to");
+        if (s(`asks ${item}`) !== ">" && !LESS(comes, rate)) faults.add("more than a container takes");
+        if (s(`asks ${item}`) !== "<" && !LESS(Math.min(rate, p.source === DEPOT ? 15 : rate), comes) && !says(p.id))
+          faults.add("less than a container asks for, and it does not say so");
+      }
+      for (const [item, rate] of Object.entries(p.fills ?? {})) {
+        const stays = flow(p.id, item, "to") - flow(p.id, item, "from");
+        if (s(`fills ${item}`) !== ">" && !LESS(stays, rate)) faults.add("more than a container fills with");
+        if (s(`fills ${item}`) !== "<" && !LESS(rate, stays) && !says(p.id)) faults.add("less than a container fills with, and it does not say so");
+      }
+      if (p.points && s("points") !== ">" && !LESS(flow(p.id, INGOT, "to") * 6, p.points)) faults.add("more than the points");
+      if (p.source === DEPOT && !LESS(flow(p.id, ORE, "to") + flow(p.id, INGOT, "to"), 15)) faults.add("more than a depot uploads");
+    }
+    for (const g of gatesIn(plan)) {
+      const through = plan.links.reduce((sum, l) => sum + timesThrough(plan, g, l) * (r.flows[l.id] ?? 0), 0);
+      if (g.sign !== ">" && !LESS(through, g.rate)) faults.add("more than the rate of an outpost");
+    }
+  } catch (e) {
+    faults.add(String(e));
+  }
+  if (faults.size) bad++;
+  for (const f of faults) wrong.set(f, [...(wrong.get(f) ?? []), made]);
+}
+if (process.env.SHOW) for (const [f, [first]] of wrong) console.log(f, JSON.stringify(first));
+check(!bad, `${bad} of ${COUNT} random factories: ${[...wrong].map(([f, l]) => `${f} (${l.length})`).join(", ")}`);
+finish("Each number is the most, the least or exactly what the person wants");
+if (process.env.CASE) {
+  const made = JSON.parse(process.env.CASE),
+    { plan, r } = run(...made);
+  console.log(
+    plan.links.map((l) => `${l.from}>${l.to} ${round(r.flows[l.id] ?? 0)}`).join(", "),
+    JSON.stringify(r.copies),
+    JSON.stringify(r.least),
+    JSON.stringify(r.unmet),
+    r.problems.map((q) => q.place + ": " + q.text),
+    JSON.stringify(r.spare),
+  );
+}

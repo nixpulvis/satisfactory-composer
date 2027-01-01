@@ -8,6 +8,8 @@ import { readBlueprint, writeBlueprint } from "satisfactory-engine/blueprint";
 import { linkTo, withSettings } from "satisfactory-engine/plan";
 import { folder, launch, open } from "./browser.mjs";
 import { machineKey, usualRecipe } from "../src/machines.ts";
+import { mineKey } from "../src/mines.ts";
+import { STORAGE } from "../src/sinks.ts";
 
 const ROOT = path.resolve(import.meta.dirname, ".."),
   files = folder(path.join(ROOT, "dist")),
@@ -237,6 +239,17 @@ const copyHere = (page) =>
   });
 const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
+/** A mine that can make more than its smelter needs, with a container for the rest. */
+const signsPlan = {
+  composer: 1,
+  drawn: true,
+  places: [
+    { id: "mine", source: mineKey("Desc_OreCopper"), x: 0, y: 0, z: 0, turn: 0, node: [0, 0], limit: 1, clock: 1 },
+    { id: "smelter", source: machineKey("Recipe_IngotCopper"), x: 60, y: 0, z: 0, turn: 0, node: [330, 0], limit: 1 },
+    { id: "container", source: STORAGE, x: 60, y: 0, z: 60, turn: 0, node: [330, 230] },
+  ],
+  links: ["smelter", "container"].map((to) => ({ id: to, from: "mine", fromPort: "", to, toPort: "", item: "Desc_OreCopper" })),
+};
 await Promise.all([
   visit("app", "", {}, async (page) => {
     const { text, total, shut, add, clear, press, more } = toolsOf(page);
@@ -1150,7 +1163,7 @@ await Promise.all([
     await setTime("#limit", "");
     await page.click("#way button");
     const list = async () => (await page.locator("#constraints").innerText()).replace(/\s+/g, " ");
-    check(`elevator: the time is one of the constraints: ${await list()}`, /Space Elevator 2 h 30 min/.test(await list()));
+    check(`elevator: the time is one of the constraints: ${await list()}`, /Space Elevator = 2 h 30 min/.test(await list()));
     await page.click('[aria-label="Clear Space Elevator"]');
     await placed(page);
     await card.locator(".name").click({ button: "right" });
@@ -1459,7 +1472,7 @@ await Promise.all([
     await put("#goal", 40);
     await factory();
     const all = await texts("#constraints li");
-    check(`details: the factory lists what is set: ${all}`, all.join().includes("2 copies, 150%") && all.join().includes("40/min") && all.length === 2);
+    check(`details: the factory lists what is set: ${all}`, all.join().includes("= 2 copies, ≤ 150%") && all.join().includes("≤ 40/min") && all.length === 2);
     await page.getByLabel("Clear Rotor Assembler").click();
     check("details: clears one", (await texts("#constraints li")).length === 1 && !(await page.locator("#clear-all").count()));
 
@@ -1783,28 +1796,28 @@ await Promise.all([
     await page.locator(".card .name", { hasText: "Motor Assembler" }).click();
     await openDetails(page);
     for (const [how, go] of [
-      ["a press before the number", () => at(3)],
-      ["a press on the number", () => at(20)],
-      ["a press after the number", () => at(60)],
+      ["a press before the number", () => at(41)],
+      ["a press on the number", () => at(56)],
+      ["a press after the number", () => at(90)],
       ["a press on its label", () => page.locator("label", { has: page.locator("#clock") }).locator("span").first().click()], // prettier-ignore
-      ["a press after a change of the count", () => page.fill("#limit", "11").then(() => at(60))],
+      ["a press after a change of the count", () => page.fill("#limit", "11").then(() => at(90))],
       ["the Tab key after a change of the count", () => page.fill("#limit", "11").then(() => page.keyboard.press("Tab"))],
     ]) {
       const v = await typed(go);
       check(`typing: replaces the number after ${how}: ${v}`, v === "7");
     }
     const second = await typed(async () => {
-      await at(60);
+      await at(90);
       // Not a double click, which selects a word.
       await page.waitForTimeout(700);
-      await at(60);
+      await at(90);
     });
     check(`typing: a second press puts the cursor in the number: ${second}`, second === "1507");
     const part = await typed(async () => {
       const b = await page.locator("#clock").boundingBox();
-      await page.mouse.move(b.x + 60, b.y + 19);
+      await page.mouse.move(b.x + 90, b.y + 19);
       await page.mouse.down();
-      await page.mouse.move(b.x + 26, b.y + 19, { steps: 4 });
+      await page.mouse.move(b.x + 56, b.y + 19, { steps: 4 });
       await page.mouse.up();
     });
     check(`typing: a drag selects a part of the number: ${part}`, /^1.*7$/.test(part));
@@ -1954,6 +1967,51 @@ await Promise.all([
     check("standby: several on again", (await foot("Rotor Assembler")) === rotor && (await foot("Stator Assembler")) !== "Standby");
     await undo();
     check("standby: Undo brings it back", (await foot("Rotor Assembler")) === "Standby");
+  }),
+  visit("signs", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(signsPlan))}` }, async (page) => {
+    const { saved } = toolsOf(page),
+      card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
+      open = (name) => card(name).locator(".name").click({ button: "right" }),
+      sign = (id) => page.locator(`.unit:has(#${id}) .sign select`),
+      foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " ");
+    await placed(page);
+    await open("Copper Ore Mine");
+    check("signs: an empty field has none", !(await page.locator(".unit:has(#goal) .sign").count()) && (await sign("limit").count()) === 1);
+    check("signs: a clock speed is at most", (await sign("clock").inputValue()) === "<" && (await foot("Storage Container")).startsWith("Nothing"));
+    await sign("clock").selectOption("=");
+    check(
+      `signs: a mine in full fills the container: ${await foot("Storage Container")}`,
+      (await foot("Storage Container")) === "90/min" && (await foot("Copper Ore Mine")).endsWith("= 100%"),
+    );
+    // The container takes 15 of it, and then the rest has no place.
+    await open("Storage Container");
+    await page.fill("#ask-Desc_OreCopper", "15");
+    await page.press("#ask-Desc_OreCopper", "Enter");
+    await open("Copper Ore Mine");
+    check("signs: the field says what has no place", /75\/min of Copper Ore has nowhere to go/.test(await page.locator("#details .error").innerText()));
+    await open("Storage Container");
+    await sign("ask-Desc_OreCopper").selectOption(">");
+    check("signs: at least takes the rest", (await foot("Storage Container")) === "90/min" && /left over, it is 90\/min/.test(await page.locator("#details").innerText()));
+    await placed(page);
+    await page.reload();
+    await page.waitForSelector(".card");
+    check("signs: they stay after a reload", (await foot("Storage Container")) === "90/min");
+    // In the field, the keys do it too, also with a number that is only typed yet.
+    await open("Storage Container");
+    await page.fill("#ask-Desc_OreCopper", "90");
+    await page.keyboard.press("=");
+    await placed(page);
+    const now = (await saved()).places.find((p) => p.id === "container");
+    check(
+      `signs: a key changes it: ${JSON.stringify(now)}`,
+      now.asks.Desc_OreCopper === 90 && now.signs["asks Desc_OreCopper"] === "=" && (await page.inputValue("#ask-Desc_OreCopper")) === "90",
+    );
+    // The sign goes with its number.
+    await open("Copper Ore Mine");
+    await page.fill("#clock", "");
+    await page.press("#clock", "Enter");
+    await placed(page);
+    check("signs: a removed number has none", !JSON.stringify((await saved()).places.find((p) => p.id === "mine")).includes("signs"));
   }),
   // Only Reflow and Arrange put things in order. Nobody moved anything here, and still all of it stays.
   visit("stays", "", {}, async (page) => {
@@ -3858,7 +3916,7 @@ await Promise.all([
       "storage: the whole plan lists what is stored",
       (await page.locator("#storage li").count()) === 2 && /Dimensional Depot\s+50\/min/.test(await page.locator("#storage").innerText()),
     );
-    check("storage: its rate is a constraint", /Dimensional Depot\s+50\/min/.test(await page.locator("#constraints").innerText()));
+    check("storage: its rate is a constraint", /Dimensional Depot\s+= 50\/min/.test(await page.locator("#constraints").innerText()));
     await page.locator("#storage button", { hasText: "Dimensional Depot" }).click();
     check("storage: its name in the list goes to it", (await page.inputValue("#ask-Desc_IronIngot")) === "50");
     // The field has the rate already.
@@ -4083,7 +4141,7 @@ await Promise.all([
       };
     await load({ asks: { Desc_IronIngot: 20, Desc_CopperIngot: 25 } });
     const all = await rows();
-    check(`constraints: a sink has the rates that are set, with their items: ${all}`, all.length === 3 && all[1] === "Iron Ingot 20/min" && all[2] === "Copper Ingot 25/min");
+    check(`constraints: a sink has the rates that are set, with their items: ${all}`, all.length === 3 && all[1] === "Iron Ingot = 20/min" && all[2] === "Copper Ingot = 25/min");
     check(`constraints: they are green: ${await looks()}`, (await looks()).join() === "set,set");
     const total = await page.locator("#total").innerText();
     check("constraints: the plan lists all that goes to sinks", /To AWESOME Sinks[^]*Iron Ingot\s+20\/min[^]*Wire\s[^]*Copper Ingot\s+25\/min/.test(total));
@@ -4095,7 +4153,7 @@ await Promise.all([
     const chosen = page.locator("#chosen");
     await load({ in: "o1" }, { outposts: [{ id: "o1", name: "Sinks", rates: { in: { Desc_IronIngot: 15, Desc_Wire: 20 } } }] });
     const gates = await rows();
-    check(`constraints: the rates of an outpost have their items: ${gates}`, gates.length === 4 && gates[1] === "Iron Ingot 15/min" && gates[3] === "Wire 20/min");
+    check(`constraints: the rates of an outpost have their items: ${gates}`, gates.length === 4 && gates[1] === "Iron Ingot = 15/min" && gates[3] === "Wire = 20/min");
     const inSinks = /To AWESOME Sinks[^]*Iron Ingot\s+15\/min[^]*Wire\s+20\/min[^]*Copper Ingot\s+30\/min/;
     await page.locator(".card.outpost .name").click({ button: "right" });
     check("constraints: an outpost lists what its sinks take", inSinks.test(await chosen.innerText()));
