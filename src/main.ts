@@ -3,25 +3,7 @@ import * as THREE from "three";
 import "satisfactory-engine/viewer.css";
 import { LAYERS, fromDrop, fromInput, kindOf, type Added } from "satisfactory-engine/blueprint";
 import { Belt, Building, Hypertube, Lift, Line, Machine, Pipe, PowerLine, type Factory } from "satisfactory-engine/factory";
-import {
-  MATERIALS,
-  Model,
-  beltMaterial,
-  beltParts,
-  cssColor,
-  box,
-  branches,
-  createViewer,
-  frame,
-  merge,
-  repeat,
-  pipeMaterial,
-  beltJoint,
-  portsAt,
-  groupAt,
-  type PortLine,
-  type Vec3,
-} from "satisfactory-engine/model";
+import { MATERIALS, Model, beltParts, cssColor, box, Viewer, frame, merge, repeat, groupAt, type PortLine, type Vec3 } from "satisfactory-engine/model";
 import { Item, Phase, hasPlan, linkTo, planIn } from "satisfactory-engine/plan";
 import { RECIPES, pieceOf, type Port } from "./keyed";
 import { createBackground } from "./background";
@@ -1184,7 +1166,7 @@ function joinInput(end: End, other: string, at?: [number, number], on?: string, 
   const p = byId(id),
     inner = waitingFor({ id, item: "", out: false, port: own ?? [...anyInputs(plan, id).keys()][0] });
   if (p ? !isSink(sourceOf(p)) || isElevator(p.source) : !inner.length) {
-    const items = cards.find((c) => c.id === id)!.inputs.filter((q) => q.item && !isFluid(q.item));
+    const items = cards.find((c) => c.id === id)!.inputs.filter((q) => q.item && !Item.of(q.item).isFluid);
     if (items.length === 1) return joinCards({ ...end, item: items[0].item }, other, undefined, undefined, port);
     return items.length ? askForUser(end, at!, {}, undefined, other) : fail("Nothing comes to this input yet.");
   }
@@ -1816,7 +1798,7 @@ const partName = (key: string): Child => {
   if (!isLine(key)) return key;
   const mark = +key.slice(-1),
     swatch = el("i", { className: "swatch" });
-  swatch.style.background = cssColor((key.startsWith("Pipe") ? pipeMaterial : beltMaterial)(mark).color.getHex());
+  swatch.style.background = cssColor((key.startsWith("Pipe") ? Pipe : Belt).materialFor(mark).color.getHex());
   return el("span", {}, swatch, key);
 };
 const isLine = (key: string) => /^(Belt|Pipe) Mk\.\d$/.test(key);
@@ -2054,7 +2036,7 @@ function build(model: Model) {
     const s = sourceOf(p);
     for (const { port, ...feed } of stackOf(p, s, result.copies[p.id].copies).feeds) {
       const rate = rateAt(plan, p, s, port, result);
-      branches(model, model.root, { ...feed, pipe: port.pipe, merges: port.out, style: (share) => ({ mark: markOn(rate * share, port.pipe), moving: rate * share > 0.001 }) });
+      model.branches(model.root, { ...feed, pipe: port.pipe, merges: port.out, style: (share) => ({ mark: markOn(rate * share, port.pipe), moving: rate * share > 0.001 }) });
     }
   }
   // The belts and the pipes between the blueprints. What two connections share is one belt that carries both. They have no labels, because
@@ -2065,7 +2047,7 @@ function build(model: Model) {
   /** A splitter or a merger where belts meet: only the layout knows which one, not the belts. set gives the setting for the belt that has these connections. */
   const drawSplitter = (at: Vec3, links: string[], merges: boolean, set?: (links: string[]) => Pick<PortLine, "rules" | "priority">) => {
     const lines = between.filter((l) => !l.pipe && l.links.some((id) => links.includes(id)));
-    beltJoint(model.root, { at: [at[0], at[1] - 1, at[2]], ports: portsAt(at, lines.map((l) => ({ path: l.path, ...set?.(l.links) })), { merges }) }); // prettier-ignore
+    model.beltJoint(model.root, { at: [at[0], at[1] - 1, at[2]], ports: Model.portsAt(at, lines.map((l) => ({ path: l.path, ...set?.(l.links) })), { merges }) }); // prettier-ignore
   };
   for (const { at, item, links, merges } of splits) {
     if (links.filter((id) => shown.has(id)).length < 2 || sorters.some((q) => sameSpot(q.at, at))) continue;
@@ -2226,7 +2208,7 @@ function viewFrame() {
   const { views, side } = $("stage").dataset;
   return [innerWidth, innerHeight, views, side, $("divide").parentElement!.style.getPropertyValue("--share")].join();
 }
-const viewer = createViewer($("view"), { controls: $("controls"), onPress: press, wheel: "always", frame: viewFrame });
+const viewer = new Viewer($("view"), { controls: $("controls"), onPress: press, wheel: "always", frame: viewFrame });
 // The graph beside the model has the names. In a small view, they would cover the model.
 $("view").classList.add("bare");
 // The viewer listens there too, and comes first.

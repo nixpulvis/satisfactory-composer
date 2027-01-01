@@ -8,7 +8,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { usualPaint } from "satisfactory-engine/blueprint";
 import { Factory } from "satisfactory-engine/factory";
 import { pieceOf } from "../src/keyed.ts";
 
@@ -48,14 +47,14 @@ const PLANTS = [
     // The ids of a file are different each time that somebody saves it.
     ids = new Map(b.buildings.map((q, i) => [q.id, `${g.id} ${i}`]));
   files[g.name] = b.buildings.map(
-    ({ id, type, position, rotation, scale, path, top, topTurn, holes, length, paint, ends, wire, line }) =>
+    ({ id, type, position, rotation, scale, path, top, topTurn, holes, length, paint, usualPaint, ends, wire, line }) =>
       buildings.push(
         JSON.parse(
           JSON.stringify({
             ...{ id: ids.get(id), type, position: round(position), path: round(path), top: round(top), topTurn: round(topTurn), length, line: round(line) },
             rotation: rotation.join() === "0,0,0,1" ? undefined : round(rotation),
             scale: scale.join() === "1,1,1" ? undefined : round(scale),
-            paint: paint === usualPaint(type) ? undefined : paint,
+            paint: paint === usualPaint ? undefined : paint,
             wire: wire?.map((end) => ids.get(end)),
             holes: holes?.map((hole) => hole && ids.get(hole)),
             ends: ends?.map(({ name, pipe, to }) => ({ name, pipe, to: to && [ids.get(to[0]), to[1]] })),
