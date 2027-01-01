@@ -1576,11 +1576,15 @@ input[aria-invalid="true"] {
   outline-color: var(--bad);
   box-shadow: 0 0 0 1px var(--bad);
 }
-.error {
+/* A text about a field. It stands in the grid of the fields, thus the gap of that is its space. */
+:is(.error, .note) {
   max-width: none;
-  margin: 0 0 4px;
+  margin: 0;
   font-size: 14px;
   line-height: 1.35;
+  color: var(--soft);
+}
+.error {
   color: var(--bad);
 }
 :is(.error, .note) button {
@@ -1592,25 +1596,12 @@ input[aria-invalid="true"] {
   font: inherit;
   text-decoration: underline;
 }
-.note {
-  max-width: none;
-  margin: -2px 0 2px;
-  font-size: 14px;
-  line-height: 1.35;
-  color: var(--soft);
-}
 :is(#unused, #less) {
   color: var(--notice);
-}
-#unused {
-  margin: 8px 0;
 }
 /* What the page chose is less bright than what the person did. */
 .fields ::placeholder {
   color: #8d909b;
-}
-#shards {
-  margin: 6px 0 0;
 }
 .unit {
   position: relative;
@@ -1664,7 +1655,7 @@ input[aria-invalid="true"] {
 }
 fieldset.fields {
   min-width: 0;
-  margin: 0;
+  margin-inline: 0;
   padding: 0;
   border: 0;
 }

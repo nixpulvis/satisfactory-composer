@@ -4480,7 +4480,7 @@ function sinkInputs(p: Place, items: string[]): Node[] {
     fields.append(
       field(itemName(item), signed(withUnit(input, unit(item).trim()), p, `asks ${item}`, now, put), true),
       ...(set !== undefined && !hand && sign !== "=" && !isMet(now, set, sign) && (sign === "<" || now > set) ? [staysNote(item, now, sign)] : []),
-      ...(hand ? [el("p", { className: "soft" }, "Nothing brings it here, so put it in by hand.")] : []),
+      ...(hand ? [el("p", { className: "note all" }, "Nothing brings it here, so put it in by hand.")] : []),
       endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)]), ...(isElevator(p.source) ? [neededRow(p, item)] : [])),
     );
     if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && now < set * 0.9995)
@@ -5115,7 +5115,8 @@ function placeDetails(p: Place): Node[] {
     ),
     settings: Node[] = kind.length ? [el("fieldset", { className: "fields", disabled: !!p.lock }, ...kind)] : [],
     // The output comes first, and then how it is made.
-    amounts: Node[] = [el("div", { className: "fields" }, limit, ...(made.length ? [clock] : []))],
+    /** The texts about them stand in the same grid, thus they all have its gaps. */
+    amounts = el("div", { className: "fields" }, limit, ...(made.length ? [clock] : [])),
     short = result.short.find((q) => q.id === p.id),
     // The goals that this limit holds back, of this place or of others. On standby, they say it themselves.
     holds = (standby ? [] : result.short).flatMap((q) => q.by.filter((b) => b.id === p.id).map((b) => ({ ...b, goal: q.id }))),
@@ -5162,7 +5163,7 @@ function placeDetails(p: Place): Node[] {
   if (goal && badGoal) showError(goal.querySelector("input")!, badGoal);
   // What the machines show in the game. An output of the person that is lower is no fault.
   if (efficiency !== undefined && !standby)
-    amounts.push(el("p", { id: "efficiency", className: unmetAt(p.id, "clock") ? "error" : "note" }, `Efficiency ${percent(efficiency)}. ${waits}`));
+    amounts.append(el("p", { id: "efficiency", className: unmetAt(p.id, "clock") ? "error all" : "note all" }, `Efficiency ${percent(efficiency)}. ${waits}`));
   const why = sizedBy(p),
     // An output and a count decide before all clock speeds.
     byClock = why && why.limit === undefined && !asksForSome(plan, why) && !fillsOf(why) && !makesAll(why),
@@ -5205,10 +5206,10 @@ function placeDetails(p: Place): Node[] {
       ),
     );
   if (slow) {
-    amounts.push(
+    amounts.append(
       el(
         "p",
-        { className: "note", id: "unused" },
+        { className: "note all", id: "unused" },
         `Only ${percent(speed)} is needed`,
         ...(makesAll(p) ? [` for ${rateText(item, p.goal!.rate)}.`] : because),
         ...(byClock && !p.lock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)
@@ -5224,15 +5225,15 @@ function placeDetails(p: Place): Node[] {
   }
   // At least is not enough for the others.
   if (goal && !badGoal && ownSign(p, "goal") === ">" && amount > p.goal!.rate * 1.0005) goal.after(el("p", { className: "note all" }, `${rateText(item, amount)} is needed.`));
-  if (p.clock !== undefined && signOf(p, "clock") === ">" && speed > p.clock * 1.0005) amounts.push(el("p", { className: "note" }, `${percent(speed)} is needed.`));
+  if (p.clock !== undefined && signOf(p, "clock") === ">" && speed > p.clock * 1.0005) amounts.append(el("p", { className: "note all" }, `${percent(speed)} is needed.`));
   if (p.limit !== undefined && ownSign(p, "limit") && copies !== p.limit && !standby)
-    amounts.push(el("p", { className: "note" }, `${copies < p.limit ? "Only " : ""}${number(copies)} ${copyWord(p, copies)} ${copies === 1 ? "is" : "are"} needed.`));
-  if (speed > 1.00001) amounts.push(el("p", { className: "soft", id: "shards" }, counted(pieceShards(s.piece, speed) * copies, "Power Shard")));
+    amounts.append(el("p", { className: "note all" }, `${copies < p.limit ? "Only " : ""}${number(copies)} ${copyWord(p, copies)} ${copies === 1 ? "is" : "are"} needed.`));
+  if (speed > 1.00001) amounts.append(el("p", { className: "note all", id: "shards" }, counted(pieceShards(s.piece, speed) * copies, "Power Shard")));
 
   const parts: Node[] = [
     ...settings,
     ...(made.length ? [el("h3", {}, "Outputs"), making] : []),
-    ...amounts,
+    amounts,
     ...(needed.length ? [el("h3", {}, "Inputs"), el("ul", { className: "items" }, ...needed.map((i) => itemRow(p, i, false, rateNow(i))))] : []),
   ];
   parts.push(...addAll(p, needed));
