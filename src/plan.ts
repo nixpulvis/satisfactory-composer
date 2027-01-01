@@ -10,7 +10,7 @@ import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from ".
 import { machineOf, purposeOf } from "./machines.ts";
 import { mendMixes, mixesOf } from "./mix.ts";
 import { HANDFUL, pastStorage, type Held, type Past } from "./through.ts";
-import { mineOf } from "./mines.ts";
+import { mineOf, RAW } from "./mines.ts";
 import {
   DEPOT,
   DEPOT_NAME,
@@ -783,6 +783,38 @@ function solved(
     }),
     load: Result["load"] = {},
     problems: Result["problems"] = [];
+  /**
+   * Why an end of the plan does not run at all: a loop before it that nothing starts, or that uses all that it makes. That is the nearest place where
+   * another source of an item makes the end run, best one that comes out of the ground. Without an item, no single source is enough.
+   */
+  const stoppedBy = (end: Place): { place: Place; item?: Item } | undefined => {
+    if (s.runs[end.id] > 1e-6 || !end.output || places.some((q) => (q.limit === 0 || off.has(q.id)) && comesAfter(plan, q.id, end.id))) return;
+    const before = new Set([end.id]),
+      found: { place: Place; item: Item }[] = [];
+    for (const id of before) {
+      const into = plan.links.filter((l) => l.to === id),
+        place = places.find((q) => q.id === id);
+      for (const l of into) before.add(l.from);
+      if (place && !(s.runs[id] > 1e-6))
+        for (const item of new Set(into.map((l) => l.item))) if (into.every((l) => l.item !== item || comesAfter(plan, id, l.from))) found.push({ place, item });
+    }
+    if (!found.length) return;
+    found.sort((a, b) => +RAW.includes(b.item) - +RAW.includes(a.item));
+    /** If the end can run when this item also comes from outside. */
+    const runsWith = (more?: { place: Place; item: Item }) =>
+      network.solve(
+        asked(
+          all.map((q) => ({
+            id: q.id,
+            limit: q.limit,
+            open: more?.place.id === q.id ? [...(q.open ?? []), more.item] : q.open,
+            output: q.id === end.id ? { ...end.output!, most: true } : undefined,
+          })),
+        ),
+      ).runs[end.id] > 1e-6;
+    return runsWith() ? undefined : (found.find(runsWith) ?? { place: found[0].place });
+  };
+  const inLoop = ({ item }: { item?: Item }) => `is in a loop that uses all that it makes. Connect another source ${item ? `of ${item.name} to it` : "for one of its inputs"}.`;
   let power = 0,
     machines = 0;
   for (const p of places) if (of(p.id).missing) problems.push({ place: p.id, text: `${of(p.id).name} needs its file. Add the .sbp file with this name.` });
@@ -798,14 +830,19 @@ function solved(
     machines += load[p.id].machines;
     if (p.output && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.output.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
       const it = short.find((q) => q.id === p.id),
-        why = it ? reasons(it, p) : [];
+        why = it ? reasons(it, p) : [],
+        loop = why.length ? undefined : stoppedBy(p);
       problems.push({
         place: p.id,
         text:
           `${name} makes only ${number(s.reached[p.id] * p.output.rate)} of ${p.output.item === Item.power ? `${number(p.output.rate)} MW` : `${number(p.output.rate)} ${p.output.item.name}/min`}` +
-          (why.length ? `, because ${why.join(" and ")}.` : "."),
+          (why.length ? `, because ${why.join(" and ")}.` : loop ? `, because ${loop.place === p ? "it" : of(loop.place.id).name} ${inLoop(loop)}` : "."),
         short: why.length > 0,
       });
+    } else if (p.output?.auto && !of(p.id).missing) {
+      const loop = stoppedBy(p);
+      if (loop)
+        problems.push({ place: p.id, text: loop.place === p ? `${name} can't run. It ${inLoop(loop)}` : `${name} can't run, because ${of(loop.place.id).name} ${inLoop(loop)}` });
     }
   }
   for (const { id, place, item, rate } of asks) {
@@ -845,10 +882,7 @@ function solved(
     const { piece, name } = of(p.id),
       left = s.spare[p.id],
       net = tradeIn(piece),
-      made = [...net.keys()].filter((i) => net.get(i)! > 0),
-      inLoop = plan.links.some((l) => l.to === p.id && comesAfter(plan, p.id, l.from));
-    if (p.output?.auto && inLoop && s.runs[p.id] < 0.001 && !places.some((q) => q.limit === 0 || off.has(q.id)))
-      problems.push({ place: p.id, text: `${name} is in a loop that uses more than it makes, so it can't run. Connect another source for one of its inputs.` });
+      made = [...net.keys()].filter((i) => net.get(i)! > 0);
     // What comes back is less than what goes in, and nothing else brings the item. An input without a connection is not a problem: it comes from outside.
     for (const [i, rate] of s.needs[p.id]) {
       if (!(rate > 0.01) || !plan.links.some((l) => l.to === p.id && l.item === i)) continue;
