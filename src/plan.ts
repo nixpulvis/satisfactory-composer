@@ -16,8 +16,10 @@ import {
   type Piece,
   type Port,
   type Solution,
+  type Cap,
   type Stop,
 } from "satisfactory-engine/plan";
+import { settle } from "./built.ts";
 import { type Lock, ownOf } from "./lock.ts";
 import { isEnough, maxBelt, mostOn } from "./belts.ts";
 import { asksOut, gatesIn, hasMost, hasRate, solverGates, timesThrough, type Gate } from "./gates.ts";
@@ -673,21 +675,24 @@ function solved(
           : leaves(p, p.goal!.item) || plan.links.some((l) => l.from === p.id && l.item === p.goal!.item && toSink(plan, sources, l))),
     );
   /** Solve again with some goals that are as large as possible. All others stay as they are, also those in kept, and so do the runs in most. */
-  const again = (large: Map<string, string>, kept: Map<string, string>, most: Map<string, number>) => {
-    const left = ({ id, piece }: (typeof all)[number], item: string) =>
-        piece.net[item] * s.runs[id] - links.reduce((sum, l) => sum + (l.from === id && l.item === item && !isRest.has(l.id) && !toSink(plan, sources, l) ? s.flows[l.id] : 0), 0),
-      { runs, flows, needs, spare } = solve(
-        all.map((q) => {
-          const own = large.get(q.id),
-            item = own ?? q.goal?.item ?? kept.get(q.id),
-            limit = most.has(q.id) ? { limit: most.get(q.id) } : {};
-          return !item ? { ...q, ...limit } : { ...q, ...limit, goal: own ? { item, rate: q.piece.net[item], most: true } : { item, rate: left(q, item) } };
-        }),
-        links,
-        caps,
-        mixes,
-        last,
-      );
+  /** What a stop has of an item after its connections took their part. */
+  const left = ({ id, piece }: (typeof all)[number], item: string) =>
+    piece.net[item] * s.runs[id] - links.reduce((sum, l) => sum + (l.from === id && l.item === item && !isRest.has(l.id) && !toSink(plan, sources, l) ? s.flows[l.id] : 0), 0);
+  const again = (large: Map<string, string>, kept: Map<string, string>, most: Map<string, number>, more: Cap[] = [], built = new Map<string, number>()) => {
+    const { runs, flows, needs, spare } = solve(
+      all.map((q) => {
+        const own = large.get(q.id),
+          item = own ?? q.goal?.item ?? kept.get(q.id),
+          limit = most.has(q.id) ? { limit: most.get(q.id) } : {};
+        // What is built does what the belts bring it to, whatever is asked of it.
+        if (built.has(q.id)) return { ...q, ...limit, least: built.get(q.id), goal: undefined };
+        return !item ? { ...q, ...limit } : { ...q, ...limit, goal: own ? { item, rate: q.piece.net[item], most: true } : { item, rate: left(q, item) } };
+      }),
+      links,
+      [...caps, ...more],
+      mixes,
+      last,
+    );
     Object.assign(s, { runs, flows, needs, spare });
   };
   /** The same from the ends of the plan back to its start. Thus what goes to a sink does not take the parts of a set output after it. */
@@ -744,36 +749,67 @@ function solved(
       exactly = !!asksOf(real, to)?.[l.item] && !takesMore(real, to, l.item);
     if (atMost || exactly || to.fills?.[l.item] !== undefined) return false;
     if (gates.some((g) => g.item === l.item && g.sign !== ">" && timesThrough(real, g, l) > 0)) return false;
-    if (!takesParts(to.source)) return to.source !== DEPOT || seen.length > 0;
+    // A depot uploads only so much. Behind a container it is fine, because that holds the rest.
+    if (to.source === DEPOT) return seen.length > 0;
+    if (!takesParts(to.source)) return true;
     return !real.links.some((q) => q.from === to.id && q.item === l.item && !seen.includes(q.to) && !hasRoom(q, [...seen, to.id]));
   };
-  // Locked machines run as in the game: while what they make has a place to go, such as a container, they use all of their clock speed. That comes after
-  // all that the others ask for, thus nothing may do less for it. From the ends of the plan back to its start, as above.
+  // Locked machines run as in the game: while what they make has a place to go, such as a container, they use all of their clock speed.
   const wanted = places.flatMap((p) => {
       if (!p.lock || off.has(p.id) || of(p.id).missing) return [];
       const item = Object.keys(of(p.id).piece.net).find((i) => rateOf(of(p.id), i) > 0 && real.links.some((l) => l.from === p.id && l.item === i && hasRoom(l)));
       return item === undefined ? [] : [{ id: p.id, item, run: Math.min(mostOf(p) * usualClock(p), output(p), waiting.get(p.id)?.run ?? Infinity) }];
     }),
-    asBefore = new Map([...sunk, ...set, ...wanted.map((q) => [q.id, q.item] as const)]),
-    /**
-     * Let some of them do as much as they can. They share what there is among them, but nothing else may do less for it, and no rate gets less. The
-     * others of them keep what they have, and can have all of their clock speed later.
-     */
-    tryMore = (some: typeof wanted) => {
-      const { runs, flows, needs, spare } = s,
-        now = new Set(some.map((q) => q.id));
-      again(new Map(some.map((q) => [q.id, q.item])), asBefore, new Map(wanted.map((q) => [q.id, Math.max(q.run, runs[q.id])])));
-      const stays = (id: string) => s.runs[id] > runs[id] * 0.9995 - 1e-4;
-      if (places.every((p) => isSink(of(p.id)) || now.has(p.id) || stays(p.id)) && asks.every((q) => stays(q.id))) return true;
-      Object.assign(s, { runs, flows, needs, spare });
-      return false;
-    };
-  const asBuilt: string[] = [];
-  for (let rest = wanted.filter((q) => q.run > s.runs[q.id] + 1e-4); rest.length;) {
-    const last = rest.filter(({ id: a }) => !rest.some(({ id: b }) => comesAfter(plan, a, b) && !comesAfter(plan, b, a)));
-    if (!tryMore(last) && last.length > 1) for (const q of last) tryMore([q]);
-    asBuilt.push(...last.map((q) => q.id));
-    rest = rest.filter((q) => !last.includes(q));
+    asBefore = new Map([...sunk, ...set]);
+  const asBuilt = wanted.filter((q) => q.run > s.runs[q.id] + 1e-4).map((q) => q.id),
+    /** What gets less than it asks for, because something built before it makes too little for all that take from it: the stop, and that place. */
+    shared = new Map<string, string>(),
+    orShared = (why: string[], id: string) => (why.length || !shared.has(id) ? why : [`${of(shared.get(id)!).name} makes too little for all that take from it`]);
+  // What is locked is built, and parts can be short there. Then the belts share as in the game: each machine at an output gets the same, until it has
+  // enough, and a container or a sink gets what is left. What is not locked is planned: it takes part as a machine that wants its planned size.
+  if (places.some((p) => p.lock && !off.has(p.id) && !of(p.id).missing)) {
+    const makers = stops.flatMap((q, i) => {
+        const p = places[i];
+        if (off.has(p.id) || of(p.id).missing || !Object.keys(q.piece.net).length) return [];
+        const planned = slow.has(p.id) ? slow.get(p.id)!.rate / rateOf(of(p.id), slow.get(p.id)!.item) : Infinity;
+        // With room after it, what is built does all that it can. An end with nothing after it is as large as the plan makes it. All others do
+        // what those after them take.
+        const end = links.some((l) => l.from === p.id) ? Infinity : s.runs[p.id],
+          most = wanted.find((w) => w.id === p.id)?.run ?? Math.min(mostRun(p), planned, end, p.lock ? mostOf(p) * usualClock(p) : Infinity);
+        return [{ id: q.id, net: q.piece.net, open: q.open, least: q.least, most }];
+      }),
+      made = new Set(makers.map((q) => q.id)),
+      leaving = links.filter((l) => made.has(l.from) && !made.has(l.to)),
+      outputs = [...new Map(leaving.map((l) => [`${l.from} ${l.item}`, l])).values()],
+      settled = settle(
+        makers,
+        links,
+        outputs.map(({ from, item }) => ({
+          from,
+          item,
+          // What has room takes all that a built machine has left. All others take what the plan gives them.
+          takes:
+            places.find((p) => p.id === from)!.lock && real.links.some((l) => l.from === from && l.item === item && hasRoom(l))
+              ? Infinity
+              : leaving.reduce((sum, l) => sum + (l.from === from && l.item === item ? (s.flows[l.id] ?? 0) : 0), 0),
+        })),
+      ),
+      /** A little more than the number, so that a rounding error holds nothing back. */
+      about = (rate: number) => rate * (1 + 1e-9) + 1e-9,
+      most = new Map(makers.flatMap((q) => (settled.runs[q.id] < Infinity ? [[q.id, Math.min(q.most, about(settled.runs[q.id]))] as const] : []))),
+      rest = settled.left.flatMap(({ from, item, rate }) =>
+        rate < Infinity ? [{ id: `left ${from} ${item}`, rate: about(rate), links: leaving.filter((l) => l.from === from && l.item === item).map((l) => l.id) }] : [],
+      );
+    again(new Map(), asBefore, most, rest, new Map(makers.flatMap((q) => (places.find((p) => p.id === q.id)!.lock ? [[q.id, settled.runs[q.id]] as const] : []))));
+    // What the person asks for can get less now, and the page says so.
+    for (const q of all) {
+      if (!q.goal || q.goal.most || s.reached[q.id] === undefined || !(q.goal.rate > 0)) continue;
+      const part = Math.max(0, left(q, q.goal.item) / q.goal.rate);
+      if (part > s.reached[q.id] - 1e-6) continue;
+      s.reached[q.id] = part;
+      const from = links.find((l) => l.to === q.id && (settled.short.includes(l.id) || rest.some((c) => c.links.includes(l.id))))?.from;
+      if (from) shared.set(q.id, from);
+    }
   }
   const through = (id: string) => {
       const cap = extra.caps.find((c) => c.id === id);
@@ -971,7 +1007,7 @@ function solved(
     // An end that is locked makes what it can, and less is no fault.
     if (p.goal && !(p.lock && p.goal.auto) && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
       const it = short.find((q) => q.id === p.id),
-        why = it ? reasons(it, p) : [];
+        why = orShared(it ? reasons(it, p) : [], p.id);
       problems.push({
         place: p.id,
         text:
@@ -984,7 +1020,7 @@ function solved(
   for (const { id, place, item, rate } of asks) {
     if (s.reached[id] > 0.999) continue;
     const it = low.find((q) => q.id === id),
-      why = it ? reasons(it) : [];
+      why = orShared(it ? reasons(it) : [], id);
     // What fills a container, and what comes to one that passes its items on, follow below, from the flows in the end.
     if (past.ownerOf(place) !== place || past.held.some((h) => h.place === place && h.item === item)) continue;
     problems.push({
@@ -1135,7 +1171,7 @@ function solved(
         most = p.asks?.[item],
         end = asks.find((q) => q.item === item && q.place !== p.id && past.ownerOf(q.place) === p.id),
         it = end && low.find((q) => q.id === end.id),
-        why = it ? reasons(it, p) : [];
+        why = orShared(it ? reasons(it, p) : [], p.id);
       if (stays > rate * 0.999) continue;
       problems.push({
         place: p.id,

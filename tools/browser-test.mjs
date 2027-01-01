@@ -339,6 +339,24 @@ const builtPlan = {
     { id: "two", name: "Two", node: [660, 300], drawn: true, standby: true },
   ],
 };
+/** Two smelters make 60/min of ingots. The constructors for plates and those for rods could each take all of it, and each has a container. */
+const evenPlan = {
+  composer: 1,
+  drawn: true,
+  places: [
+    { id: "smelter", source: machineKey("Recipe_IngotIron"), x: 0, y: 0, z: 0, turn: 0, node: [0, 0], limit: 2, clock: 1 },
+    { id: "plates", source: machineKey("Recipe_IronPlate"), x: 60, y: 0, z: 0, turn: 0, node: [330, 0], limit: 2, clock: 1 },
+    { id: "rods", source: machineKey("Recipe_IronRod"), x: 60, y: 0, z: 60, turn: 0, node: [330, 230], limit: 4, clock: 1 },
+    { id: "one", source: STORAGE, x: 120, y: 0, z: 0, turn: 0, node: [660, 0] },
+    { id: "two", source: STORAGE, x: 120, y: 0, z: 60, turn: 0, node: [660, 230] },
+  ],
+  links: [
+    ["smelter", "plates", "Desc_IronIngot"],
+    ["smelter", "rods", "Desc_IronIngot"],
+    ["plates", "one", "Desc_IronPlate"],
+    ["rods", "two", "Desc_IronRod"],
+  ].map(([from, to, item]) => ({ id: to + from, from, fromPort: "", to, toPort: "", item })),
+};
 /** Two smelters whose ingots wait: those of iron at the input of an outpost, and those of copper at an outpost in it, whose container takes them from its input already. */
 const waitingPlan = {
   composer: 1,
@@ -2240,6 +2258,21 @@ await Promise.all([
     // Without the lock, nothing is built, and a container asks for nothing.
     await press("Smelter", "l");
     check(`built: without the lock, the smelters are not there: ${await foot("Smelter")}`, !(await foot("Smelter")).startsWith("3 ×"));
+  }),
+  visit("evenly", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(evenPlan))}` }, async (page) => {
+    const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
+      foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " ").trim();
+    await page.waitForSelector(".card");
+    for (const name of ["Smelter", "Iron Plate", "Iron Rod"]) {
+      await card(name).locator(".name").click();
+      await page.keyboard.press("l");
+    }
+    // As at a splitter in the game, each gets the same: 30/min, which is half of what its machines can take.
+    const now = [await foot("Iron Plate"), await foot("Iron Rod")];
+    check(`evenly: two that want more get the same: ${now}`, now.join() === "2 × at 50% of 100%,4 × at 50% of 100%");
+    await card("Iron Plate").locator(".name").click({ button: "right" });
+    const why = (await page.locator("#unused").innerText()).replace(/\s+/g, " ").trim();
+    check(`evenly: the details say why: ${why}`, why === "Only 50% is possible. Not enough comes in.");
   }),
   visit("lock", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(lockPlan))}` }, async (page) => {
     const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),

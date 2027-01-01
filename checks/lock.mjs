@@ -1,6 +1,7 @@
 // A lock says that machines are built, and they run as built machines do in the game. Each rule of it has its cases here, under its name.
 import assert from "node:assert/strict";
 import { elevatorKey, elevatorSource } from "../src/elevator.ts";
+import { settle, share } from "../src/built.ts";
 import { lock, lockable, unlock } from "../src/lock.ts";
 import { machineKey, machineSource } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";
@@ -13,12 +14,15 @@ const ORE = "Desc_OreIron",
   INGOT = "Desc_IronIngot",
   PLATE = "Desc_IronPlate",
   PLATING = "Desc_SpaceElevatorPart_1",
+  ROD = "Desc_IronRod",
+  SCREW = "Desc_IronScrew",
+  REINFORCED = "Desc_IronPlateReinforced",
   MINE = mineKey(ORE),
-  [SMELTER, PLATES, RODS, PLATINGS] = ["IngotIron", "IronPlate", "IronRod", "SpaceElevatorPart_1"].map((r) => machineKey("Recipe_" + r)),
+  [SMELTER, PLATES, RODS, PLATINGS, SCREWS, REINFORCERS] = ["IngotIron", "IronPlate", "IronRod", "SpaceElevatorPart_1", "Screw", "IronPlateReinforced"].map((r) => machineKey("Recipe_" + r)), // prettier-ignore
   ELEVATOR = elevatorKey(1),
   sources = new Map([
     [MINE, mineSource(MINE)],
-    ...[SMELTER, PLATES, RODS, PLATINGS].map((k) => [k, machineSource(k)]),
+    ...[SMELTER, PLATES, RODS, PLATINGS, SCREWS, REINFORCERS].map((k) => [k, machineSource(k)]),
     [SINK, sinkSource()],
     [STORAGE, storageSource(STORAGE)],
     [DEPOT, storageSource(DEPOT)],
@@ -275,6 +279,96 @@ for (const [sign, is, red] of [
   }
   check(!bad, `rule 5: a lock changes ${bad} of ${tried} plans`);
   check(tried > 900, `only ${tried} plans had enough`);
+}
+
+// Rule 9. Where a built machine makes too little for all that take from it, its belts part as at a splitter in the game: each machine gets the same,
+// until it has enough. A container or a sink gets what is left, because a Smart Splitter with Overflow is there.
+same("share: two that want more get the same", share(100, [80, 80]), [50, 50]);
+same("share: one that has enough leaves the rest", share(100, [20, 90]), [20, 80]);
+same("share: and the others part the rest", share(100, [20, 90, 90]), [20, 40, 40]);
+same("share: enough for all", share(100, [20, 30]), [20, 30]);
+same("share: all of what has no end", share(Infinity, [20, Infinity]), [20, Infinity]);
+{
+  // A maker with two inputs takes them as its recipe says: too little of one leaves the other for those beside it.
+  const net = { a: { x: 100 }, b: { y: 100 }, both: { x: -1, y: -1, z: 1 }, other: { y: -1, w: 1 } },
+    { runs, flows, short } = settle(
+      Object.entries(net).map(([id, n]) => ({ id, net: n, most: { a: 0.3, b: 1, both: 50, other: 80 }[id] })),
+      [
+        { id: "ax", from: "a", to: "both", item: "x" },
+        { id: "by", from: "b", to: "both", item: "y" },
+        { id: "bo", from: "b", to: "other", item: "y" },
+      ].map((l) => ({ ...l })),
+      [
+        { from: "both", item: "z", takes: Infinity },
+        { from: "other", item: "w", takes: Infinity },
+      ],
+    ),
+    round = (all) => Object.fromEntries(Object.entries(all).map(([id, v]) => [id, +v.toFixed(4)]));
+  // a makes 30 of x and b makes 100 of y. both could take 50 of each, but gets only 30 of x, thus it takes 30 of y. That leaves 70 for other,
+  // which wants 80.
+  same("settle: two inputs", [round(runs), round(flows), short], [{ a: 0.3, b: 1, both: 30, other: 70 }, { ax: 30, by: 30, bo: 70 }, ["ax", "bo"]]);
+}
+const BUILT = { limit: 2, clock: 1 },
+  /** Lock all, and say what each of some gets. */
+  gets = (places, links, ids, locked = Object.keys(places)) => {
+    const f = make(places, links);
+    f.lock(...locked);
+    return [ids.map(f.to), f.problems()];
+  },
+  STORES = { cx: [STORAGE, {}], cy: [STORAGE, {}] },
+  TO_STORES = [`x cx ${PLATE}`, `y cy ${ROD}`];
+// Two smelters make 60/min. Plates and rods could each take 60/min.
+same(
+  "rule 9: two that want more get the same",
+  gets({ a: [SMELTER, BUILT], x: [PLATES, BUILT], y: [RODS, { limit: 4, clock: 1 }], ...STORES }, [`a x ${INGOT}`, `a y ${INGOT}`, ...TO_STORES], ["x", "y"]),
+  [[30, 30], []],
+);
+// One constructor for rods takes only 15/min, and the plates get the rest.
+same(
+  "rule 9: one that has enough leaves the rest",
+  gets({ a: [SMELTER, BUILT], x: [PLATES, BUILT], y: [RODS, { limit: 1, clock: 1 }], ...STORES }, [`a x ${INGOT}`, `a y ${INGOT}`, ...TO_STORES], ["x", "y"]),
+  [[45, 15], []],
+);
+same(
+  "rule 9: a container gets what the machines leave",
+  gets({ a: [SMELTER, BUILT], x: [PLATES, { limit: 1, clock: 1 }], c: [STORAGE, {}], ...STORES }, [`a x ${INGOT}`, `a c ${INGOT}`, `x cx ${PLATE}`], ["x", "c"]),
+  [[30, 30], []],
+);
+same(
+  "rule 9: and nothing if they leave nothing, also with a rate of at least, and the page says so",
+  gets(
+    { a: [SMELTER, BUILT], x: [PLATES, BUILT], c: [STORAGE, { asks: { [INGOT]: 5 }, signs: { [`asks ${INGOT}`]: ">" } }], ...STORES },
+    [`a x ${INGOT}`, `a c ${INGOT}`, `x cx ${PLATE}`],
+    ["x", "c"],
+  ),
+  [[60, 0], ["Storage Container gets only 0 of 5/min of Iron Ingot, because Smelter: Iron Ingot makes too little for all that take from it."]],
+);
+// What is not locked is planned, and takes part as a machine that wants its planned size: 15/min for 10/min of plates, and 21/min for 14/min.
+for (const [plates, x, problems] of [
+  [10, 15, []],
+  [14, 15, ["Constructor: Iron Plate makes only 10 of 14 Iron Plate/min, because Smelter: Iron Ingot makes too little for all that take from it."]],
+])
+  same(
+    `rule 9: a planned machine for ${plates}/min beside a built one`,
+    gets(
+      { a: [SMELTER, { limit: 1, clock: 1 }], x: [PLATES, { goal: { item: PLATE, rate: plates } }], y: [RODS, BUILT], cy: [STORAGE, {}] },
+      [`a x ${INGOT}`, `a y ${INGOT}`, `y cy ${ROD}`],
+      ["x", "y"],
+      ["a", "y"],
+    ),
+    [[x, 15], problems],
+  );
+{
+  // 90/min of ingots for plates, for rods that become screws, and for rods for a container. The assembler takes 3 plates for 6 screws, thus its rods
+  // need a third of what its plates need. The plates and the other rods want more, and get the same: 2 × 38.57 + 12.86 = 90.
+  const line = { s: [SMELTER, { limit: 3, clock: 1 }], pl: [PLATES, { limit: 3, clock: 1 }], r: [RODS, { limit: 4, clock: 1 }], sc: [SCREWS, { limit: 6, clock: 1 }], a: [REINFORCERS, BUILT], c: [STORAGE, {}] }, // prettier-ignore
+    links = [`s pl ${INGOT}`, `s r ${INGOT}`, `r sc ${ROD}`, `pl a ${PLATE}`, `sc a ${SCREW}`, `a c ${REINFORCED}`];
+  same("rule 9: two inputs, and nothing beside them", gets(line, links, ["pl", "r", "c"]), [[67.5, 22.5, 7.5], []]);
+  same(
+    "rule 9: two inputs, and rods beside them that want more",
+    gets({ ...line, y: [RODS, { limit: 4, clock: 1 }], cy: [STORAGE, {}] }, [...links, `s y ${INGOT}`, `y cy ${ROD}`], ["pl", "r", "y", "c"]),
+    [[38.57, 12.86, 38.57, 4.29], []],
+  );
 }
 
 // Rule 7. Machines, blueprints and mines can be locked. A sink, a container, a depot and a Space Elevator have no machines to lock.

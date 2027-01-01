@@ -21,7 +21,9 @@ const COUNT = +(process.env.COUNT ?? 150),
     ...[STORAGE, INDUSTRIAL, DEPOT].map((k) => [k, storageSource(k)]),
     [SINK, sinkSource()],
   ]);
-let seed = +(process.env.SEED ?? 1) * 7919;
+let seed = +(process.env.SEED ?? 1) * 7919,
+  /** How many pairs of belts the rule for splitters looked at. */
+  evenly = 0;
 /** The same numbers in each run (mulberry32). */
 function random() {
   let t = (seed += 0x6d2b79f5);
@@ -195,13 +197,31 @@ for (let n = 0; n < COUNT; n++) {
         )
           fault("a lock changes the clock speed that is available", `${u.id}: ${u.clock}, ${speed}`);
       }
-      // It asks for nothing more, and nothing makes less. Where there is too little, the locked machines can share it in another way.
-      const short = s.unmet.length > 0 || q.places.some((u) => u.fills && (q.links.some((l) => l.from === u.id) || r.problems.some((o) => o.place === u.id)));
-      // They fill the containers at their full clock speed, as in the game, thus some machines do more. Those that fill share what there is among
-      // them, thus one of them can get less for its container.
-      for (const u of short ? [] : q.places)
-        if (![STORAGE, INDUSTRIAL, DEPOT, SINK].includes(u.source) && !held.asBuilt.includes(u.id) && held.runs[u.id] < (s.runs[u.id] ?? 0) * 0.9995 - 0.01)
+      // It asks for nothing more, and nothing makes less. Where there is too little, the belts share it as splitters do, and a machine can get less
+      // than in the plan: then one that fills a container does not get all of its clock speed.
+      const says = (o, u) => o.unmet.some((m) => m.id === u.id) || o.problems.some((m) => m.place === u.id),
+        full = (u) => held.copies[u.id].speed * (held.copies[u.id].efficiency ?? 1) > u.clock * 0.9995,
+        short =
+          s.unmet.length > 0 ||
+          q.places.some((u) => u.fills && (q.links.some((l) => l.from === u.id) || r.problems.some((o) => o.place === u.id))) ||
+          q.places.some((u) => held.asBuilt.includes(u.id) && !full(u));
+      // They fill the containers at their full clock speed, as in the game, thus some machines do more. An end without an output of the person
+      // makes what it gets, and that is less beside a built machine that takes its part. All others say so when they get less.
+      for (const u of short ? [] : q.places.filter((u) => !u.goal?.auto))
+        if (![STORAGE, INDUSTRIAL, DEPOT, SINK].includes(u.source) && !held.asBuilt.includes(u.id) && !says(held, u) && held.runs[u.id] < (s.runs[u.id] ?? 0) * 0.9995 - 0.01)
           fault("a lock makes a machine do less", `${u.id}: ${s.runs[u.id]} and then ${held.runs[u.id]}`);
+      // A built machine shares what it makes as a splitter does: of two machines after it, one gets less only if it has enough. That can be seen
+      // where the one with less has only this input, is locked, and fills a container or a sink: then it has all of its clock speed.
+      for (const u of q.places.filter((u) => u.lock))
+        for (const a of q.links.filter((l) => l.from === u.id))
+          for (const b of q.links.filter((l) => l.from === u.id && l.item === a.item && l.id !== a.id)) {
+            const [to, other] = [a, b].map((l) => q.places.find((v) => v.id === l.to)),
+              inputs = Object.values(sources.get(to.source).piece.net).filter((v) => v < 0).length;
+            if (inputs !== 1 || !Object.keys(sources.get(other.source).piece.net).length || !held.asBuilt.includes(to.id)) continue;
+            evenly++;
+            if ((held.flows[a.id] ?? 0) < (held.flows[b.id] ?? 0) - 0.01 && !full(to))
+              fault("a splitter gives a machine less that wants more", `${a.id}: ${held.flows[a.id]}, ${b.id}: ${held.flows[b.id]}`);
+          }
       // And only as fast as the containers take it: nothing that a locked machine makes has nowhere to go.
       const left = (o, u) =>
         Math.max(
@@ -238,4 +258,5 @@ for (const [f, l] of wrong)
     false,
     `${f}: ${l.length} of ${COUNT} random factories, such as number ${l[0][0]}, ${l[0][1]}${process.env.SHOW ? "\n" + JSON.stringify(l.sort((a, b) => a[2].places.length - b[2].places.length)[0]) : ""}`,
   );
+if (process.env.SHOW) console.log(`${evenly} pairs of belts at a built machine`);
 finish("Containers and depots give the same, however they stand in outposts");
