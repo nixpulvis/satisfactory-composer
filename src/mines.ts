@@ -75,7 +75,8 @@ function wellSource(key: string, { item, nodes }: Mine): Source {
     piece = pieceOf(factory),
     space = { min: [0, 0, 0] as Vec3, max },
     [port] = piece.ports;
-  return { key, name, factory, piece: { ...piece, space, built: space, ports: [{ ...port, id: "out", at: outletOf(max), most: Pipe.speeds.at(-1)! }] } };
+  // The page draws as many pipes as the well needs, and fast enough ones. So no note says that the one pipe here is too slow.
+  return { key, name, factory, piece: { ...piece, space, built: space, notes: [], ports: [{ ...port, id: "out", at: outletOf(max), most: Pipe.speeds.at(-1)! }] } };
 }
 
 export function mineSource(key: string): Source | undefined {

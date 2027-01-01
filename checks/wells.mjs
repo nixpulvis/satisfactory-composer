@@ -100,5 +100,27 @@ for (const [item, rate, ...well] of [
     several += +(p.pipes.length * r.copies[p.id].copies > 1);
     looks(plan, all, r, name);
   }
+// The foundations are below all of the well.
+for (const nodes of [
+  [0, 6, 0],
+  [1, 0, 0],
+  [0, 0, 8],
+]) {
+  const { piece, factory } = get(wellKey(OIL, nodes)),
+    [W, , L] = piece.space.max;
+  check(factory.buildings.filter((b) => b.type === "Foundation_8x1_01").length === (W * L) / 64, `a well of ${W} × ${L} m has not all of its foundations`);
+}
+// The page chooses the pipes of a well, thus none of them is too slow. Without a use, a well still has an opening.
+for (const item of [GAS, OIL, WATER])
+  for (const nodes of [[0, 6, 0], [0, 0, 8]]) check(!get(wellKey(item, nodes)).piece.notes.length, `a well says: ${get(wellKey(item, nodes)).piece.notes}`); // prettier-ignore
+{
+  const end = { id: "end", source: get(machineKey(usualMachine(Item.of("Desc_Plastic")))).key, x: 0, y: 0, z: 0, turn: 0, standby: true },
+    plan = { places: [end], links: [], spread: 2 };
+  fill(plan, all, end, choose([OIL]));
+  const r = work(plan, all);
+  check(!r.copies[plan.places.find((q) => mineOf(q.source)?.nodes).id].copies, "a well has copies, but what it feeds is on standby");
+  tidy(plan, all, r);
+  looks(plan, all, work(plan, all), "a well that nothing uses");
+}
 check(several > 5, `only ${several} lines need more than one pipe of a well`);
 finish(`Resource wells give what the wiki says, ${several} lines with several pipes.`);

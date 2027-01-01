@@ -62,7 +62,7 @@ export function wellFactory(
   name: string,
   item: Item,
   nodes: Nodes,
-  [W, L]: Vec3,
+  [W, , L]: Vec3,
   { pipes, speed = 0, back = false }: { pipes?: number[]; speed?: number; back?: boolean } = {},
 ): Factory {
   const /** A pipe in the direction of the fluid. */

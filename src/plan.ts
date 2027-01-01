@@ -1067,7 +1067,8 @@ function solved(
     // Each well has as many pipes as it needs, and shares none.
     const nodes = mineOf(p.source)?.nodes;
     if (nodes) {
-      p.pipes = pipesFor(nodes, copies[p.id].speed);
+      // Without copies there is no speed, but the pipe to the next blueprint still has an end here.
+      p.pipes = pipesFor(nodes, copies[p.id].speed || 1);
       p.most = { out: 1 };
       continue;
     }
