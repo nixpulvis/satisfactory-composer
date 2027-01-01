@@ -816,20 +816,27 @@ button.icon {
 .card.no {
   opacity: 0.35;
 }
+/* Its parts stand in a row. None of them has a place of its own, because that would draw the title over the line around the card. */
 button.name {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   flex: none;
   height: 40px;
   min-height: 0;
   padding: 0 14px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   text-align: start;
   font-size: 17px;
   background: #363943;
   border: 0;
   border-radius: 8px 8px 0 0;
+}
+button.name > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ends {
   flex: 1;
@@ -1655,13 +1662,8 @@ input[aria-invalid="true"] {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.card.locked .name {
-  position: relative;
-  padding-inline-end: 36px;
-}
 .name .padlock {
-  position: absolute;
-  inset: 11px 12px auto auto;
+  flex: none;
 }
 fieldset.fields {
   min-width: 0;

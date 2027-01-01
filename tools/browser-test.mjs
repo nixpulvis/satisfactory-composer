@@ -2295,6 +2295,17 @@ await Promise.all([
       (await page.locator(".unit:has(#goal) .padlock").count()) === 0 && (await page.locator(".unit:has(#limit) .padlock").count()) === 1,
     );
     check("lock: the fields show the numbers", (await page.locator("#limit").getAttribute("placeholder")) === "3" && (await page.locator("#clock").inputValue()) === "100");
+    // The title stays below the line around the card: nothing in it has a place of its own, and the padlock is inside it.
+    const title = await page
+      .locator(".card:has(.padlock) .name")
+      .first()
+      .evaluate((name) => {
+        const [box, lock] = [name, name.querySelector(".padlock")].map((e) => e.getBoundingClientRect());
+        return (
+          [name, ...name.children].every((e) => getComputedStyle(e).position === "static") && lock.top > box.top + 4 && lock.bottom < box.bottom - 4 && lock.right < box.right - 4
+        );
+      });
+    check("lock: the padlock is a part of the title, and nothing covers the line around the card", title);
     await press("Plate", "s");
     await press("Rod", "s");
     check(`lock: it goes slower: ${await foot("Smelter")}`, (await foot("Smelter")) === "3 × at 50% of 100%" && (await foot("Rod")).startsWith("3 ×"));

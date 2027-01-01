@@ -570,7 +570,12 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         "div",
         { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : "") + (c.standby ? " standby" : "") + (c.locked ? " locked" : ""), title: c.warn ?? "" },
         edge(opens(c)),
-        el("button", { type: "button", className: "name", title: c.title, onclick: (e: MouseEvent) => e.detail || pick(c.id, e) }, c.title, ...(c.locked ? [padlock()] : [])),
+        el(
+          "button",
+          { type: "button", className: "name", title: c.title, onclick: (e: MouseEvent) => e.detail || pick(c.id, e) },
+          el("span", {}, c.title),
+          ...(c.locked ? [padlock()] : []),
+        ),
         ...(c.empty ? [el("p", { className: "soft" }, c.empty)] : []),
         el("div", { className: "ends" }, el("div", {}, ...c.inputs.map((s) => end(s, false))), el("div", {}, ...c.outputs.map((s) => end(s, true)))),
         ...(c.kind === "gate"
