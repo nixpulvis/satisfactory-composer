@@ -81,6 +81,9 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/settle.ts`                                       | What each belt between mergers and splitters carries, also in balancers and loops                                   |
 | `src/belts.ts`                                        | The fastest belt of a plan, and the mark that a rate needs                                                          |
 | `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts`     | What else is not a blueprint of the game                                                                            |
+| `src/piece.ts`                                        | What a plan needs to know about a blueprint                                                                         |
+| `src/blocks.ts`                                       | What the blueprints of the app share: their foundations, and the openings that their belts and pipes join           |
+| `src/saved.ts`                                        | A plan as text and back: in the text, each item is its key                                                          |
 | `src/elevator.ts`                                     | The Space Elevator, its phases, and how long they take                                                              |
 | `src/inside.ts`                                       | The machines in a blueprint, for when it is open                                                                    |
 | `src/graph.ts`, `src/wires.ts`, `src/rows.ts`         | The graph, its lines, and the order of the inputs and outputs on its cards                                          |

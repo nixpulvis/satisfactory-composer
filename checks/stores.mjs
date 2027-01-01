@@ -1,8 +1,10 @@
 // Random factories with lines of containers and depots in outposts, as people build them: a machine, its container, the depot after that, and some of it on
 // standby. Each rule here compares two plans that must give the same, or looks at what no plan may do. For more: COUNT=5000 SEED=2 node checks/stores.mjs
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import { lock, lockable, unlock } from "../src/lock.ts";
-import { machineKey, machineSource } from "../src/machines.ts";
+import { machineSource } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";
+import { copied } from "../src/saved.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { dissolve } from "../src/outposts.ts";
 import { connect, giveWork, work } from "../src/plan.ts";
@@ -11,10 +13,10 @@ import { DEPOT, INDUSTRIAL, isOnStandby, SINK, STORAGE, sinkSource, storageSourc
 import { check, finish } from "./looks.mjs";
 
 const COUNT = +(process.env.COUNT ?? 150),
-  [ORE, INGOT, PLATE, ROD, SCREW] = ["OreIron", "IronIngot", "IronPlate", "IronRod", "IronScrew"].map((i) => "Desc_" + i),
+  [ORE, INGOT, PLATE, ROD, SCREW] = ["OreIron", "IronIngot", "IronPlate", "IronRod", "IronScrew"].map((i) => Item.of("Desc_" + i)),
   MINE = mineKey(ORE),
   // What each item is made from.
-  MAKERS = { [INGOT]: [machineKey("Recipe_IngotIron"), ORE], [PLATE]: [machineKey("Recipe_IronPlate"), INGOT], [ROD]: [machineKey("Recipe_IronRod"), INGOT], [SCREW]: [machineKey("Recipe_Screw"), ROD] }, // prettier-ignore
+  MAKERS = { [INGOT]: [("machine:Recipe_IngotIron"), ORE], [PLATE]: [("machine:Recipe_IronPlate"), INGOT], [ROD]: [("machine:Recipe_IronRod"), INGOT], [SCREW]: [("machine:Recipe_Screw"), ROD] }, // prettier-ignore
   sources = new Map([
     [MINE, mineSource(MINE)],
     ...Object.values(MAKERS).map(([k]) => [k, machineSource(k)]),
@@ -33,7 +35,7 @@ function random() {
 }
 const pick = (list) => list[Math.floor(random() * list.length)],
   maybe = (part) => random() < part,
-  copy = (v) => JSON.parse(JSON.stringify(v));
+  copy = copied;
 
 function factory() {
   const p = {
@@ -46,7 +48,7 @@ function factory() {
       upload: pick([15, 60]),
     },
     put = (source, more) => {
-      const q = { id: `p${p.places.length}`, source, x: p.places.length * 100, y: 0, z: 0, turn: 0, ...more };
+      const q = { id: `p${p.places.length}`, source, at: [p.places.length * 100, 0, 0], turns: 0, ...more };
       p.places.push(q);
       return q;
     },
@@ -69,20 +71,20 @@ function factory() {
     join(at[from], at[item], from);
   }
   // A storage outpost for some of the items: a container, and mostly a depot after it.
-  for (const item of Object.keys(at)) {
+  for (const item of Object.keys(at).map((key) => Item.of(key))) {
     if (maybe(0.35)) continue;
     const id = `store ${item}`,
       home = pick(["extra", "extra", undefined]);
     p.outposts.push({ id, name: "Storage", ...(home && { in: home }) });
     const box = put(pick([STORAGE, STORAGE, INDUSTRIAL]), { in: id });
     join(at[item], box, item);
-    if (maybe(0.2)) ((box.fills = { [item]: pick([2, 10]) }), (box.signs = { [`fills ${item}`]: pick(["<", "=", ">"]) }));
+    if (maybe(0.2)) ((box.fills = new ItemMap([[item, pick([2, 10])]])), (box.signs = { [`fills ${item}`]: pick(["<", "=", ">"]) }));
     let last = box;
     if (maybe(0.2)) join(box, (last = put(STORAGE, { in: id })), item);
     if (maybe(0.75)) {
       const depot = put(DEPOT, { in: id });
       join(last, depot, item);
-      if (maybe(0.2)) ((depot.asks = { [item]: pick([5, 12]) }), (depot.signs = { [`asks ${item}`]: pick(["<", "=", ">"]) }));
+      if (maybe(0.2)) ((depot.asks = new ItemMap([[item, pick([5, 12])]])), (depot.signs = { [`asks ${item}`]: pick(["<", "=", ">"]) }));
     }
     if (item !== ORE && maybe(0.15)) join(last, put(SINK, { in: id }), item);
   }
@@ -123,7 +125,7 @@ for (let n = 0; n < COUNT; n++) {
       if (q.source === DEPOT && comes > p.upload + 0.01) fault("a depot gets more than it uploads", q.id);
       if (!isStore(q.id)) continue;
       const stays = comes - goes,
-        fill = q.fills?.[item],
+        fill = q.fills?.get(item),
         least = fill && signOf(q, `fills ${item}`) !== "<" ? fill : 0;
       if (stays < -0.01) fault("a container gives more than it gets", q.id);
       if (fill && signOf(q, `fills ${item}`) !== ">" && stays > fill + 0.01) fault("a container keeps more than it may", q.id);
@@ -131,7 +133,7 @@ for (let n = 0; n < COUNT; n++) {
       for (const l of on) {
         const to = p.places.find((u) => u.id === l.to);
         if (to.source !== DEPOT || isOnStandby(p, to)) continue;
-        const most = Math.min(p.upload, to.asks && signOf(to, `asks ${item}`) !== ">" ? to.asks[item] : Infinity);
+        const most = Math.min(p.upload, to.asks && signOf(to, `asks ${item}`) !== ">" ? to.asks.get(item) : Infinity);
         if (stays > least + 0.05 && (r.flows[l.id] ?? 0) < most - 0.05)
           fault("a container keeps what its depot has room for", `${q.id} keeps ${stays}, ${to.id} gets ${r.flows[l.id]}`);
       }
@@ -166,14 +168,14 @@ for (let n = 0; n < COUNT; n++) {
     }
     // One more container on the way changes nothing, if no machine makes more than the others need, for a clock speed or for a sink. That would fill it, and so would
     // all that a mine gives if no machine is the end of the plan.
-    const isEnd = (q) => Object.keys(sources.get(q.source).piece.net).length && !p.links.some((l) => l.from === q.id) && r.runs[q.id];
+    const isEnd = (q) => sources.get(q.source).piece.net.size && !p.links.some((l) => l.from === q.id) && r.runs[q.id];
     for (const l of !p.places.some(isEnd) || made.places.some((q) => q.source === SINK || (q.clock && signOf(q, "clock") !== "<")) ? [] : made.links) {
       const q = copy(made),
         [a, b] = [l.from, l.to].map((id) => q.places.find((u) => u.id === id));
       // At a container without an own number, what stays could be in either of them. Before something on standby, it fills.
-      if (!Object.keys(sources.get(b.source).piece.net).length || isOnStandby(q, b) || !r.runs[b.id]) continue;
+      if (!sources.get(b.source).piece.net.size || isOnStandby(q, b) || !r.runs[b.id]) continue;
       q.links = q.links.filter((u) => u.id !== l.id);
-      const box = { id: "box", source: STORAGE, x: 0, y: 0, z: 500, turn: 0, ...(b.in && { in: b.in }) };
+      const box = { id: "box", source: STORAGE, at: [0, 0, 500], turns: 0, ...(b.in && { in: b.in }) };
       q.places.push(box);
       connect(q, sources, a, box, l.item);
       connect(q, sources, box, b, l.item);
@@ -207,7 +209,7 @@ for (let n = 0; n < COUNT; n++) {
           q.places.some((u) => held.asBuilt.includes(u.id) && !full(u));
       // They fill the containers at their full clock speed, as in the game, thus some machines do more. An end without an output of the person
       // makes what it gets, and that is less beside a built machine that takes its part. All others say so when they get less.
-      for (const u of short ? [] : q.places.filter((u) => !u.goal?.auto))
+      for (const u of short ? [] : q.places.filter((u) => !u.output?.auto))
         if (![STORAGE, INDUSTRIAL, DEPOT, SINK].includes(u.source) && !held.asBuilt.includes(u.id) && !says(held, u) && held.runs[u.id] < (s.runs[u.id] ?? 0) * 0.9995 - 0.01)
           fault("a lock makes a machine do less", `${u.id}: ${s.runs[u.id]} and then ${held.runs[u.id]}`);
       // A built machine shares what it makes as a splitter does: of two machines after it, one gets less only if it has enough. That can be seen
@@ -216,8 +218,8 @@ for (let n = 0; n < COUNT; n++) {
         for (const a of q.links.filter((l) => l.from === u.id))
           for (const b of q.links.filter((l) => l.from === u.id && l.item === a.item && l.id !== a.id)) {
             const [to, other] = [a, b].map((l) => q.places.find((v) => v.id === l.to)),
-              inputs = Object.values(sources.get(to.source).piece.net).filter((v) => v < 0).length;
-            if (inputs !== 1 || !Object.keys(sources.get(other.source).piece.net).length || !held.asBuilt.includes(to.id)) continue;
+              inputs = [...sources.get(to.source).piece.net.values()].filter((v) => v < 0).length;
+            if (inputs !== 1 || !sources.get(other.source).piece.net.size || !held.asBuilt.includes(to.id)) continue;
             evenly++;
             if ((held.flows[a.id] ?? 0) < (held.flows[b.id] ?? 0) - 0.01 && !full(to))
               fault("a splitter gives a machine less that wants more", `${a.id}: ${held.flows[a.id]}, ${b.id}: ${held.flows[b.id]}`);
@@ -226,7 +228,7 @@ for (let n = 0; n < COUNT; n++) {
       const left = (o, u) =>
         Math.max(
           0,
-          ...Object.entries(sources.get(u.source).piece.net).map(([item, rate]) => {
+          ...[...sources.get(u.source).piece.net].map(([item, rate]) => {
             const own = q.links.filter((l) => l.from === u.id && l.item === item);
             return rate > 0 && own.length ? (o.runs[u.id] ?? 0) * rate - own.reduce((sum, l) => sum + (o.flows[l.id] ?? 0), 0) : 0;
           }),

@@ -1,6 +1,7 @@
 // A Dimensional Depot on its container. In the plan they are two places with a connection. If the container has only one item, and it brings that to
 // one depot which nothing else fills, the depot stands on the container, and one lift joins them. A container has only one output. If it also
 // fills something else, it must be an industrial one, whose upper output goes to the depot.
+import { ItemMap } from "satisfactory-engine/factory";
 import { setSides } from "./junctions.ts";
 import type { Place, Plan, Source, Sources } from "./plan.ts";
 import { DEPOT, INDUSTRIAL, INDUSTRIAL_STACK, STACK, isJunction, passesOn, storageSource, storedAt } from "./sinks.ts";
@@ -55,8 +56,8 @@ export function asOne(plan: Plan, sources: Sources): { plan: Plan; sources: Sour
         .filter((p) => !stacks.has(p))
         .map((p) => {
           const depot = depotOn.get(p),
-            asks = { ...depot?.asks, ...p.asks };
-          return depot ? { ...p, source: p.source === INDUSTRIAL ? INDUSTRIAL_STACK : STACK, ...(Object.keys(asks).length && { asks }) } : p;
+            asks = new ItemMap([...(depot?.asks ?? []), ...(p.asks ?? [])]);
+          return depot ? { ...p, source: p.source === INDUSTRIAL ? INDUSTRIAL_STACK : STACK, ...(asks.size && { asks }) } : p;
         }),
       links: plan.links.filter((l) => ![...stacks.keys()].some((depot) => depot.id === l.to)),
     },
@@ -67,5 +68,5 @@ export function asOne(plan: Plan, sources: Sources): { plan: Plan; sources: Sour
 export function putOnTop(plan: Plan) {
   setOutputs(plan);
   setSides(plan);
-  for (const [depot, { x, y, z, turn }] of stacked(plan)) Object.assign(depot, { x, y, z, turn });
+  for (const [depot, { at, turns }] of stacked(plan)) Object.assign(depot, { at, turns });
 }

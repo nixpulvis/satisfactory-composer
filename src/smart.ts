@@ -1,17 +1,16 @@
 // A Smart Splitter of the person. Each of its three outputs has one rule: an item, or one of the general rules of the game. The rules decide which
 // connections there are, thus the numbers need nothing of their own for it.
-import type { Blueprint } from "satisfactory-engine/blueprint";
-import { itemName, number } from "satisfactory-engine/plan";
+import { SmartSplitter, type Factory, Item, numberFormat } from "satisfactory-engine/factory";
+import { withChanged } from "./blocks.ts";
 import { junctionSource, setSides, takesAll, whyFull } from "./junctions.ts";
 import { inputPort, newId, takes, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
-import { unit } from "./power.ts";
 import { inputFor } from "./priority.ts";
-import { GENERAL, PRIORITY, SMART, comesTo, isGeneral, isSink, picksSides, sunkAt } from "./sinks.ts";
+import { GENERAL, PRIORITY, SMART, comesTo, isGeneral, isSink, picksSides, sunkAt, type Rule } from "./sinks.ts";
 
 export type Output = "left" | "center" | "right";
 /** For each output, the id of an item or one of GENERAL. An output without a rule is still for any item: what is connected to it decides. */
-export type Rules = Partial<Record<Output, string>>;
-export const ruleName = (rule: string) => GENERAL[rule] ?? itemName(rule);
+export type Rules = Partial<Record<Output, Rule>>;
+export const ruleName = (rule: Rule) => (isGeneral(rule) ? GENERAL[rule] : rule.name);
 /** The outputs from left to right, as somebody sees them who looks along the belt, with their names in the blueprint. */
 export const OUTPUTS: { side: Output; name: string; output: string }[] = [
   { side: "left", name: "Left", output: "Output3" },
@@ -31,14 +30,14 @@ export const sideOf = (port: string) => OUTPUTS.find(({ side }) => portOf(side) 
 const nameOf = (side: Output) => `${side} output`;
 
 /** If an output lets an item through. Any Undefined is for what has no output of its own. */
-export function lets({ rules = {} }: Place, side: Output, item: string): boolean {
+export function lets({ rules = {} }: Place, side: Output, item: Item): boolean {
   const rule = rules[side];
   return rule === "undefined" ? !OUTPUTS.some((q) => rules[q.side] === item) : rule === "any" || rule === "overflow" || rule === item;
 }
 /** What comes in that an output lets through, or all of it if the output has no rule yet. */
 export const itemsThrough = (plan: Plan, p: Place, side: Output) => sunkAt(plan, p.id).filter((i) => !p.rules?.[side] || lets(p, side, i));
 /** The output for one more connection: the one that is for the item, then one without a rule, and then one that lets it through. */
-export function outputFor(p: Place, item: string, port?: string): Output | undefined {
+export function outputFor(p: Place, item: Item, port?: string): Output | undefined {
   const rule = (side: Output) => p.rules?.[side],
     may = OUTPUTS.map((q) => q.side).filter((side) => (!port || portOf(side) === port) && (!rule(side) || lets(p, side, item))),
     turn = (side: Output) => (rule(side) === item ? 0 : !rule(side) ? 1 : rule(side) === "overflow" ? 3 : 2);
@@ -48,18 +47,18 @@ export function outputFor(p: Place, item: string, port?: string): Output | undef
  * The rule that an output gets from its first connection. That is the item, unless Any Undefined already sends it to others: a rule for the item would take
  * it from them. Then both outputs have Any Undefined and share it, if the new end takes all that this lets through.
  */
-export function firstRule(plan: Plan, sources: Sources, p: Place, item: string, to?: Place): string {
+export function firstRule(plan: Plan, sources: Sources, p: Place, item: Item, to?: Place): Rule {
   const s = to && sources.get(to.source),
     shared = OUTPUTS.some(({ side }) => p.rules?.[side] === "undefined" && plan.links.some((l) => l.from === p.id && l.fromPort === portOf(side) && l.item === item)),
     others = sunkAt(plan, p.id).filter((i) => i !== item && !OUTPUTS.some(({ side }) => p.rules?.[side] === i));
   return shared && others.every((i) => s && takes(s, i)) ? "undefined" : item;
 }
 /** Why no output is for an item. */
-export const whyClosed = (p: Place, item: string, port?: string) => {
+export const whyClosed = (p: Place, item: Item, port?: string) => {
   const side = port && sideOf(port);
   return side
     ? `The ${nameOf(side)} of the Smart Splitter only lets ${ruleName(p.rules![side]!)} through.`
-    : `No output of the Smart Splitter lets ${itemName(item)} through. Change one in its details.`;
+    : `No output of the Smart Splitter lets ${item.name} through. Change one in its details.`;
 };
 /** The connections that go away together: a general rule sends all its items on one belt. */
 export function withBelt(plan: Plan, links: Joint[]): Joint[] {
@@ -102,7 +101,7 @@ export function sendAll(plan: Plan, sources: Sources, from: Place, to: Place, po
   sortSmart(plan, sources);
 }
 /** Give an output a rule, or none. What it is connected to stays, if it takes the new item. */
-export function setRule(plan: Plan, sources: Sources, p: Place, side: Output, rule?: string, chosen = false) {
+export function setRule(plan: Plan, sources: Sources, p: Place, side: Output, rule?: Rule, chosen = false) {
   const rest = (p.chosen ?? []).filter((q) => q !== side);
   // Any item is what an output has anyway.
   p.chosen = chosen && rule && rule !== "any" ? [...rest, side] : rest;
@@ -163,7 +162,7 @@ export function sortSmart(plan: Plan, sources: Sources) {
         if (!items.size && !all.length) {
           // Without a connection, it is for any item again, unless the person chose what it lets through.
           const rule = p.rules?.[side];
-          if (!rule || p.chosen?.includes(side) || p.sends?.[rule]) continue;
+          if (!rule || p.chosen?.includes(side) || (!isGeneral(rule) && p.sends?.get(rule))) continue;
           p.rules = { ...p.rules };
           delete p.rules[side];
           continue;
@@ -201,20 +200,8 @@ export function sortSmart(plan: Plan, sources: Sources) {
   setSides(plan);
 }
 /** The blueprint with the rules, which the model shows as signs at the outputs. */
-export const withRules = (blueprint: Blueprint, rules: Rules = {}): Blueprint => ({
-  ...blueprint,
-  buildings: blueprint.buildings.map((b) =>
-    b.type !== "ConveyorAttachmentSplitterSmart"
-      ? b
-      : {
-          ...b,
-          rules: OUTPUTS.map(({ side, output }) => {
-            const rule = rules[side];
-            return !rule ? { output, rule: "none" } : isGeneral(rule) ? { output, rule } : { output, rule: "item", item: rule };
-          }) as typeof b.rules,
-        },
-  ),
-});
+export const withRules = (factory: Factory, rules: Rules = {}) =>
+  withChanged(factory, SmartSplitter, { left: rules.left ?? "none", center: rules.center ?? "none", right: rules.right ?? "none" });
 
 /** What stops a Smart Splitter, or sends too much to one of its outputs. */
 export function smartProblems(
@@ -228,15 +215,15 @@ export function smartProblems(
     .filter((p) => p.source === SMART)
     .flatMap((p) => {
       const came = sunkAt(plan, p.id),
-        linksOf = (side: Output, item?: string) => plan.links.filter((l) => l.from === p.id && l.fromPort === portOf(side) && (!item || l.item === item)),
+        linksOf = (side: Output, item?: Item) => plan.links.filter((l) => l.from === p.id && l.fromPort === portOf(side) && (!item || l.item === item)),
         say = (text: string) => [{ place: p.id, text }];
       if (!plan.links.some((l) => l.from === p.id)) return [];
       for (const item of came) {
         const open = OUTPUTS.map((q) => q.side).filter((side) => lets(p, side, item)),
           // Overflow is only for what the others do not take.
           usual = open.filter((side) => p.rules![side] !== "overflow"),
-          name = itemName(item);
-        if (p.sends?.[item]) continue;
+          name = item.name;
+        if (p.sends?.get(item)) continue;
         if (!open.length) return say(`No output is for ${name}. Set one to ${name} or Any Undefined.`);
         for (const side of usual.length ? usual : open) {
           const to = [...new Set(linksOf(side).map((l) => l.to))].find((id) => !linksOf(side, item).some((l) => l.to === id));
@@ -248,7 +235,7 @@ export function smartProblems(
           less = greedy && short.has(`${p.id} ${item}`) && open.find((side) => side !== greedy && !linksOf(side, item).some((l) => takesAll(plan, sources, l)) && flow(side) > (usual.includes(side) ? flow(greedy) : 0) + 0.01); // prettier-ignore
         if (less)
           return say(
-            `The ${nameOf(greedy)} takes too much ${name}, so the ${nameOf(less)} does not get its ${number(flow(less))}${unit(item)}. ` +
+            `The ${nameOf(greedy)} takes too much ${name}, so the ${nameOf(less)} does not get its ${numberFormat(flow(less))}${item.unit}. ` +
               (usual.includes(less) ? `Set the ${nameOf(greedy)} to Overflow.` : `Set the ${nameOf(less)} to ${name}, and the ${nameOf(greedy)} to Overflow.`),
           );
       }

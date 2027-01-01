@@ -1,10 +1,12 @@
 // A lock says that machines are built, and they run as built machines do in the game. Each rule of it has its cases here, under its name.
 import assert from "node:assert/strict";
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import { elevatorKey, elevatorSource } from "../src/elevator.ts";
 import { settle, share } from "../src/built.ts";
 import { lock, lockable, unlock } from "../src/lock.ts";
-import { machineKey, machineSource } from "../src/machines.ts";
+import { machineSource } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";
+import { placeFrom } from "../src/saved.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { connect, giveWork, work } from "../src/plan.ts";
@@ -13,15 +15,15 @@ import { DEPOT, MERGER, PRIORITY, SINK, SMART, SPLITTER, STORAGE, sinkSource, st
 import { portOf, setRule } from "../src/smart.ts";
 import { check, finish } from "./looks.mjs";
 
-const ORE = "Desc_OreIron",
-  INGOT = "Desc_IronIngot",
-  PLATE = "Desc_IronPlate",
-  PLATING = "Desc_SpaceElevatorPart_1",
-  ROD = "Desc_IronRod",
-  SCREW = "Desc_IronScrew",
-  REINFORCED = "Desc_IronPlateReinforced",
+const ORE = Item.of("Desc_OreIron"),
+  INGOT = Item.of("Desc_IronIngot"),
+  PLATE = Item.of("Desc_IronPlate"),
+  PLATING = Item.of("Desc_SpaceElevatorPart_1"),
+  ROD = Item.of("Desc_IronRod"),
+  SCREW = Item.of("Desc_IronScrew"),
+  REINFORCED = Item.of("Desc_IronPlateReinforced"),
   MINE = mineKey(ORE),
-  [SMELTER, PLATES, RODS, PLATINGS, SCREWS, REINFORCERS] = ["IngotIron", "IronPlate", "IronRod", "SpaceElevatorPart_1", "Screw", "IronPlateReinforced"].map((r) => machineKey("Recipe_" + r)), // prettier-ignore
+  [SMELTER, PLATES, RODS, PLATINGS, SCREWS, REINFORCERS] = ["IngotIron", "IronPlate", "IronRod", "SpaceElevatorPart_1", "Screw", "IronPlateReinforced"].map((r) => "machine:Recipe_" + r), // prettier-ignore
   ELEVATOR = elevatorKey(1),
   sources = new Map([
     [MINE, mineSource(MINE)],
@@ -32,17 +34,19 @@ const ORE = "Desc_OreIron",
     ...[MERGER, PRIORITY, SPLITTER, SMART].map((k) => [k, junctionSource(k)]),
     [ELEVATOR, elevatorSource(ELEVATOR)],
   ]),
+  /** The same numbers for another place. */
+  clone = (numbers) => placeFrom(JSON.parse(JSON.stringify(numbers))),
   same = (what, a, b) => check(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`);
 function make(places, links, outposts) {
   const plan = {
-      places: Object.entries(places).map(([id, [source, more]], i) => ({ id, source, x: i * 100, y: 0, z: 0, turn: 0, ...more })),
+      places: Object.entries(places).map(([id, [source, more]], i) => ({ id, source, at: [i * 100, 0, 0], turns: 0, ...more })),
       links: [],
       ...(outposts && { outposts }),
     },
     at = (id) => plan.places.find((p) => p.id === id);
   for (const l of links) {
     const [from, to, item] = l.split(" "),
-      wrong = connect(plan, sources, at(from), at(to), item);
+      wrong = connect(plan, sources, at(from), at(to), Item.of(item));
     if (wrong) throw new Error(wrong);
   }
   let r;
@@ -77,7 +81,7 @@ function make(places, links, outposts) {
 }
 
 const ONE_AND_TWO = [{ id: "one", name: "One" }, { id: "two", name: "Two", standby: true }], // prettier-ignore
-  PLATES_50 = [PLATES, { goal: { item: PLATE, rate: 50 }, in: "one" }],
+  PLATES_50 = [PLATES, { output: { item: PLATE, rate: 50 }, in: "one" }],
   own = (f) => JSON.stringify(f.plan.places.map(({ most: _, ...p }) => p));
 
 // Rule 1. A lock means "this is built": the count is exact, and it is the one of now.
@@ -89,12 +93,12 @@ for (const [numbers, is, count, clock = numbers.clock] of [
   [{ limit: 5, signs: { limit: "<" } }, "3 at 83.3%, 100%", 3, 75 / 90],
   [{ clock: 0.5, signs: { clock: "=" } }, "5 at 50%, 100%", 5],
   [{ clock: 0.5, signs: { clock: ">" } }, "3 at 83.3%, 100%", 3, 75 / 90],
-  [{ goal: { item: INGOT, rate: 75 } }, "3 at 83.3%, 100%", 3, 75 / 90],
-  [{ goal: { item: INGOT, rate: 90 }, signs: { goal: "=" } }, "3 at 100%, 100%", 3, 1],
-  [{ clock: 2, goal: { item: INGOT, rate: 75 }, signs: { goal: ">" } }, "2 at 125%, 100%", 2],
+  [{ output: { item: INGOT, rate: 75 } }, "3 at 83.3%, 100%", 3, 75 / 90],
+  [{ output: { item: INGOT, rate: 90 }, signs: { output: "=" } }, "3 at 100%, 100%", 3, 1],
+  [{ clock: 2, output: { item: INGOT, rate: 75 }, signs: { output: ">" } }, "2 at 125%, 100%", 2],
 ]) {
   const name = JSON.stringify(numbers),
-    f = make({ a: [SMELTER, structuredClone(numbers)], x: [PLATES, { goal: { item: PLATE, rate: 50 } }] }, [`a x ${INGOT}`]),
+    f = make({ a: [SMELTER, clone(numbers)], x: [PLATES, { output: { item: PLATE, rate: 50 } }] }, [`a x ${INGOT}`]),
     before = own(f),
     all = f.all();
   same(`${name} before the lock`, f.is("a"), is);
@@ -103,8 +107,8 @@ for (const [numbers, is, count, clock = numbers.clock] of [
   same(`rule 1, ${name}: the count is exact`, [a.limit, a.signs.limit], [count, "="]);
   same(
     `rule 2, ${name}: the clock speed, the output and their signs stay`,
-    [+a.clock.toFixed(4), a.goal?.auto ? undefined : a.goal, a.signs.clock, a.signs.goal],
-    [+clock.toFixed(4), numbers.goal, numbers.signs?.clock, numbers.signs?.goal],
+    [+a.clock.toFixed(4), a.output?.auto ? undefined : a.output, a.signs.clock, a.signs.output],
+    [+clock.toFixed(4), numbers.output, numbers.signs?.clock, numbers.signs?.output],
   );
   same(`rule 5, ${name}: the press changes no number, if no container takes more`, f.all(), all);
   // Rule 6. Unlock gives back exactly the numbers and the signs of the person. A file keeps the lock.
@@ -116,7 +120,7 @@ for (const [numbers, is, count, clock = numbers.clock] of [
 }
 // Rule 2. A mine goes faster than 100% by itself, if its nodes are not enough. That clock speed is built then.
 {
-  const f = make({ m: [MINE, { limit: 1 }], a: [SMELTER, { goal: { item: INGOT, rate: 240 } }] }, [`m a ${ORE}`]);
+  const f = make({ m: [MINE, { limit: 1 }], a: [SMELTER, { output: { item: INGOT, rate: 240 } }] }, [`m a ${ORE}`]);
   same("one node for 240", f.is("m"), "1 at 200%, 100%");
   f.lock("m");
   same("rule 2: a mine that is overclocked has that clock speed", [f.at("m").clock, f.is("m"), f.at("m").lock], [2, "1 at 200%, 100%", { limit: 1 }]);
@@ -130,11 +134,16 @@ for (const [name, two, is, gets] of [
   ["rule 3: and so does a sink", { c: [SINK, { in: "two" }] }, "3 at 100%, 100%", { c: 90 }],
   ["rule 3: and a container before a depot", { c: [STORAGE, { in: "two" }], d: [DEPOT, { in: "two" }] }, "3 at 100%, 100%", { c: 90 }],
   // At least is a rate and all that is left.
-  ["rule 3: and a container that asks for at least 20", { c: [STORAGE, { asks: { [INGOT]: 20 }, signs: { [`asks ${INGOT}`]: ">" }, in: "two" }] }, "3 at 100%, 100%", { c: 90 }],
+  [
+    "rule 3: and a container that asks for at least 20",
+    { c: [STORAGE, { asks: new ItemMap([[INGOT, 20]]), signs: { [`asks ${INGOT}`]: ">" }, in: "two" }] },
+    "3 at 100%, 100%",
+    { c: 90 },
+  ],
   // Exactly and at most take only so much, thus the machines wait as with a full belt.
   [
     "rule 3: a container that asks for exactly 20 gets 20",
-    { c: [STORAGE, { asks: { [INGOT]: 20 }, signs: { [`asks ${INGOT}`]: "=" }, in: "two" }] },
+    { c: [STORAGE, { asks: new ItemMap([[INGOT, 20]]), signs: { [`asks ${INGOT}`]: "=" }, in: "two" }] },
     "3 at 22.2%, 100%",
     { c: 20 },
   ],
@@ -170,7 +179,7 @@ for (const [own, is, gets] of [
   [{}, "1 at 16.7%, 100%", 5],
   [{ clock: 1 }, "1 at 100%, 100%", 30],
 ]) {
-  const f = make({ a: [SMELTER, own], c: [STORAGE, { asks: { [INGOT]: 5 }, signs: { [`asks ${INGOT}`]: ">" } }] }, [`a c ${INGOT}`]);
+  const f = make({ a: [SMELTER, own], c: [STORAGE, { asks: new ItemMap([[INGOT, 5]]), signs: { [`asks ${INGOT}`]: ">" } }] }, [`a c ${INGOT}`]);
   same(`one smelter for at least 5, ${JSON.stringify(own)}`, [f.is("a"), f.to("c")], ["1 at 16.7%, 100%", 5]);
   f.lock("a");
   same(`rule 2: and locked, ${JSON.stringify(own)}`, [f.is("a"), f.to("c")], [is, gets]);
@@ -179,9 +188,9 @@ for (const [own, is, gets] of [
 // What takes only so much gets that, and the miners make no more, as with a full belt.
 for (const [name, more, gets, is] of [
   ["a container", {}, 480, "2 at 200%, 100%"],
-  ["a container that asks for at least 1", { asks: { [ORE]: 1 }, signs: { [`asks ${ORE}`]: ">" } }, 480, "2 at 200%, 100%"],
-  ["a container that asks for exactly 1", { asks: { [ORE]: 1 }, signs: { [`asks ${ORE}`]: "=" } }, 1, "2 at 0.4%, 100%"],
-  ["a container that takes at most 1", { asks: { [ORE]: 1 }, signs: { [`asks ${ORE}`]: "<" } }, 1, "2 at 0.4%, 100%"],
+  ["a container that asks for at least 1", { asks: new ItemMap([[ORE, 1]]), signs: { [`asks ${ORE}`]: ">" } }, 480, "2 at 200%, 100%"],
+  ["a container that asks for exactly 1", { asks: new ItemMap([[ORE, 1]]), signs: { [`asks ${ORE}`]: "=" } }, 1, "2 at 0.4%, 100%"],
+  ["a container that takes at most 1", { asks: new ItemMap([[ORE, 1]]), signs: { [`asks ${ORE}`]: "<" } }, 1, "2 at 0.4%, 100%"],
 ]) {
   const f = make({ m: [MINE, { limit: 2, clock: 2 }], c: [STORAGE, more] }, [`m c ${ORE}`]);
   f.lock("m");
@@ -200,7 +209,7 @@ for (const [sign, is, red] of [
 }
 // Rule 3. An output that the person set stays in force, and the page says if it is not possible.
 {
-  const f = make({ m: [MINE, { limit: 1, clock: 1 }], a: [SMELTER, { goal: { item: INGOT, rate: 120 }, signs: { goal: "=" } }] }, [`m a ${ORE}`]);
+  const f = make({ m: [MINE, { limit: 1, clock: 1 }], a: [SMELTER, { output: { item: INGOT, rate: 120 }, signs: { output: "=" } }] }, [`m a ${ORE}`]);
   f.lock("a");
   f.at("m").clock = 0.5;
   f.now();
@@ -221,7 +230,7 @@ for (const [sign, is, red] of [
 }
 {
   // A second line without a number gets its one copy, and not all that the smelters can do.
-  const f = make({ a: [SMELTER, { clock: 1 }], x: [PLATES, { goal: { item: PLATE, rate: 30 } }], y: [RODS], c: [STORAGE] }, [`a x ${INGOT}`]);
+  const f = make({ a: [SMELTER, { clock: 1 }], x: [PLATES, { output: { item: PLATE, rate: 30 } }], y: [RODS], c: [STORAGE] }, [`a x ${INGOT}`]);
   f.lock("a");
   same("two smelters for 30 plates", f.is("a"), "2 at 75%, 100%");
   for (const l of [`a y ${INGOT}`, `a c ${INGOT}`]) connect(f.plan, sources, f.at("a"), f.at(l.split(" ")[1]), INGOT);
@@ -244,8 +253,8 @@ for (const [sign, is, red] of [
         { limit: pick([1, 2, 3]), ...sign("limit") },
         { limit: pick([1, 2, 3]), clock: pick([0.5, 1, 2]), ...sign("clock") },
         { clock: pick([0.5, 1, 2]), ...sign("clock") },
-        { goal: { item, rate: pick(rates) }, ...sign("goal") },
-        { goal: { item, rate: pick(rates) }, limit: pick([1, 2]), ...sign("goal") },
+        { output: { item, rate: pick(rates) }, ...sign("output") },
+        { output: { item, rate: pick(rates) }, limit: pick([1, 2]), ...sign("output") },
       ]);
   for (let n = 0; n < 500; n++) {
     const places = { a: [SMELTER, numbers(INGOT, 20, 75, 90)] },
@@ -259,10 +268,10 @@ for (const [sign, is, red] of [
     add(0.7, "x", PLATES, numbers(PLATE, 10, 50), "a", INGOT);
     add(0.5, "y", RODS, numbers("Desc_IronRod", 10, 40), "a", INGOT);
     add(0.5, "s", pick([STORAGE, STORAGE, SINK]), {}, "a", INGOT);
-    add(0.3, "t", STORAGE, pick([{}, { asks: { [PLATE]: 5 } }]), "x", PLATE);
+    add(0.3, "t", STORAGE, pick([{}, { asks: new ItemMap([[PLATE, 5]]) }]), "x", PLATE);
     const ids = Object.keys(places);
     for (const some of [ids, ...ids.map((id) => [id])]) {
-      const f = make(structuredClone(places), links),
+      const f = make(Object.fromEntries(Object.entries(places).map(([id, [source, more]]) => [id, [source, more && clone(more)]])), links),
         before = f.all();
       // Where something is not possible, the limits can share it in another way.
       if (f.problems().length || ids.some((id) => f.red(id).length)) continue;
@@ -297,17 +306,18 @@ same("share: the first turn takes what it wants, and the next one parts the rest
 same("share: nothing is left for the next turn", share(100, [60, 90, 10], [0, 0, 1]), [50, 50, 0]);
 {
   // A maker with two inputs takes them as its recipe says: too little of one leaves the other for those beside it.
-  const net = { a: { x: 100 }, b: { y: 100 }, both: { x: -1, y: -1, z: 1 }, other: { y: -1, w: 1 } },
+  const [x, y, z, w] = [ORE, INGOT, PLATE, ROD],
+    net = { a: [[x, 100]], b: [[y, 100]], both: [[x, -1], [y, -1], [z, 1]], other: [[y, -1], [w, 1]] }, // prettier-ignore
     { runs, flows, short } = settle(
-      Object.entries(net).map(([id, n]) => ({ id, net: n, most: { a: 0.3, b: 1, both: 50, other: 80 }[id] })),
+      Object.entries(net).map(([id, n]) => ({ id, net: new ItemMap(n), most: { a: 0.3, b: 1, both: 50, other: 80 }[id] })),
       [
-        { id: "ax", from: "a", to: "both", item: "x" },
-        { id: "by", from: "b", to: "both", item: "y" },
-        { id: "bo", from: "b", to: "other", item: "y" },
-      ].map((l) => ({ ...l })),
+        { id: "ax", from: "a", to: "both", item: x },
+        { id: "by", from: "b", to: "both", item: y },
+        { id: "bo", from: "b", to: "other", item: y },
+      ],
       [
-        { from: "both", item: "z", takes: Infinity },
-        { from: "other", item: "w", takes: Infinity },
+        { from: "both", item: z, takes: Infinity },
+        { from: "other", item: w, takes: Infinity },
       ],
     ),
     round = (all) => Object.fromEntries(Object.entries(all).map(([id, v]) => [id, +v.toFixed(4)]));
@@ -344,7 +354,7 @@ same(
 same(
   "rule 9: and nothing if they leave nothing, also with a rate of at least, and the page says so",
   gets(
-    { a: [SMELTER, BUILT], x: [PLATES, BUILT], c: [STORAGE, { asks: { [INGOT]: 5 }, signs: { [`asks ${INGOT}`]: ">" } }], ...STORES },
+    { a: [SMELTER, BUILT], x: [PLATES, BUILT], c: [STORAGE, { asks: new ItemMap([[INGOT, 5]]), signs: { [`asks ${INGOT}`]: ">" } }], ...STORES },
     [`a x ${INGOT}`, `a c ${INGOT}`, `x cx ${PLATE}`],
     ["x", "c"],
   ),
@@ -358,7 +368,7 @@ for (const [plates, x, problems] of [
   same(
     `rule 9: a planned machine for ${plates}/min beside a built one`,
     gets(
-      { a: [SMELTER, { limit: 1, clock: 1 }], x: [PLATES, { goal: { item: PLATE, rate: plates } }], y: [RODS, BUILT], cy: [STORAGE, {}] },
+      { a: [SMELTER, { limit: 1, clock: 1 }], x: [PLATES, { output: { item: PLATE, rate: plates } }], y: [RODS, BUILT], cy: [STORAGE, {}] },
       [`a x ${INGOT}`, `a y ${INGOT}`, `y cy ${ROD}`],
       ["x", "y"],
       ["a", "y"],
@@ -389,7 +399,7 @@ for (const [plates, x, problems] of [
       if (overflow.length) setRule(f.plan, sources, f.at("s"), "right", "overflow", true);
       for (const l of overflow) {
         const [from, to, item] = l.split(" "),
-          wrong = connect(f.plan, sources, f.at(from), f.at(to), item, { from: sources.get(SMART).piece.ports.find((q) => q.id === portOf("right")) });
+          wrong = connect(f.plan, sources, f.at(from), f.at(to), Item.of(item), { from: sources.get(SMART).piece.ports.find((q) => q.id === portOf("right")) });
         if (wrong) throw new Error(wrong);
       }
       f.now();
@@ -519,7 +529,7 @@ for (const [plates, x, problems] of [
 
 // Rule 7. Machines, blueprints and mines can be locked. A sink, a container, a depot and a Space Elevator have no machines to lock.
 {
-  const f = make({ a: [PLATES], k: [STORAGE, { asks: { [PLATE]: 20 } }], s: [SINK, { points: 6 }], d: [DEPOT], b: [PLATINGS], e: [ELEVATOR, { minutes: 50 }] }, [
+  const f = make({ a: [PLATES], k: [STORAGE, { asks: new ItemMap([[PLATE, 20]]) }], s: [SINK, { points: 6 }], d: [DEPOT], b: [PLATINGS], e: [ELEVATOR, { minutes: 50 }] }, [
       `a k ${PLATE}`,
       `a s ${PLATE}`,
       `k d ${PLATE}`,
@@ -538,18 +548,18 @@ for (const [plates, x, problems] of [
 // Rule 7. An outpost locks all in it that works. What is on standby has no numbers to lock.
 {
   const f = make(
-    { m: [MINE], a: [SMELTER, { in: "o", goal: { item: INGOT, rate: 45 } }], b: [SMELTER, { in: "o", standby: true }] },
+    { m: [MINE], a: [SMELTER, { in: "o", output: { item: INGOT, rate: 45 } }], b: [SMELTER, { in: "o", standby: true }] },
     [`m a ${ORE}`, `m b ${ORE}`],
     [{ id: "o", name: "O" }],
   );
   f.lock("o");
   same("rule 7: only what works", f.plan.places.map((p) => !!p.lock), [false, true, false]); // prettier-ignore
-  same("rule 2: its output stays", f.at("a").goal, { item: INGOT, rate: 45 });
+  same("rule 2: its output stays", f.at("a").output, { item: INGOT, rate: 45 });
 }
 
 // Files. A file that somebody changed by hand.
 {
-  const f = make({ a: [SMELTER], x: [PLATES, { goal: { item: PLATE, rate: 50 } }] }, [`a x ${INGOT}`]),
+  const f = make({ a: [SMELTER], x: [PLATES, { output: { item: PLATE, rate: 50 } }] }, [`a x ${INGOT}`]),
     read = (lock) => readPlan(JSON.stringify({ composer: 1, ...f.plan, places: f.plan.places.map((p) => (p.id === "a" ? { ...p, lock } : p)) }));
   same("bad numbers", [read(3).places[0].lock, read({ clock: "x", limit: 2, x: 5 }).places[0].lock], [undefined, { limit: 2 }]);
 }

@@ -1,95 +1,99 @@
 // Single machines, to think a production line through before there is a blueprint for it. Each one stands on its own foundations. Its belts and
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
-import { connectorsOf, kindOf, withMark, type Blueprint, type Building } from "satisfactory-engine/blueprint";
-import { BELTS, PIPES, RECIPES, isFluid, isGenerator, itemName, pieceOf, recipesOf, type Port } from "satisfactory-engine/plan";
+import {
+  Belt,
+  Building,
+  Factory,
+  Generator,
+  Lift,
+  Machine,
+  Merger,
+  Pipe,
+  PowerLine,
+  Splitter,
+  type BuildingPort,
+  type PlaceOptions,
+  kindOf,
+  type BuildingData,
+  Item,
+  Recipe,
+  type MachineType,
+} from "satisfactory-engine/factory";
+import { facing, floorOf, openingAt } from "./blocks.ts";
+import { pieceOf, type Port } from "./piece.ts";
 import { RAW, withoutLoneMergers } from "./mines.ts";
 import type { Source } from "./plan";
-import { purposeOf } from "./power.ts";
 
-type Vec3 = Building["position"];
+type Vec3 = BuildingData["position"];
 const FIRST = ["SmelterMk1", "ConstructorMk1", "AssemblerMk1", "FoundryMk1", "OilRefinery", "Packager", "ManufacturerMk1", "Blender"],
   /** The generators are the last ones, from the first one of the game to the last. */
   LAST = ["GeneratorBiomass_Automated", "GeneratorCoal", "GeneratorFuel", "GeneratorNuclear"],
-  rank = (machine: string) => (FIRST.includes(machine) ? FIRST.indexOf(machine) : FIRST.length + 1 + LAST.indexOf(machine)),
-  // What comes out of the ground.
-  isOther = (recipe: string) => recipe.startsWith("Extract "),
-  /** The game names them so. */
-  ALTERNATE = "Alternate: ";
-export const isAlternate = (recipe: string) => RECIPES[recipe].name.startsWith(ALTERNATE),
-  /** The name of a recipe in a list that has only alternate ones, or none. */
-  shortName = (recipe: string) => RECIPES[recipe].name.replace(ALTERNATE, "");
-/** The recipes of each machine, without what comes out of the ground (mines.ts). The recipes of a generator are its fuels. The alternate recipes are last. */
-export const MACHINES: { machine: string; name: string; recipes: string[] }[] = [
-  ...new Set(
-    Object.keys(RECIPES)
-      .filter((r) => !isOther(r))
-      .map((r) => RECIPES[r].machine),
-  ),
+  rank = (type: string) => (FIRST.includes(type) ? FIRST.indexOf(type) : FIRST.length + 1 + LAST.indexOf(type));
+/** What a machine is set to: its recipe, or the fuel of a generator. */
+export const recipeName = (m: Machine) => (m instanceof Generator ? m.fuel! : m.recipe!).name,
+  /** The name of an alternate recipe in a list that has only those. */
+  shortName = (m: Machine) => recipeName(m).replace("Alternate: ", ""),
+  isAlternate = (m: Machine) => !!m.recipe?.isAlternate,
+  /** What a machine is for: its first product, or the power. The waste of a power plant is not what it is for. */
+  purposeOf = (m: Machine): Item | undefined => (m instanceof Generator ? Item.power : m.rates.out[0]?.[0]);
+/** All that each machine can be set to, without what comes out of the ground (mines.ts). The alternate recipes are last. */
+export const MACHINES: { type: Machine["type"]; name: string; choices: Machine[] }[] = [
+  ...[...new Set(Recipe.all.map((r) => r.machine!))].map((type) => ({ type, choices: new Machine(type).recipes.map((recipe) => new Machine(type, { recipe })) })),
+  ...Generator.types.map((type) => ({ type, choices: new Generator(type).fuels.map((fuel) => new Generator(type, { fuel })) })),
 ]
-  .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
-  .map((machine) => ({
-    machine,
-    name: kindOf(machine).name,
-    recipes: recipesOf(machine),
-  }));
+  .sort((a, b) => rank(a.type) - rank(b.type) || a.type.localeCompare(b.type))
+  .map(({ type, choices }) => ({ type, name: kindOf(type).name, choices }));
+const CHOICES = MACHINES.flatMap((m) => m.choices);
 
-export const machineKey = (recipe: string) => "machine:" + recipe;
-/** The recipe that the key of a source has, if it is a machine. */
-export function recipeOf(key: string): string | undefined {
-  const recipe = key.startsWith("machine:") ? key.slice(8) : "";
-  return Object.hasOwn(RECIPES, recipe) && !isOther(recipe) ? recipe : undefined;
-}
-export const machineName = (recipe: string) => `${kindOf(RECIPES[recipe].machine).name}: ${RECIPES[recipe].name}`;
+/** The key of its source in a plan. */
+export const machineKey = (m: Machine) => "machine:" + (m instanceof Generator ? `Burn ${m.type} ${m.fuel}` : m.recipe);
+const BY_KEY = new Map(CHOICES.map((m) => [machineKey(m), m]));
+/** The machine that the key of a source means, if it is one. */
+export const machineOf = (key: string): Machine | undefined => BY_KEY.get(key);
+export const machineName = (m: Machine) => `${m.name}: ${recipeName(m)}`;
 
-/** The recipes that make an item or need it. Those that are for this item come first, and the alternate ones are last. */
-export function recipesFor(item: string, out: boolean): { recipe: string; alternate: boolean }[] {
+/** The machines that make an item or need it. Those that are for this item come first, and those with an alternate recipe are last. */
+export function machinesFor(item: Item, out: boolean): Machine[] {
   const side = out ? "out" : "in",
     // To unpack something, somebody has to pack it first. And a Converter makes what usually comes out of the ground.
-    odd = ({ machine, name }: (typeof RECIPES)[string]) => +(machine === "Converter" || name.startsWith("Unpackage")),
-    order = (r: string) => [+isAlternate(r), odd(RECIPES[r]), +(out && purposeOf(r) !== item), +(out && RECIPES[r].name !== itemName(item))];
-  return MACHINES.flatMap((m) => m.recipes)
-    .filter((r) => RECIPES[r][side].some(([i]) => i === item))
-    .map((recipe) => ({ recipe, by: order(recipe) }))
+    isOdd = (m: Machine) => +(m.type === "Converter" || recipeName(m).startsWith("Unpackage")),
+    order = (m: Machine) => [+isAlternate(m), isOdd(m), +(out && purposeOf(m) !== item), +(out && recipeName(m) !== item.name)];
+  return CHOICES.filter((m) => m.rates[side].some(([i]) => i === item))
+    .map((machine) => ({ machine, by: order(machine) }))
     .sort((a, b) => a.by.map((v, i) => v - b.by[i]).find((v) => v) ?? 0)
-    .map(({ recipe }) => ({ recipe, alternate: isAlternate(recipe) }));
+    .map(({ machine }) => machine);
 }
 /** What a factory can make without a person who finds a part of it by hand, such as wood or a Power Slug. */
 const automatic = (() => {
   const made = new Set(RAW),
-    recipes = MACHINES.flatMap((m) => m.recipes).map((r) => RECIPES[r]);
+    all = CHOICES.map((m) => m.rates);
   for (let old = 0; old < made.size;) {
     old = made.size;
-    for (const { in: needs, out } of recipes) if (needs.every(([i]) => made.has(i))) for (const [i] of out) made.add(i);
+    for (const { in: needs, out } of all) if (needs.every(([i]) => made.has(i))) for (const [i] of out) made.add(i);
   }
   return made;
 })();
 /**
- * The recipe that a person expects for an item: the one with its name, or the only one. If there are more, it is the only one that needs nothing found
- * by hand, or the person has to choose. An alternate one counts only if no other recipe is for the item, such as for Compacted Coal.
+ * The machine that a person expects for an item: the one whose recipe has its name, or the only one. If there are more, it is the only one that needs nothing
+ * found by hand, or the person has to choose. An alternate recipe counts only if no other one is for the item, such as for Compacted Coal.
  */
-export function usualRecipe(item: string): string | undefined {
-  const all = recipesFor(item, true).filter(({ recipe: r }) => RECIPES[r].out[0]?.[0] === item && !RECIPES[r].name.startsWith("Unpackage")),
-    base = all.filter((r) => !r.alternate),
-    list = (base.length ? base : all).map(({ recipe }) => recipe),
-    only = (l: string[]) => (l.length === 1 ? l[0] : undefined);
-  return list.find((r) => RECIPES[r].name === itemName(item)) ?? only(list) ?? only(list.filter((r) => RECIPES[r].in.every(([i]) => automatic.has(i))));
+export function usualMachine(item: Item): Machine | undefined {
+  const all = machinesFor(item, true).filter((m) => m.rates.out[0]?.[0] === item && !recipeName(m).startsWith("Unpackage")),
+    base = all.filter((m) => !isAlternate(m)),
+    list = base.length ? base : all,
+    only = (l: Machine[]) => (l.length === 1 ? l[0] : undefined);
+  return list.find((m) => recipeName(m) === item.name) ?? only(list) ?? only(list.filter((m) => m.rates.in.every(([i]) => automatic.has(i))));
 }
 
 /** An opening of the machine that its recipe uses, and the height of its line. */
 interface Opening {
-  item: string;
+  item: Item;
   pipe: boolean;
   end: string;
   /** Its place on the foundations. */
   at: Vec3;
   line: number;
 }
-/** The size of a generator with a model of its own, along x and z. The model does not say it. */
-const SIZES: Record<string, { w: number; l: number }> = { GeneratorCoal: { w: 10, l: 27 }, GeneratorFuel: { w: 20, l: 20 } },
-  sizeOf = (machine: string) => {
-    const { shape } = kindOf(machine);
-    return SIZES[machine] ?? { w: "w" in shape ? shape.w : 8, l: "l" in shape ? shape.l : 10 };
-  };
 const FLOOR = 1,
   /** From the line along the row to the edge of the foundations: half of a splitter. */
   EDGE = 2,
@@ -98,14 +102,14 @@ const FLOOR = 1,
   BEFORE = 3;
 
 /** The openings at one side, with their lines one above the other: fluids at the bottom, and then the belts, with lifts at the machine. */
-function openings(machine: string, items: string[], out: boolean, turned: boolean): Opening[] {
-  const { l: long } = sizeOf(machine),
-    known = connectorsOf(machine).filter((c) => /out/i.test(c.name) === out),
+function openings({ size, ports }: Machine, items: Item[], out: boolean): Opening[] {
+  const { length: long } = size,
+    known = ports.filter((p) => p.out === out),
     all = [true, false].flatMap((pipe) => {
-      const mine = items.filter((i) => isFluid(i) === pipe),
+      const mine = items.filter((i) => i.isFluid === pipe),
         // Without its openings in the data, they stand side by side at the edge of the machine.
         ends = known.length
-          ? known.filter((c) => c.pipe === pipe).map((c) => ({ name: c.name, at: (turned ? [-c.at[0], c.at[1], -c.at[2]] : c.at) as Vec3 }))
+          ? known.filter((c) => c.pipe === pipe).map((c) => ({ name: c.name, at: c.at }))
           : mine.map((item, i) => ({
               name: (pipe ? "Pipe" : "") + (out ? "Output" : "Input") + i,
               at: [(items.indexOf(item) - (items.length - 1) / 2) * 4, pipe ? 1.75 : 1, (long / 2 - 1) * (out ? 1 : -1)] as Vec3,
@@ -125,18 +129,22 @@ function openings(machine: string, items: string[], out: boolean, turned: boolea
 }
 
 export function machineSource(key: string): Source | undefined {
-  const recipe = recipeOf(key);
-  if (!recipe) return;
-  const { machine, in: needs, out: makes } = RECIPES[recipe],
-    { w: wide, l: long } = sizeOf(machine),
+  const machine = machineOf(key);
+  if (!machine) return;
+  const { in: needs, out: makes } = machine.rates,
+    { type } = machine,
+    place = (options: PlaceOptions) =>
+      machine instanceof Generator ? new Generator(machine.type, { ...options, fuel: machine.fuel }) : new Machine(type as MachineType, { ...options, recipe: machine.recipe }),
     // The items go through each machine from -z to +z.
-    turned = connectorsOf(machine).some((c) => /in/i.test(c.name) && !/out/i.test(c.name) && c.way[2] > 0),
+    turns = machine.ports.some((p) => p.out === false && p.way[2] > 0) ? 2 : 0,
+    /** The machine at the origin. */
+    model = place({ turns }),
+    { width: wide, length: long } = model.size,
     sides = [needs, makes].map((l, i) =>
       openings(
-        machine,
+        model,
         l.map(([item]) => item),
         !!i,
-        turned,
       ),
     ),
     /** The space from the middle of the machine to the edge. */
@@ -145,23 +153,11 @@ export function machineSource(key: string): Source | undefined {
     L = Math.ceil((room[0] + room[1]) / 8) * 8,
     x0 = W / 2,
     z0 = Math.floor(room[0] + (L - room[0] - room[1]) / 2),
-    buildings: Building[] = [],
-    add = (id: string, type: string, position: Vec3, more: Partial<Building> = {}) => {
-      const b: Building = { id, type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ends: [], ...more };
-      buildings.push(b);
-      return b;
-    },
-    join = (a: Building, end: string, b: Building, other: string, pipe: boolean) => {
-      a.ends!.push({ name: end, pipe, to: [b.id, other] });
-      b.ends!.push({ name: other, pipe, to: [a.id, end] });
-    },
+    body = place({ id: "machine", at: [x0, FLOOR, z0], turns }),
+    // The pole is in the corner from which its line goes around the machine.
+    pole = new Building("PowerPoleMk1", { id: "pole", at: [type === "Blender" ? 0.5 : W - 0.5, FLOOR, type === "OilRefinery" || machine instanceof Generator ? L - 0.5 : 0.5] }),
+    buildings: Building[] = [...floorOf(W, L), body, pole, new PowerLine(pole, body, { id: "power" })],
     ports: Port[] = [];
-  for (let x = 4; x < W; x += 8) for (let z = 4; z < L; z += 8) add(`floor ${x} ${z}`, "Foundation_8x1_01", [x, 0.5, z]);
-  const body = add("machine", machine, [x0, FLOOR, z0], { recipeClass: recipe, ...(turned && { rotation: [0, 1, 0, 0] }) });
-  // The pole is in the corner from which its line goes around the machine.
-  add("pole", "PowerPoleMk1", [machine === "Blender" ? 0.5 : W - 0.5, FLOOR, machine === "OilRefinery" || isGenerator(machine) ? L - 0.5 : 0.5]);
-  add("power", "PowerLine", [0, 0, 0], { wire: ["pole", "machine"], ends: undefined });
-
   sides.forEach((list, k) => {
     const out = !!k,
       // To the machine, away from the line.
@@ -171,82 +167,71 @@ export function machineSource(key: string): Source | undefined {
       const id = `${out ? "out" : "in"} ${item}`,
         x = x0 + at[0],
         opening = z0 + at[2],
-        [start, stop] = pipe ? ["PipelineConnection0", "PipelineConnection1"] : ["ConveyorAny0", "ConveyorAny1"],
-        /** A belt or a pipe, in the direction in which its items go. */
-        run = (part: string, a: Vec3, b: Vec3) => add(`${id} ${part}`, pipe ? "Pipeline" : "ConveyorBeltMk1", a, { path: [[0, 0, 0], b.map((v, i) => v - a[i]) as Vec3] }),
-        joint = add(`${id} joint`, pipe ? "PipelineJunction_Cross" : out ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter", [x, y, z]),
-        [left, right, side] = pipe ? ["Connection0", "Connection1", out ? "Connection3" : "Connection2"] : ["Input1", "Output1", out ? "Input3" : "Output2"],
-        before = run("before", [0, y, z], [x - 1, y, z]),
-        after = run("after", [x + 1, y, z], [W, y, z]);
-      before.ends!.push({ name: start, pipe });
-      join(before, stop, joint, left, pipe);
-      join(joint, right, after, start, pipe);
-      after.ends!.push({ name: stop, pipe });
-      /** From the line to the machine: each part with the names of its ends there. */
-      const parts: { b: Building; near: string; far: string }[] = [],
-        level = (part: string, from: number, to: number, h: number) =>
-          parts.push(out ? { b: run(part, [x, h, to], [x, h, from]), near: stop, far: start } : { b: run(part, [x, h, from], [x, h, to]), near: start, far: stop }),
-        lift = opening - way * LIFT;
-      if (y === at[1]) level("side", z + way, opening, y);
+        lift = opening - way * LIFT,
+        add = <B extends Building>(b: B) => (buildings.push(b), b),
+        /** A belt or a pipe between two places, in the direction in which its items go. */
+        run = (part: string, from: Vec3 | BuildingPort, to: Vec3 | BuildingPort) => add(new (pipe ? Pipe : Belt)([from, to], { id: `${id} ${part}` })),
+        /** The same between the line and the machine. */
+        across = (part: string, near: Vec3 | BuildingPort, far: Vec3 | BuildingPort) => (out ? run(part, far, near) : run(part, near, far)),
+        place: Vec3 = [x, y, z],
+        joint = add(
+          pipe
+            ? new Building("PipelineJunction_Cross", { id: `${id} joint`, at: place })
+            : out
+              ? new Merger({ id: `${id} joint`, at: place })
+              : new Splitter({ id: `${id} joint`, at: place }),
+        ),
+        before = run("before", [0, y, z], facing(joint, [-1, 0, 0])),
+        after = run("after", facing(joint, [1, 0, 0]), [W, y, z]),
+        side = facing(joint, [0, 0, way]),
+        // Without its openings in the data, the place is a guess.
+        last = body.ports.find((p) => p.name === end) ?? openingAt(body, end, [x, at[1], opening], [0, 0, -way], pipe);
+      if (y === at[1]) across("side", side, last);
       else if (pipe) {
         // Pipes turn with junctions. These stand upright, with their arms up, down and to both sides.
-        const upright: Building["rotation"] = [0, 0, Math.SQRT1_2, Math.SQRT1_2],
-          [toLine, toMachine] = out ? ["Connection2", "Connection3"] : ["Connection3", "Connection2"];
-        level("side", z + way, lift - way, y);
-        parts.push({ b: add(`${id} upper`, "PipelineJunction_Cross", [x, y, lift], { rotation: upright }), near: toLine, far: "Connection0" });
-        const [low, high]: Vec3[] = [
-          [x, at[1] + 1, lift],
-          [x, y - 1, lift],
-        ];
-        parts.push({ b: out ? run("drop", low, high) : run("drop", high, low), near: out ? stop : start, far: out ? start : stop });
-        parts.push({ b: add(`${id} lower`, "PipelineJunction_Cross", [x, at[1], lift], { rotation: upright }), near: "Connection1", far: toMachine });
-        level("last", lift + way, opening, at[1]);
+        const [upper, lower] = [y, at[1]].map((h, i) =>
+          add(new Building("PipelineJunction_Cross", { id: `${id} ${i ? "lower" : "upper"}`, at: [x, h, lift], rotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2] })),
+        );
+        across("side", side, facing(upper, [0, 0, -way]));
+        across("drop", facing(upper, [0, -1, 0]), facing(lower, [0, 1, 0]));
+        across("last", facing(lower, [0, 0, way]), last);
       } else {
-        level("side", z + way, lift, y);
-        const up = y - at[1];
-        // The start of the lift looks to -z, and its end to +z.
-        parts.push({
-          b: add(`${id} lift`, "ConveyorLiftMk1", [x, out ? at[1] : y, lift], {
-            rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2],
-            top: [0, out ? up : -up, 0],
-            topTurn: [0, 1, 0, 0],
-          }),
-          near: out ? stop : start,
-          far: out ? start : stop,
-        });
+        // The start of the lift looks to -z, and its end to +z. One of them looks to the machine.
+        const up = y - at[1],
+          joined = { name: out ? "ConveyorAny0" : "ConveyorAny1", pipe, to: [body.id, end] as [string, string] },
+          open = { name: out ? "ConveyorAny1" : "ConveyorAny0", pipe },
+          it = add(new Lift({ id: `${id} lift`, at: [x, out ? at[1] : y, lift], height: out ? up : -up, turns: 1, endTurns: 2, ends: out ? [joined, open] : [open, joined] }));
+        across("side", side, it.ports[out ? 1 : 0]);
       }
-      parts.forEach(({ b, near }, i) => (i ? join(parts[i - 1].b, parts[i - 1].far, b, near, pipe) : join(joint, side, b, near, pipe)));
-      const last = parts.at(-1)!;
-      join(last.b, last.far, body, end, pipe);
       // The items come in at the start of the row, and go out at its end. The belts get the level that they need.
       ports.push({
         id,
         out,
         pipe,
         at: [out ? W : 0, y, z],
-        end: [(out ? after : before).id, out ? stop : start],
+        end: [(out ? after : before).id, (pipe ? "PipelineConnection" : "ConveyorAny") + Number(out)],
         items: [item],
-        most: (pipe ? PIPES : BELTS).at(-1)!,
+        most: (pipe ? Pipe : Belt).speeds.at(-1)!,
         ...(!out && !pipe && { turns: true }),
       });
     }
   });
-  const name = machineName(recipe),
-    blueprint: Blueprint = { name, description: "", designer: [W / 8, L / 8, 4], cost: [], buildings, gameBuild: 0 },
-    piece = pieceOf(blueprint),
+  const name = machineName(machine),
+    factory = new Factory({ name, designer: [W / 8, L / 8, 4], buildings }),
+    piece = pieceOf(factory),
     // An item that goes in and comes out again: the machine only needs or makes the difference.
-    used = ports.filter((p) => (p.out ? piece.net[p.items[0]] > 0 : piece.net[p.items[0]] < 0));
+    used = ports.filter((p) => (p.out ? piece.net.get(p.items[0])! > 0 : piece.net.get(p.items[0])! < 0));
   return {
     key,
     name,
-    blueprint,
+    factory,
     piece: {
       ...piece,
       ports: used,
       // What the machine makes and also needs is still something to know.
       notes: [
-        ...piece.notes.filter((n) => n.includes("also needs")),
-        ...(connectorsOf(machine).length ? [] : ["The openings of this machine are not at their exact places here."]),
+        ...factory.analysis.problems.filter(({ kind }) => kind === "not connected").map(({ text }) => text),
+        ...(model.ports.length ? [] : ["The openings of this machine are not at their exact places here."]),
       ],
     },
   };
@@ -256,22 +241,21 @@ export function machineSource(key: string): Source | undefined {
  * The model of one machine of a row. marks has the belt or the pipe of each opening, and turned the inputs that come in at the other end. No
  * belt goes past the ends of the row, and the first machine needs no merger.
  */
-export function machineShape(blueprint: Blueprint, marks: Record<string, number>, first: boolean, last: boolean, turned: string[] = []): Blueprint {
-  const markOf = (b: Building) => Object.entries(marks).find(([id]) => b.id.startsWith(id + " "))?.[1],
-    isTurned = (b: Building) => turned.some((id) => b.id.startsWith(id + " ")),
+export function machineShape(factory: Factory, marks: Record<string, number>, first: boolean, last: boolean, turned: string[] = []): Factory {
+  const markOf = (b: BuildingData) => Object.entries(marks).find(([id]) => b.id.startsWith(id + " "))?.[1],
+    isTurned = (b: BuildingData) => turned.some((id) => b.id.startsWith(id + " ")),
     /** The end of a line that leads nowhere. */
-    isLoose = (b: Building) => (first && /^out .* before$/.test(b.id)) || (isTurned(b) ? first && / before$/.test(b.id) : last && /^in .* after$/.test(b.id)),
-    gone = new Set(blueprint.buildings.filter(isLoose).map((b) => b.id));
-  return {
-    ...blueprint,
-    buildings: withoutLoneMergers(
-      blueprint.buildings
-        .filter((b) => !gone.has(b.id))
-        .map((b) => {
-          const mark = markOf(b),
-            type = mark ? withMark(b.type, mark) : b.type;
-          return { ...b, type, ends: b.ends?.map((e) => (e.to && gone.has(e.to[0]) ? { name: e.name, pipe: e.pipe } : e)) };
-        }),
-    ),
-  };
+    isLoose = (b: BuildingData) => (first && /^out .* before$/.test(b.id)) || (isTurned(b) ? first && / before$/.test(b.id) : last && /^in .* after$/.test(b.id)),
+    gone = new Set(factory.buildings.filter(isLoose).map((b) => b.id));
+  return factory
+    .with({
+      buildings: withoutLoneMergers(
+        factory.buildings
+          .filter((b) => !gone.has(b.id))
+          .map((b) => {
+            return { ...b, ends: b.ends?.map((e) => (e.to && gone.has(e.to[0]) ? { name: e.name, pipe: e.pipe } : e)) };
+          }),
+      ),
+    })
+    .withMarks(markOf, { exact: true });
 }

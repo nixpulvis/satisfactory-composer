@@ -1,27 +1,28 @@
 // What machines do when parts are short, as the belts of the game settle. The solver of the plan is linear, and a splitter is not: it gives each of
 // its belts the same, until one has enough, and how much a machine takes depends on its other inputs. Thus this goes over all belts, again and
 // again, until nothing changes. Mergers and splitters take part as makers that only pass an item on.
+import { ItemMap, type Item } from "satisfactory-engine/factory";
 
 /** Something that makes or takes items. */
 export interface Maker {
   id: string;
   /** What one copy makes (more than 0) and takes (less than 0) of each item in a minute. */
-  net: Record<string, number>;
+  net: ReadonlyMap<Item, number>;
   /** The most that it does: 1.5 is one and a half copies. Infinity if it grows with what the others ask for. */
   most: number;
   /** What it does in any case, if its inputs bring enough, also when nobody takes all of that. */
   least?: number;
   /** Items that also come from outside, thus too little of them does not hold it back. */
-  open?: string[];
+  open?: Item[];
   /** The item that a merger or a splitter passes on. It makes nothing, and net is empty. */
-  passes?: string;
+  passes?: Item;
 }
 /** A belt or a pipe from one maker to another. */
 export interface Belt {
   id: string;
   from: string;
   to: string;
-  item: string;
+  item: Item;
   /** It leaves at an Overflow output of a Smart Splitter: it gets only what the other belts there do not take. */
   overflow?: boolean;
   /** Its input at a Priority Merger. The one with the higher number gives all that it can first. */
@@ -32,7 +33,7 @@ export interface Rest {
   /** To find it in what is left. */
   id?: string;
   from: string;
-  item: string;
+  item: Item;
   /** How much it takes in a minute. Infinity if it has room for all. */
   takes: number;
   /** It is at a usual output of a splitter: it gets as much as each belt there, until it has enough. */
@@ -81,8 +82,8 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
     into = new Map<string, Belt[]>(),
     out = new Map<string, Belt[]>(),
     rests = new Map<string, Rest[]>(),
-    key = (id: string, item: string) => `${id} ${item}`,
-    at = (all: Map<string, Belt[]>, id: string, item: string) => all.get(key(id, item)) ?? [];
+    key = (id: string, item: Item) => `${id} ${item}`,
+    at = (all: Map<string, Belt[]>, id: string, item: Item) => all.get(key(id, item)) ?? [];
   for (const l of known) {
     into.set(key(l.to, l.item), [...at(into, l.to, l.item), l]);
     out.set(key(l.from, l.item), [...at(out, l.from, l.item), l]);
@@ -91,10 +92,10 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
   const parts = makers.map((q) => ({
       ...q,
       // What only passes an item on takes one and gives one.
-      inputs: Object.entries(q.passes ? { [q.passes]: -1 } : q.net).flatMap(([item, v]) =>
+      inputs: [...(q.passes ? new ItemMap([[q.passes, -1]]) : q.net)].flatMap(([item, v]) =>
         v < 0 && at(into, q.id, item).length ? [{ item, need: -v, belts: at(into, q.id, item), open: !!q.open?.includes(item) }] : [],
       ),
-      outputs: Object.entries(q.passes ? { [q.passes]: 1 } : q.net).flatMap(([item, v]) => {
+      outputs: [...(q.passes ? new ItemMap([[q.passes, 1]]) : q.net)].flatMap(([item, v]) => {
         const belts = at(out, q.id, item),
           rest = rests.get(key(q.id, item)) ?? [];
         // An Overflow output, and what is not at a splitter, come after the others.

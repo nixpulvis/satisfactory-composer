@@ -9,7 +9,7 @@ A general tool that replaces Satisfactory Modeler: people compose factories from
 - There is no blueprint editor. Blueprints come from the game.
 - Keep the interface simple. Details show only when something is chosen or needed. Panes split the page with the views and never cover them. A press only chooses. The Details button or a right click opens the details, never a drag. A right click on a connection of the graph removes it.
 - The graph works like Satisfactory Modeler, with blueprints as nodes. All connections have one style, and they should not cross or overlap.
-- Write rates as 30/min or 30 m³/min. A size says what its numbers are, such as "(width × depth × height)".
+- Write rates as 30/min or 30 m³/min. A size says what its numbers are, such as "(width × length × height)".
 - Texts about items and buildings come from the game or the wiki. Do not write your own.
 - Use the words of the game in texts and code, such as Input, Output, Efficiency, Clock speed, Consumption and Production. If you don't know the word, look it up.
 - Fluids go at the bottom. Belts come from above, with lifts at the machine. Pipes turn with pipeline junctions, always at 90°.

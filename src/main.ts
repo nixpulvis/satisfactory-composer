@@ -2,53 +2,28 @@
 import * as THREE from "three";
 import "satisfactory-engine/viewer.css";
 import { canLock, lock, lockable, ownOf, unlock } from "./lock";
-import { LAYERS, drawBlueprint, fromDrop, fromInput, kindOf, markOf, type Added, type Blueprint } from "satisfactory-engine/blueprint";
+import { fromDrop, fromInput, type Added } from "satisfactory-engine/blueprint";
 import {
-  MAT,
-  Model,
-  beltLine,
-  beltMaterial,
-  cssColor,
-  box,
-  branches,
-  createViewer,
-  frame,
-  hypertube,
-  merge,
-  repeat,
-  pipeMaterial,
-  pipelineJunction,
-  portsAt,
-  powerPole,
-  splitter,
-  turned,
-  wire as powerLine,
-  type PortLine,
-  type Vec3,
-} from "satisfactory-engine/model";
-import {
-  BELTS,
-  MOST_CLOCK,
-  RECIPES,
-  PHASES,
-  SINK_POWER,
-  hasPlan,
-  isFluid,
-  isGenerator,
-  linkTo,
-  minutesFor,
-  perMinute,
-  pieceOf,
-  piecePower,
-  pieceShards,
-  planIn,
-  powerAt,
-  powerOf,
-  ratesOf,
-  sinkPoints,
-  somersloopsOf,
-  type Port,
-} from "satisfactory-engine/plan";
+  Belt,
+  Building,
+  Hypertube,
+  Lift,
+  Line,
+  Machine,
+  Pipe,
+  Plan as SharedPlan,
+  PowerLine,
+  Generator,
+  type Factory,
+  type PlanFile,
+  LAYERS,
+  kindOf,
+  ItemMap,
+  Item,
+  Phase,
+} from "satisfactory-engine/factory";
+import { MATERIALS, Model, beltParts, cssColor, box, Viewer, frame, merge, pathLength, repeat, groupAt, type PortLine, type Vec3 } from "satisfactory-engine/model";
+import { pieceOf, type Port } from "./piece.ts";
 import { createBackground } from "./background";
 import { closeChooser, openChooser, type Choice, type Facts } from "./chooser";
 import { $, el, follow, hoverPanel, isRight, MAC, openDialog, padlock, pullLine, selectFields, splitButton, type Child } from "./dom";
@@ -97,11 +72,12 @@ import {
 } from "./outposts";
 import { gatesIn, setRate } from "./gates";
 import { INSIDE, insideOf, type Inside } from "./inside";
-import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } from "./loaders";
+import { PickedFiles, PlanFiles, sameName, type BlueprintLoader } from "./loaders";
 import { mixable, withShare } from "./mix";
 import { mendParts, readPlan } from "./mend";
+import { planIn } from "./saved";
 import { MINERS, RAW, groundOf, inWells, mineKey, mineName, mineOf, mineShape, mineSource, purities, wellKey, type Mine } from "./mines";
-import { MOST_NODES, wellBlueprint } from "./wells";
+import { MOST_NODES, wellFactory } from "./wells";
 import {
   ELEVATOR_NAME,
   elevatorKey,
@@ -113,16 +89,17 @@ import {
   phaseFor,
   phaseName,
   phaseNumber,
-  phaseOf,
   phaseText,
   timeInput,
   timeText,
+  minutesOf,
+  needsOf,
 } from "./elevator";
 import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
-import { POWER, itemName, madeBy, purposeOf, rateText, tradeIn, unit } from "./power";
+import { tradeIn } from "./power";
 import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, groupsOf, type Offer } from "./offers";
-import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
+import { MACHINES, isAlternate, machineKey, machineOf, machineShape, machineSource, machinesFor, purposeOf, recipeName, shortName, usualMachine } from "./machines";
 import {
   BELOW,
   INDUSTRIAL,
@@ -167,6 +144,8 @@ import {
   asksOf,
   broughtIn,
   fillsOf,
+  anyOf,
+  ruleOf,
 } from "./sinks";
 import { SIGNS, dropSigns, isSign, symbolOf, ownSign, setSign, signOf, type Key, type Sign } from "./signs";
 import { beltsAt, junctionSource } from "./junctions";
@@ -178,7 +157,7 @@ import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { orderRows } from "./rows";
 import { beltMark, maxBelt, mostOn } from "./belts";
-import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf, withMarks } from "./stack";
+import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf } from "./stack";
 import { ABOVE, DECK, stretches, type Join, type Overflow, type ResourceLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import type { Strand } from "./strands";
@@ -212,7 +191,7 @@ import {
   mendLinks,
   makersOf,
   newId,
-  number,
+  numberFormat,
   copyWord,
   feedsOthers,
   onlyFor,
@@ -260,7 +239,7 @@ function withSign(unit: HTMLElement, owners: (Place | Outpost)[], key: Key, sign
     isLocked = owners.some((q) => "source" in q && q.lock);
   if (isLocked) {
     // The numbers are the ones of now. Only those of the person show as set.
-    input.value = owners.every((q) => isOwn(q, key)) ? input.value || (key === "goal" ? "" : input.placeholder) : "";
+    input.value = owners.every((q) => isOwn(q, key)) ? input.value || (key === "output" ? "" : input.placeholder) : "";
     input.disabled = true;
     unit.classList.add("signed", "locked");
     // The lock comes to the sign, and does not take its place. It is at the two numbers that a lock holds: the count and the clock speed. An output
@@ -342,37 +321,37 @@ const isMet = (now: number, set: number, sign: Sign) => now > set * 0.9995 && (s
 const showsOne = (met: boolean, mark: string) => met && (!mark || mark.startsWith(symbolOf("=")));
 const field = (label: Child, input: HTMLElement, all = false) => el("label", { className: all ? "all" : "" }, el("span", {}, label), input);
 const pair = (a: Child, b: string) => el("div", { className: "pair" }, el("span", {}, a), el("span", {}, b));
-const rates = (o: Record<string, number>) => Object.entries(o).map(([i, v]): [string, string] => [itemName(i), rateText(i, v)]);
+const rates = (o: ReadonlyMap<Item, number>) => [...o].map(([i, v]): [string, string] => [i.name, i.rateText(v)]);
 
 // ---- The blueprints ----
 const sources = new Map<string, Source>(),
   /** The last layouts by their key, for Undo and for changes that move nothing. */
   answers = new Map<string, Answer>(),
   /** The files that a person added, to save them with the plan. */
-  files = new Map<string, OwnFile>();
+  files = new Map<string, PlanFile>();
 /** Another file with the same name came in. What the page knows about the old one does not count for it. */
 let edition = 0;
-const addSource = (key: string, name: string, file: Blueprint, built?: number) => {
-  const blueprint = fuelled(file);
-  putSource({ key, name, blueprint, piece: pieceOf(blueprint), built });
+const addSource = (key: string, name: string, file: Factory, built?: number) => {
+  const factory = fuelled(file);
+  putSource({ key, name, factory, piece: pieceOf(factory), built });
   raw.set(key, file);
   // It is new, thus the ones with another fuel are new too.
   for (const k of [...sources.keys()]) if (k !== key && baseOf(k) === key) burningSource(k);
 };
 /** Each blueprint as it is in its file, which does not say what its generators burn. */
-const raw = new Map<string, Blueprint>();
+const raw = new Map<string, Factory>();
 /** A blueprint whose generators burn another fuel than the usual one. */
 function burningSource(key: string) {
   const s = sources.get(baseOf(key)),
     fuel = fuelIn(key),
     file = raw.get(baseOf(key));
   if (!s || s.missing || !file || !fuel || !fuelsOf(file).includes(fuel)) return;
-  const blueprint = fuelled(file, fuel);
-  putSource({ ...s, key, blueprint, piece: pieceOf(blueprint) });
+  const factory = fuelled(file, fuel);
+  putSource({ ...s, key, factory, piece: pieceOf(factory) });
   return sources.get(key);
 }
 /** The same blueprint for a fuel that its generators can burn. */
-function withFuel({ key }: Source, fuel: string): Source | undefined {
+function withFuel({ key }: Source, fuel: Item): Source | undefined {
   const base = baseOf(key),
     file = raw.get(base);
   if (!file || !fuelsOf(file).includes(fuel)) return;
@@ -388,21 +367,21 @@ function putSource(s: Source) {
 async function bring(loader: BlueprintLoader, keysFor: (name: string) => string[]) {
   const { blueprints, problems, bad } = await loader.load();
   let found = 0;
-  for (const { file, blueprint } of blueprints)
+  for (const { file, factory } of blueprints)
     for (const key of keysFor(file.name)) {
       const name = key.slice(5);
       if (sources.get(key)?.missing && plan.places.some((p) => baseOf(p.source) === key)) found++;
-      addSource(key, name, blueprint);
+      addSource(key, name, factory);
       files.set(key, { ...file, name });
     }
   return { count: blueprints.length, found, problems, bad };
 }
 const fileKey = (name: string) => "file:" + name;
 /** The files in a plan. Another plan can have another file with the same name. */
-async function bringFrom(list: OwnFile[]) {
+async function bringFrom(list: PlanFile[]) {
   const news = list.filter((f) => {
       const old = files.get(fileKey(f.name));
-      return old?.main !== f.main || old.config !== f.config;
+      return old?.sbp !== f.sbp || old.sbpcfg !== f.sbpcfg;
     }),
     { problems, bad } = await bring(new PlanFiles(news), (name) => [fileKey(name)]);
   // The plan keeps a file that the page can't read, thus a later version of the page can.
@@ -420,7 +399,7 @@ const bringPicked = (added: Added[]) =>
     return !waiting.length || files.has(own) ? [...new Set([...waiting, own])] : waiting;
   });
 /** The plans that Undo and Redo can bring back. */
-const parsed = (...steps: string[][]) => steps.flat().map((t): Plan => JSON.parse(t));
+const parsed = (...steps: string[][]) => steps.flat().map(planIn);
 /** Put something in the place of each blueprint of the plan that the page has only by its name. The others are more places where its connections show. */
 function putMissing(now: Pick<Plan, "places" | "links">, ...others: Pick<Plan, "places" | "links">[]) {
   for (const key of new Set(now.places.map((p) => p.source))) {
@@ -443,7 +422,7 @@ function fromExample(id: string) {
   const key = "example:" + id;
   if (!sources.has(key)) {
     const e = example!.EXAMPLES.find((g) => g.id === id),
-      b = example!.exampleBlueprint(id);
+      b = example!.exampleFactory(id);
     if (e && b) addSource(key, e.name, b, example!.BUILT);
   }
   return sources.get(key);
@@ -503,54 +482,54 @@ function fail(message = "") {
   $("error").hidden = !message;
 }
 
-const points = (item: string, n = 1) => `${number(sinkPoints(item) * n)} points`;
+const points = (item: Item, n = 1) => `${numberFormat(item.sinkPoints * n)} points`;
 const makes = (s: Source) =>
-  Object.entries(tradeIn(s.piece))
+  [...tradeIn(s.piece)]
     .filter(([, v]) => v > 0)
-    .map(([i, v]) => `${number(v)} ${itemName(i)}${unit(i)}`)
+    .map(([i, v]) => `${numberFormat(v)} ${i.name}${i.unit}`)
     .join(", ");
 /** What a row says about something that makes items: what goes in and what comes out, each with its rate, and its main product first. */
-function factsOf(net: Record<string, number>, main: string | undefined, power: number): Facts {
-  const text = (items: string[]) => items.map((i) => rateText(i, Math.abs(net[i])) + (i === POWER ? "" : ` ${itemName(i)}`)).join(" + "),
-    items = Object.keys(net);
+function factsOf(net: ReadonlyMap<Item, number>, main: Item | undefined, power: number): Facts {
+  const text = (items: Item[]) => items.map((i) => i.rateText(Math.abs(net.get(i)!)) + (i === Item.power ? "" : ` ${i.name}`)).join(" + "),
+    items = [...net.keys()];
   return {
-    needs: text(items.filter((i) => net[i] < 0)),
-    makes: text(items.filter((i) => net[i] > 0).sort((a, b) => +(b === main) - +(a === main))),
-    power: power > 0 ? `${number(power)} MW` : undefined,
+    needs: text(items.filter((i) => net.get(i)! < 0)),
+    makes: text(items.filter((i) => net.get(i)! > 0).sort((a, b) => +(b === main) - +(a === main))),
+    power: power > 0 ? `${numberFormat(power)} MW` : undefined,
   };
 }
 const sourceFacts = (s: Source): Facts => {
     const m = mineOf(s.key),
       { notes } = s.piece,
-      facts = factsOf(tradeIn(s.piece), mainItem(s), piecePower(s.piece));
+      facts = factsOf(tradeIn(s.piece), mainItem(s), s.factory.analysis.power.consumption);
     // Without a recipe on its machines, a blueprint has no items. The notes say so.
     if (!facts.needs && !facts.makes) facts.needs = notes.join(" ") || "Makes nothing";
     if (m) return { ...facts, needs: groundOf(m) };
     return facts;
   },
-  recipeFacts = (recipe: string): Facts => {
-    const { in: needs, out } = ratesOf(RECIPES[recipe]);
+  machineFacts = (m: Machine): Facts => {
+    const { in: needs, out } = m.rates;
     return factsOf(
-      tradeIn({ net: Object.fromEntries([...needs.map(([i, v]) => [i, -v]), ...out]), production: madeBy(RECIPES[recipe]) }),
-      purposeOf(recipe),
-      powerOf(RECIPES[recipe]),
+      tradeIn({ net: new Map([...needs.map(([i, v]): [Item, number] => [i, -v]), ...out]), production: m instanceof Generator ? m.production : 0 }),
+      purposeOf(m),
+      m.consumption,
     );
   },
-  sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${SINK_POWER} MW` });
+  sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${new Building("ResourceSink").consumption} MW` });
 // What the lists offer. Each kind of thing has one function for its row, and groupsOf has the order for all lists.
-const mineOffer = (item: string): Offer => {
+const mineOffer = (item: Item): Offer => {
     // On a normal node. The details can change that.
     const source = () => mine(mineKey(item))!;
-    return { kind: "mine", name: mineName(mineOf(mineKey(item))!), words: itemName(item), facts: () => sourceFacts(source()), makes: [item], needs: [], source };
+    return { kind: "mine", name: mineName(mineOf(mineKey(item))!), words: item.name, facts: () => sourceFacts(source()), makes: [item], needs: [], source };
   },
-  recipeOffer = (recipe: string, machineName: string): Offer => ({
-    kind: isAlternate(recipe) ? "alternate" : "machine",
-    name: shortName(recipe),
-    words: [machineName, RECIPES[recipe].name, itemName(purposeOf(recipe)), ...RECIPES[recipe].out.map(([i]) => itemName(i))].join("\n"),
-    facts: () => recipeFacts(recipe),
-    makes: RECIPES[recipe].out.map(([i]) => i),
-    needs: RECIPES[recipe].in.map(([i]) => i),
-    source: () => machine(machineKey(recipe))!,
+  machineOffer = (m: Machine): Offer => ({
+    kind: isAlternate(m) ? "alternate" : "machine",
+    name: shortName(m),
+    words: [m.name, recipeName(m), purposeOf(m)!.name, ...m.rates.out.map(([i]) => i.name)].join("\n"),
+    facts: () => machineFacts(m),
+    makes: m.rates.out.map(([i]) => i),
+    needs: m.rates.in.map(([i]) => i),
+    source: () => machine(machineKey(m))!,
   }),
   sinkOffer = (needs: string, gives: string): Offer => ({ kind: "sink", name: SINK_NAME, words: "", facts: () => sinkFacts(needs, gives), source: sink }),
   storageOffers = (needs: string, keys = [STORAGE, DEPOT]): Offer[] =>
@@ -571,13 +550,13 @@ const mineOffer = (item: string): Offer => {
       source: () => storage(key),
     })),
   /** A Space Elevator at the first phase that needs an item, or at Phase 1. The details can change that. */
-  elevatorOffer = (item?: string): Offer => {
+  elevatorOffer = (item?: Item): Offer => {
     const key = elevatorKey((item && phaseFor(item)) || 1);
     return {
       kind: "elevator",
       name: ELEVATOR_NAME,
-      words: PHASES.flatMap((q) => [q.name, ...q.needs.map(([i]) => itemName(i))]).join("\n"),
-      facts: () => ({ needs: item ? `${number(neededOf(key, item))} for ${phaseName(phaseNumber(key))}` : "The Project Parts of a phase" }),
+      words: Phase.all.flatMap((q) => [q.name, ...q.needs.map(([i]) => i.name)]).join("\n"),
+      facts: () => ({ needs: item ? `${numberFormat(neededOf(key, item))} for ${phaseName(phaseNumber(key))}` : "The Project Parts of a phase" }),
       source: () => storage(key),
     };
   },
@@ -595,8 +574,8 @@ const mineOffer = (item: string): Offer => {
 const allOffers = (search: boolean): Offer[] => [
   ...RAW.map(mineOffer),
   // Add has a heading for each machine.
-  ...MACHINES.flatMap(({ name, recipes }) => recipes.map((r) => ({ ...recipeOffer(r, name), title: name }))),
-  sinkOffer(`Up to ${perMinute(mostOn(false, maxBelt(plan)), false)} leftover parts`, "points for coupons"),
+  ...MACHINES.flatMap(({ name, choices }) => choices.map((m) => ({ ...machineOffer(m), title: name }))),
+  sinkOffer(`Up to ${numberFormat(mostOn(false, maxBelt(plan)))}/min leftover parts`, "points for coupons"),
   ...storageOffers("Leftover parts, or a rate that you set"),
   ...junctionOffers(),
   elevatorOffer(),
@@ -664,7 +643,7 @@ const byId = (id: string) => plan.places.find((p) => p.id === id)!,
       isLarge = (p?: Place) => p?.source === INDUSTRIAL;
     return places.map((p) => {
       const on = stacks.get(p);
-      if (on) return { p: { ...p, y: p.y + (isLarge(on) ? ON_INDUSTRIAL : ON_TOP) }, s: stackParts.get(ONTOP)! };
+      if (on) return { p: { ...p, at: [p.at[0], p.at[1] + (isLarge(on) ? ON_INDUSTRIAL : ON_TOP), p.at[2]] }, s: stackParts.get(ONTOP)! };
       return { p, s: below.has(p) ? stackParts.get(isLarge(p) ? INDUSTRIAL_BELOW : BELOW)! : sourceOf(p) };
     });
   },
@@ -685,7 +664,7 @@ function change(f: () => void, undo = true) {
     // A depot that does not stand on its container any more gets a place of its own.
     const now = stacked(plan);
     for (const [depot, container] of stacks)
-      if ([depot, container].every((p) => plan.places.includes(p)) && !now.has(depot) && depot.x === container.x && depot.z === container.z)
+      if ([depot, container].every((p) => plan.places.includes(p)) && !now.has(depot) && depot.at[0] === container.at[0] && depot.at[2] === container.at[2])
         beside(plan, sources, result.copies, depot, container, 1);
   }
   sortSmart(plan, sources);
@@ -790,46 +769,45 @@ function runLater() {
   while (!waiting && later.length) later.shift()!();
 }
 /** What a sink gets in a minute: of one item, or of all. */
-const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + (l.to === id && (!item || l.item === item) ? (result.flows[l.id] ?? 0) : 0), 0),
+const sunk = (id: string, item?: Item) => plan.links.reduce((sum, l) => sum + (l.to === id && (!item || l.item === item) ? (result.flows[l.id] ?? 0) : 0), 0),
   /** What the person has to put in a container by hand in a minute, because nothing brings it: of one item, or of all. */
-  handed = (id: string, item?: string) =>
-    isStorage(byId(id).source) ? Object.entries(result.needs[id] ?? {}).reduce((sum, [i, rate]) => sum + (!item || i === item ? rate : 0), 0) : 0,
+  handed = (id: string, item?: Item) => (isStorage(byId(id).source) ? [...(result.needs[id] ?? [])].reduce((sum, [i, rate]) => sum + (!item || i === item ? rate : 0), 0) : 0),
   /** What a container sends on in a minute, also out of its outpost. */
-  sentFrom = (id: string, item: string) => plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item ? (result.flows[l.id] ?? 0) : 0), result.spare[id]?.[item] ?? 0),
+  sentFrom = (id: string, item: Item) => plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item ? (result.flows[l.id] ?? 0) : 0), result.spare[id]?.get(item) ?? 0),
   /** The items of a sink, a depot or a container. */
   /** What a sink or a storage has, and then what it has only a rate for. */
   itemsAt = (p: Place) => (isElevator(p.source) ? itemsOf(p.source) : [...(passesOn(p.source) ? storedAt(plan, p) : comesTo(plan, p)), ...waitingAt(plan, p)]),
   /** What a Space Elevator gets of each item of its phase in a minute. */
-  partsAt = (p: Place) => Object.fromEntries(phaseOf(p.source).needs.map(([item]) => [item, sunk(p.id, item)])),
+  partsAt = (p: Place) => new ItemMap(needsOf(p.source).map(([item]) => [item, sunk(p.id, item)])),
   /** How long the phase of a Space Elevator takes, or why that is not known. */
   phaseNow = (p: Place) => (isOnStandby(plan, p) ? "Standby" : phaseText(p.source, partsAt(p))),
-  pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * sinkPoints(item), 0),
+  pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * item.sinkPoints, 0),
   sinkText = (id: string) => {
-    if (isJunction(byId(id).source)) return sunk(id) > 0.001 ? `${number(sunk(id))}/min` : "Empty";
+    if (isJunction(byId(id).source)) return sunk(id) > 0.001 ? `${numberFormat(sunk(id))}/min` : "Empty";
     if (isElevator(byId(id).source)) return `Phase ${phaseNumber(byId(id).source)}: ${phaseNow(byId(id))}`;
     const stores = isStorage(byId(id).source);
     if (!stores && sunk(id) <= 0.001 && plan.links.some((l) => l.to === id && result.full[l.id] > 0.001)) return "Only overflow";
     const hand = handed(id);
-    if (hand > 0.001) return (sunk(id) > 0.001 ? `${number(sunk(id))}/min, ` : "") + `${number(hand)}/min by hand`;
-    return sunk(id) > 0.001 ? (stores ? `${number(sunk(id))}/min` : `${number(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
+    if (hand > 0.001) return (sunk(id) > 0.001 ? `${numberFormat(sunk(id))}/min, ` : "") + `${numberFormat(hand)}/min by hand`;
+    return sunk(id) > 0.001 ? (stores ? `${numberFormat(sunk(id))}/min` : `${numberFormat(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
   };
 /** What a container keeps to fill it, of all items with a rate for that. */
 function fillText(p: Place): { rate: string; set?: string } | undefined {
   const { id } = p,
-    some = Object.entries(fillsOf(p) ?? {});
+    some = [...(fillsOf(p) ?? [])];
   if (!some.length || isOnStandby(plan, p)) return;
   const set = some.reduce((sum, [, rate]) => sum + rate, 0),
     now = some.reduce((sum, [item, rate]) => sum + Math.min(rate, Math.max(0, sunk(id, item) - sentFrom(id, item))), 0);
-  return now > set * 0.9995 ? { rate: `${number(set)}/min` } : { rate: number(now), set: `${number(set)}/min` };
+  return now > set * 0.9995 ? { rate: `${numberFormat(set)}/min` } : { rate: numberFormat(now), set: `${numberFormat(set)}/min` };
 }
 /** Send what is left of an item to a sink near its blueprint: one that has room, or a new one. */
-function sinkRest(p: Place, item: string | string[], rate = result.spare[p.id]?.[String(item)] ?? 0) {
+function sinkRest(p: Place, item: Item | Item[], rate = item instanceof Item ? (result.spare[p.id]?.get(item) ?? 0) : 0) {
   let bad: string | undefined;
   change(() => {
     const old = idsNow();
     let to = sinkWithRoom(plan, sources, result.flows, p.in, rate);
     if (!to) {
-      to = { id: newId(plan.places), source: sink().key, x: p.x, y: 0, z: p.z, turn: 0, ...(p.in && { in: p.in }) };
+      to = { id: newId(plan.places), source: sink().key, at: [p.at[0], 0, p.at[2]], turns: 0, ...(p.in && { in: p.in }) };
       plan.places.push(to);
     }
     for (const i of [item].flat()) bad ??= connect(plan, sources, p, to, i);
@@ -858,10 +836,10 @@ const filesFor = (places: Place[]) => {
   const used = new Set(places.map((p) => baseOf(p.source)));
   return [...files].filter(([k]) => used.has(k)).map(([, f]) => f);
 };
-/** The plan as text. Without the files, it has the blueprints of the person only by their names. */
-const toFile = (withFiles = true) => JSON.stringify({ composer: 1, ...plan, ...(withFiles && { files: filesFor(plan.places) }) });
+/** The plan with its name and the files of the person, for a file or a link. */
+const shared = (): SharedPlan<Plan & { files: PlanFile[] }> => new SharedPlan({ name: tabs.name(), data: { ...plan, files: filesFor(plan.places) } });
 /** Get the blueprints, the machines and the mines that some places need. This gives the places that have theirs. old is the plan that they come to. */
-async function withSources({ places, links, files: own = [] }: Pick<Plan, "places" | "links"> & { files?: OwnFile[] }, ...old: Plan[]) {
+async function withSources({ places, links, files: own = [] }: Pick<Plan, "places" | "links"> & { files?: PlanFile[] }, ...old: Plan[]) {
   await loadExample();
   fail((await bringFrom(own)).join(" "));
   putMissing({ places, links }, ...old);
@@ -904,7 +882,7 @@ async function fromFile(text: string) {
 /** All that belongs to one plan while another one shows. */
 interface Visit {
   plan: Plan;
-  files: [string, OwnFile][];
+  files: [string, PlanFile][];
   past: string[];
   next: string[];
   open?: string;
@@ -915,7 +893,7 @@ interface Visit {
 }
 const isEmpty = () => !plan.places.length && !plan.outposts?.length,
   tabs = createTabs<Visit>($("plans"), KEY, {
-    text: () => toFile(),
+    text: () => shared().write(),
     empty: () => isEmpty(),
     emptyText(text) {
       try {
@@ -974,7 +952,7 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
 /** What is in the clipboard, as text. Thus it also goes to another plan, and to another window. */
 interface Copied extends Clip {
   composer: 1;
-  files: OwnFile[];
+  files: PlanFile[];
   /** The plan and the outpost that it is from. */
   from: string;
 }
@@ -1092,10 +1070,8 @@ function place(s: Source, node?: [number, number]) {
       p: Place = {
         id: newId(plan.places),
         source: s.key,
-        x: boxes.length ? Math.min(...boxes.map((b) => b.min[0])) + w / 2 : w / 2,
-        y: 0,
-        z: boxes.length ? Math.max(...boxes.map((b) => b.max[2])) + 8 + l / 2 : l / 2,
-        turn: 0,
+        at: boxes.length ? [Math.min(...boxes.map((b) => b.min[0])) + w / 2, 0, Math.max(...boxes.map((b) => b.max[2])) + 8 + l / 2] : [w / 2, 0, l / 2],
+        turns: 0,
         ...(open && { in: open }),
       };
     plan.places.push(snap(p, s));
@@ -1127,9 +1103,9 @@ interface Drop {
 }
 /** How much a connection of the graph carries: what is left of an item also goes to the output of the outpost that the person sent it to. */
 const flowOf = (b: Bundle) =>
-  b.links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0) + [...new Set([...b.sends, ...b.brings])].reduce((sum, p) => sum + (result.spare[p.id]?.[b.item] ?? 0), 0);
+  b.links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0) + [...new Set([...b.sends, ...b.brings])].reduce((sum, p) => sum + (result.spare[p.id]?.get(b.item) ?? 0), 0);
 /** The blueprints that an end in the graph means. For the output of an outpost, it is what takes the item outside, and that can be nothing. */
-function meant({ id, item, out }: End): Place[] {
+function meant({ id, item, out }: ItemEnd): Place[] {
   if (id !== GATE.in && id !== GATE.out) return endsFor(plan, sources, result, id, item, out);
   const own = bundlesAt(plan, open).filter((b) => b.item === item && (id === GATE.in ? b.from : b.to) === id),
     ends = own.flatMap((b) => b.links).map((l) => byId(id === GATE.in ? l.from : l.to));
@@ -1137,25 +1113,30 @@ function meant({ id, item, out }: End): Place[] {
   return [...new Set(id === GATE.in ? [...ends, ...own.flatMap((b) => b.brings), ...bringersTo(plan, open, item)] : ends)];
 }
 /** The places that an input of an outpost goes to, while it is for no item yet. It is a row on the card of the outpost, or on its Input when it is open. */
-const waitingFor = ({ id, port }: End): Place[] => (isAny(port) ? (anyInputs(plan, id === GATE.in ? open : id).get(port!) ?? []) : []);
+const waitingFor = ({ id, port }: End): Place[] => {
+  const any = anyOf(port);
+  return any ? (anyInputs(plan, id === GATE.in ? open : id).get(any) ?? []) : [];
+};
+/** An end whose item is known. */
+type ItemEnd = End & { item: Item };
 /** What takes an item that goes to a card. An input of an outpost that is for no item yet is for this one from now on. */
-function takersOf(end: End): Place[] {
+function takersOf(end: ItemEnd): Place[] {
   const { id, item, port } = end,
-    own = isAny(port) ? [] : meant({ id, item, out: false });
+    own = anyOf(port) ? [] : meant({ id, item, out: false });
   if (own.length || !outpostOf(plan, id)) return own;
   const fits = (some: Place[]) => some.filter((p) => takes(sourceOf(p), item)),
-    key = isAny(port) ? port! : [...anyInputs(plan, id)].find(([, some]) => fits(some).length)?.[0],
-    to = key ? fits(waitingFor({ ...end, port: key })) : [];
+    key = anyOf(port) ?? [...anyInputs(plan, id)].find(([, some]) => fits(some).length)?.[0],
+    to = key ? fits(waitingFor({ ...end, port: key.key })) : [];
   for (const p of to) nameInput(p, key!, item);
   return to;
 }
 /** Connect places with a card. An outpost where nothing takes the item gets a new input. This gives a reason if that can't be. */
-function sendTo(from: Place[], end: End, port?: Port, takers?: Place[]): string | undefined {
+function sendTo(from: Place[], end: ItemEnd, port?: Port, takers?: Place[]): string | undefined {
   const [waits] = waitingFor(end),
     to = takers ?? takersOf(end);
   let bad: string | undefined;
   if (!to.length && waits) return whyNotSunk(end.item, sourceOf(waits));
-  if (!to.length && !from.length) return `Nothing brings ${itemName(end.item)} here yet.`;
+  if (!to.length && !from.length) return `Nothing brings ${end.item.name} here yet.`;
   if (!to.length && outpostOf(plan, end.id)) for (const p of from) bringTo(p, end.item, end.id);
   for (const p of from) for (const q of to) bad ??= connect(plan, sources, p, q, end.item, { from: port, to: portAt(end) });
   return bad;
@@ -1165,8 +1146,8 @@ const portAt = (end: End) => (end.port && byId(end.id) ? sourceOf(byId(end.id)).
 /** The outputs of a card, with an own row for each item where one output lets several through. */
 const outputsOf = (c: Card): Side[] =>
   c.outputs
-    .filter((q) => !isAny(q.port))
-    .flatMap((q) => (!q.port || q.item ? [q] : itemsThrough(plan, byId(c.id), sideOf(q.port)!).map((item): Side => ({ ...q, item, name: itemName(item) }))));
+    .filter((q) => !anyOf(q.port))
+    .flatMap((q) => (!q.port || q.item ? [q] : itemsThrough(plan, byId(c.id), sideOf(q.port)!).map((item): Side => ({ ...q, item, name: item.name }))));
 /** Add a blueprint at the end of a connection that the person pulled. */
 function addAt(s: Source, end: End, drop: Drop) {
   const { id, item, out } = end;
@@ -1175,16 +1156,16 @@ function addAt(s: Source, end: End, drop: Drop) {
     const old = idsNow(),
       waits = waitingFor(end);
     // The input that was for no item yet is for this one from now on.
-    if (item && out) for (const e of waits) nameInput(e, end.port!, item);
-    const ends = !item && waits.length ? waits : out ? meant(end) : takersOf(end),
+    if (item && out) for (const e of waits) nameInput(e, anyOf(end.port)!, item);
+    const ends = item ? (out ? meant({ ...end, item }) : takersOf({ ...end, item })) : waits.length || !byId(id) ? waits : [byId(id)],
       toOutput = id === GATE.out,
       own = bundlesAt(plan, open).find((b) => b.item === item && (out ? b.from : b.to) === id),
       p = ends[0] ?? waits[0] ?? own?.sends[0] ?? own?.gets[0] ?? plan.places[0],
       level = drop.port ? p.in : open,
-      q: Place = { id: newId(plan.places), source: s.key, x: p.x, y: p.y, z: p.z, turn: 0, ...(level && { in: level }) };
+      q: Place = { id: newId(plan.places), source: s.key, at: p.at, turns: 0, ...(level && { in: level }) };
     plan.places.push(q);
-    if (toOutput) sendOut(plan, q, item, open!);
-    if (id === GATE.in) takeIn(plan, q, item || end.port!, open!);
+    if (toOutput && item) sendOut(plan, q, item, open!);
+    if (id === GATE.in) takeIn(plan, q, item ?? anyOf(end.port)!, open!);
     const port = drop.port ?? portAt(end);
     if (!item && id === GATE.in) bad = undefined;
     else if (!item && waits.length) for (const e of waits) bad ??= sendAll(plan, sources, q, e);
@@ -1193,22 +1174,20 @@ function addAt(s: Source, end: End, drop: Drop) {
     if (drop.node) {
       // The input or the output of the new card comes to the pointer.
       const [x, y] = drop.node,
-        i = Object.keys(s.piece.net)
-          .filter((k) => s.piece.net[k] > 0 !== out)
-          .indexOf(item);
+        i = [...s.piece.net.keys()].filter((k) => s.piece.net.get(k)! > 0 !== out).findIndex((k) => k === item);
       putCard(plan, sources, result, q, out ? x : x - CARD.w, y - CARD.head - CARD.row * (Math.max(0, i) + 0.5));
       drawn();
     }
     giveWork(plan, sources);
     // While the page works out the first order, it knows a better place there.
-    if (drop.ground && plan.manual) snap(Object.assign(q, { x: drop.ground[0], z: drop.ground[1] }), s);
+    if (drop.ground && plan.manual) snap(Object.assign(q, { at: [drop.ground[0], q.at[1], drop.ground[1]] } satisfies Partial<Place>), s);
     else settle(old, p, out ? 1 : -1);
     pick(q.id);
   });
   fail(bad);
 }
 /** Join two cards. If they are joined already, this takes the connection away. For a sink that takes any item, on is the output that the person let go on. */
-function joinCards(end: End, other: string, at?: [number, number], on?: string, port?: string): void {
+function joinCards(end: End, other: string, at?: [number, number], on?: Item, port?: string): void {
   // An input of an outpost that is for no item yet.
   if (!end.item && (end.id === GATE.in || other === GATE.in)) return joinInput(end, other, at, on, port);
   // A belt from such an output brings all, also if the person lets go on the input of one item.
@@ -1216,7 +1195,7 @@ function joinCards(end: End, other: string, at?: [number, number], on?: string, 
   if (!end.item && end.out && end.port) return joinOutput(end, other, at!, on, port);
   if (!end.item && end.out) {
     // The same for an empty container, with the inputs of the other card.
-    const items = cards.find((c) => c.id === other)!.inputs.filter((q) => q.item && !isFluid(q.item));
+    const items = cards.find((c) => c.id === other)!.inputs.filter((q) => q.item && !q.item.isFluid);
     if (on || items.length === 1) return joinCards({ ...end, item: on ?? items[0].item }, other, undefined, undefined, port);
     if (!items.length && outpostOf(plan, other)) return fail(`Connect what comes to the ${nameOf(end.id)} first.`);
     return items.length ? askForUser(end, at!, {}, undefined, other) : undefined;
@@ -1224,7 +1203,9 @@ function joinCards(end: End, other: string, at?: [number, number], on?: string, 
   if (!end.item) {
     // If the other card has more than one item for a sink, and the person let go on none of them, the person chooses.
     const to = sourceOf(byId(end.id) ?? waitingFor(end)[0]),
-      items = outputsOf(cards.find((c) => c.id === other)!).filter((q) => sinksIt(to, q.item) && !bundles.some((l) => l.item === q.item && l.from === other && l.to === end.id));
+      items = outputsOf(cards.find((c) => c.id === other)!).filter(
+        (q) => q.item && sinksIt(to, q.item) && !bundles.some((l) => l.item === q.item && l.from === other && l.to === end.id),
+      );
     if (on) return items.some((q) => q.item === on) ? joinCards({ ...end, item: on }, other, undefined, undefined, port) : undefined;
     if (items.length === 1) return joinCards({ ...end, item: items[0].item }, other, undefined, undefined, port);
     return items.length ? askForAny(end.id, at!, {}, undefined, other, end.port) : undefined;
@@ -1235,11 +1216,12 @@ function joinCards(end: End, other: string, at?: [number, number], on?: string, 
   let bad: string | undefined;
   // From another output of a Smart Splitter, or to another input of a Priority Merger, it moves there.
   const target = { id: other, item, out: !out, port },
-    [start, goal] = out ? [end, target] : [target, end],
+    here = { ...end, item },
+    [start, goal] = out ? [here, target] : [target, here],
     moves = (there?: string, now?: string) => !!there && there !== now;
   if (old && !moves(start.port, old.port) && !moves(goal.port, old.toPort)) return cut([old.id]);
   change(() => {
-    for (const p of waitingFor(start)) nameInput(p, start.port!, item);
+    for (const p of waitingFor(start)) nameInput(p, anyOf(start.port)!, item);
     const a = meant({ id: from, item, out: true });
     if (to === GATE.out)
       for (const p of a) {
@@ -1258,15 +1240,15 @@ function joinCards(end: End, other: string, at?: [number, number], on?: string, 
   fail(bad);
 }
 /** Join a card with an input of the open outpost that is for no item yet. Away from the rows of the Input, this makes a new one. Joined again, it goes away. */
-function joinInput(end: End, other: string, at?: [number, number], on?: string, port?: string): void {
+function joinInput(end: End, other: string, at?: [number, number], on?: Item, port?: string): void {
   const fromInput = end.id === GATE.in,
-    [id, own, key] = fromInput ? [other, port, end.port] : [end.id, end.port, port];
+    [id, own, key] = fromInput ? [other, port, anyOf(end.port)] : [end.id, end.port, anyOf(port)];
   // An item at one of the ends is then also that of the other one.
   if (on) return joinCards({ ...end, item: on }, other, undefined, undefined, port);
   const p = byId(id),
-    inner = waitingFor({ id, item: "", out: false, port: own ?? [...anyInputs(plan, id).keys()][0] });
+    inner = waitingFor({ id, out: false, port: own ?? [...anyInputs(plan, id).keys()][0]?.key });
   if (p ? !isSink(sourceOf(p)) || isElevator(p.source) : !inner.length) {
-    const items = cards.find((c) => c.id === id)!.inputs.filter((q) => q.item && !isFluid(q.item));
+    const items = cards.find((c) => c.id === id)!.inputs.filter((q) => q.item && !q.item.isFluid);
     if (items.length === 1) return joinCards({ ...end, item: items[0].item }, other, undefined, undefined, port);
     return items.length ? askForUser(end, at!, {}, undefined, other) : fail("Nothing comes to this input yet.");
   }
@@ -1276,8 +1258,8 @@ function joinInput(end: End, other: string, at?: [number, number], on?: string, 
     const name = key ?? newAny(plan.places);
     if (p) return takeIn(plan, p, name, open!);
     for (const q of inner) {
-      takeIn(plan, q, own ?? [...anyInputs(plan, id)].find(([, some]) => some.includes(q))![0], open!);
-      if (key) nameInput(q, own!, key);
+      takeIn(plan, q, anyOf(own) ?? [...anyInputs(plan, id)].find(([, some]) => some.includes(q))![0], open!);
+      if (key) nameInput(q, anyOf(own)!, key);
     }
   });
 }
@@ -1296,7 +1278,7 @@ function joinAll(end: End, other: string, there?: string): boolean {
   if (!(isBare(from) || isGeneralOutput(from, port))) return false;
   if (outpostOf(plan, to)) {
     // Without a row, it goes to the first input that is for no item yet.
-    const inner = waitingFor({ id: to, item: "", out: false, port: into ?? [...anyInputs(plan, to).keys()][0] });
+    const inner = waitingFor({ id: to, out: false, port: into ?? [...anyInputs(plan, to).keys()][0]?.key });
     let bad: string | undefined;
     if (inner.length) change(() => inner.forEach((q) => (bad ??= sendAll(plan, sources, byId(from), q, port))));
     fail(bad);
@@ -1322,15 +1304,15 @@ function joinAll(end: End, other: string, there?: string): boolean {
 /** The start of the id of a line in the graph for a belt that carries nothing yet. */
 const ALL = "all ";
 /** Join an output of a Smart Splitter that has no rule for one item. */
-function joinOutput(end: End, other: string, at: [number, number], on?: string, port?: string) {
+function joinOutput(end: End, other: string, at: [number, number], on?: Item, port?: string) {
   if (on) return joinCards({ ...end, item: on }, other, undefined, undefined, port);
   const p = byId(end.id),
     side = sideOf(end.port!)!,
     to = cards.find((c) => c.id === other)!,
     came = itemsThrough(plan, p, side),
     fit = came.filter((i) => to.inputs.some((q) => q.item === i) || to.accepts?.(i)),
-    needs = to.inputs.filter((q) => q.item && !isFluid(q.item)),
-    join = (items: string[]) => {
+    needs = to.inputs.filter((q) => q.item && !q.item.isFluid),
+    join = (items: Item[]) => {
       let bad: string | undefined;
       change(() => {
         for (const item of items) bad ??= sendTo([p], { id: other, item, out: false, port }, portAt(end));
@@ -1341,7 +1323,7 @@ function joinOutput(end: End, other: string, at: [number, number], on?: string, 
   if (other === GATE.out) {
     if (came.length < 2) return came.length ? joinCards({ ...end, item: came[0] }, other) : fail(`Connect what comes to the ${sourceOf(p).name} first.`);
     return openChooser(`Send to ${to.title}`, ...at, () => [
-      { title: "", choices: came.map((item): Choice => ({ name: itemName(item), facts: () => ({}), run: () => joinCards({ ...end, item }, other) })) },
+      { title: "", choices: came.map((item): Choice => ({ name: item.name, facts: () => ({}), run: () => joinCards({ ...end, item }, other) })) },
     ]);
   }
   if (fit.length === 1 || (p.rules?.[side] && fit.length)) return join(fit);
@@ -1450,40 +1432,40 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
       );
     return end.out ? askForUser(end, at, drop, closed) : askForAny(end.id, at, drop, closed, undefined, end.port);
   }
-  const { out } = ends[0],
-    many = ends.length > 1,
-    names = ends.map((e) => itemName(e.item)).join(" or "),
-    from = ends[0].port ?? drop.port?.id,
+  const named = ends.filter((e): e is ItemEnd => !!e.item),
+    { out } = named[0],
+    many = named.length > 1,
+    names = named.map((e) => e.item.name).join(" or "),
+    from = named[0].port ?? drop.port?.id,
     /** What takes any item gets all that such an output lets through. A machine gets only its own item. */
-    whole: End | undefined = out && isGeneralOutput(ends[0].id, from) ? { id: ends[0].id, item: "", out, port: from } : undefined;
+    whole: End | undefined = out && isGeneralOutput(named[0].id, from) ? { id: named[0].id, out, port: from } : undefined;
   openChooser(
     out ? `Send ${names} to` : `Get ${names} from`,
     ...at,
     () => {
       const here: Choice[] = [],
         offers: (Offer & { end: End })[] = [];
-      for (const e of ends) {
+      for (const e of named) {
         // A person can find these by all of their items, because the list has only what fits.
         const add = (o: Offer) => {
           const all = o.kind === "sink" ? whole : undefined;
           // The name of a container does not say which of the items goes there.
-          if (many && !all && o.kind === "sink") o = { ...o, facts: () => ({ needs: itemName(e.item) }) };
+          if (many && !all && o.kind === "sink") o = { ...o, facts: () => ({ needs: e.item.name }) };
           if (all && offers.some((q) => q.end === all && q.name === o.name)) return;
-          offers.push({ ...o, end: all ?? e, words: [o.words, ...Object.keys(o.source().piece.net).map(itemName)].join("\n") });
+          offers.push({ ...o, end: all ?? e, words: [o.words, ...[...o.source().piece.net.keys()].map((i) => i.name)].join("\n") });
         };
         for (const s of out ? users(e.item, true) : candidates(e.item)) add(offerOf(s));
-        for (const { recipe } of recipesFor(e.item, !out)) {
-          const net = machine(machineKey(recipe))!.piece.net[e.item] ?? 0,
-            { name } = MACHINES.find((m) => m.recipes.includes(recipe))!,
-            o = recipeOffer(recipe, name);
+        for (const m of machinesFor(e.item, !out)) {
+          const net = machine(machineKey(m))!.piece.net.get(e.item) ?? 0,
+            o = machineOffer(m);
           // Few of them fit, thus the machine is in the name and not in a heading.
-          if (out ? net < 0 : net > 0) add({ ...o, name: `${name}: ${o.name}` });
+          if (out ? net < 0 : net > 0) add({ ...o, name: `${m.name}: ${o.name}` });
         }
-        if (out && sinkPoints(e.item)) add(sinkOffer("Leftover parts", `${points(e.item)} each`));
-        if (out && !isFluid(e.item)) storageOffers("Leftover parts, or a rate that you set").forEach(add);
+        if (out && e.item.sinkPoints) add(sinkOffer("Leftover parts", `${points(e.item)} each`));
+        if (out && !e.item.isFluid) storageOffers("Leftover parts, or a rate that you set").forEach(add);
         // It can stand between what makes the item and what needs it.
-        if (!out && !isFluid(e.item)) storageOffers("Any parts", [STORAGE]).forEach(add);
-        if (!isFluid(e.item)) junctionOffers().forEach(add);
+        if (!out && !e.item.isFluid) storageOffers("Any parts", [STORAGE]).forEach(add);
+        if (!e.item.isFluid) junctionOffers().forEach(add);
         if (out && phaseFor(e.item)) add(elevatorOffer(e.item));
         const self = shownAs(plan, e.id, open) ?? e.id;
         for (const card of cards) {
@@ -1495,9 +1477,9 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
             continue;
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
           if (whole && card.kind === "sink") {
-            if (e === ends[0] || !ends.slice(0, ends.indexOf(e)).some((q) => card.accepts?.(q.item)))
+            if (e === named[0] || !named.slice(0, named.indexOf(e)).some((q) => card.accepts?.(q.item)))
               here.push({ name: card.title, facts: () => ({ needs: GENERAL.any }), run: () => void joinAll(whole, card.id) });
-          } else here.push({ name: card.title, facts: () => ({ needs: many ? itemName(e.item) : undefined }), run: () => joinCards(e, card.id) });
+          } else here.push({ name: card.title, facts: () => ({ needs: many ? e.item.name : undefined }), run: () => joinCards(e, card.id) });
         }
       }
       return [{ title: "Connect to", choices: here }, ...groupsOf(offers, (o) => addAt(o.source(), o.end, drop))];
@@ -1510,13 +1492,13 @@ function feeds(o: Offer, to: Source) {
   const made = () => {
     const s = o.source(),
       main = mainItem(s);
-    return [...(main ? [main] : []), ...Object.keys(s.piece.net).filter((i) => i !== main && s.piece.net[i] > 0)];
+    return [...(main ? [main] : []), ...[...s.piece.net.keys()].filter((i) => i !== main && s.piece.net.get(i)! > 0)];
   };
   return (o.makes ?? made()).find((i) => sinksIt(to, i));
 }
 /** Ask what goes to a sink, with all that makes something for it. With from, only the outputs of that card. */
 function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => void, from?: string, into?: string) {
-  const to = sourceOf(byId(id) ?? waitingFor({ id, item: "", out: false, port: into })[0]);
+  const to = sourceOf(byId(id) ?? waitingFor({ id, out: false, port: into })[0]);
   openChooser(
     `Send to ${nameOf(id)}`,
     ...at,
@@ -1525,7 +1507,7 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
           from && card.id !== from
             ? []
             : isBare(card.id) && card.id !== id && !from
-              ? [{ name: card.title, facts: () => ({ makes: ANY.name }), run: () => void joinAll({ id, item: "", out: false, port: into }, card.id) }]
+              ? [{ name: card.title, facts: () => ({ makes: ANY.name }), run: () => void joinAll({ id, out: false, port: into }, card.id) }]
               : outputsOf(card)
                   .filter(({ item }) => item && sinksIt(to, item) && !bundles.some((l) => l.item === item && l.from === card.id && l.to === id))
                   .map(({ item, name, port }): Choice => ({
@@ -1537,7 +1519,7 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
                   // Nothing comes there yet, thus this is a new input.
                   .concat(
                     card.id === GATE.in && !from
-                      ? { name: card.title, words: ANY.name, facts: () => ({ makes: ANY.name }), run: () => joinCards({ id, item: "", out: false, port: into }, card.id) }
+                      ? { name: card.title, words: ANY.name, facts: () => ({ makes: ANY.name }), run: () => joinCards({ id, out: false, port: into }, card.id) }
                       : [],
                   ),
         ),
@@ -1546,11 +1528,11 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
           : allOffers(searching)
               .filter((o) => (o.kind === "sink" ? passesOn(o.source().key) : feeds(o, to)))
               // A person can find a blueprint by all of its items too.
-              .map((o) => (o.makes || o.kind === "sink" ? o : { ...o, words: [o.words, ...Object.keys(o.source().piece.net).map(itemName)].join("\n") }));
+              .map((o) => (o.makes || o.kind === "sink" ? o : { ...o, words: [o.words, ...[...o.source().piece.net.keys()].map((i) => i.name)].join("\n") }));
       return [
         { title: "Connect to", choices: here },
         ...groupsOf(offers, (o) => {
-          addAt(o.source(), { id, item: o.kind === "sink" ? "" : feeds(o, to)!, out: false, port: into }, drop);
+          addAt(o.source(), { id, item: o.kind === "sink" ? undefined : feeds(o, to), out: false, port: into }, drop);
         }),
       ];
     },
@@ -1558,7 +1540,7 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
   );
 }
 /** The first item of an offer that a container can bring to it. */
-const wants = (o: Offer) => (o.needs ?? Object.entries(o.source().piece.net).flatMap(([i, v]) => (v < 0 ? [i] : []))).find((i) => !isFluid(i));
+const wants = (o: Offer) => (o.needs ?? [...o.source().piece.net].flatMap(([i, v]) => (v < 0 ? [i] : []))).find((i) => !i.isFluid);
 /** Ask where an empty container brings something, with all that needs parts. With to, only the inputs of that card. */
 function askForUser(end: End, at: [number, number], drop: Drop, closed?: () => void, to?: string) {
   openChooser(
@@ -1572,11 +1554,11 @@ function askForUser(end: End, at: [number, number], drop: Drop, closed?: () => v
             : !to && isAnything && card.kind === "sink"
               ? [{ name: card.title, facts: () => ({ needs: ANY.name }), run: () => joinCards(end, card.id) }]
               : card.inputs
-                  .filter(({ item }) => item && !isFluid(item))
+                  .filter(({ item }) => item && !item.isFluid)
                   .map(({ item, name }): Choice => ({ name: card.title, words: name, facts: () => ({ needs: name }), run: () => joinCards({ ...end, item }, card.id) })),
         ),
         offers = to ? [] : allOffers(searching).filter((o) => (o.kind === "sink" ? isAnything : wants(o)));
-      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, (o) => addAt(o.source(), { ...end, item: o.kind === "sink" ? "" : wants(o)! }, drop))];
+      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, (o) => addAt(o.source(), { ...end, item: o.kind === "sink" ? undefined : wants(o) }, drop))];
     },
     closed,
   );
@@ -1646,7 +1628,7 @@ function removePlace(id: string, feeders: boolean) {
   change(() => remove(plan, [id, ...(feeders ? onlyFor(plan, sources, id).map((p) => p.id) : [])]));
 }
 /** All blueprints that the plan can add for an item. */
-function candidates(item: string): Source[] {
+function candidates(item: Item): Source[] {
   // On a normal node. The details can change that.
   const ground = RAW.includes(item) ? [mine(mineKey(item))!] : [];
   const own = makersOf(item, ownSources());
@@ -1665,25 +1647,25 @@ function candidates(item: string): Source[] {
   ];
 }
 /** The blueprints that need an item: those of the person, and then the example. */
-function users(item: string, alternates = false) {
+function users(item: Item, alternates = false) {
   const needs = (l: Source[]) =>
     l
       .map((s) => withFuel(s, item) ?? s)
-      .filter((s) => s.piece.net[item] < 0)
+      .filter((s) => s.piece.net.get(item)! < 0)
       .sort((a, b) => a.name.localeCompare(b.name));
   return [...needs(ownSources()), ...needs((example?.EXAMPLES ?? []).filter((g) => g.full && (alternates || !g.alt)).map((g) => fromExample(g.id)!))];
 }
 /** The best one that is not an alternate, because a person has to find those first. */
-const standardBlueprint = (item: string) => {
+const standardBlueprint = (item: Item) => {
   const s = candidates(item)[0];
   return s && example?.EXAMPLES.find((g) => "example:" + g.id === s.key)?.alt ? undefined : s;
 };
-const standardMachine = (item: string) => {
-  const recipe = usualRecipe(item);
-  return RAW.includes(item) ? mine(mineKey(item)) : recipe ? machine(machineKey(recipe)) : undefined;
+const standardMachine = (item: Item) => {
+  const usual = usualMachine(item);
+  return RAW.includes(item) ? mine(mineKey(item)) : usual && machine(machineKey(usual));
 };
 /** What to add for all that a place needs: machines for a machine and a Space Elevator, and blueprints for a blueprint. */
-const standardFor = (p: Place) => (recipeOf(p.source) || isElevator(p.source) ? standardMachine : standardBlueprint);
+const standardFor = (p: Place) => (machineOf(p.source) || isElevator(p.source) ? standardMachine : standardBlueprint);
 
 // ---- The 3D view ----
 /** The mark of a belt or a pipe for a rate, with the fastest belt of the plan. */
@@ -1700,8 +1682,7 @@ const lineKey = (pipe: boolean, mark: number) => `${pipe ? "Pipe" : "Belt"} Mk.$
     const { name, layer } = kindOf(type);
     ranks.set(name, layers.indexOf(layer));
     addPart(to, name, n);
-  },
-  lengthOf = (path: Vec3[]) => path.slice(1).reduce((sum, q, i) => sum + Math.hypot(...q.map((v, k) => v - path[i][k])), 0);
+  };
 const shapes = new Map<string, THREE.Object3D>(),
   /** The belts in each shape, for the items on them. */
   belts = new Map<string, Vec3[][]>(),
@@ -1712,24 +1693,30 @@ const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === 
 /** The model of a blueprint, for all copies with the same belts. */
 const shapeOf = (p: Place, s: Source, marks: Map<string, number>) =>
   shapeAs([s.key, ...marks, ...(p.turned ?? []), ...((p.rules ?? p.priorities) ? [JSON.stringify(p.rules ?? p.priorities)] : [])].join(" "), () =>
-    withPriorities(withRules(withMarks(turnedOf(p, s), marks), p.rules), p.priorities),
+    withPriorities(
+      withRules(
+        turnedOf(p, s).withMarks((b) => marks.get(b.id), { exact: true }),
+        p.rules,
+      ),
+      p.priorities,
+    ),
   );
 /** A mine has the belt that its row needs, and nothing comes from before its first node. */
 const mineShapeOf = (s: Source, mark: number, ends: { first: boolean; back: boolean; front: boolean }) =>
-  shapeAs([s.key, mark, ...Object.values(ends)].join(" "), () => mineShape(s.blueprint, mark, ends));
+  shapeAs([s.key, mark, ...Object.values(ends)].join(" "), () => mineShape(s.factory, mark, ends));
 /** Each opening of a machine has the belt or the pipe that its row needs. */
 const machineShapeOf = (p: Place, s: Source, marks: Record<string, number>, first: boolean, last: boolean) =>
   shapeAs([s.key, ...Object.values(marks), first, last, ...(p.turned ?? [])].join(" "), () => machineShape(turnedOf(p, s), marks, first, last, p.turned));
-function shapeAs(key: string, blueprint: () => Blueprint) {
+function shapeAs(key: string, make: () => Factory) {
   let g = shapes.get(key)!;
   if (!g) {
     const m = new Model(document.createElement("div"));
-    const file = blueprint(),
+    const factory = make(),
       own: Parts = new Map();
-    drawBlueprint(m, file);
-    for (const b of file.buildings) {
-      const path = b.path ?? (b.top && [[0, 0, 0] as Vec3, b.top]);
-      if (path && /^(Conveyor|Pipeline)/.test(b.type)) addPart(own, lineKey(b.type.startsWith("Pipeline"), markOf(b)), lengthOf(path));
+    factory.draw(m);
+    for (const b of factory.buildings) {
+      if (b instanceof Belt || b instanceof Pipe || b instanceof Lift)
+        addPart(own, lineKey(b instanceof Pipe, b.mark), pathLength(b instanceof Lift ? [[0, 0, 0], b.top] : b.path));
       else if (kindOf(b.type).shape.is !== "wire") addBuilding(own, b.type);
     }
     partsOf.set(key, own);
@@ -1754,12 +1741,12 @@ function shapesOf(p: Place, s: Source) {
   if (mine?.nodes) {
     const { item, nodes } = mine,
       { pipes, back } = p,
-      size = s.piece.max,
-      shape = shapeAs([s.key, pipes, speed, !!back].join(" "), () => wellBlueprint(s.name, item, nodes, size, { pipes, speed, back }));
+      size = s.piece.space.max,
+      shape = shapeAs([s.key, pipes, speed, !!back].join(" "), () => wellFactory(s.name, item, nodes, size, { pipes, speed, back }));
     return () => shape;
   }
   if (mine) {
-    const mark = markOn(stack.columns * speed * Math.max(0, ...Object.values(s.piece.net)), isFluid(mine.item)),
+    const mark = markOn(stack.columns * speed * Math.max(0, ...s.piece.net.values()), mine.item.isFluid),
       back = !!p.back,
       isLast = (i: number) => i === n - 1 || (i + 1) % stack.columns === 0,
       isFirst = (i: number) => i % stack.columns === 0;
@@ -1775,10 +1762,10 @@ function shapesOf(p: Place, s: Source) {
         p,
         s,
         new Map(
-          s.blueprint.buildings.flatMap((b): [string, number][] => {
-            if (b.top) return [[b.id, markOn(up, false)]];
+          s.factory.buildings.flatMap((b): [string, number][] => {
+            if (b instanceof Lift) return [[b.id, markOn(up, false)]];
             // One of the ends of the belt is at the opening.
-            const ends = b.path && [b.path[0], b.path.at(-1)!].map((q) => q.map((v, k) => v + b.position[k]).join());
+            const ends = b instanceof Line && [b.path[0], b.path.at(-1)!].map((q) => q.map((v, k) => v + b.position[k]).join());
             return ends ? [[b.id, markOn(rates.find((q) => ends.includes(q.at.join()))?.rate ?? 0, false)]] : [];
           }),
         ),
@@ -1792,10 +1779,10 @@ function shapesOf(p: Place, s: Source) {
   if (s.key === SINK || takesParts(s.key)) {
     const most = Math.max(...[result.flows, result.full].map((flows) => plan.links.reduce((sum, l) => sum + (l.to === p.id ? (flows[l.id] ?? 0) : 0), 0))),
       mark = markOn((most / n) * stack.columns, false),
-      shape = shapeOf(p, s, new Map(s.blueprint.buildings.flatMap((b) => (b.path || b.top ? [[b.id, mark]] : []))));
+      shape = shapeOf(p, s, new Map(s.factory.buildings.flatMap((b) => (b instanceof Line || b instanceof Lift ? [[b.id, mark]] : []))));
     return () => shape;
   }
-  const machine = !!recipeOf(s.key),
+  const machine = !!machineOf(s.key),
     inner = machine ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed, maxBelt(plan));
   return (i: number) => {
     if (inner) return shapeOf(p, s, new Map([...inner, ...marksIn(s, stack, i, (port) => rate.get(port)!, maxBelt(plan))]));
@@ -1825,23 +1812,23 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
       tiles = (m: number) => Math.ceil(m / 8 - 1e-6);
     // A single machine is in no blueprint.
     for (let i = 0; i < copies; i++) for (const [key, n] of shapeAt(i).parts) addPart(isSingle(p) ? added : inside, key, n);
-    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) addPart(added, lineKey(port.pipe, markOn((rate(port) / copies) * behind, port.pipe)), lengthOf(path));
+    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) addPart(added, lineKey(port.pipe, markOn((rate(port) / copies) * behind, port.pipe)), pathLength(path));
     for (const { port, parts, joints, holes } of stack.feeds) {
-      for (const { path, share } of parts) addPart(added, lineKey(port.pipe, markOn(rate(port) * share, port.pipe)), lengthOf(path));
+      for (const { path, share } of parts) addPart(added, lineKey(port.pipe, markOn(rate(port) * share, port.pipe)), pathLength(path));
       if (joints.length) split(port.pipe, port.out ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter", joints.length);
       if (holes.length) addBuilding(added, "FoundationPassthrough_Pipe", holes.length);
     }
     // The floor of a blueprint without one, and the part in front of its rows, where the lines between the rows are.
-    const front = new Set(stack.feeds.filter((f) => f.line).map((f) => f.port.at[2] > (s.piece.min[2] + s.piece.max[2]) / 2)).size,
-      floor = tiles(w * stack.columns) * (front + (s.piece.slab ? tiles(l * stack.rows) : 0)) * stack.floors;
+    const front = new Set(stack.feeds.filter((f) => f.line).map((f) => f.port.at[2] > (s.piece.space.min[2] + s.piece.space.max[2]) / 2)).size,
+      floor = tiles(w * stack.columns) * (front + (s.piece.floorBelow ? tiles(l * stack.rows) : 0)) * stack.floors;
     if (floor) addBuilding(added, "Foundation_8x1_01", floor);
   }
   const ids = new Set(own.map((l) => l.id)),
     ours = (links: string[]) => links.some((id) => ids.has(id));
-  for (const { path, pipe, rate } of linesBetween(own)) addPart(added, lineKey(pipe, markOn(rate, pipe)), lengthOf(path));
+  for (const { path, pipe, rate } of linesBetween(own)) addPart(added, lineKey(pipe, markOn(rate, pipe)), pathLength(path));
   /** If a Smart Splitter is there, in place of a splitter. */
   const sorted = (at: Vec3) => sorters.some((q) => sameSpot(q.at, at));
-  for (const q of splits) if (ours(q.links) && !sorted(q.at)) split(isFluid(q.item), q.merges ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter");
+  for (const q of splits) if (ours(q.links) && !sorted(q.at)) split(q.item.isFluid, q.merges ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter");
   for (const q of joins) if (ours([...q.first, ...q.rest])) split(q.pipe, "ConveyorAttachmentMergerPriority");
   for (const q of sorters) if (ours(q.branches.flatMap((b) => b.links))) addBuilding(added, SORTER_TYPE[q.type]);
   for (const s of resourceLines) {
@@ -1879,7 +1866,7 @@ function linesBetween(own: Iterable<Strand>): Stretch[] {
       ).map(({ path, links }) => ({
         path,
         links,
-        pipe: isFluid(known.get(links[0])!.item),
+        pipe: known.get(links[0])!.item.isFluid,
         now: links.reduce((sum, id) => sum + known.get(id)!.flow, 0),
         // It must also carry what comes when the storage is full.
         rate: Math.max(...[result.flows, result.full].map((flows) => links.reduce((sum, id) => sum + partOf(known.get(id)!, flows), 0))),
@@ -1894,7 +1881,7 @@ const partName = (key: string): Child => {
   if (!isLine(key)) return key;
   const mark = +key.slice(-1),
     swatch = el("i", { className: "swatch" });
-  swatch.style.background = cssColor((key.startsWith("Pipe") ? pipeMaterial : beltMaterial)(mark).color.getHex());
+  swatch.style.background = cssColor((key.startsWith("Pipe") ? Pipe : Belt).materialFor(mark).color.getHex());
   return el("span", {}, swatch, key);
 };
 const isLine = (key: string) => /^(Belt|Pipe) Mk\.\d$/.test(key);
@@ -1903,7 +1890,9 @@ function partRows(id: string, parts: Parts, hidden = false): Node {
   return el(
     "div",
     { id, className: "lines", hidden },
-    rows.length ? ul(rows.map(([key, n]) => [partName(key), number(Math.round(n)) + (isLine(key) || key === "Hypertube" ? " m" : "")])) : el("p", { className: "soft" }, "None."),
+    rows.length
+      ? ul(rows.map(([key, n]) => [partName(key), numberFormat(Math.round(n)) + (isLine(key) || key === "Hypertube" ? " m" : "")]))
+      : el("p", { className: "soft" }, "None."),
   );
 }
 /** Which buildings the list has. The choice stays for the next blueprint too. */
@@ -1977,7 +1966,6 @@ function fits(p: Place, port: Port) {
 }
 
 /** A machine in a blueprint can be faster than 100%. */
-const clockText = (v: number) => `${+(v * 100).toFixed(1)}%`;
 /** The machines of the open blueprint, to find the one below the pointer. */
 let partBoxes: { id: string; box: THREE.Box3 }[] = [];
 const openBlueprint = (): (Inside & { p: Place; s: Source; speed: number }) | undefined => {
@@ -1990,18 +1978,21 @@ const openBlueprint = (): (Inside & { p: Place; s: Source; speed: number }) | un
 };
 /** One copy of the open blueprint, as it stands in the factory: the first one of its row. */
 function buildInside(model: Model, { p, s, parts, speed }: NonNullable<ReturnType<typeof openBlueprint>>) {
-  const { min, max, slab } = s.piece,
+  const {
+      space: { min, max },
+      floorBelow,
+    } = s.piece,
     { g, belts } = shapesOf(p, s)(0),
-    up = slab - min[1],
+    up = floorBelow - min[1],
     raised = ([x, y, z]: Vec3): Vec3 => [x, y + up, z],
     edge = (v: number) => Math.sign(v) * (Math.ceil(Math.abs(v) / 8) * 8 + 16);
   ground(model.root, edge(min[0]), edge(max[0]), edge(min[2]), edge(max[2]));
   repeat(model.root, g, [[0, up, 0]]);
   if (result.copies[p.id].copies) model.flow(model.root, belts.map((path) => path.map(raised))); // prettier-ignore
-  if (slab) box(model.root, { size: [max[0] - min[0], slab, max[2] - min[2]], at: [(min[0] + max[0]) / 2, slab / 2, (min[2] + max[2]) / 2], material: MAT.slab });
+  if (floorBelow)
+    box(model.root, { size: [max[0] - min[0], floorBelow, max[2] - min[2]], at: [(min[0] + max[0]) / 2, floorBelow / 2, (min[2] + max[2]) / 2], material: MATERIALS.slab });
   for (const [id, { building, name, speed: own }] of parts) {
-    const { shape } = kindOf(building.type),
-      [w, h, l] = "h" in shape && "w" in shape && "l" in shape ? [shape.w, shape.h, shape.l] : [8, 8, 8],
+    const { width: w, length: l, height: h } = building.size,
       space = new THREE.Box3(new THREE.Vector3(-w / 2, 0, -l / 2), new THREE.Vector3(w / 2, h, l / 2)).applyMatrix4(
         new THREE.Matrix4().compose(new THREE.Vector3(...raised(building.position)), new THREE.Quaternion(...building.rotation), new THREE.Vector3(1, 1, 1)),
       ),
@@ -2009,7 +2000,7 @@ function buildInside(model: Model, { p, s, parts, speed }: NonNullable<ReturnTyp
       on = id === part;
     partBoxes.push({ id, box: space });
     if (on) frame(model.root, { size: [size.x, size.y, size.z], at: [middle.x, middle.y, middle.z] }).material = PICKED;
-    model.label(name, [middle.x, space.max.y, middle.z], { sub: own === undefined ? "" : `at ${clockText(own * speed)}`, color: on ? "#fa9549" : undefined });
+    model.label(name, [middle.x, space.max.y, middle.z], { sub: own === undefined ? "" : `at ${percent(own * speed)}`, color: on ? "#fa9549" : undefined });
   }
 }
 
@@ -2054,13 +2045,13 @@ function build(model: Model) {
     model.label(o.name, [min.x + w / 2, 0, max.z], { sub: pathTo(plan, o.id).some((q) => q.standby) ? "Outpost, standby" : "Outpost", color: on ? "#fa9549" : color });
   }
   for (const { p, s } of bodies(placesIn(plan, open))) {
-    const { min, max } = s.piece,
+    const { min, max } = s.piece.space,
       { w, l } = sizeOf(s),
       { copies, speed } = result.copies[p.id],
       n = Math.max(1, copies),
       stack = stackOf(p, s, copies),
       far: [number, number, number] = [stack.columns - 1, stack.rows - 1, stack.floors - 1],
-      g = turned(model.root, { at: [p.x, p.y, p.z], turns: p.turn }),
+      g = groupAt(model.root, { at: p.at, turns: p.turns }),
       rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
       shapeAt = shapesOf(p, s);
     groups.set(p.id, g);
@@ -2069,7 +2060,7 @@ function build(model: Model) {
       spots = new Map<THREE.Object3D, Vec3[]>();
     for (let i = 0; i < n; i++) {
       const shape = shapeAt(i),
-        [cx, cy, cz] = toWorld({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, [0, 0, 0], stack.spot(i));
+        [cx, cy, cz] = toWorld({ ...p, at: [0, 0, 0], turns: 0 }, s, [0, 0, 0], stack.spot(i));
       spots.set(shape.g, [...(spots.get(shape.g) ?? []), [cx, cy, cz]]);
       if (!copies) continue;
       for (const path of shape.belts) items.push(path.map(([x, y, z]): Vec3 => [x + cx, y + cy, z + cz]));
@@ -2082,21 +2073,25 @@ function build(model: Model) {
       const v = rate.get(port)! * behind;
       const mark = markOn(v, port.pipe);
       if (port.pipe) model.pipe(model.root, path, { mark });
-      else model.belt(model.root, path, { mark });
+      else
+        new Belt(
+          path.map(([x, y, z]): Vec3 => [x, y - BELT_TOP, z]),
+          { mark },
+        ).draw(model, { moving: false });
       if (!port.pipe && v > 0.001) between.push(path);
     }
     model.flow(model.root, between);
-    const { min: low, max: high } = stackOf({ ...p, x: 0, y: 0, z: 0, turn: 0 }, s, copies).solid,
+    const { min: low, max: high } = stackOf({ ...p, at: [0, 0, 0], turns: 0 }, s, copies).solid,
       f = frame(g, { size: [w * stack.columns, high[1], l * stack.rows], at: [(low[0] + high[0]) / 2, high[1] / 2, (low[2] + high[2]) / 2] });
     model.addFrame(f);
     // The floor below each level, if the blueprint has none.
-    const { slab } = s.piece;
-    if (slab)
+    const { floorBelow } = s.piece;
+    if (floorBelow)
       for (let i = 0; i < stack.floors; i++)
         box(g, {
-          size: [w * stack.columns, slab, l * stack.rows],
-          at: [(low[0] + high[0]) / 2, low[1] + i * stack.floorHeight + slab / 2, (low[2] + high[2]) / 2],
-          material: MAT.slab,
+          size: [w * stack.columns, floorBelow, l * stack.rows],
+          at: [(low[0] + high[0]) / 2, low[1] + i * stack.floorHeight + floorBelow / 2, (low[2] + high[2]) / 2],
+          material: MATERIALS.slab,
         });
     // The box has the color of the outpost that it is in. Outside of them, a blueprint is blue, as in the graph.
     if (p.id === chosen || many.includes(p.id)) f.material = PICKED;
@@ -2128,7 +2123,7 @@ function build(model: Model) {
     const s = sourceOf(p);
     for (const { port, ...feed } of stackOf(p, s, result.copies[p.id].copies).feeds) {
       const rate = rateAt(plan, p, s, port, result);
-      branches(model, model.root, { ...feed, pipe: port.pipe, merges: port.out, style: (share) => ({ mark: markOn(rate * share, port.pipe), moving: rate * share > 0.001 }) });
+      model.branches(model.root, { ...feed, pipe: port.pipe, merges: port.out, style: (share) => ({ mark: markOn(rate * share, port.pipe), moving: rate * share > 0.001 }) });
     }
   }
   // The belts and the pipes between the blueprints. What two connections share is one belt that carries both. They have no labels, because
@@ -2139,17 +2134,17 @@ function build(model: Model) {
   /** A splitter or a merger where belts meet: only the layout knows which one, not the belts. set gives the setting for the belt that has these connections. */
   const drawSplitter = (at: Vec3, links: string[], merges: boolean, set?: (links: string[]) => Pick<PortLine, "rules" | "priority">) => {
     const lines = between.filter((l) => !l.pipe && l.links.some((id) => links.includes(id)));
-    splitter(model.root, { at: [at[0], at[1] - 1, at[2]], ports: portsAt(at, lines.map((l) => ({ path: l.path, ...set?.(l.links) })), { merges }) }); // prettier-ignore
+    model.beltJoint(model.root, { at: [at[0], at[1] - 1, at[2]], ports: Model.portsAt(at, lines.map((l) => ({ path: l.path, ...set?.(l.links) })), { merges }) }); // prettier-ignore
   };
   for (const { at, item, links, merges } of splits) {
     if (links.filter((id) => shown.has(id)).length < 2 || sorters.some((q) => sameSpot(q.at, at))) continue;
-    if (isFluid(item)) pipelineJunction(model.root, { at });
+    if (item.isFluid) new Building("PipelineJunction_Cross", { at }).draw(model);
     else drawSplitter(at, links, merges);
   }
   for (const j of joins) {
     const to = strands.find((l) => l.id === j.first[0])!;
     if (!groups.has(to.to)) continue;
-    if (j.pipe) pipelineJunction(model.root, { at: j.at });
+    if (j.pipe) new Building("PipelineJunction_Cross", { at: j.at }).draw(model);
     else drawSplitter(j.at, [...j.first, ...j.rest], true, (links) => ({ priority: links.some((id) => j.first.includes(id)) ? 2 : 0 }));
     model.label(j.pipe ? "Priority junction" : "Priority Merger", [j.at[0], j.at[1] + 2, j.at[2]]);
   }
@@ -2159,7 +2154,7 @@ function build(model: Model) {
     drawSplitter(at, all, false, (links) => {
       const own = branches.find((b) => links.every((id) => b.links.includes(id)));
       // The belt that comes in has all of them.
-      return own ? { rules: own.rules.map((r) => r.type) } : {};
+      return own ? { rules: own.rules.map((r) => (isGeneral(r) ? r : "item")) } : {};
     });
     // The details of its belts have the settings.
     model.label(type, [at[0], at[1] + 2, at[2]]);
@@ -2175,7 +2170,7 @@ function build(model: Model) {
       if (!own.every((l) => groups.has(l.from) && groups.has(l.to))) return [];
       return [
         drawResourceLine(
-          model.root,
+          model,
           s,
           own.some((l) => chosenLinks.has(l.of)),
         ),
@@ -2191,18 +2186,30 @@ const sameSpot = (a: Vec3, b: Vec3) => a.every((v, k) => Math.abs(v - b[k]) < 0.
 function drawLine(model: Model, path: Vec3[], pipe: boolean, rate: number, now = rate) {
   const mark = markOn(rate, pipe);
   if (pipe) model.pipe(model.root, path, { mark });
-  else beltLine(model, model.root, path, { mark, moving: now > 0.001 });
+  else {
+    // The points of a way are on the top of the belts, and those of a building are where it joins.
+    const joint = ([x, y, z]: Vec3): Vec3 => [x, y - BELT_TOP, z],
+      turnsTo = ([x, z]: Vec2) => Math.round(Math.atan2(-z, x) / (Math.PI / 2)),
+      { level, lifts } = beltParts(path);
+    for (const part of level) new Belt(part.map(joint), { mark }).draw(model, { moving: now > 0.001 });
+    for (const { x, z, from, to, ways } of lifts) {
+      const [turns, end] = ways.map(turnsTo);
+      new Lift({ at: joint([x, from, z]), height: to - from, turns, endTurns: end - turns, mark }).draw(model, { moving: now > 0.001 });
+    }
+  }
 }
+/** How far the top of a belt is above the place where it joins. */
+const BELT_TOP = 0.1;
 /** The resource lines of the last model. Most changes leave them as they are. */
 let drawnLines = new Map<string, THREE.Object3D>();
-function drawResourceLine(root: THREE.Object3D, s: ResourceLine, on: boolean) {
+function drawResourceLine(model: Model, s: ResourceLine, on: boolean) {
   const { path, decks, y, legs } = s,
     key = JSON.stringify([path, decks, y, legs, on]),
-    g = drawnLines.get(key) ?? resourceLineShape(s, on);
-  root.add(g);
+    g = drawnLines.get(key) ?? resourceLineShape(model, s, on);
+  model.root.add(g);
   return [key, g] as const;
 }
-function resourceLineShape(s: ResourceLine, on: boolean) {
+function resourceLineShape(model: Model, s: ResourceLine, on: boolean) {
   const g = new THREE.Group(),
     top = s.y + (s.decks - 1) * DECK.up,
     half = DECK.wide / 2;
@@ -2219,8 +2226,8 @@ function resourceLineShape(s: ResourceLine, on: boolean) {
           ? box(g, { size: [long, h, w], at: [mid, y, z0 + side], material: m, edges: true })
           : box(g, { size: [w, h, long], at: [x0 + side, y, mid], material: m, edges: true });
     for (let d = 0; d < s.decks; d++) {
-      part(1, s.y + d * DECK.up, 0, DECK.wide, MAT.slab);
-      for (const side of [0.5 - half, half - 0.5]) part(0.6, s.y + d * DECK.up + 1.2, side, 0.6, on ? MAT.light : MAT.orange);
+      part(1, s.y + d * DECK.up, 0, DECK.wide, MATERIALS.slab);
+      for (const side of [0.5 - half, half - 0.5]) part(0.6, s.y + d * DECK.up + 1.2, side, 0.6, on ? MATERIALS.light : MATERIALS.primary);
     }
   });
   for (const {
@@ -2228,8 +2235,8 @@ function resourceLineShape(s: ResourceLine, on: boolean) {
     along,
   } of s.legs) {
     for (const side of [1 - half, half - 1])
-      box(g, { size: [1, top, 1], at: [x + (along === "z" ? side : 0), top / 2, z + (along === "x" ? side : 0)], material: MAT.slate, edges: true });
-    box(g, { size: [along === "z" ? DECK.wide : 1.2, 0.8, along === "x" ? DECK.wide : 1.2], at: [x, s.y - 0.9, z], material: MAT.slate, edges: true });
+      box(g, { size: [1, top, 1], at: [x + (along === "z" ? side : 0), top / 2, z + (along === "x" ? side : 0)], material: MATERIALS.secondary, edges: true });
+    box(g, { size: [along === "z" ? DECK.wide : 1.2, 0.8, along === "x" ? DECK.wide : 1.2], at: [x, s.y - 0.9, z], material: MATERIALS.secondary, edges: true });
   }
   // The hypertube in the middle of the top deck, with its supports, and the power line at one side.
   const y = top + DECK.tube,
@@ -2243,15 +2250,22 @@ function resourceLineShape(s: ResourceLine, on: boolean) {
       box(g, {
         size: along === "x" ? size : [size[2], size[1], size[0]],
         at: [x + (along === "z" ? side : 0), height, z + (along === "x" ? side : 0)],
-        material: MAT.slate,
+        material: MATERIALS.secondary,
         edges: true,
       });
     for (const side of [0.5 - half, half - 0.5]) beam([0.6, DECK.tube - 1.7, 0.6], [side, top + 0.5 + (DECK.tube - 1.7) / 2]);
     beam([0.6, 0.4, DECK.wide], [0, y - 1.2]);
   }
-  for (const at of poles) powerPole(g, { at, height: 6 });
-  hypertube(g, { points: [], path: tubeAlong(s.path, y) });
-  poles.slice(1).forEach(([x, h, z], i) => powerLine(g, { from: [poles[i][0], poles[i][1] + 6, poles[i][2]], to: [x, h + 6, z] }));
+  const tops = poles.map((at) => {
+    const pole = new Building("PowerPoleMk1", { at });
+    pole.draw(model, { group: g });
+    return pole.tip;
+  });
+  new Hypertube(
+    s.path.map(([x, z]): Vec3 => [x, y, z]),
+    { radius: 4 },
+  ).draw(model, { group: g });
+  tops.slice(1).forEach((to, i) => new PowerLine(tops[i], to).draw(model, { group: g }));
   // Also the many rings of the tube are one part then, because each part that three.js draws takes time.
   merge(g);
   return g;
@@ -2274,24 +2288,6 @@ function pointsAlong(path: Vec2[], apart: number): ResourceLine["legs"] {
     });
   });
 }
-/** The middle of the hypertube, with round corners. */
-function tubeAlong(path: Vec2[], y: number): THREE.CurvePath<THREE.Vector3> {
-  const curve = new THREE.CurvePath<THREE.Vector3>(),
-    points = path.map(([x, z]) => new THREE.Vector3(x, y, z));
-  let last = points[0];
-  points.slice(1).forEach((p, i) => {
-    const next = points[i + 2],
-      bend = next ? Math.min(4, p.distanceTo(points[i]) / 2, p.distanceTo(next) / 2) : 0,
-      end = p.clone().lerp(points[i], bend / p.distanceTo(points[i]));
-    curve.add(new THREE.LineCurve3(last, end));
-    last = end;
-    if (next) {
-      last = p.clone().lerp(next, bend / p.distanceTo(next));
-      curve.add(new THREE.QuadraticBezierCurve3(end, p, last));
-    }
-  });
-  return curve;
-}
 const percent = (v: number) => (Math.abs(v - 1) < 5e-4 ? "100%" : `${+(v * 100).toFixed(1)}%`);
 
 /** What gives the views their size, without the details. While it is the same, they keep their zoom. */
@@ -2299,7 +2295,7 @@ function viewFrame() {
   const { views, side } = $("stage").dataset;
   return [innerWidth, innerHeight, views, side, $("divide").parentElement!.style.getPropertyValue("--share")].join();
 }
-const viewer = createViewer($("view"), { controls: $("controls"), onPress: press, wheel: "always", frame: viewFrame });
+const viewer = new Viewer($("view"), { controls: $("controls"), onPress: press, wheel: "always", frame: viewFrame });
 // The graph beside the model has the names. In a small view, they would cover the model.
 $("view").classList.add("bare");
 // The viewer listens there too, and comes first.
@@ -2323,7 +2319,7 @@ function showModel() {
   sign = 0;
   $("working").hidden = true;
   const now = JSON.stringify([
-    plan.places.map((p) => ({ ...p, node: 0, limit: 0, goal: 0 })),
+    plan.places.map((p) => ({ ...p, node: 0, limit: 0, output: 0 })),
     plan.links,
     plan.outposts?.map((o) => ({ ...o, node: 0 })),
     result.copies,
@@ -2333,19 +2329,23 @@ function showModel() {
   if (now === shown && shownTab === tabs.id()) return;
   shown = now;
   shownTab = tabs.id();
-  viewer.show({
-    key: `plan ${tabs.id()} ${open ?? ""} ${inside ?? ""}`,
-    label: inside ? `3D model of ${sourceOf(byId(inside)).name}` : `3D model of ${outpostOf(plan, open)?.name ?? tabs.name()}, ${countText(placesIn(plan, open))}`,
-    build,
-    camera() {
-      const piece = inside && sourceOf(byId(inside)).piece,
-        b = piece ? new THREE.Box3(new THREE.Vector3(...piece.min), new THREE.Vector3(...piece.max)) : all(),
-        size = b.getSize(new THREE.Vector3());
-      return { az: -2.85, el: 0.8, dist: Math.max(piece ? 45 : 70, Math.hypot(size.x, size.z) * 1.5), cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2 };
+  const name = inside ? sourceOf(byId(inside)).name : (outpostOf(plan, open)?.name ?? tabs.name()),
+    piece = inside && sourceOf(byId(inside)).piece,
+    { min, max } = piece ? new THREE.Box3(new THREE.Vector3(...piece.space.min), new THREE.Vector3(...piece.space.max)) : all();
+  viewer.show(
+    { name, draw: build },
+    {
+      key: `plan ${tabs.id()} ${open ?? ""} ${inside ?? ""}`,
+      label: `3D model of ${name}${inside ? "" : `, ${countText(placesIn(plan, open))}`}`,
+      camera: {
+        azimuth: -2.85,
+        elevation: 0.8,
+        distance: Math.max(piece ? 45 : 70, Math.hypot(max.x - min.x, max.z - min.z) * 1.5),
+        target: [(min.x + max.x) / 2, 6, (min.z + max.z) / 2],
+      },
+      focus: chosenBox,
     },
-    height: () => 6,
-    focus: chosenBox,
-  });
+  );
 }
 /** The space that the chosen things take in the 3D view. */
 function chosenBox() {
@@ -2497,13 +2497,13 @@ const madeIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id
   /** The power that some places need. With generators, what those make comes first: "+2,000 - 265.8 MW". */
   powerText = (places: Place[]) => {
     const [made, needed] = [madeIn(places), powerIn(places)];
-    if (!made) return `${number(needed)} MW`;
-    return `+${number(made)}${needed ? ` - ${number(needed)}` : ""} MW`;
+    if (!made) return `${numberFormat(needed)} MW`;
+    return `+${numberFormat(made)}${needed ? ` - ${numberFormat(needed)}` : ""} MW`;
   },
   powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].power, 0),
   counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
   /** One that is not in a blueprint: a machine, a miner, a pump, a sink or a splitter. */
-  isSingle = (p: Place) => !!recipeOf(p.source) || !!mineOf(p.source) || p.source === SINK || takesParts(p.source);
+  isSingle = (p: Place) => !!machineOf(p.source) || !!mineOf(p.source) || p.source === SINK || takesParts(p.source);
 
 // ---- The graph ----
 /** The rates of the input and the output are those of the open outpost. */
@@ -2553,9 +2553,9 @@ function smartOutputs(p: Place): Side[] {
       rule = p.rules?.[side],
       own = bundles.filter((b) => b.from === p.id && b.port === port);
     return {
-      item: rule && !isGeneral(rule) ? rule : "",
+      item: isGeneral(rule) ? undefined : rule,
       name: ruleName(rule ?? "any"),
-      rate: [name, ...(own.length ? [`${number(own.reduce((sum, b) => sum + flowOf(b), 0))}/min`] : [])].join(" · "),
+      rate: [name, ...(own.length ? [`${numberFormat(own.reduce((sum, b) => sum + flowOf(b), 0))}/min`] : [])].join(" · "),
       fluid: false,
       joined: own.length > 0 || !!plan.belts?.some((l) => l.from === p.id && l.fromPort === port),
       port,
@@ -2564,7 +2564,7 @@ function smartOutputs(p: Place): Side[] {
   });
 }
 /** What the items on one belt are called together. */
-const together = (items: string[]) => (items.length > 1 ? counted(items.length, "item") : items.length ? itemName(items[0]) : ANY.name);
+const together = (items: Item[]) => (items.length > 1 ? counted(items.length, "item") : items.length ? items[0].name : ANY.name);
 /** The three inputs of a Priority Merger, from left to right, each with its priority. */
 function priorityInputs(p: Place): Side[] {
   return INPUTS.map(({ side, name }) => {
@@ -2573,7 +2573,7 @@ function priorityInputs(p: Place): Side[] {
       items = [...new Set(own.map((b) => b.item))],
       level = LEVELS[p.priorities?.[side] ?? 0];
     return {
-      item: items.length === 1 ? items[0] : "",
+      item: items.length === 1 ? items[0] : undefined,
       name: together(items),
       // Its connection says the rate, because the card has no room for more.
       rate: `${name} · ${level}`,
@@ -2627,18 +2627,18 @@ function addGates(side: (id: string, out: boolean) => Side[], fixed?: boolean) {
 /** The machines in the open blueprint, and the connections between them. */
 function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeof openBlueprint>>) {
   bundles = bundlesAt(own, INSIDE);
-  const side = (id: string, out: boolean, net: Record<string, number>): Side[] =>
-      Object.keys(net)
-        .filter((i) => (out ? net[i] > 0 : net[i] <= 0))
+  const side = (id: string, out: boolean, net: ReadonlyMap<Item, number>): Side[] =>
+      [...net.keys()]
+        .filter((i) => (out ? net.get(i)! > 0 : net.get(i)! <= 0))
         .map((item) => ({
           item,
-          name: itemName(item),
-          rate: rateText(item, Math.abs(net[item]) * speed),
-          fluid: isFluid(item),
+          name: item.name,
+          rate: item.rateText(Math.abs(net.get(item)!) * speed),
+          fluid: item.isFluid,
           joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
         })),
     /** The power in short, if there is some. */
-    power = (needs: number, makes: number) => (makes ? [`makes ${number(makes * speed)} MW`] : needs ? [`${number(needs)} MW`] : []);
+    power = (needs: number, makes: number) => (makes ? [`makes ${numberFormat(makes * speed)} MW`] : needs ? [`${numberFormat(needs)} MW`] : []);
   cards = cardsAt(own, INSIDE).map((c): Card => {
     const { net, name, speed: at, needs, makes } = parts.get(c.id)!,
       [inputs, outputs] = [side(c.id, false, net), side(c.id, true, net)];
@@ -2650,7 +2650,7 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
       fixed: true,
       title: name,
       h: rowsHeight(inputs.length, outputs.length),
-      count: [...(at === undefined ? [] : [clockText(at * speed)]), ...power(at === undefined ? needs : powerAt(needs, speed), makes)].join(", ") || "No recipe",
+      count: [...(at === undefined ? [] : [percent(at * speed)]), ...power(at === undefined ? needs : needs * Machine.powerFactor(speed), makes)].join(", ") || "No recipe",
       inputs,
       outputs,
     };
@@ -2658,8 +2658,8 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
   const { net } = s.piece;
   addGates((id, out) => {
     // What comes in is on the right side of its card, thus it is an output there.
-    const items = Object.entries(net).filter(([i, v]) => v < 0 === out && bundles.some((b) => b.item === i && b[out ? "from" : "to"] === id));
-    return side(id, out, Object.fromEntries(items.map(([i, v]) => [i, -v])));
+    const items = [...net].filter(([i, v]) => v < 0 === out && bundles.some((b) => b.item === i && b[out ? "from" : "to"] === id));
+    return side(id, out, new ItemMap(items.map(([i, v]) => [i, -v])));
   }, true);
   orderRows(cards, bundles);
   // The cards have all rates. How the machines share a belt is not known for each pair of them.
@@ -2672,12 +2672,12 @@ function pressPart(id?: string) {
   show();
 }
 /** The row of a card for an item that it does not have yet. */
-const ANY: Side = { item: "", name: "Any item", rate: "", fluid: false, joined: false };
+const ANY: Side = { name: "Any item", rate: "", fluid: false, joined: false };
 /** The rows of an outpost for its inputs that are for no item yet. Each one says where it goes. */
-const anyRows = (level: string | undefined, joined: (key: string) => boolean): Side[] =>
+const anyRows = (level: string | undefined, joined: (item: Item) => boolean): Side[] =>
   [...anyInputs(plan, level)].map(([port, to]) => ({
     ...ANY,
-    port,
+    port: port.key,
     rate: [...new Set(to.map((p) => sourceOf(p).name))].join(", "),
     joined: joined(port),
   }));
@@ -2685,21 +2685,21 @@ function showGraph() {
   const one = openBlueprint();
   if (one) return showInside(one);
   bundles = bundlesAt(plan, open);
-  const side = (id: string, out: boolean, all: Iterable<[item: string, rate: number]>): Side[] => {
+  const side = (id: string, out: boolean, all: Iterable<[item: Item, rate: number]>): Side[] => {
       return [...all].map(([item, rate]) => ({
         item,
-        name: itemName(item),
-        rate: rateText(item, rate),
-        fluid: isFluid(item),
-        free: item === POWER,
+        name: item.name,
+        rate: item.rateText(rate),
+        fluid: item.isFluid,
+        free: item === Item.power,
         joined: bundles.some((l) => l.item === item && l[out ? "from" : "to"] === id),
       }));
     },
     /** The rows of an outpost, with the rates that the person set for them. */
     withRates = (id: string, out: boolean, rows: Side[]) =>
       rows.map((q): Side => {
-        const rate = outpostOf(plan, id)!.rates?.[out ? "out" : "in"]?.[q.item];
-        if (rate === undefined) return q;
+        const rate = q.item && outpostOf(plan, id)!.rates?.[out ? "out" : "in"]?.get(q.item);
+        if (!q.item || rate === undefined) return q;
         const o = outpostOf(plan, id)!,
           key: Key = `${out ? "out" : "in"} ${q.item}`,
           now = tradeOf(plan, sources, result, id)[out ? "out" : "in"].get(q.item) ?? 0,
@@ -2709,8 +2709,8 @@ function showGraph() {
         return {
           ...q,
           held: low ? heldRate(low) : unmetAt(id, key),
-          set: full || mark + rateText(q.item, rate),
-          rate: full ? mark + q.rate : number(now),
+          set: full || mark + q.item.rateText(rate),
+          rate: full ? mark + q.rate : numberFormat(now),
         };
       }),
     problems = (ids: string[]) =>
@@ -2721,7 +2721,7 @@ function showGraph() {
     /** What a limit is too low for. */
     heldText = (id: string, output: boolean) =>
       result.short
-        .flatMap((q) => q.by.filter((b) => b.id === id && (b.rate !== undefined) === output).map((b) => `${sourceOf(byId(q.id)).name} needs ${number(b.rate ?? b.copies)}.`))
+        .flatMap((q) => q.by.filter((b) => b.id === id && (b.rate !== undefined) === output).map((b) => `${sourceOf(byId(q.id)).name} needs ${numberFormat(b.rate ?? b.copies)}.`))
         .join(" ");
   cards = cardsAt(plan, open).map((c): Card => {
     const at = { id: c.id, x: c.node![0], y: c.node![1] };
@@ -2743,7 +2743,7 @@ function showGraph() {
             c.id,
             (key) =>
               bundles.some((b) => b.item === key && b.to === c.id) ||
-              !!plan.belts?.some((l) => byId(l.to).gets?.[key] && shownAs(plan, l.to, open) === c.id && shownAs(plan, l.from, open) !== c.id),
+              !!plan.belts?.some((l) => byId(l.to).gets?.get(key) && shownAs(plan, l.to, open) === c.id && shownAs(plan, l.from, open) !== c.id),
           ),
         ],
         // What it does not take yet gets a new input.
@@ -2764,9 +2764,7 @@ function showGraph() {
           out,
           s.missing
             ? knownItems(s.piece, out).map((item) => [item, 0])
-            : Object.entries(tradeIn(s.piece))
-                .filter(([, v]) => v > 0 === out)
-                .map(([item, v]) => [item, Math.abs(v) * (result.runs[c.id] ?? 0)]),
+            : [...tradeIn(s.piece)].filter(([, v]) => v > 0 === out).map(([item, v]) => [item, Math.abs(v) * (result.runs[c.id] ?? 0)]),
         ).map((q) => (s.missing ? { ...q, rate: "" } : q));
     if (isSink(s))
       return {
@@ -2791,8 +2789,9 @@ function showGraph() {
                 .map((q) => {
                   // It has a row for each item of its phase, also before that comes.
                   if (isElevator(c.source) && !q.joined) return { ...q, rate: "" };
+                  if (!q.item) return q;
                   if (handed(c.id, q.item) > 0.001) return { ...q, rate: "By hand" };
-                  const rate = c.asks?.[q.item];
+                  const rate = c.asks?.get(q.item);
                   if (rate === undefined || standby) return q;
                   const now = sunk(c.id, q.item),
                     sign = signOf(c, `asks ${q.item}`),
@@ -2800,8 +2799,8 @@ function showGraph() {
                     full = showsOne(isMet(now, rate, sign), mark);
                   return {
                     ...q,
-                    set: full || mark + rateText(q.item, rate),
-                    rate: full ? mark + q.rate : number(now),
+                    set: full || mark + q.item.rateText(rate),
+                    rate: full ? mark + q.rate : numberFormat(now),
                     ...(now < rate * 0.9995 && sign !== "<" && { held: `Only ${q.rate} is possible.` }),
                   };
                 })
@@ -2827,24 +2826,24 @@ function showGraph() {
                 ).map((q) => (q.joined ? q : { ...q, rate: "" }))
               : [{ ...ANY, joined: !!plan.belts?.some((l) => l.from === c.id) }],
         accepts: (item) => sinksIt(s, item),
-        ...(passesOn(c.source) && { gives: (item) => !isFluid(item) && (c.source !== SMART || !!outputFor(c, item)) }),
+        ...(passesOn(c.source) && { gives: (item) => !item.isFluid && (c.source !== SMART || !!outputFor(c, item)) }),
       };
     return {
       ...at,
-      kind: recipeOf(c.source) || mineOf(c.source) ? "machine" : "blueprint",
+      kind: machineOf(c.source) || mineOf(c.source) ? "machine" : "blueprint",
       title: s.name,
       missing: s.missing,
       h: cardHeight(plan, sources, result, c.id),
       standby,
       locked,
       ...(efficiency !== undefined && !byOutput && !standby && { efficiency: { text: percent(efficiency) + (c.built ? "" : " efficiency"), why } }),
-      count: s.missing ? "Needs its file" : standby ? "Standby" : copies ? `${countMet && !locked ? markFor(c, "limit") : ""}${number(copies)} ×` : "Not used",
+      count: s.missing ? "Needs its file" : standby ? "Standby" : copies ? `${countMet && !locked ? markFor(c, "limit") : ""}${numberFormat(copies)} ×` : "Not used",
       speed:
         copies && !s.missing ? (c.clock !== undefined && clockMet && !locked && markFor(c, "clock") ? markFor(c, "clock") + percent(speed) : `at ${percent(speed)}`) : undefined,
       // A clock speed is only the highest one. If less is enough, the card shows both.
-      built: !copies || !c.built ? undefined : isBuilt(c) ? "✓" : `${number(c.built)} built`,
+      built: !copies || !c.built ? undefined : isBuilt(c) ? "✓" : `${numberFormat(c.built)} built`,
       set: {
-        count: c.limit !== undefined && isOwn(c, "limit") && (countMet || withMark(c, "limit", number(c.limit))),
+        count: c.limit !== undefined && isOwn(c, "limit") && (countMet || withMark(c, "limit", numberFormat(c.limit))),
         speed: c.clock !== undefined && isOwn(c, "clock") && (clockMet || markFor(c, "clock") + percent(c.clock)),
       },
       held: standby ? undefined : heldText(c.id, false),
@@ -2852,35 +2851,35 @@ function showGraph() {
       inputs: net(false),
       outputs: net(true).map((o) => {
         const all = outputRun(c, s);
-        if (!all || standby || o.item !== c.goal!.item) return o;
+        if (!all || standby || o.item !== c.output!.item) return o;
         // The output is the most that it makes, thus the card shows both numbers if it makes less.
         const run = result.runs[c.id] ?? 0,
-          mark = markFor(c, "goal"),
-          full = showsOne(isMet(run, all, usualOr(c, "goal")), mark);
+          mark = markFor(c, "output"),
+          full = showsOne(isMet(run, all, usualOr(c, "output")), mark);
         return {
           ...o,
-          held: heldText(c.id, true) || unmetAt(c.id, "goal"),
-          set: full || mark + rateText(o.item, c.goal!.rate),
-          rate: full ? mark + o.rate : number(run * rateOf(s, o.item)),
+          held: heldText(c.id, true) || unmetAt(c.id, "output"),
+          set: full || mark + o.item.rateText(c.output!.rate),
+          rate: full ? mark + o.rate : numberFormat(run * rateOf(s, o.item)),
         };
       }),
     };
   });
   // Inside an outpost: what comes from the rest of the factory, and what goes there.
   addGates((id, out) => {
-    const rates = new Map<string, number>();
+    const rates = new ItemMap();
     for (const b of bundles) if ((out ? b.from : b.to) === id && !isAny(b.item)) rates.set(b.item, (rates.get(b.item) ?? 0) + flowOf(b));
     if (!open) return side(id, out, rates);
     // What comes here, but nothing takes it yet.
     if (out)
       for (const p of bringersTo(plan, open))
-        for (const [item, ids] of Object.entries(p.brings!)) if (ids.includes(open)) rates.set(item, (rates.get(item) ?? 0) + (result.spare[p.id]?.[item] ?? 0));
+        for (const [item, ids] of p.brings!) if (ids.includes(open)) rates.set(item, (rates.get(item) ?? 0) + (result.spare[p.id]?.get(item) ?? 0));
     return [...withRates(open, !out, side(id, out, rates)), ...(out ? anyRows(open, () => true) : [])];
   });
   const around = goesAround(plan, sources);
   const lines = bundles.map((b): Wire => {
     // An input that is for no item yet. At an outpost in this one, it has a row of its own too.
-    if (isAny(b.item)) return { id: b.id, from: b.from, to: b.to, item: "", text: "", idle: true, port: b.item, ...(byId(b.to) ? {} : { toPort: b.item }) };
+    if (isAny(b.item)) return { id: b.id, from: b.from, to: b.to, text: "", idle: true, port: b.item.key, ...(byId(b.to) ? {} : { toPort: b.item.key }) };
     const v = flowOf(b),
       // The cards say the rate, unless more than one connection shares it.
       shared = bundles.some(
@@ -2895,7 +2894,7 @@ function showGraph() {
       from: b.from,
       to: b.to,
       item: b.item,
-      text: shared || b.toPort || b.links.some((l) => around.has(l.id)) ? number(v) : "",
+      text: shared || b.toPort || b.links.some((l) => around.has(l.id)) ? numberFormat(v) : "",
       idle: v < 0.001,
       port: b.port,
       toPort: b.toPort,
@@ -2909,12 +2908,11 @@ function showGraph() {
       id: ALL + l.id,
       from,
       to,
-      item: "",
       text: "",
       idle: true,
       ...(byId(l.from).source === SMART && from === l.from && { port: l.fromPort }),
       ...(byId(l.to).source === PRIORITY && to === l.to && { toPort: l.toPort }),
-      ...(to !== l.to && { toPort: Object.keys(byId(l.to).gets ?? {}).find((key) => isAny(key) && intoOf(plan, byId(l.to), key).some((o) => o.id === to)) }),
+      ...(to !== l.to && { toPort: [...(byId(l.to).gets?.keys() ?? [])].find((key) => isAny(key) && intoOf(plan, byId(l.to), key).some((o) => o.id === to))?.key }),
     });
   }
   orderRows(cards, lines);
@@ -3058,7 +3056,10 @@ function wayBelow(ray: THREE.Ray): { way: string[]; onTop: boolean } | undefined
   for (const { path, links } of linesBetween(own)) look(path, links);
   for (const { p, s } of bodies(placesIn(plan, open))) {
     if (!isSink(s)) continue;
-    const { ports, max } = s.piece,
+    const {
+        ports,
+        space: { max },
+      } = s.piece,
       joint = isJunction(p.source),
       // Its belts are 4 m long, and the building is between them. Those of a merger or a splitter are at all sides.
       long = joint ? 2 : 4,
@@ -3198,7 +3199,7 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
         spot = undefined;
         if (!(dx || dz)) return;
         change(() => {
-          for (const q of all) ((q.x += dx), (q.z += dz));
+          for (const q of all) q.at = [q.at[0] + dx, q.at[1], q.at[2] + dz];
           keepPlaces(plan);
         });
       },
@@ -3220,7 +3221,7 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
   const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -at!.y),
     to = new THREE.Vector3(),
     base = bottomOf(p),
-    was = { x: p.x, z: p.z },
+    [x, , z] = p.at,
     next = { ...base },
     // A container and the depot on it move together.
     moved3D = plan.places.filter((q) => bottomOf(q) === base).map((q) => groups.get(q.id)!);
@@ -3228,16 +3229,16 @@ function press(e: PointerEvent, ray: THREE.Ray): boolean {
     e,
     (q) => {
       if (!viewer.ray(q.clientX, q.clientY).intersectPlane(plane, to)) return;
-      Object.assign(next, { x: was.x + to.x - at!.x, z: was.z + to.z - at!.z });
+      next.at = [x + to.x - at!.x, base.at[1], z + to.z - at!.z];
       snap(next, sourceOf(base));
-      for (const g of moved3D) g.position.set(next.x, g.position.y, next.z);
+      for (const g of moved3D) g.position.set(next.at[0], g.position.y, next.at[2]);
       viewer.refresh();
     },
     (_, moved) => {
       if (!moved) return click();
       spot = undefined;
       change(() => {
-        Object.assign(base, { x: next.x, z: next.z });
+        base.at = next.at;
         keepPlaces(plan);
       });
     },
@@ -3256,8 +3257,8 @@ function dropPort(id: string, port: Port, q: PointerEvent) {
     it = below(ray),
     p = byId(id),
     net = sourceOf(p).piece.net,
-    items = (port.out ? itemsFrom(plan, sources, p) : Object.keys(net).filter((i) => net[i] < 0)).filter(
-      (i) => port.pipe === isFluid(i) && (!port.items.length || port.items.includes(i)),
+    items = (port.out ? itemsFrom(plan, sources, p) : [...net.keys()].filter((i) => net.get(i)! < 0)).filter(
+      (i) => port.pipe === i.isFluid && (!port.items.length || port.items.includes(i)),
     );
   if (it && "ball" in it && it.ball!.place !== id) return fits(byId(it.ball!.place), it.ball!.port).length ? pressPort(it.ball!.place, it.ball!.port) : stopJoining();
   const other = it && "place" in it && it.place !== p ? it.place : undefined;
@@ -3272,9 +3273,9 @@ function dropPort(id: string, port: Port, q: PointerEvent) {
   }
   const any = !items.length && isSink(sourceOf(p));
   if (it || (!items.length && !any)) return stopJoining();
-  const at = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -p.y), new THREE.Vector3());
+  const at = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -p.at[1]), new THREE.Vector3());
   askFor(
-    (any ? [""] : items).map((item) => ({ id, item, out: port.out })),
+    (any ? [undefined] : items).map((item) => ({ id, item, out: port.out })),
     [q.clientX, q.clientY],
     { port, ground: at ? [at.x, at.z] : undefined },
     stopJoining,
@@ -3333,10 +3334,10 @@ const wrongNumber = (v: number, { min = 0, max, whole }: NumberOptions) =>
     ? "This must be a number."
     : v < min || v > (max ?? Infinity)
       ? max === undefined
-        ? `This must be ${number(min)} or more.`
+        ? `This must be ${numberFormat(min)} or more.`
         : min === max
-          ? `This can only be ${number(min)}.`
-          : `This must be from ${number(min)} to ${number(max)}.`
+          ? `This can only be ${numberFormat(min)}.`
+          : `This must be from ${numberFormat(min)} to ${numberFormat(max)}.`
       : whole && v % 1
         ? "This must be a whole number."
         : undefined;
@@ -3389,7 +3390,7 @@ function whereSelect(ids: string[], now: string | undefined) {
 const chosenBundles = () => bundles.filter((b) => wires.includes(b.id)),
   itemsText = (list: Bundle[]) => {
     const items = new Set(list.map((b) => b.item));
-    return items.size > 1 ? counted(items.size, "item") : itemName(list[0].item);
+    return items.size > 1 ? counted(items.size, "item") : list[0].item.name;
   };
 /** One connection, or all that share a belt: what it carries, how it goes, and what to build. */
 function wayDetails(): Node[] {
@@ -3409,7 +3410,7 @@ function wayDetails(): Node[] {
       ),
     ];
   }
-  const pipe = isFluid(b.item),
+  const pipe = b.item.isFluid,
     links = list.flatMap((q) => q.links),
     now = links.length && links.every((l) => l.way === links[0].way) ? (links[0].way ?? "") : "",
     title = (id: string) => cards.find((c) => c.id === id)?.title ?? "",
@@ -3433,14 +3434,7 @@ function wayDetails(): Node[] {
     linesUsed = [...new Set(all.flatMap((w) => w.resourceLine ?? []))],
     parts: Node[] = [
       el("h2", {}, itemsText(list)),
-      el(
-        "p",
-        { className: "soft" },
-        rateText(
-          b.item,
-          list.reduce((sum, q) => sum + flowOf(q), 0),
-        ),
-      ),
+      el("p", { className: "soft" }, b.item.rateText(list.reduce((sum, q) => sum + flowOf(q), 0))),
       ...(list.length > 1
         ? [
             el("h3", {}, pipe ? "On this pipe" : "On this belt"),
@@ -3454,14 +3448,14 @@ function wayDetails(): Node[] {
                   el(
                     "span",
                     { className: "stored" },
-                    itemName(q.item),
+                    q.item.name,
                     el(
                       "small",
                       {},
                       button(`${title(q.from)} to ${title(q.to)}`, () => pressOn([], [q.id])),
                     ),
                   ),
-                  el("span", {}, rateText(q.item, flowOf(q))),
+                  el("span", {}, q.item.rateText(flowOf(q))),
                 ),
               ),
             ),
@@ -3481,8 +3475,8 @@ function wayDetails(): Node[] {
         "p",
         { className: "soft" },
         meet.pipe
-          ? `Join the pipes with Pipeline Junctions. The ${itemName(b.item)} that goes first comes in at the bottom, and the other pipe comes in from ${ABOVE} m above. The game fills from the lowest pipe first. The upper pipe needs enough head lift for that height.`
-          : `Join the belts with a Priority Merger. Set the input of the ${itemName(b.item)} that goes first to high, and the others to low.`,
+          ? `Join the pipes with Pipeline Junctions. The ${b.item.name} that goes first comes in at the bottom, and the other pipe comes in from ${ABOVE} m above. The game fills from the lowest pipe first. The upper pipe needs enough head lift for that height.`
+          : `Join the belts with a Priority Merger. Set the input of the ${b.item.name} that goes first to high, and the others to low.`,
       ),
     );
   }
@@ -3588,7 +3582,7 @@ function mineFields(p: Place, m: Mine): Node[] {
       return select;
     },
     out: Node[] = [];
-  if (inWells(m.item) && m.item !== "Desc_NitrogenGas")
+  if (inWells(m.item) && m.item.key !== "Desc_NitrogenGas")
     out.push(
       field(
         "From",
@@ -3638,27 +3632,27 @@ function mineFields(p: Place, m: Mine): Node[] {
   return out;
 }
 /** The recipe of a machine. The connections stay for the items that the new recipe has too. */
-function recipeField(p: Place, recipe: string) {
-  const { recipes } = MACHINES.find((m) => m.machine === RECIPES[recipe].machine)!,
+function recipeField(p: Place, now: Machine) {
+  const { choices } = MACHINES.find((m) => m.type === now.type)!,
     select = el(
       "select",
       {
         id: "recipe",
         onchange: () =>
           change(() => {
-            const s = machine(machineKey(select.value))!,
+            const s = machine(select.value)!,
               has = (id: string) => s.piece.ports.some((q) => q.id === id);
             p.source = s.key;
             plan.links = plan.links.filter((l) => (l.from !== p.id || has(l.fromPort)) && (l.to !== p.id || has(l.toPort)));
-            if (p.goal && !(rateOf(s, p.goal.item) > 0)) delete p.goal;
+            if (p.output && !(rateOf(s, p.output.item) > 0)) delete p.output;
           }),
       },
-      ...recipes.map((r) => el("option", { value: r, selected: r === recipe }, RECIPES[r].name)),
+      ...choices.map((m) => el("option", { value: machineKey(m), selected: m === now }, recipeName(m))),
     );
-  return field(isGenerator(RECIPES[recipe].machine) ? "Fuel" : "Recipe", select, true);
+  return field(now instanceof Generator ? "Fuel" : "Recipe", select, true);
 }
 /** What the generators of a blueprint burn. The game does not save it in the file. The connections stay for the items that the new fuel needs too. */
-function fuelField(p: Place, fuels: string[]) {
+function fuelField(p: Place, fuels: Item[]) {
   const s = sourceOf(p),
     select = el(
       "select",
@@ -3666,27 +3660,27 @@ function fuelField(p: Place, fuels: string[]) {
         id: "fuel",
         onchange: () =>
           change(() => {
-            const to = withFuel(s, select.value);
+            const to = withFuel(s, Item.of(select.value));
             if (!to) return;
             p.source = to.key;
-            plan.links = plan.links.filter((l) => (l.from !== p.id || to.piece.net[l.item] > 0) && (l.to !== p.id || to.piece.net[l.item] < 0));
-            if (p.goal && !(rateOf(to, p.goal.item) > 0)) delete p.goal;
+            plan.links = plan.links.filter((l) => (l.from !== p.id || to.piece.net.get(l.item)! > 0) && (l.to !== p.id || to.piece.net.get(l.item)! < 0));
+            if (p.output && !(rateOf(to, p.output.item) > 0)) delete p.output;
           }),
       },
-      ...fuels.map((i) => el("option", { value: i, selected: i === (fuelIn(p.source) ?? fuels[0]) }, itemName(i))),
+      ...fuels.map((i) => el("option", { value: i.key, selected: i === (fuelIn(p.source) ?? fuels[0]) }, i.name)),
     );
   return field("Fuel", select, true);
 }
 /** If a place makes all of the output that the person set. */
 const makesAll = (p: Place) => (result.runs[p.id] ?? 0) > (outputRun(p, sourceOf(p)) ?? Infinity) * 0.9995;
 /** The part of a set output that a place could make, but nothing takes it. A sink can take it. */
-function notMade(p: Place, item: string): number {
-  if (isOnStandby(plan, p) || ownSign(p, "goal") === "<") return 0;
+function notMade(p: Place, item: Item): number {
+  if (isOnStandby(plan, p) || ownSign(p, "output") === "<") return 0;
   const why = sizedBy(p),
     { speed } = result.copies[p.id];
-  if (p.goal?.item !== item || !outputRun(p, sourceOf(p)) || makesAll(p) || (p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995)) return 0;
+  if (p.output?.item !== item || !outputRun(p, sourceOf(p)) || makesAll(p) || (p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995)) return 0;
   // What comes before it can hold it back too.
-  return why && comesAfter(plan, why.id, p.id) ? 0 : p.goal.rate - rateOf(sourceOf(p), item) * (result.runs[p.id] ?? 0);
+  return why && comesAfter(plan, why.id, p.id) ? 0 : p.output.rate - rateOf(sourceOf(p), item) * (result.runs[p.id] ?? 0);
 }
 /** The plan with only the connections between places that are not on standby. */
 const running = (): Plan => {
@@ -3697,7 +3691,7 @@ const running = (): Plan => {
 function sizedBy(p: Place): Place | undefined {
   // What is behind a standby needs nothing from here.
   const live = running();
-  const ends = plan.places.filter((q) => q.goal?.most && comesAfter(live, p.id, q.id)),
+  const ends = plan.places.filter((q) => q.output?.most && comesAfter(live, p.id, q.id)),
     grown = ends.map((q) => result.grown[q.id]).find((id) => id && id !== p.id);
   if (grown) return byId(grown);
   const held = plan.places.find((q) => {
@@ -3722,12 +3716,12 @@ function free(p: Place) {
   delete p.minutes;
   delete p.mix;
   delete p.signs;
-  if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: rateOf(sourceOf(p), p.goal.item), auto: true, most: true };
+  if (p.output && !p.output.auto) p.output = { item: p.output.item, rate: rateOf(sourceOf(p), p.output.item), auto: true, most: true };
 }
 /** The clock speed that a field without a number shows. */
 const speedOf = ({ id }: Place) => (result.copies[id].copies ? result.copies[id].speed : 1);
 /** Why a rate of an outpost is too low. */
-const heldRate = ({ item, now, need }: Result["tight"][number]) => (need === undefined ? `Only ${rateText(item, now)} is possible.` : `${rateText(item, need)} is needed.`);
+const heldRate = ({ item, now, need }: Result["tight"][number]) => (need === undefined ? `Only ${item.rateText(now)} is possible.` : `${item.rateText(need)} is needed.`);
 /** Why the plan can't keep to a number of a place or an outpost. */
 const unmetAt = (id: string, key: Key) => result.unmet.find((q) => q.id === id && q.key === key)?.text;
 /** A number that the person set, on a line of its own that says what it is for. */
@@ -3744,24 +3738,24 @@ function ratesAt(p: Place): Row[] {
   if (items.length < 2) return [];
   return items.flatMap((item) => {
     const now = sunk(p.id, item) || handed(p.id, item),
-      set = p.asks?.[item],
-      fill = p.fills?.[item];
+      set = p.asks?.get(item),
+      fill = p.fills?.get(item);
     if (!set && !fill) return [];
-    const texts = [...(set ? [withMark(p, `asks ${item}`, rateText(item, set))] : []), ...(fill ? [`${withMark(p, `fills ${item}`, rateText(item, fill))} to fill`] : [])],
+    const texts = [...(set ? [withMark(p, `asks ${item}`, item.rateText(set))] : []), ...(fill ? [`${withMark(p, `fills ${item}`, item.rateText(fill))} to fill`] : [])],
       // At most is never too little.
-      [asks, fills] = [signOf(p, `asks ${item}`) === "<" ? 0 : (set ?? 0), fillsOf(p)?.[item] ?? 0];
-    return [{ label: itemName(item), text: texts.join(", "), held: asks * 0.9995 > now || fills * 0.9995 > now - sentFrom(p.id, item) }];
+      [asks, fills] = [signOf(p, `asks ${item}`) === "<" ? 0 : (set ?? 0), fillsOf(p)?.get(item) ?? 0];
+    return [{ label: item.name, text: texts.join(", "), held: asks * 0.9995 > now || fills * 0.9995 > now - sentFrom(p.id, item) }];
   });
 }
 /** The shares of a custom mix, each with its source. */
 const sharesAt = (p: Place): Row[] =>
-  Object.values(p.mix ?? {}).flatMap((shares) =>
+  [...(p.mix?.values() ?? [])].flatMap((shares) =>
     Object.entries(shares).flatMap(([id, share]) => {
       const l = plan.links.find((q) => q.id === id);
       return l ? [{ label: shortNameOf(byId(l.from)), text: percent(share), held: false }] : [];
     }),
   );
-const gateKey = (g: { item: string; out: boolean }): Key => `${g.out ? "out" : "in"} ${g.item}`;
+const gateKey = (g: { item: Item; out: boolean }): Key => `${g.out ? "out" : "in"} ${g.item}`;
 /** The outputs, the counts, the clock speeds, the rates and the mixes that the person set, and the rates of some outposts. */
 function constraints(places: Place[], outposts: Outpost[]): Node[] {
   const { short, tight } = result,
@@ -3774,8 +3768,8 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       held: false,
       rows: [
         {
-          label: itemName(g.item),
-          text: withMark(outpostOf(plan, g.outpost)!, gateKey(g), rateText(g.item, g.rate)),
+          label: g.item.name,
+          text: withMark(outpostOf(plan, g.outpost)!, gateKey(g), g.item.rateText(g.rate)),
           held: tight.some((q) => q.id === g.id) || !!unmetAt(g.outpost, gateKey(g)),
         },
       ],
@@ -3786,21 +3780,21 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
     // Of what is locked, only the numbers of the person are constraints.
     const p = ownOf(built),
       held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)) || !!heldTime(p) || result.unmet.some((q) => q.id === p.id),
-      goal = p.goal && !p.goal.auto ? p.goal : undefined,
-      several = Object.values(tradeIn(sourceOf(p).piece)).filter((v) => v > 0).length > 1,
+      goal = p.output && !p.output.auto ? p.output : undefined,
+      several = [...tradeIn(sourceOf(p).piece).values()].filter((v) => v > 0).length > 1,
       rates = ratesAt(p),
-      rows = [...(goal && several ? [{ label: itemName(goal.item), text: withMark(p, "goal", rateText(goal.item, goal.rate)), held }] : []), ...rates, ...sharesAt(p)];
+      rows = [...(goal && several ? [{ label: goal.item.name, text: withMark(p, "output", goal.item.rateText(goal.rate)), held }] : []), ...rates, ...sharesAt(p)];
     const texts = [
-      ...(goal && !several ? [withMark(p, "goal", rateText(goal.item, goal.rate))] : []),
-      ...(p.limit !== undefined ? [withMark(p, "limit", `${number(p.limit)} ${copyWord(p, p.limit)}`)] : []),
+      ...(goal && !several ? [withMark(p, "output", goal.item.rateText(goal.rate))] : []),
+      ...(p.limit !== undefined ? [withMark(p, "limit", `${numberFormat(p.limit)} ${copyWord(p, p.limit)}`)] : []),
       ...(p.clock !== undefined ? [withMark(p, "clock", percent(p.clock))] : []),
       ...(rates.length
         ? []
         : [
-            ...Object.entries(p.asks ?? {}).map(([item, rate]) => withMark(p, `asks ${item}`, rateText(item, rate))),
-            ...Object.entries(p.fills ?? {}).map(([item, rate]) => `${withMark(p, `fills ${item}`, rateText(item, rate))} to fill`),
+            ...[...(p.asks ?? [])].map(([item, rate]) => withMark(p, `asks ${item}`, item.rateText(rate))),
+            ...[...(p.fills ?? [])].map(([item, rate]) => `${withMark(p, `fills ${item}`, item.rateText(rate))} to fill`),
           ]),
-      ...(p.points ? [withMark(p, "points", `${number(p.points)} points/min`)] : []),
+      ...(p.points ? [withMark(p, "points", `${numberFormat(p.points)} points/min`)] : []),
       ...(p.minutes ? [withMark(p, "minutes", timeText(p.minutes))] : []),
     ];
     if (!texts.length && !rows.length) return [];
@@ -3839,7 +3833,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
 }
 /** One clock speed for all that the person chose. */
 function sharedClock(places: Place[]): Node[] {
-  const some = places.filter((p) => !p.lock && Object.values(tradeIn(sourceOf(p).piece)).some((v) => v > 0));
+  const some = places.filter((p) => !p.lock && [...tradeIn(sourceOf(p).piece).values()].some((v) => v > 0));
   if (!some.length) return [];
   const top = Math.min(...some.map((p) => topSpeed(sourceOf(p), maxBelt(plan)))),
     same = <T>(f: (p: Place) => T) => (some.every((p) => f(p) === f(some[0])) ? f(some[0]) : undefined),
@@ -3864,7 +3858,7 @@ function sharedClock(places: Place[]): Node[] {
               {
                 min: 1,
                 max: +(top * 100).toFixed(2),
-                why: top < MOST_CLOCK ? "Faster than that, one of the machines, belts or pipes can't keep up." : undefined,
+                why: top < Machine.maxClock ? "Faster than that, one of the machines, belts or pipes can't keep up." : undefined,
                 props: {
                   placeholder: some.some((p) => p.clock !== undefined) || !speed ? "Different" : speed.replace("%", ""),
                   title: "The clock speed of all that you chose. Leave it empty to take what is needed, up to 100%.",
@@ -3949,7 +3943,7 @@ function rateFields(o: Outpost, out: boolean): Node[] {
   if (!list.length && !anys.length) return [];
   const fields = el("div", { className: "fields", id: `rates-${way}` });
   for (const [item, now] of list) {
-    const set = o.rates?.[way]?.[item],
+    const set = o.rates?.[way]?.get(item),
       put = (v?: number) => {
         if (out && v) for (const p of endsFor(plan, sources, result, o.id, item, true)) sendOut(plan, p, item, o.id);
         setRate(plan, o.id, item, out, v);
@@ -3957,24 +3951,24 @@ function rateFields(o: Outpost, out: boolean): Node[] {
       input = numberInput(`rate-${way}-${item}`, set, put, {
         check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
         props: {
-          placeholder: number(now),
+          placeholder: numberFormat(now),
           title: out ? "How much goes out. Leave it empty to send out what the others need, or what is left." : "How much comes in. Leave it empty to take what is needed.",
         },
       });
     const ends = outpostEnds(o, item, out);
     const key: Key = `${way} ${item}`,
       bad = unmetAt(o.id, key);
-    fields.append(field(itemName(item), signed(withUnit(input, unit(item).trim()), o, key, now, put), true), ends);
+    fields.append(field(item.name, signed(withUnit(input, item.unit.trim()), o, key, now, put), true), ends);
     if (set === undefined) continue;
     const low = result.tight.find((g) => g.outpost === o.id && g.item === item && g.out === out);
     if (low) showError(input, heldRate(low));
     else if (bad) showError(input, bad);
-    else if (now > set * 1.0005 && ownSign(o, key) === ">") input.closest("label")!.after(el("p", { className: "note all" }, `${rateText(item, now)} is needed.`));
-    else if (now < set * 0.9995) input.closest("label")!.after(el("p", { className: "note all" }, `Only ${rateText(item, now)} is needed.`));
+    else if (now > set * 1.0005 && ownSign(o, key) === ">") input.closest("label")!.after(el("p", { className: "note all" }, `${item.rateText(now)} is needed.`));
+    else if (now < set * 0.9995) input.closest("label")!.after(el("p", { className: "note all" }, `Only ${item.rateText(now)} is needed.`));
   }
   // These are for no item yet, thus they have no rate.
   const rows = anys.map(([port, to]) =>
-    el("div", { className: "items all" }, pair(ANY.name, [...new Set(to.map((p) => sourceOf(p).name))].join(", ")), connectButton({ id: o.id, item: "", out: false, port }, false)),
+    el("div", { className: "items all" }, pair(ANY.name, [...new Set(to.map((p) => sourceOf(p).name))].join(", ")), connectButton({ id: o.id, out: false, port: port.key }, false)),
   );
   return [el("h3", {}, out ? "Outputs" : "Inputs"), ...(list.length ? [fields] : []), ...rows];
 }
@@ -4055,8 +4049,8 @@ function connectButton(end: End, more: boolean) {
       askFor([end], [left, top], {});
     },
     {
-      id: `connect-${[...(isAny(end.port) ? [end.port!.replace(" ", "-")] : end.port ? [end.out ? sideOf(end.port) : inputOf(end.port)] : []), end.item].join("-")}`,
-      ariaLabel: `${more ? "Connect another to" : "Connect"} ${end.item ? itemName(end.item) : ANY.name}`,
+      id: `connect-${[...(anyOf(end.port) ? [end.port!.replace(" ", "-")] : end.port ? [end.out ? sideOf(end.port) : inputOf(end.port)] : []), end.item].join("-")}`,
+      ariaLabel: `${more ? "Connect another to" : "Connect"} ${end.item ? end.item.name : ANY.name}`,
       className: "quiet",
     },
   );
@@ -4088,7 +4082,7 @@ const ratesBelow = (ends: { show: Child; rate: string }[], ...more: Child[]) => 
 const endsBelow = (ends: { show: Child; rate: string; points?: string }[], ...more: Child[]) =>
   el("div", { className: "items all" }, ...ends.map((e) => pair(e.show, [...(ends.length > 1 ? [e.rate] : []), ...(e.points ? [e.points] : [])].join(", "))), ...more);
 /** What an input or an output of an outpost is connected to, and the button for one more. */
-function outpostEnds(o: Outpost, item: string, out: boolean) {
+function outpostEnds(o: Outpost, item: Item, out: boolean) {
   const all = bundlesAt(plan, o.in).filter((b) => b.item === item && (out ? b.from : b.to) === o.id);
   return endsBelow(
     all.map((b) => {
@@ -4102,13 +4096,13 @@ function outpostEnds(o: Outpost, item: string, out: boolean) {
           () => (outside ? enter(o.in) : goTo(id)),
           () => cut([b.id], o.in),
         );
-      return { show, rate: rateText(item, rate) };
+      return { show, rate: item.rateText(rate) };
     }),
     ...(out || !all.length ? [connectButton({ id: o.id, item, out }, all.length > 0)] : []),
   );
 }
 /** The input of an outpost that a place gets an item from, while nothing is connected to it outside. */
-const inputJoints = (p: Place, i: string) =>
+const inputJoints = (p: Place, i: Item) =>
   intoOf(plan, p, i)
     .slice(0, 1)
     .map((o) =>
@@ -4120,7 +4114,7 @@ const inputJoints = (p: Place, i: string) =>
       ),
     );
 /** What an item of a blueprint is connected to, the button for one more, and the button that sinks what is left. */
-function itemEnds(p: Place, i: string, out: boolean) {
+function itemEnds(p: Place, i: Item, out: boolean) {
   const links = plan.links.filter((l) => (out ? l.from : l.to) === p.id && l.item === i),
     connect = connectButton({ id: p.id, item: i, out }, links.length > 0),
     // Something is left, and it is not what the blueprint is for.
@@ -4129,16 +4123,16 @@ function itemEnds(p: Place, i: string, out: boolean) {
     ends = [
       ...links.map((l) => ({ show: linkJoint(l, out), rate: result.flows[l.id] ?? 0 })),
       // An outpost where nothing takes it yet.
-      ...(out ? (p.brings?.[i] ?? []) : []).map((id) => ({
+      ...(out ? (p.brings?.get(i) ?? []) : []).map((id) => ({
         show: jointOf(
           true,
           nameOf(id),
           () => goTo(id),
           () => change(() => takeBack(plan, p, i, outpostOf(plan, id)!.in, id)),
         ),
-        rate: result.spare[p.id]?.[i] ?? 0,
+        rate: result.spare[p.id]?.get(i) ?? 0,
       })),
-      ...(out || links.some((l) => !shownAs(plan, l.from, p.gets?.[i])) ? [] : inputJoints(p, i).map((show) => ({ show, rate: result.needs[p.id]?.[i] ?? 0 }))),
+      ...(out || links.some((l) => !shownAs(plan, l.from, p.gets?.get(i))) ? [] : inputJoints(p, i).map((show) => ({ show, rate: result.needs[p.id]?.get(i) ?? 0 }))),
       ...(outer
         ? [
             {
@@ -4149,23 +4143,23 @@ function itemEnds(p: Place, i: string, out: boolean) {
                 button(`Output of ${outer.name}`, () => enter(outer.id)),
                 button("×", () => change(() => keepIn(plan, p, i, outer.id)), { ariaLabel: `Keep in ${outer.name}`, title: "Disconnect", className: "off" }),
               ),
-              rate: result.spare[p.id]?.[i] ?? 0,
+              rate: result.spare[p.id]?.get(i) ?? 0,
             },
           ]
         : []),
     ],
     { rest: stuck } = result.copies[p.id],
-    left = out ? (result.spare[p.id]?.[i] ?? 0) || (stuck?.item === i && stuck.rate) || notMade(p, i) : 0,
+    left = out ? (result.spare[p.id]?.get(i) ?? 0) || (stuck?.item === i && stuck.rate) || notMade(p, i) : 0,
     rest =
       left > 0.01 &&
       !outer &&
-      sinkPoints(i) &&
+      i.sinkPoints &&
       (links.length || i !== mainItem(sourceOf(p))) &&
-      button(`Sink the ${links.length ? `other ${number(left)}${unit(i)}` : "rest"}`, () => sinkRest(p, i, left), { className: "quiet" });
+      button(`Sink the ${links.length ? `other ${numberFormat(left)}${i.unit}` : "rest"}`, () => sinkRest(p, i, left), { className: "quiet" });
   return { ends, connect, rest: rest ? [rest] : [] };
 }
 /** Which of several connections goes in first, where the page joins them with a Priority Merger or a priority junction. */
-function firstNote(p: Place, i: string): Node[] {
+function firstNote(p: Place, i: Item): Node[] {
   const own = plan.links.filter((l) => l.to === p.id && l.item === i),
     meet = joins.find((j) => own.some((l) => j.first.includes(l.id)) && own.some((l) => j.rest.includes(l.id)));
   if (!meet) return [];
@@ -4174,13 +4168,13 @@ function firstNote(p: Place, i: string): Node[] {
 }
 /** The name of a source in a mix: of a machine, only its recipe. */
 function shortNameOf(p: Place) {
-  const recipe = recipeOf(p.source);
-  return recipe ? shortName(recipe) : sourceOf(p).name;
+  const single = machineOf(p.source);
+  return single ? shortName(single) : sourceOf(p).name;
 }
 /** A checkbox for a mix of several sources, and then the sliders for their shares: one for two of them, or one for each if there are more. */
-function mixFields(p: Place, item: string): Node[] {
+function mixFields(p: Place, item: Item): Node[] {
   const links = mixable(plan, sources, p, item),
-    set = p.mix?.[item],
+    set = p.mix?.get(item),
     all = links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0);
   if (!links.length) return [];
   // It starts with what the page chose, thus the box alone moves nothing.
@@ -4204,7 +4198,7 @@ function mixFields(p: Place, item: string): Node[] {
           if (mix) q.mix = mix;
           else delete q.mix;
         },
-        mixed = () => ({ ...before, [item]: withShare(shares, l.id, +input.value / 100) });
+        mixed = () => new ItemMap([...(before ?? []), [item, withShare(shares, l.id, +input.value / 100)]]);
       input.oninput = () => {
         sliding = input;
         change(() => put(mixed()), false);
@@ -4223,14 +4217,13 @@ function mixFields(p: Place, item: string): Node[] {
     checked: !!set,
     onchange: () =>
       change(() => {
-        const { [item]: _, ...rest } = byId(p.id).mix ?? {};
-        byId(p.id).mix = box.checked ? { ...rest, [item]: shares } : rest;
+        byId(p.id).mix = new ItemMap(byId(p.id).mix).with(item, box.checked ? shares : undefined);
       }),
   });
   return [
     el(
       "div",
-      { className: "mix", role: "group", ariaLabel: `Mix of ${itemName(item)}` },
+      { className: "mix", role: "group", ariaLabel: `Mix of ${item.name}` },
       el("label", { className: "check", title: "Choose how much comes from each. Without this, it is the way with the fewest machines" }, box, "Custom mix"),
       ...(!set
         ? []
@@ -4241,14 +4234,14 @@ function mixFields(p: Place, item: string): Node[] {
   ];
 }
 /** An item of a blueprint, with the blueprints at the other end. One connection is on the line of the item, and more of them are below it. */
-function itemRow(p: Place, i: string, out: boolean, rate: number) {
+function itemRow(p: Place, i: Item, out: boolean, rate: number) {
   const { ends, connect, rest } = itemEnds(p, i, out),
     row = (left: Child[], right: string) => el("div", { className: "pair" }, el("span", { className: "goes" }, ...left), el("span", {}, right));
   return el(
     "li",
     {},
-    row([el("span", {}, itemName(i)), ...(ends.length === 1 ? [ends[0].show] : ends.length ? [] : [connect])], rateText(i, rate)),
-    ...(ends.length > 1 ? ends.map((e) => row([e.show], rateText(i, e.rate))) : []),
+    row([el("span", {}, i.name), ...(ends.length === 1 ? [ends[0].show] : ends.length ? [] : [connect])], i.rateText(rate)),
+    ...(ends.length > 1 ? ends.map((e) => row([e.show], i.rateText(e.rate))) : []),
     ...(out ? [] : firstNote(p, i)),
     ...(out ? [] : mixFields(p, i)),
     // An output can go to as many others as the person wants.
@@ -4327,7 +4320,7 @@ const placeButtons = (p: Place) =>
     "div",
     { className: "actions" },
     ...(isSingle(p) || sourceOf(p).missing || p.id === inside ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
-    keyed("Rotate", "R", () => byHand(bottomOf(p), (q) => ((q.turn = (q.turn + 1) % 4), snap(q, sourceOf(q))))),
+    keyed("Rotate", "R", () => byHand(bottomOf(p), (q) => ((q.turns = (q.turns + 1) % 4), snap(q, sourceOf(q))))),
     ...standbyButton([p]),
     ...lockButton([p]),
     ...copyButtons(),
@@ -4338,7 +4331,7 @@ function heightField(p: Place) {
   const base = bottomOf(p);
   return field(
     "Height above ground (m)",
-    numberInput("height", base.y, (v) => (base.y = v ?? 0), { props: { step: "4" }, run: (f) => byHand(base, f) }),
+    numberInput("height", base.at[1], (v) => (base.at = [base.at[0], v ?? 0, base.at[2]]), { props: { step: "4" }, run: (f) => byHand(base, f) }),
     true,
   );
 }
@@ -4385,40 +4378,40 @@ const beltField = (): Node =>
         onchange: (e: Event) =>
           change(() => {
             const mark = +(e.target as HTMLSelectElement).value;
-            if (mark === BELTS.length) delete plan.belt;
+            if (mark === Belt.speeds.length) delete plan.belt;
             else plan.belt = mark;
           }),
       },
-      ...BELTS.map((rate, i) => el("option", { value: String(i + 1), selected: i + 1 === maxBelt(plan) }, `Mk.${i + 1} (${perMinute(rate, false)})`)),
+      ...Belt.speeds.map((rate, i) => el("option", { value: String(i + 1), selected: i + 1 === maxBelt(plan) }, `Mk.${i + 1} (${numberFormat(rate)}/min)`)),
     ),
     true,
   );
 /** Why a sink does not get the points that the person set. */
 function heldPoints(p: Place): string | undefined {
   const now = pointsAt(p.id),
-    own = Object.entries(p.asks ?? {}).reduce((sum, [i, rate]) => sum + rate * sinkPoints(i), 0);
+    own = [...(p.asks ?? [])].reduce((sum, [i, rate]) => sum + rate * i.sinkPoints, 0);
   const sign = signOf(p, "points");
   if (!p.points || isOnStandby(plan, p) || sign === "<" || (sign === ">" && now > p.points) || Math.abs(now - p.points) < p.points * 0.0005) return;
   const items = sunkAt(plan, p.id);
   // Then no item is there that can bring more or less.
-  return items.length && (own > p.points || items.every((i) => p.asks?.[i]))
-    ? `The rates that are set give ${number(own)} points/min.`
-    : `Only ${number(now)} points/min is possible.`;
+  return items.length && (own > p.points || items.every((i) => p.asks?.get(i)))
+    ? `The rates that are set give ${numberFormat(own)} points/min.`
+    : `Only ${numberFormat(now)} points/min is possible.`;
 }
 /** How many of an item the phase of a Space Elevator needs, and how long they take. */
-function neededRow(p: Place, item: string): Node {
+function neededRow(p: Place, item: Item): Node {
   const count = neededOf(p.source, item),
     rate = sunk(p.id, item);
-  return pair(`${number(count)} needed`, rate > 0 ? timeText(count / rate) : "");
+  return pair(`${numberFormat(count)} needed`, rate > 0 ? timeText(count / rate) : "");
 }
 /** How long the phase of a Space Elevator takes with what comes in. */
-const minutesAt = (p: Place) => minutesFor(phaseOf(p.source), partsAt(p));
+const minutesAt = (p: Place) => minutesOf(p.source, partsAt(p));
 /** Why a Space Elevator does not complete its phase in the time that the person set. While a part is not connected, the card says that. */
 function heldTime(p: Place): string | undefined {
   if (!p.minutes || signOf(p, "minutes") === ">") return;
   const now = minutesAt(p);
   if (now === Infinity || now < p.minutes * 1.0005) return;
-  const own = Math.max(...phaseOf(p.source).needs.map(([item, count]) => (p.asks?.[item] ? count / p.asks[item] : 0)));
+  const own = Math.max(...needsOf(p.source).map(([item, count]) => (p.asks?.get(item) ? count / p.asks.get(item)! : 0)));
   return own > p.minutes * 1.0005 ? `With the rates that are set, it takes ${timeText(Math.max(own, now))}.` : `It takes at least ${timeText(now)}.`;
 }
 /** In how much time a Space Elevator must complete its phase. */
@@ -4478,7 +4471,7 @@ const phaseFields = (p: Place): Node =>
             change(() => setPhase(plan, p, phase));
           },
         },
-        ...PHASES.map((_, i) => el("option", { value: String(i + 1), selected: i + 1 === phaseNumber(p.source) }, phaseName(i + 1).replace("Phase ", ""))),
+        ...Phase.all.map(({ number: n }) => el("option", { value: String(n), selected: n === phaseNumber(p.source) }, phaseName(n).replace("Phase ", ""))),
       ),
       true,
     ),
@@ -4486,21 +4479,21 @@ const phaseFields = (p: Place): Node =>
     ...timeNote(p),
   );
 /** What comes to a sink or a storage: how much of each item it asks for, and from where. */
-function sinkInputs(p: Place, items: string[]): Node[] {
+function sinkInputs(p: Place, items: Item[]): Node[] {
   if (!items.length) return [];
   const fields = el("div", { className: "fields", id: "asks" });
   for (const item of items) {
     const hand = handed(p.id, item) > 0.001,
       now = hand ? handed(p.id, item) : sunk(p.id, item),
-      set = p.asks?.[item],
+      set = p.asks?.get(item),
       sign = signOf(p, `asks ${item}`),
       put = (v?: number) => {
-        const { [item]: _, ...rest } = p.asks ?? {};
-        p.asks = v ? { ...rest, [item]: v } : rest;
+        p.asks = new ItemMap(p.asks).with(item, v || undefined);
       },
       input = numberInput(`ask-${item}`, set, put, {
-        check: (v) => (!(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v < (p.fills?.[item] ?? 0) ? `${rateText(item, p.fills![item])} of it is to fill.` : undefined),
-        props: { placeholder: number(now), title: "How much it asks for. Leave it empty to take only what the others leave over." },
+        check: (v) =>
+          !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v < (p.fills?.get(item) ?? 0) ? `${item.rateText(p.fills!.get(item)!)} of it is to fill.` : undefined,
+        props: { placeholder: numberFormat(now), title: "How much it asks for. Leave it empty to take only what the others leave over." },
       });
     const links = plan.links.filter((l) => l.to === p.id && l.item === item),
       // The field of the points has them already.
@@ -4509,13 +4502,13 @@ function sinkInputs(p: Place, items: string[]): Node[] {
         const rate = result.flows[l.id] ?? 0;
         return {
           show: linkJoint(l, false) as Child,
-          rate: rateText(item, rate),
+          rate: item.rateText(rate),
           points: takesParts(p.source) || !rate || (single && links.length === 1) ? undefined : points(item, rate),
         };
       });
-    if (!links.length) for (const show of inputJoints(p, item)) ends.push({ show, rate: rateText(item, 0), points: undefined });
+    if (!links.length) for (const show of inputJoints(p, item)) ends.push({ show, rate: item.rateText(0), points: undefined });
     fields.append(
-      field(itemName(item), signed(withUnit(input, unit(item).trim()), p, `asks ${item}`, now, put), true),
+      field(item.name, signed(withUnit(input, item.unit.trim()), p, `asks ${item}`, now, put), true),
       ...(set !== undefined && !hand && sign !== "=" && !isMet(now, set, sign) && (sign === "<" || now > set) ? [staysNote(item, now, sign)] : []),
       ...(hand ? [el("p", { className: "note all" }, "Nothing brings it here, so put it in by hand.")] : []),
       endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)]), ...(isElevator(p.source) ? [neededRow(p, item)] : [])),
@@ -4523,41 +4516,41 @@ function sinkInputs(p: Place, items: string[]): Node[] {
     if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && now < set * 0.9995)
       showError(
         input,
-        p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${number(uploadOf(plan))}/min.` : `Only ${rateText(item, now)} is possible.`,
+        p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${numberFormat(uploadOf(plan))}/min.` : `Only ${item.rateText(now)} is possible.`,
       );
     // Where nothing goes on, all that comes in fills it.
-    if (p.fills?.[item] || (passesOn(p.source) && ends.length && (p.sends?.[item] || plan.links.some((l) => l.from === p.id && l.item === item)))) addFill(fields, p, item);
+    if (p.fills?.get(item) || (passesOn(p.source) && ends.length && (p.sends?.get(item) || plan.links.some((l) => l.from === p.id && l.item === item)))) addFill(fields, p, item);
   }
   return [el("h3", {}, "Inputs"), fields];
 }
 /** What comes where the person set a most or a least, if it is another number. */
-const staysNote = (item: string, now: number, sign: Sign) =>
-  el("p", { className: "note all" }, sign === "<" ? `Only ${rateText(item, now)} is left over.` : `With what is left over, it is ${rateText(item, now)}.`);
+const staysNote = (item: Item, now: number, sign: Sign) =>
+  el("p", { className: "note all" }, sign === "<" ? `Only ${item.rateText(now)} is left over.` : `With what is left over, it is ${item.rateText(now)}.`);
 /** How much of an item a container keeps to fill up, on top of what goes on. */
-function addFill(fields: Element, p: Place, item: string) {
+function addFill(fields: Element, p: Place, item: Item) {
   const now = Math.max(0, sunk(p.id, item) - sentFrom(p.id, item)),
-    set = p.fills?.[item],
+    set = p.fills?.get(item),
     put = (v?: number) => {
-      const { [item]: _, ...rest } = p.fills ?? {};
-      p.fills = v ? { ...rest, [item]: v } : rest;
+      p.fills = new ItemMap(p.fills).with(item, v || undefined);
     },
     input = numberInput(`fill-${item}`, set, put, {
-      check: (v) => (!(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v > (p.asks?.[item] ?? Infinity) ? `Only ${rateText(item, p.asks![item])} comes in.` : undefined),
+      check: (v) =>
+        !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v > (p.asks?.get(item) ?? Infinity) ? `Only ${item.rateText(p.asks!.get(item)!)} comes in.` : undefined,
       props: {
-        placeholder: number(now),
+        placeholder: numberFormat(now),
         title: "How much stays here to fill it, on top of what goes on. The rates that you set after it come first. Leave it empty to keep only what is left over.",
       },
     });
   const sign = signOf(p, `fills ${item}`);
-  fields.append(field("Fill", signed(withUnit(input, unit(item).trim()), p, `fills ${item}`, now, put), true));
+  fields.append(field("Fill", signed(withUnit(input, item.unit.trim()), p, `fills ${item}`, now, put), true));
   if (set !== undefined && !isMet(now, set, sign) && sign !== "=" && (sign === "<" || now > set)) fields.append(staysNote(item, now, sign));
-  if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is left after what goes on.`);
+  if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && now < set * 0.9995) showError(input, `Only ${item.rateText(now)} is left after what goes on.`);
 }
 /** How many points a sink asks for, from all its items. */
 function pointsField(p: Place): Node {
   const input = numberInput("points", p.points, (v) => (v ? (p.points = v) : delete p.points), {
       check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
-      props: { placeholder: number(pointsAt(p.id)), title: "How many points it asks for. The items without a rate bring them, all with the same rate." },
+      props: { placeholder: numberFormat(pointsAt(p.id)), title: "How many points it asks for. The items without a rate bring them, all with the same rate." },
     }),
     held = heldPoints(p),
     fields = el(
@@ -4592,14 +4585,14 @@ function storageList(places: Place[]): Node[] {
           el(
             "span",
             { className: "stored" },
-            itemName(item),
+            item.name,
             el(
               "small",
               {},
               button(sourceOf(p).name, () => goTo(p.id)),
             ),
           ),
-          el("span", {}, rateText(item, rate)),
+          el("span", {}, item.rateText(rate)),
         ),
       ),
     ),
@@ -4685,11 +4678,11 @@ function priorityDetails(p: Place): Node[] {
                 () => goTo(from),
                 () => change(() => disconnect(plan, belt)),
               ),
-              rate: `${number(belt.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0))}/min`,
+              rate: `${numberFormat(belt.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0))}/min`,
             };
           })
           .concat(allAt(port, links, false));
-      return [field(`${name} input`, select, true), ratesBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item: "", out: false, port }, false)]))];
+      return [field(`${name} input`, select, true), ratesBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, out: false, port }, false)]))];
     });
   return [
     el("h2", {}, sourceOf(p).name),
@@ -4710,12 +4703,12 @@ function smartDetails(p: Place): Node[] {
         port = portOf(side),
         links = plan.links.filter((l) => l.from === p.id && l.fromPort === port),
         rateOfAll = (all: typeof links) => all.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0),
-        option = (value: string, text: string) => el("option", { value, selected: value === (rule ?? "any") }, text),
+        option = (value: string, text: string) => el("option", { value, selected: value === `${rule ?? "any"}` }, text),
         select = el(
           "select",
-          { id: `output-${side}`, onchange: () => change(() => setRule(plan, sources, p, side, select.value, true)) },
+          { id: `output-${side}`, onchange: () => change(() => setRule(plan, sources, p, side, ruleOf(select.value), true)) },
           option("any", GENERAL.any),
-          ...items.map((i) => option(i, itemName(i))),
+          ...items.map((i) => option(i.key, i.name)),
           ...Object.entries(GENERAL).flatMap(([value, text]) => (value === "any" ? [] : [option(value, text)])),
         );
       return [
@@ -4724,10 +4717,10 @@ function smartDetails(p: Place): Node[] {
           [...new Set(links.map((l) => l.to))]
             .map((to) => {
               const those = links.filter((l) => l.to === to);
-              return { show: linkJoint(those[0], true), rate: `${number(rateOfAll(those))}/min` };
+              return { show: linkJoint(those[0], true), rate: `${numberFormat(rateOfAll(those))}/min` };
             })
             .concat(allAt(port, links)),
-          connectButton({ id: p.id, item: !rule || isGeneral(rule) ? "" : rule, out: true, port }, links.length > 0),
+          connectButton({ id: p.id, item: isGeneral(rule) ? undefined : rule, out: true, port }, links.length > 0),
         ),
       ];
     });
@@ -4789,8 +4782,8 @@ function sinkDetails(p: Place): Node[] {
     // The fields below have the points, and the rate of a single item.
     size = [
       ...(isOnStandby(plan, p) ? ["Standby"] : items.length && all > 0.001 ? [] : [sinkText(p.id)]),
-      ...(items.length > 1 ? [counted(items.length, "item"), ...(all > 0.001 ? [`${number(all)}/min`] : [])] : []),
-      ...(items.length && !stores ? [`${number(result.load[p.id].power)} MW`] : []),
+      ...(items.length > 1 ? [counted(items.length, "item"), ...(all > 0.001 ? [`${numberFormat(all)}/min`] : [])] : []),
+      ...(items.length && !stores ? [`${numberFormat(result.load[p.id].power)} MW`] : []),
     ].join(", ");
   return [
     el("h2", {}, s.name),
@@ -4871,7 +4864,7 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
       info("stack-needs", [
         ...(needs.length ? [`A row of ${Math.min(columns, copies)} needs up to ${needs.join(" and ")}.`] : []),
         auto ? "Reflow chooses the gray numbers." : "Empty a field to let Reflow choose all three.",
-        `All ${copies} copies take ${size} m (width × depth × height).`,
+        `All ${copies} copies take ${size} m (width × length × height).`,
         ...(p.most && longest(p) < copies ? [`One belt or pipe is enough for ${longest(p) === 1 ? "one copy" : longest(p) + " copies"}, thus no row is longer.`] : []),
       ]),
       ...(auto
@@ -4909,7 +4902,15 @@ function builtFields(p: Place): { box: HTMLInputElement; count: Node[] } {
   return {
     box,
     count: copies
-      ? [el("span", { className: "steps" }, step("−", -1, "One less is built"), el("span", {}, `${number(done)} of ${number(copies)}`), step("+", 1, "One more is built"))]
+      ? [
+          el(
+            "span",
+            { className: "steps" },
+            step("−", -1, "One less is built"),
+            el("span", {}, `${numberFormat(done)} of ${numberFormat(copies)}`),
+            step("+", 1, "One more is built"),
+          ),
+        ]
       : [],
   };
 }
@@ -4919,21 +4920,21 @@ function inMachines(places: Place[]): [Child, string][] {
     sloops = 0;
   for (const p of places) {
     const { copies, speed } = result.copies[p.id],
-      { piece, blueprint } = sourceOf(p);
-    shards += pieceShards(piece, speed) * copies;
-    sloops += blueprint.buildings.reduce((sum, b) => sum + somersloopsOf(b), 0) * copies;
+      { factory } = sourceOf(p);
+    shards += factory.analysis.powerShards(speed) * copies;
+    sloops += factory.machines.reduce((sum, m) => sum + m.somersloops, 0) * copies;
   }
-  return [...(shards ? [["Power Shards", number(shards)] as [Child, string]] : []), ...(sloops ? [["Somersloops", number(sloops)] as [Child, string]] : [])];
+  return [...(shards ? [["Power Shards", numberFormat(shards)] as [Child, string]] : []), ...(sloops ? [["Somersloops", numberFormat(sloops)] as [Child, string]] : [])];
 }
 /** What to place in the game, and the settings of its machines. */
 function toPlace(p: Place, s: Source): Node[] {
   const { copies, speed } = result.copies[p.id],
     m = mineOf(p.source),
-    recipe = recipeOf(p.source);
+    single = machineOf(p.source);
   if (!copies) return [];
   const { rows, columns, floors } = stackOf(p, s, copies),
     { machines } = s.piece,
-    clocks = new Set(machines.map((g) => g.clock)),
+    clocks = new Set(machines.map((g) => g.machine.clock ?? 1)),
     lines = [
       ...(rows > 1 ? [`${rows} rows`] : []),
       ...(rows > 1 || floors > 1 ? [`${rows > 1 ? "of " : "rows of "}${columns}`] : []),
@@ -4947,12 +4948,12 @@ function toPlace(p: Place, s: Source): Node[] {
       "div",
       { id: "place" },
       ul([
-        [first[0].toUpperCase() + first.slice(1), number(copies) + (m && !m.nodes && purities(m).length > 1 ? `, ${m.purity}` : "") + (lines ? ` in ${lines}` : "")],
-        ...(recipe ? ([["Recipe", RECIPES[recipe].name]] as [Child, string][]) : []),
+        [first[0].toUpperCase() + first.slice(1), numberFormat(copies) + (m && !m.nodes && purities(m).length > 1 ? `, ${m.purity}` : "") + (lines ? ` in ${lines}` : "")],
+        ...(single ? ([["Recipe", recipeName(single)]] as [Child, string][]) : []),
         // The machines of a blueprint can have clock speeds of their own.
         ...(clocks.size > 1
-          ? machines.map((g): [Child, string] => [`Clock of ${g.count} × ${RECIPES[g.recipe]?.name ?? "machine"}`, percent(g.clock * speed)])
-          : [["Clock of each machine", percent((machines[0]?.clock ?? 1) * speed)] as [Child, string]]),
+          ? machines.map((g): [Child, string] => [`Clock of ${g.count} × ${g.machine.recipe?.name ?? "machine"}`, percent((g.machine.clock ?? 1) * speed)])
+          : [["Clock of each machine", percent((machines[0]?.machine.clock ?? 1) * speed)] as [Child, string]]),
         ...inMachines([p]),
       ]),
     ),
@@ -4960,12 +4961,12 @@ function toPlace(p: Place, s: Source): Node[] {
   ];
 }
 /** The name of an opening, from the item that it has in this plan. */
-const portName = (p: Place, port: Port) => `${itemName(itemAt(plan, p, sourceOf(p), port) ?? "")} ${port.out ? "out" : "in"}`;
+const portName = (p: Place, port: Port) => `${itemAt(plan, p, sourceOf(p), port)?.name ?? ""} ${port.out ? "out" : "in"}`;
 /** The belts and the pipes to upgrade or to downgrade in the blueprint, so that they are as in the 3D view: the marks, and where they go. */
 function changesOf(p: Place, s: Source, copies: number): { marks: string[]; list: [string, string][] } {
   const marks = new Set<string>();
   // The belts of single machines are not in a file, thus the model has the right ones.
-  if (!copies || !canStack(s) || recipeOf(s.key)) return { marks: [], list: [] };
+  if (!copies || !canStack(s) || machineOf(s.key)) return { marks: [], list: [] };
   const { columns } = stackOf(p, s, copies),
     markText = (mark: number) => {
       marks.add(`Mk.${mark}`);
@@ -5006,15 +5007,15 @@ function changes(p: Place, s: Source, copies: number): Node[] {
 function placeDetails(p: Place): Node[] {
   const s = sourceOf(p),
     m = mineOf(p.source),
-    recipe = recipeOf(p.source),
+    single = machineOf(p.source),
     { copies, speed, efficiency, why: waits } = result.copies[p.id],
     feeders = onlyFor(plan, sources, p.id).length,
-    made = Object.keys(tradeIn(s.piece)).filter((i) => rateOf(s, i) > 0),
+    made = [...tradeIn(s.piece).keys()].filter((i) => rateOf(s, i) > 0),
     fuels = raw.has(baseOf(p.source)) ? fuelsOf(raw.get(baseOf(p.source))!) : [],
-    needed = Object.keys(s.piece.net).filter((i) => s.piece.net[i] < 0),
+    needed = [...s.piece.net.keys()].filter((i) => s.piece.net.get(i)! < 0),
     { machines, power } = result.load[p.id],
     // What generators make is at Outputs.
-    size = [...(m || recipe || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${number(power)} MW`] : [])].join(", "),
+    size = [...(m || single || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${numberFormat(power)} MW`] : [])].join(", "),
     standby = isOnStandby(plan, p),
     text = copies ? size : standby ? "Standby" : made.length ? "Not used" : "Makes nothing",
     head: Node[] = [
@@ -5029,11 +5030,11 @@ function placeDetails(p: Place): Node[] {
   if (!copies && !made.length) head.push(el("p", { className: "soft" }, "It has no machine with a recipe, thus it does not count in the numbers."));
 
   // What it is, what it must make, and how many there can be.
-  const item = p.goal?.item ?? made[0],
-    kind = [...(recipe ? [recipeField(p, recipe)] : []), ...(fuels.length > 1 ? [fuelField(p, fuels)] : []), ...(m ? mineFields(p, m) : [])];
+  const item = p.output?.item ?? made[0],
+    kind = [...(single ? [recipeField(p, single)] : []), ...(fuels.length > 1 ? [fuelField(p, fuels)] : []), ...(m ? mineFields(p, m) : [])];
   // Without a number of the person, the field shows what it makes for the others.
   const feeds = feedsOthers(plan, sources, p.id),
-    rateNow = (i: string) => Math.abs(rateOf(s, i)) * (result.runs[p.id] ?? 0),
+    rateNow = (i: Item) => Math.abs(rateOf(s, i)) * (result.runs[p.id] ?? 0),
     amount = rateNow(item),
     leave = `Leave it empty to make as much as ${feeds ? "the others need" : "possible"}`,
     // What an empty field means.
@@ -5041,51 +5042,51 @@ function placeDetails(p: Place): Node[] {
     note =
       standby || p.lock
         ? ""
-        : !p.goal
+        : !p.output
           ? (["limit", "clock"] as const).some((key) => p[key] !== undefined && (ownSign(p, key) ?? "<") !== "<")
             ? ""
             : "As much as the others need."
-          : !p.goal.most || (result.grown[p.id] ?? p.id) !== p.id
+          : !p.output.most || (result.grown[p.id] ?? p.id) !== p.id
             ? ""
             : p.id in result.most
               ? "As much as possible."
               : `One ${copyWord(p, 1)}, because no count is set.`,
-    set = p.goal && !p.goal.auto,
+    set = p.output && !p.output.auto,
     /** The sign that a number for this item has, or would have. */
-    signAs = (i: string) => {
-      const q = { ...p, goal: { item: i, rate: 1 } };
-      return set && i !== item ? usualSign(plan, sources, { ...q, signs: undefined }, "goal") : usualOr(q, "goal");
+    signAs = (i: Item) => {
+      const q = { ...p, output: { item: i, rate: 1 } };
+      return set && i !== item ? usualSign(plan, sources, { ...q, signs: undefined }, "output") : usualOr(q, "output");
     },
     // One number sets them all, because a machine makes its items together.
     outputs = made.map((i, k) =>
       field(
-        itemName(i),
+        i.name,
         withSign(
           withUnit(
             numberInput(
               k ? `goal-${i}` : "goal",
-              i !== item || p.goal?.most ? undefined : p.goal?.rate,
+              i !== item || p.output?.most ? undefined : p.output?.rate,
               (v) => {
                 // An empty field of another item changes nothing.
                 if (!v && i !== item) return;
-                if (i !== item) setSign(p, "goal");
+                if (i !== item) setSign(p, "output");
                 // At the end of a line, no other blueprint says how much is needed (giveWork takes this away in the middle of one).
-                p.goal = v ? { item: i, rate: v } : { item: i, rate: rateOf(s, i), auto: true, most: true };
+                p.output = v ? { item: i, rate: v } : { item: i, rate: rateOf(s, i), auto: true, most: true };
               },
               {
                 check: (v) => (v > 0 || Number.isNaN(v) ? undefined : `This must be more than 0. ${leave}.`),
                 props: {
-                  placeholder: number(rateNow(i)),
+                  placeholder: numberFormat(rateNow(i)),
                   title: `How much it makes in all. ${leave}.`,
                 },
               },
             ),
-            unit(i).trim(),
+            i.unit.trim(),
           ),
           [p],
-          "goal",
+          "output",
           signAs(i),
-          taking(rateNow(i), (v) => (p.goal = { item: i, rate: v })),
+          taking(rateNow(i), (v) => (p.output = { item: i, rate: v })),
         ),
         true,
       ),
@@ -5097,7 +5098,7 @@ function placeDetails(p: Place): Node[] {
         withUnit(
           numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), {
             max: MOST_COUNT,
-            props: { placeholder: number(copies), title: "Leave it empty to take as many as needed. The whole plan keeps to what you set." },
+            props: { placeholder: numberFormat(copies), title: "Leave it empty to take as many as needed. The whole plan keeps to what you set." },
           }),
           copyWord(p, 2),
         ),
@@ -5115,7 +5116,7 @@ function placeDetails(p: Place): Node[] {
           numberInput("clock", p.clock && +(p.clock * 100).toFixed(4), (v) => (v ? (p.clock = v / 100) : delete p.clock), {
             min: 1,
             max: +(top * 100).toFixed(2),
-            why: top < MOST_CLOCK ? "Faster than that, one of its machines, belts or pipes can't keep up." : undefined,
+            why: top < Machine.maxClock ? "Faster than that, one of its machines, belts or pipes can't keep up." : undefined,
             props: {
               placeholder: String(+(((p.lock && p.clock) || (copies ? speed : 1)) * 100).toFixed(1)),
               title: "Leave it empty to take what is needed, up to 100%. If the nodes that you have are not enough for a set output, it can be up to 250%.",
@@ -5134,13 +5135,13 @@ function placeDetails(p: Place): Node[] {
       { className: "fields", id: "makes" },
       ...outputs.flatMap((e, k) => {
         const { ends, connect, rest } = itemEnds(p, made[k], true),
-          more = [...(made[k] === POWER ? [] : [connect]), ...rest];
+          more = [...(made[k] === Item.power ? [] : [connect]), ...rest];
         return [
           e,
           ...(ends.length || more.length
             ? [
                 endsBelow(
-                  ends.map((q) => ({ show: q.show, rate: rateText(made[k], q.rate) })),
+                  ends.map((q) => ({ show: q.show, rate: made[k].rateText(q.rate) })),
                   ...more,
                 ),
               ]
@@ -5153,8 +5154,8 @@ function placeDetails(p: Place): Node[] {
     /** The texts about them stand in the same grid, thus they all have its gaps. */
     amounts = el("div", { className: "fields" }, limit, ...(made.length ? [clock] : [])),
     short = result.short.find((q) => q.id === p.id),
-    // The goals that this limit holds back, of this place or of others. On standby, they say it themselves.
-    holds = (standby ? [] : result.short).flatMap((q) => q.by.filter((b) => b.id === p.id).map((b) => ({ ...b, goal: q.id }))),
+    // The outputs that this limit holds back, of this place or of others. On standby, they say it themselves.
+    holds = (standby ? [] : result.short).flatMap((q) => q.by.filter((b) => b.id === p.id).map((b) => ({ ...b, end: q.id }))),
     held = holds.filter((b) => b.rate === undefined),
     low = holds.filter((b) => b.rate !== undefined).sort((a, b) => b.rate! - a.rate!)[0];
   // One output has the note at its field. It is about all of them if there are more.
@@ -5162,18 +5163,18 @@ function placeDetails(p: Place): Node[] {
   if (goal && low)
     showError(
       goal.querySelector("input")!,
-      button(sourceOf(byId(low.goal)).name, () => goTo(low.goal)),
-      ` needs ${rateText(item, low.rate!)} here.`,
+      button(sourceOf(byId(low.end)).name, () => goTo(low.end)),
+      ` needs ${item.rateText(low.rate!)} here.`,
     );
   if (goal && short) {
     const others = short.by.filter((b) => b.id !== p.id);
     showError(
       goal.querySelector("input")!,
-      `Only ${rateText(p.goal!.item, short.can)} is possible.`,
+      `Only ${p.output!.item.rateText(short.can)} is possible.`,
       ...short.gates.flatMap((g) => [
         " ",
         button(outpostOf(plan, g.outpost)!.name, () => goTo(g.outpost)),
-        ` ${g.out ? "sends out" : "takes in"} only ${rateText(g.item, g.rate)} of ${itemName(g.item)}.`,
+        ` ${g.out ? "sends out" : "takes in"} only ${g.item.rateText(g.rate)} of ${g.item.name}.`,
       ]),
       ...others.flatMap(({ id, rate }) => [
         " ",
@@ -5183,38 +5184,38 @@ function placeDetails(p: Place): Node[] {
     );
   }
   if (held.length) {
-    const most = held.reduce((a, b) => (a.goal !== p.id && (b.goal === p.id || b.copies > a.copies) ? b : a)),
+    const most = held.reduce((a, b) => (a.end !== p.id && (b.end === p.id || b.copies > a.copies) ? b : a)),
       // Whole percents, if the speed permits it.
       faster = Math.min(top, Math.ceil(most.speed * 100 - 1e-6) / 100);
     showError(
       limit.querySelector("input")!,
-      ...(most.goal === p.id
-        ? [`${rateText(p.goal!.item, p.goal!.rate)} needs ${most.copies} ${copyWord(p, most.copies)}.`]
-        : [button(sourceOf(byId(most.goal)).name, () => goTo(most.goal)), ` needs ${most.copies} ${copyWord(p, most.copies)} here.`]),
+      ...(most.end === p.id
+        ? [`${p.output!.item.rateText(p.output!.rate)} needs ${most.copies} ${copyWord(p, most.copies)}.`]
+        : [button(sourceOf(byId(most.end)).name, () => goTo(most.end)), ` needs ${most.copies} ${copyWord(p, most.copies)} here.`]),
       ...(made.length && most.speed <= top && !p.lock ? [" ", button(`Overclock to ${percent(faster)}`, () => change(() => (p.clock = faster)), { id: "overclock" })] : []),
     );
   }
-  const badGoal = unmetAt(p.id, "goal");
-  if (goal && badGoal) showError(goal.querySelector("input")!, badGoal);
+  const badOutput = unmetAt(p.id, "output");
+  if (goal && badOutput) showError(goal.querySelector("input")!, badOutput);
   // What the machines show in the game. An output of the person that is lower is no fault.
   if (efficiency !== undefined && !standby)
     amounts.append(el("p", { id: "efficiency", className: unmetAt(p.id, "clock") ? "error all" : "note all" }, `Efficiency ${percent(efficiency)}. ${waits}`));
   const why = sizedBy(p),
     // An output and a count decide before all clock speeds.
     byClock = why && why.limit === undefined && !asksForSome(plan, why) && !fillsOf(why) && !makesAll(why),
-    ratesOf = (some: Record<string, number>) => Object.entries(some).map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`),
+    ratesOf = (some: ReadonlyMap<Item, number>) => [...some].map(([i, rate]) => `${i.rateText(rate)} of ${i.name}`),
     // A sink can ask for points and for rates, and a container for a rate that has a part to fill it.
     // At most asks for nothing.
     asks = [
-      ...(why?.points && signOf(why, "points") !== "<" ? [`${number(why.points)} points/min`] : []),
+      ...(why?.points && signOf(why, "points") !== "<" ? [`${numberFormat(why.points)} points/min`] : []),
       // Without a number of its own, it can ask for what the rate of its outpost brings.
       ...ratesOf(
         why && !why.asks && !why.points && !why.minutes
-          ? (asksOf(plan, why) ?? {})
-          : Object.fromEntries(Object.entries(why?.asks ?? {}).filter(([i]) => signOf(why!, `asks ${i}`) !== "<")),
+          ? (asksOf(plan, why) ?? new ItemMap())
+          : new ItemMap([...(why?.asks ?? [])].filter(([i]) => signOf(why!, `asks ${i}`) !== "<")),
       ),
     ],
-    fills = ratesOf((why && fillsOf(why)) ?? {}),
+    fills = ratesOf((why && fillsOf(why)) ?? new ItemMap()),
     asked = [
       ...(why?.minutes && signOf(why, "minutes") !== ">" ? [`completes its phase in ${timeText(why.minutes)}`] : []),
       ...(asks.length ? [`asks for ${asks.join(" and ")}`] : []),
@@ -5223,7 +5224,7 @@ function placeDetails(p: Place): Node[] {
     // A locked place after it fills a container or a sink as fast as it can, and that needs its parts.
     built = plan.places.find((q) => q !== p && result.asBuilt.includes(q.id) && comesAfter(running(), p.id, q.id)),
     // A sink or a storage without a number of its own gets what the input rate of its outpost asks for. That rate is the number of the person.
-    rated = why && !why.asks && !why.points && !why.minutes ? (plan.outposts ?? []).find((o) => Object.keys(broughtIn(plan, why, o.id)).length) : undefined,
+    rated = why && !why.asks && !why.points && !why.minutes ? (plan.outposts ?? []).find((o) => broughtIn(plan, why, o.id).size) : undefined,
     because = built
       ? [", because ", button(sourceOf(built).name, () => goTo(built.id)), " is locked."]
       : rated && asks.length
@@ -5233,7 +5234,7 @@ function placeDetails(p: Place): Node[] {
               ", because ",
               button(sourceOf(why).name, () => goTo(why.id)),
               makesAll(why)
-                ? ` has an output of ${rateText(why.goal!.item, why.goal!.rate)}.`
+                ? ` has an output of ${why.output!.item.rateText(why.output!.rate)}.`
                 : byClock
                   ? ` at ${percent(why.clock!)} sets the size of the plan. `
                   : asked.length
@@ -5241,21 +5242,21 @@ function placeDetails(p: Place): Node[] {
                     : why.lock
                       ? " is locked."
                       : why.limit !== undefined
-                        ? ` has a count of ${number(why.limit)}.`
+                        ? ` has a count of ${numberFormat(why.limit)}.`
                         : " needs no more.",
             ]
           : ["."],
     slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,
     asBuilt = result.asBuilt.includes(p.id),
     // It makes less than the output that is set, and that is no error, because the others do not need more.
-    less = !!goal && !standby && !short && !low && !badGoal && outputRun(p, s) !== undefined && !makesAll(p),
+    less = !!goal && !standby && !short && !low && !badOutput && outputRun(p, s) !== undefined && !makesAll(p),
     full = p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995;
   if (less)
     goal.after(
       el(
         "p",
         { className: "note all", id: "less" },
-        ...(full ? [`Only ${rateText(item, amount)} is possible with ${limitText(p)}.`] : [`Only ${rateText(item, amount)} is needed`, ...(slow ? ["."] : because)]),
+        ...(full ? [`Only ${item.rateText(amount)} is possible with ${limitText(p)}.`] : [`Only ${item.rateText(amount)} is needed`, ...(slow ? ["."] : because)]),
       ),
     );
   if (slow) {
@@ -5265,12 +5266,12 @@ function placeDetails(p: Place): Node[] {
         { className: "note all", id: "unused" },
         // What is locked fills a container or a sink as fast as it can, as in the game. That has room, thus only its inputs hold it back.
         asBuilt ? `Only ${percent(speed)} is possible. Not enough comes in.` : `Only ${percent(speed)} is needed`,
-        ...(asBuilt ? [] : makesAll(p) ? [` for ${rateText(item, p.goal!.rate)}.`] : because),
+        ...(asBuilt ? [] : makesAll(p) ? [` for ${item.rateText(p.output!.rate)}.`] : because),
         ...(byClock && !p.lock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)
           ? [
               button(`Use ${percent(p.clock!)} here instead`, () => change(() => (p.limit = copies)), {
                 id: "size-by",
-                title: `Set the count to ${number(copies)}, which then sets the size`,
+                title: `Set the count to ${numberFormat(copies)}, which then sets the size`,
               }),
             ]
           : []),
@@ -5278,11 +5279,11 @@ function placeDetails(p: Place): Node[] {
     );
   }
   // At least is not enough for the others.
-  if (goal && !badGoal && ownSign(p, "goal") === ">" && amount > p.goal!.rate * 1.0005) goal.after(el("p", { className: "note all" }, `${rateText(item, amount)} is needed.`));
+  if (goal && !badOutput && ownSign(p, "output") === ">" && amount > p.output!.rate * 1.0005) goal.after(el("p", { className: "note all" }, `${item.rateText(amount)} is needed.`));
   if (p.clock !== undefined && signOf(p, "clock") === ">" && speed > p.clock * 1.0005) amounts.append(el("p", { className: "note all" }, `${percent(speed)} is needed.`));
   if (p.limit !== undefined && ownSign(p, "limit") && copies !== p.limit && !standby)
-    amounts.append(el("p", { className: "note all" }, `${copies < p.limit ? "Only " : ""}${number(copies)} ${copyWord(p, copies)} ${copies === 1 ? "is" : "are"} needed.`));
-  if (speed > 1.00001) amounts.append(el("p", { className: "note all", id: "shards" }, counted(pieceShards(s.piece, speed) * copies, "Power Shard")));
+    amounts.append(el("p", { className: "note all" }, `${copies < p.limit ? "Only " : ""}${numberFormat(copies)} ${copyWord(p, copies)} ${copies === 1 ? "is" : "are"} needed.`));
+  if (speed > 1.00001) amounts.append(el("p", { className: "note all", id: "shards" }, counted(s.factory.analysis.powerShards(speed) * copies, "Power Shard")));
 
   const parts: Node[] = [
     ...settings,
@@ -5305,7 +5306,7 @@ function placeDetails(p: Place): Node[] {
 }
 /** The raw items that come from outside the plan. */
 const missing = () =>
-  plan.places.flatMap((p) => Object.keys(result.needs[p.id] ?? {}).flatMap((item) => (RAW.includes(item) && result.needs[p.id][item] > 1e-6 ? [{ p, item }] : [])));
+  plan.places.flatMap((p) => [...(result.needs[p.id]?.keys() ?? [])].flatMap((item) => (RAW.includes(item) && result.needs[p.id].get(item)! > 1e-6 ? [{ p, item }] : [])));
 /** Bring all raw items from mines: one for each item, with as many nodes as it needs. */
 function addMines() {
   change(() => {
@@ -5313,7 +5314,7 @@ function addMines() {
     for (const { p, item } of missing()) {
       let from = plan.places.find((q) => mineOf(q.source)?.item === item);
       if (!from) {
-        from = { id: newId(plan.places), source: mine(mineKey(item))!.key, x: p.x, y: 0, z: p.z, turn: 0 };
+        from = { id: newId(plan.places), source: mine(mineKey(item))!.key, at: [p.at[0], 0, p.at[2]], turns: 0 };
         plan.places.push(from);
       }
       connect(plan, sources, from, p, item);
@@ -5324,7 +5325,7 @@ function addMines() {
   });
 }
 /** The button that brings all that a place needs, while something of it is missing. */
-const addAll = (p: Place, needed: string[]): Node[] =>
+const addAll = (p: Place, needed: Item[]): Node[] =>
   needed.some((i) => !plan.links.some((l) => l.to === p.id && l.item === i) && standardFor(p)(i))
     ? [
         el(
@@ -5386,15 +5387,15 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(splitters ? [counted(splitters, storage(SPLITTER).name)] : []),
         ...(smart ? [counted(smart, storage(SMART).name)] : []),
         counted(machines, "machine"),
-        `${number(powerIn(places))} MW`,
-        ...(madeIn(places) ? [`makes ${number(madeIn(places))} MW`] : []),
+        `${numberFormat(powerIn(places))} MW`,
+        ...(madeIn(places) ? [`makes ${numberFormat(madeIn(places))} MW`] : []),
       ].join(", "),
     );
   };
 function tradeLists(t: ReturnType<typeof tradeOf>, places: Place[], amounts: Node[] = []): Node[] {
-  const list = (title: string, m: Map<string, number>) => {
+  const list = (title: string, m: ReadonlyMap<Item, number>) => {
     const some = [...m].filter(([, v]) => v > 1e-6);
-    return some.length ? [el("h3", {}, title), ul(rates(Object.fromEntries(some)))] : [];
+    return some.length ? [el("h3", {}, title), ul(rates(new ItemMap(some)))] : [];
   };
   return [...list("Outputs", t.out), ...amounts, ...storageList(places), ...phaseList(places), ...list("Inputs", t.in)];
 }
@@ -5427,16 +5428,16 @@ function toBuild(places: Place[]): Node[] {
 }
 /** What some places bring to AWESOME Sinks, and what they take from the ground. */
 function goneLists(places: Place[]): Node[] {
-  const gone = new Map<string, number>(),
-    mined = new Map<string, number>(),
-    add = (to: Map<string, number>, item: string, rate: number) => rate > 0.001 && to.set(item, (to.get(item) ?? 0) + rate);
+  const gone = new ItemMap(),
+    mined = new ItemMap(),
+    add = (to: ItemMap, item: Item, rate: number) => rate > 0.001 && to.set(item, (to.get(item) ?? 0) + rate);
   for (const p of places) {
     if (isSink(sourceOf(p)) && !takesParts(p.source)) for (const item of sunkAt(plan, p.id)) add(gone, item, sunk(p.id, item));
-    if (mineOf(p.source)) for (const [item, v] of Object.entries(sourceOf(p).piece.net)) add(mined, item, v * (result.runs[p.id] ?? 0));
+    if (mineOf(p.source)) for (const [item, v] of sourceOf(p).piece.net) add(mined, item, v * (result.runs[p.id] ?? 0));
   }
   return [
-    ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${number(v)}/min, ${points(i, v)}`]))] : []),
-    ...(mined.size ? [el("h3", {}, "Resources"), ul(rates(Object.fromEntries(mined)))] : []),
+    ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [i.name, `${numberFormat(v)}/min, ${points(i, v)}`]))] : []),
+    ...(mined.size ? [el("h3", {}, "Resources"), ul(rates(new ItemMap(mined)))] : []),
   ];
 }
 function total(): Node[] {
@@ -5500,14 +5501,14 @@ $("undo").onclick = () => {
   joining = undefined;
   if (!last) return;
   next.push(JSON.stringify(plan));
-  change(() => (plan = JSON.parse(last)), false);
+  change(() => (plan = planIn(last)), false);
 };
 $("redo").onclick = () => {
   const last = next.pop();
   joining = undefined;
   if (!last) return;
   past.push(JSON.stringify(plan));
-  change(() => (plan = JSON.parse(last)), false);
+  change(() => (plan = planIn(last)), false);
 };
 /** If the open level has an outpost with something in it. */
 const withOutposts = () => placesIn(plan, open).some((p) => p.in !== open);
@@ -5559,7 +5560,7 @@ $<HTMLInputElement>("fixed").onchange = (e) =>
     else delete o.fixed;
   });
 function savePlan(withFiles = true) {
-  const a = el("a", { href: URL.createObjectURL(new Blob([toFile(withFiles)], { type: "application/json" })), download: `${tabs.name()}.json` });
+  const a = el("a", { href: URL.createObjectURL(new Blob([shared().write({ files: withFiles })], { type: "application/json" })), download: `${tabs.name()}.json` });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -5578,7 +5579,7 @@ $("share").onclick = () =>
     async function make() {
       const n = ++last;
       copy.disabled = true;
-      const url = await linkTo(location.href, { name: tabs.name(), text: toFile(include.checked) });
+      const url = await shared().linkTo(location.href, { files: include.checked });
       if (n !== last) return;
       link.value = url;
       copy.disabled = false;
@@ -5643,13 +5644,13 @@ async function openShared(name: string, text: string) {
 }
 /** Open the plan of a link. The address loses it, so that the page does not open it again when it loads again. */
 async function openLink() {
-  const { hash } = location;
-  if (!hasPlan(hash)) return;
+  const { href } = location;
+  if (!SharedPlan.isLink(href)) return;
   history.replaceState(null, "", location.pathname + location.search);
   const bad = "This link has no plan that Composer can read. A part of it can be missing. Ask for it again, or for the plan as a file.";
   try {
-    const { name, text } = await planIn(hash);
-    if (!(await openShared(name, text))) fail(bad);
+    const link = await SharedPlan.fromLink(href);
+    if (!(await openShared(link.name, link.write()))) fail(bad);
   } catch (e) {
     console.error(e);
     fail(bad);
@@ -5669,11 +5670,11 @@ $("example").onclick = async () => {
   await loadExample();
   const s = fromExample("motor:2")!;
   change(() => {
-    const p: Place = { id: "p1", source: s.key, x: 0, y: 0, z: 0, turn: 0 };
+    const p: Place = { id: "p1", source: s.key, at: [0, 0, 0], turns: 0 };
     plan = { places: [snap(p, s)], links: [] };
     fill(plan, sources, p, standardBlueprint);
     // The example shows what an outpost is: the steel comes from its own part of the factory.
-    const { from } = plan.links.find((l) => l.item === "Desc_SteelPipe")!,
+    const { from } = plan.links.find((l) => l.item.key === "Desc_SteelPipe")!,
       steel = addOutpost(plan, undefined);
     steel.name = "Steel Works";
     moveInto(plan, [from, ...onlyFor(plan, sources, from).map((q) => q.id)], steel.id);

@@ -1,5 +1,6 @@
 // What is on standby: it makes nothing and takes nothing, its connections stay, and the rest of the plan works as the game does around it.
-import { machineKey, machineSource } from "../src/machines.ts";
+import { Item, ItemMap } from "satisfactory-engine/factory";
+import { machineSource } from "../src/machines.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { readPlan } from "../src/mend.ts";
 import { copyOf } from "../src/outposts.ts";
@@ -9,14 +10,14 @@ import { asksOf, DEPOT, MERGER, SINK, STORAGE, sinkSource, storageSource } from 
 import { junctionSource } from "../src/junctions.ts";
 import { check, finish } from "./looks.mjs";
 
-const ORE = "Desc_OreIron",
-  INGOT = "Desc_IronIngot",
-  PLATE = "Desc_IronPlate",
-  PLATING = "Desc_SpaceElevatorPart_1",
+const ORE = Item.of("Desc_OreIron"),
+  INGOT = Item.of("Desc_IronIngot"),
+  PLATE = Item.of("Desc_IronPlate"),
+  PLATING = Item.of("Desc_SpaceElevatorPart_1"),
   ELEVATOR = elevatorKey(1),
   MINE = mineKey(ORE),
-  SMELTER = machineKey("Recipe_IngotIron"),
-  PLATES = machineKey("Recipe_IronPlate"),
+  SMELTER = "machine:Recipe_IngotIron",
+  PLATES = "machine:Recipe_IronPlate",
   ITEM = { [MINE]: ORE, [SMELTER]: INGOT, [PLATES]: PLATE },
   sources = new Map([
     [MINE, mineSource(MINE)],
@@ -33,14 +34,14 @@ const ORE = "Desc_OreIron",
 /** places has the source of each one, with more about it. lines are "a > b item". */
 function plan(places, lines, outposts) {
   const p = {
-      places: Object.entries(places).map(([id, [source, more]], i) => ({ id, source, x: 100 * i, y: 0, z: 0, turn: 0, ...more })),
+      places: Object.entries(places).map(([id, [source, more]], i) => ({ id, source, at: [100 * i, 0, 0], turns: 0, ...more })),
       links: [],
       ...(outposts && { outposts }),
     },
     at = (id) => p.places.find((q) => q.id === id);
   for (const line of lines) {
-    const [a, b, item = ITEM[at(a).source]] = line.split(/ > | /),
-      wrong = connect(p, sources, at(a), at(b), item);
+    const [a, b, item] = line.split(/ > | /),
+      wrong = connect(p, sources, at(a), at(b), item ? Item.of(item) : ITEM[at(a).source]);
     check(!wrong, `${line}: ${wrong}`);
   }
   giveWork(p, sources);
@@ -55,7 +56,7 @@ function runs(name, p, wish, problem) {
   return r;
 }
 const off = { standby: true },
-  rate = (item, n) => ({ goal: { item, rate: n } });
+  rate = (item, n) => ({ output: { item, rate: n } });
 
 // One of two smelters: the other one does all of the work.
 const two = (more, end) => plan({ m: [MINE], a: [SMELTER, more], b: [SMELTER], c: [PLATES, end] }, ["m > a", "m > b", "a > c", "b > c"]);
@@ -89,18 +90,18 @@ runs("a clock speed on standby does not size the rest", two({ clock: 2.5, ...off
   // The others share what it brings to a mix.
   const p = two({}, rate(PLATE, 40)),
     into = (id) => p.links.find((l) => l.from === id).id;
-  p.places[3].mix = { [INGOT]: { [into("a")]: 0.5, [into("b")]: 0.5 } };
+  p.places[3].mix = new ItemMap([[INGOT, { [into("a")]: 0.5, [into("b")]: 0.5 }]]);
   runs("a mix", p, { a: 1, b: 1, c: 2 });
   p.places[1].standby = true;
   giveWork(p, sources);
   runs("a mix with one on standby", p, { a: 0, b: 2, c: 2 });
-  check(p.places[3].mix[INGOT][into("a")] === 0.5, "the mix forgets its shares");
+  check(p.places[3].mix.get(INGOT)[into("a")] === 0.5, "the mix forgets its shares");
 }
 // A sink on standby takes nothing, thus the belt before it is full.
 const sunk = (a, k) => plan({ m: [MINE], a: [SMELTER, a], k: [SINK, k] }, ["m > a", "a > k"]);
 runs("a sink", sunk(), { a: 1 });
 for (const a of [{}, rate(INGOT, 90)])
-  for (const k of [{}, { points: 100 }, { asks: { [INGOT]: 60 } }]) {
+  for (const k of [{}, { points: 100 }, { asks: new ItemMap([[INGOT, 60]]) }]) {
     const r = runs(`a sink on standby with ${JSON.stringify([a, k])}`, sunk(a, { ...k, ...off }), { m: 0, a: 0 });
     check(r.power === 0, `a sink on standby needs ${r.power} MW`);
   }
@@ -111,9 +112,9 @@ for (const a of [{}, rate(INGOT, 90)])
 }
 // The Space Elevator too, with its own numbers and in an outpost. They stay, and count again when it works.
 {
-  const ASSEMBLER = machineKey("Recipe_SpaceElevatorPart_1");
+  const ASSEMBLER = "machine:Recipe_SpaceElevatorPart_1";
   sources.set(ASSEMBLER, machineSource(ASSEMBLER));
-  for (const more of [{}, { minutes: 5 }, { minutes: 5, signs: { minutes: ">" } }, { asks: { [PLATING]: 10 } }])
+  for (const more of [{}, { minutes: 5 }, { minutes: 5, signs: { minutes: ">" } }, { asks: new ItemMap([[PLATING, 10]]) }])
     for (const outposts of [undefined, [{ id: "o", name: "O", ...off }]]) {
       const name = `the Space Elevator with ${JSON.stringify([more, outposts])}`,
         standby = outposts ? { in: "o" } : off,
@@ -136,7 +137,7 @@ for (const a of [{}, rate(INGOT, 90)])
 for (const [name, store, take] of [
   ["a container", STORAGE, {}],
   ["a sink", SINK, {}],
-  ["a container with a rate", STORAGE, { asks: { [ORE]: 120 } }],
+  ["a container with a rate", STORAGE, { asks: new ItemMap([[ORE, 120]]) }],
 ]) {
   const beside = (more, lines) => plan({ m: [MINE], a: [SMELTER, more], c: [PLATES, rate(PLATE, 40)], s: [store, take] }, ["m > s", ...lines]),
     alone = work(beside({}, []), sources).runs.m;
@@ -150,9 +151,9 @@ for (const [name, store, take] of [
 runs("a container before one on standby", plan({ m: [MINE], s: [STORAGE], a: [SMELTER, off] }, ["m > s", `s > a ${ORE}`]), { m: 1, a: 0 });
 {
   // A machine with two products still says that the one for a machine on standby stops it.
-  const PLASTIC = machineKey("Recipe_Plastic"),
-    FUEL = machineKey("Recipe_ResidualFuel"),
-    RESIDUE = "Desc_HeavyOilResidue";
+  const PLASTIC = "machine:Recipe_Plastic",
+    FUEL = "machine:Recipe_ResidualFuel",
+    RESIDUE = Item.of("Desc_HeavyOilResidue");
   for (const key of [PLASTIC, FUEL]) sources.set(key, machineSource(key));
   const p = plan({ r: [PLASTIC], f: [FUEL, off], k: [STORAGE] }, [`r > f ${RESIDUE}`, "r > k Desc_Plastic"]);
   runs("a product for one on standby", p, { r: 1, f: 0 }, /of Heavy Oil Residue left over/);
@@ -160,7 +161,7 @@ runs("a container before one on standby", plan({ m: [MINE], s: [STORAGE], a: [SM
 // An outpost has nothing to send then, and its rate is no problem.
 runs(
   "the rate of an outpost before one on standby",
-  plan({ m: [MINE, { in: "o", sends: { [ORE]: "o" } }], a: [SMELTER, off] }, ["m > a"], [{ id: "o", name: "O", rates: { out: { [ORE]: 60 } } }]),
+  plan({ m: [MINE, { in: "o", sends: new ItemMap([[ORE, "o"]]) }], a: [SMELTER, off] }, ["m > a"], [{ id: "o", name: "O", rates: { out: new ItemMap([[ORE, 60]]) } }]),
   { m: 0, a: 0 },
 );
 // What only waits at the input of an outpost on standby is not needed, also if it goes out of an outpost on the way there.
@@ -171,8 +172,8 @@ runs(
     { id: "s", name: "S" },
   ];
   for (const to of ["o", "i"])
-    for (const more of [{}, { in: "s", sends: { [INGOT]: "s" } }]) {
-      const waits = (ids, o, lines = ["m > a"]) => plan({ m: [MINE], a: [SMELTER, { ...more, brings: { [INGOT]: ids } }], c: [PLATES, off] }, lines, outposts(o)),
+    for (const more of [{}, { in: "s", sends: new ItemMap([[INGOT, "s"]]) }]) {
+      const waits = (ids, o, lines = ["m > a"]) => plan({ m: [MINE], a: [SMELTER, { ...more, brings: new ItemMap([[INGOT, ids]]) }], c: [PLATES, off] }, lines, outposts(o)),
         name = `waiting at ${to} with ${JSON.stringify(more)}`;
       runs(name, waits([to]), { a: 1 });
       runs(`${name} on standby`, waits([to], off), { m: 0, a: 0 });
@@ -182,11 +183,11 @@ runs(
 }
 {
   // The other product still stops a machine.
-  const PLASTIC = machineKey("Recipe_Plastic"),
-    RESIDUE = "Desc_HeavyOilResidue",
+  const PLASTIC = "machine:Recipe_Plastic",
+    RESIDUE = Item.of("Desc_HeavyOilResidue"),
     p = (o) =>
       plan(
-        { r: [PLASTIC, { in: "s", sends: { [RESIDUE]: "s" }, brings: { [RESIDUE]: ["o"] } }], k: [STORAGE] },
+        { r: [PLASTIC, { in: "s", sends: new ItemMap([[RESIDUE, "s"]]), brings: new ItemMap([[RESIDUE, ["o"]]]) }], k: [STORAGE] },
         ["r > k Desc_Plastic"],
         [
           { id: "o", name: "O", ...o },
@@ -209,7 +210,7 @@ runs(
     check(Object.values(r.flows).every((v) => !v) && !Object.keys(r.needs.s ?? {}).length, `past a ${type} on standby: ${JSON.stringify([r.flows, r.needs])}`);
   }
   // With rates of their own, in a row, and with another user beside them.
-  for (const more of [{}, { asks: { [INGOT]: 30 } }, { fills: { [INGOT]: 15 } }]) {
+  for (const more of [{}, { asks: new ItemMap([[INGOT, 30]]) }, { fills: new ItemMap([[INGOT, 15]]) }]) {
     const stores = (now, lines = []) =>
         plan(
           { m: [MINE], a: [SMELTER], s: [STORAGE, { in: "i", ...more }], d: [DEPOT, { in: "i" }], c: [PLATES, rate(PLATE, 20)] },
@@ -238,9 +239,9 @@ runs(
   runs("an outpost in another one", p, { m: 0, b: 0, c: 0 });
   // The rates at its edges are no problem then.
   const edge = (more) => plan({ m: [MINE], a: [SMELTER, { in: "o" }], k: [SINK, { in: "o" }] }, ["m > a", "a > k"], [{ id: "o", name: "O", ...off, ...more }]);
-  for (const rates of [{ out: { [INGOT]: 60 } }, { in: { [ORE]: 60 } }]) runs(`an outpost with ${JSON.stringify(rates)}`, edge({ rates }), { m: 0, a: 0 });
+  for (const rates of [{ out: new ItemMap([[INGOT, 60]]) }, { in: new ItemMap([[ORE, 60]]) }]) runs(`an outpost with ${JSON.stringify(rates)}`, edge({ rates }), { m: 0, a: 0 });
   // An input rate goes to the sinks that work.
-  const sinks = plan({ m: [MINE], k: [SINK, { in: "o" }], l: [SINK, { in: "o", ...off }] }, ["m > k", "m > l"], [{ id: "o", name: "O", rates: { in: { [ORE]: 90 } } }]);
+  const sinks = plan({ m: [MINE], k: [SINK, { in: "o" }], l: [SINK, { in: "o", ...off }] }, ["m > k", "m > l"], [{ id: "o", name: "O", rates: { in: new ItemMap([[ORE, 90]]) } }]);
   const r = runs("an input rate with one sink on standby", sinks, { l: 0 });
   check(near(r.flows[sinks.links[0].id], 90), `the sink that works gets ${r.flows[sinks.links[0].id]}, not 90`);
 }
@@ -253,7 +254,7 @@ runs(
 {
   // It goes with the plan and with a copy, and a bad value goes away.
   const read = (standby) =>
-    readPlan(JSON.stringify({ composer: 1, places: [{ id: "a", source: SMELTER, x: 0, y: 0, z: 0, turn: 0, standby }], links: [], outposts: [{ id: "o", name: "O", standby }] }));
+    readPlan(JSON.stringify({ composer: 1, places: [{ id: "a", source: SMELTER, at: [0, 0, 0], turns: 0, standby }], links: [], outposts: [{ id: "o", name: "O", standby }] }));
   for (const v of [true, false, 1, "x", null]) {
     const { places, outposts } = read(v);
     check(

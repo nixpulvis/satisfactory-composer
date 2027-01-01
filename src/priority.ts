@@ -1,7 +1,7 @@
 // A Priority Merger of the person. Each of its three inputs has a priority. What it passes on comes from the input with the highest one, and the others
 // bring only what is missing. Inputs with the same priority share, as those of a merger do.
-import type { Blueprint } from "satisfactory-engine/blueprint";
-import { itemName } from "satisfactory-engine/plan";
+import { PriorityMerger, type Factory } from "satisfactory-engine/factory";
+import { withChanged } from "./blocks.ts";
 import { allBeltsAt, beltsAt, junctionSource, sidesOf } from "./junctions.ts";
 import { mainItem, toSink, type Belt, type Joint, type Place, type Plan, type Source, type Sources } from "./plan.ts";
 import { PRIORITY, isMerger, takesParts } from "./sinks.ts";
@@ -68,13 +68,10 @@ export function lowInputs(places: Place[], links: Joint[]): string[][] {
     });
 }
 /** The blueprint with the priorities, which the model shows as lines at the inputs. */
-export const withPriorities = (blueprint: Blueprint, all: Priorities = {}): Blueprint => ({
-  ...blueprint,
-  buildings: blueprint.buildings.map((b) =>
-    // The game counts them from Input1 to Input3.
-    b.type !== "ConveyorAttachmentMergerPriority" ? b : { ...b, priorities: [all.center ?? 0, all.right ?? 0, all.left ?? 0] },
-  ),
-});
+export const withPriorities = (factory: Factory, { left = 0, center = 0, right = 0 }: Priorities = {}) => {
+  const [l, c, r] = [left, center, right].map((n) => (["low", "medium", "high"] as const)[n]);
+  return withChanged(factory, PriorityMerger, { left: l, center: c, right: r });
+};
 /**
  * The mergers where something that a machine only has left beside its product comes in together with what others make for this place. If the others fill
  * the belt, it has to wait, and then its machine stops. first has the connections that should go in first.
@@ -99,7 +96,7 @@ export function mergerProblems(plan: Plan, sources: Sources, flows: Record<strin
         const into = belts.flatMap((links) => {
             const own = links.filter((l) => l.item === item && flows[l.id] > 0.01),
               from = own.flatMap((l) => makers(l)),
-              left = from.filter(({ p, s }) => mainItem(s) !== item && p.goal?.item !== item);
+              left = from.filter(({ p, s }) => mainItem(s) !== item && p.output?.item !== item);
             return from.length ? [{ links, left, onlyLeft: left.length === from.length, level: levelAt(p, links[0].toPort) }] : [];
           }),
           fresh = into.filter((b) => !b.onlyLeft),
@@ -109,7 +106,7 @@ export function mergerProblems(plan: Plan, sources: Sources, flows: Record<strin
         return [
           {
             place: p.id,
-            text: `Other ${itemName(item)} can block ${name}.`,
+            text: `Other ${item.name} can block ${name}.`,
             first: into.filter((b) => b.onlyLeft).flatMap((b) => b.links.map((l) => l.id)),
           },
         ];

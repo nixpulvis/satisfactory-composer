@@ -1,5 +1,5 @@
 // Runs reflow in a worker. Only the answer to the newest question counts.
-import { reflow, type Answer, type Ask } from "./reflow.ts";
+import { packed, received, reflow, type Answer, type Ask } from "./reflow.ts";
 
 /** How long the worker can still work on an old question, in milliseconds. A new worker is slow at first, thus a short one can end. */
 const PATIENCE = 250;
@@ -45,7 +45,7 @@ export function createBackground(done: (a: Answer) => void, blocks: () => void) 
         if (!own) return here(ask);
         own.onmessage = ({ data }: MessageEvent<Answer>) => {
           works = true;
-          if (own === worker) end(data);
+          if (own === worker) end(received(data));
         };
         own.onerror = () => {
           if (own !== worker || !now) return;
@@ -57,7 +57,7 @@ export function createBackground(done: (a: Answer) => void, blocks: () => void) 
           here(ask);
         };
       }
-      if (worker) worker.postMessage(ask);
+      if (worker) worker.postMessage(packed(ask));
       else here(ask);
     };
   return (ask: Ask) => {

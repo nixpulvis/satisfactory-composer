@@ -1,6 +1,6 @@
 // A blueprint that a plan has only by its name. It keeps its place, its card and its connections until the person adds the file.
-import type { Blueprint } from "satisfactory-engine/blueprint";
-import { isFluid, pieceOf, type Port } from "satisfactory-engine/plan";
+import { Factory } from "satisfactory-engine/factory";
+import { pieceOf, type Port } from "./piece.ts";
 import type { Plan, Source } from "./plan.ts";
 import type { Vec3 } from "./router.ts";
 
@@ -10,7 +10,7 @@ const HALF = 16,
 
 /** plans are all that can show its connections: the plan, what is new for it, and what Undo can bring back. */
 export function missingSource(key: string, name: string, plans: Pick<Plan, "places" | "links">[]): Source {
-  const blueprint: Blueprint = { name, description: "", designer: [4, 4, 4], cost: [], buildings: [], gameBuild: 0 },
+  const factory = new Factory({ name }),
     ports = new Map<string, Port>();
   // Nobody knows its openings, but the connections say which ones the plan uses.
   for (const { places, links } of plans) {
@@ -22,7 +22,7 @@ export function missingSource(key: string, name: string, plans: Pick<Plan, "plac
       ] as const) {
         if (!here.has(place)) continue;
         const items = ports.get(`${out} ${id}`)?.items ?? [];
-        ports.set(`${out} ${id}`, { id, out, pipe: isFluid(l.item), at: [0, 0, 0], end: ["", ""], items: [...new Set([...items, l.item])], most: Infinity });
+        ports.set(`${out} ${id}`, { id, out, pipe: l.item.isFluid, at: [0, 0, 0], end: ["", ""], items: [...new Set([...items, l.item])], most: Infinity });
       }
   }
   for (const out of [false, true]) {
@@ -30,5 +30,5 @@ export function missingSource(key: string, name: string, plans: Pick<Plan, "plac
     side.forEach((q, i) => (q.at = [out ? HALF : -HALF, 1, ((i + 1) / (side.length + 1) - 0.5) * 2 * HALF]));
   }
   const space = { min: [-HALF, 0, -HALF] as Vec3, max: [HALF, TALL, HALF] as Vec3 };
-  return { key, name, blueprint, missing: true, piece: { ...pieceOf(blueprint), ...space, tight: space, ports: [...ports.values()], notes: [] } };
+  return { key, name, factory, missing: true, piece: { ...pieceOf(factory), space, built: space, ports: [...ports.values()], notes: [] } };
 }
