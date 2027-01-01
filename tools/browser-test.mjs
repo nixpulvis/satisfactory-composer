@@ -2056,16 +2056,13 @@ await Promise.all([
     await page.waitForSelector(".card");
     check("lock: the clock speed is the one of the person", (await foot("Smelter")) === "3 × at 83.3% of 100%" && (await green("Smelter")) === 1);
     await press("Smelter", "l");
-    check("lock: the numbers stay, but they are not green", (await foot("Smelter")) === "3 × at 83.3%" && !(await green("Smelter")));
+    check("lock: only the clock speed of the person is green", (await foot("Smelter")) === "3 × at 83.3% of 100%" && (await green("Smelter")) === 1);
     await card("Smelter").locator(".name").click({ button: "right" });
     check("lock: nothing can change", (await page.locator("#goal, #limit, #clock, #recipe").evaluateAll((l) => l.length === 4 && l.every((e) => e.matches(":disabled")))) === true);
-    check(
-      "lock: the fields show the numbers",
-      (await page.locator("#limit").getAttribute("placeholder")) === "3" && (await page.locator("#clock").getAttribute("placeholder")) === "83.3",
-    );
+    check("lock: the fields show the numbers", (await page.locator("#limit").getAttribute("placeholder")) === "3" && (await page.locator("#clock").inputValue()) === "100");
     await press("Plate", "s");
     await press("Rod", "s");
-    check(`lock: it goes slower: ${await foot("Smelter")}`, (await foot("Smelter")) === "3 × at 50%" && (await foot("Rod")).startsWith("3 ×"));
+    check(`lock: it goes slower: ${await foot("Smelter")}`, (await foot("Smelter")) === "3 × at 50% of 100%" && (await foot("Rod")).startsWith("3 ×"));
     await placed(page);
     await page.reload();
     await page.waitForSelector(".card .padlock");

@@ -521,9 +521,6 @@ function solved(
     aims = (p: Place): Goal | undefined => {
       if (off.has(p.id) || of(p.id).missing || (p.goal && isAsked(p, p.goal.item))) return;
       if (slow.has(p.id)) return slow.get(p.id);
-      // A lock keeps what it makes now, thus the others don't get a part of that.
-      if (p.lock && p.goal?.most && p.limit && p.clock && signOf(p, "clock") === "<")
-        return { item: p.goal.item, rate: rateOf(sources.get(p.source)!, p.goal.item) * p.limit * usualClock(p) };
       if (p.goal?.most) return { ...p.goal, rate: p.goal.rate * usualClock(p) };
       // At most is a limit, and then an end makes what it would make without a number.
       if (p.goal && !passes(p) && ownSign(p, "goal") === "<") return { item: p.goal.item, rate: rateOf(sources.get(p.source)!, p.goal.item) * usualClock(p), most: true };

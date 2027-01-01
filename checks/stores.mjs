@@ -177,20 +177,22 @@ for (let n = 0; n < COUNT; n++) {
       connect(q, sources, box, b, l.item);
       same("one more container changes something", q);
     }
-    // A lock on all, or on one outpost, changes nothing. Without the lock, all is as it was.
+    // A lock on all, or on one outpost. Without the lock, all is as it was.
     for (const some of [p.places, ...p.outposts.map((o) => [o])]) {
       const q = copy(p),
         s = solve(q),
         own = copy(q);
       for (const u of lockable(q, sources, s, some.map((u) => q.places.find((v) => v.id === u.id) ?? q.outposts.find((v) => v.id === u.id)))) lock(q, sources, s, u); // prettier-ignore
-      // If there is too little to fill a container, what the locked machines leave goes to it, or to the depot after it.
-      const held = q.places.some((u) => u.fills && (q.links.some((l) => l.from === u.id) || r.problems.some((o) => o.place === u.id))) ? undefined : solve(q);
-      if (held && some === p.places) same("a lock on all changes something", q, held);
-      // Machines that are not locked and have no number can share their parts in another way, but a locked end of a line keeps what it makes.
-      else if (held)
-        for (const u of q.places)
-          if (u.lock && !q.links.some((l) => l.from === u.id) && !near(r.runs[u.id], held.runs[u.id]))
-            fault("a lock on an outpost changes an end in it", `${u.id}: ${r.runs[u.id]} and then ${held.runs[u.id]}`);
+      // What is locked stands as it was built. Only what it makes can be another number, because others can get more or less.
+      const held = solve(q);
+      for (const u of q.places) {
+        if (!u.lock) continue;
+        const { copies, speed } = held.copies[u.id];
+        if (copies && copies !== s.copies[u.id].copies) fault("a lock changes a count", `${u.id}: ${s.copies[u.id].copies} and then ${copies}`);
+        if (speed > u.clock * 1.0005 || (u.lock.clock && signOf({ clock: 1, signs: u.lock.signs }, "clock") === "<" && !near(u.clock, u.lock.clock)))
+          fault("a lock changes the clock speed that is available", `${u.id}: ${u.clock}, ${speed}`);
+      }
+      if (!q.places.some((u) => u.lock)) same("a lock on nothing changes something", q, held);
       q.places.forEach(unlock);
       same("lock and unlock changes something", q);
       for (const u of [...q.places, ...own.places]) delete u.most;

@@ -316,20 +316,14 @@ for (let n = 0; n < COUNT; n++) {
       const through = plan.links.reduce((sum, l) => sum + timesThrough(plan, g, l) * (r.flows[l.id] ?? 0), 0);
       if (g.sign !== ">" && !LESS(through, g.rate)) faults.add("more than the rate of an outpost");
     }
-    // A lock on all of it changes no number, and without the lock, each number of the person is there again.
+    // A lock on all of it keeps the counts and the clock speeds that are available, and without the lock, each number of the person is there again.
     const before = JSON.parse(JSON.stringify(plan));
     for (const p of lockable(plan, sources, r, plan.places)) lock(plan, sources, r, p);
     giveWork(plan, sources);
     const held = work(plan, sources);
-    // Where something is not possible, the limits share it in another way.
-    const fine =
-      !r.problems.some((q) => !q.tight) &&
-      !plan.places.some((p) => p.asks && plan.links.some((l) => l.from === p.id)) &&
-      !plan.links.some((l) => (r.spare[l.from][l.item] ?? 0) > 0.05 && !plan.places.find((p) => p.id === l.from).in);
-    for (const p of fine ? plan.places : [])
-      if (r.copies[p.id].copies !== held.copies[p.id].copies || !LESS(r.runs[p.id], held.runs[p.id]) || !LESS(held.runs[p.id], r.runs[p.id]))
+    for (const p of plan.places)
+      if (p.lock && held.copies[p.id].copies && (r.copies[p.id].copies !== held.copies[p.id].copies || !LESS(held.copies[p.id].speed, p.clock)))
         faults.add(`a lock changes a ${p.source}`);
-    if (fine && !plan.links.every((l) => LESS(r.flows[l.id] ?? 0, held.flows[l.id] ?? 0) && LESS(held.flows[l.id] ?? 0, r.flows[l.id] ?? 0))) faults.add("a lock changes a flow");
     plan.places.forEach(unlock);
     giveWork(plan, sources);
     // The page works these out.

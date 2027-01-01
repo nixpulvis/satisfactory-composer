@@ -1,6 +1,6 @@
 // A lock keeps machines as they are now, to see what the same ones give when something else in the plan changes.
 import { isOnStandby, isSink, SINK, takesParts } from "./sinks.ts";
-import { ownSign, signOf, type Sign } from "./signs.ts";
+import { ownSign, signOf } from "./signs.ts";
 import type { Outpost, Place, Plan, Result, Sources } from "./plan.ts";
 import { placesIn } from "./outposts.ts";
 
@@ -12,18 +12,20 @@ export type Own = Pick<Place, (typeof LOCKED)[number]>;
 /** Only what has machines can be locked. What comes to a sink or a storage follows from the machines before it. */
 export const canLock = ({ source }: Pick<Place, "source">) => source !== SINK && !takesParts(source);
 /**
- * What a lock sets: exactly the count, and the clock speed as the most, because an output follows from these two. Machines that always had to make
- * something, because of an exact clock speed or output or one of at least, keep exactly the clock speed that they have now. Nothing for what does not work.
+ * What a lock sets, as if the person built it: the count of now, and the clock speed that the machines can have. That is the one of the person, or the
+ * one that makes the output of the person, as in the game, or 100%. What they make then follows from what comes in and what takes it. Machines that always
+ * work, because of an exact clock speed or output or one of at least, still do. Nothing for what does not work.
  */
 function numbersNow(plan: Plan, sources: Sources, result: Pick<Result, "copies">, p: Place): Own | undefined {
   const s = sources.get(p.source);
   if (!canLock(p) || !s || s.missing || isSink(s) || isOnStandby(plan, p)) return;
   const { copies, speed, efficiency = 1, byOutput } = result.copies[p.id],
-    mustWork = (sign?: Sign) => sign === "=" || sign === ">",
-    always = (p.clock !== undefined && mustWork(signOf(p, "clock"))) || (!p.goal?.auto && mustWork(ownSign(p, "goal")));
+    now = byOutput ? speed * efficiency : speed,
+    sign = p.clock !== undefined ? signOf(p, "clock") : "<",
+    output = p.goal?.auto ? undefined : p.goal && (ownSign(p, "goal") ?? "<"),
+    always = sign !== "<" || (output !== undefined && output !== "<");
   if (!copies || speed < 1e-6) return;
-  // An output of the person can hold it back. Without that, the clock speed has to.
-  return { limit: copies, clock: byOutput ? speed * efficiency : speed, signs: { limit: "=", clock: always ? "=" : "<" } };
+  return { limit: copies, clock: always || (output && p.clock === undefined) ? now : (p.clock ?? Math.max(1, now)), signs: { limit: "=", clock: always ? "=" : "<" } };
 }
 /** The places that a press on Lock is for: those that are locked, and those that work now. */
 export const lockable = (plan: Plan, sources: Sources, result: Pick<Result, "copies">, some: (Place | Outpost)[]): Place[] => [

@@ -72,10 +72,10 @@ for (const rods of [undefined, { limit: 3 }, { limit: 9 }]) {
   f.plan.outposts[0].standby = true;
   delete f.plan.outposts[1].standby;
   f.now();
-  if (!rods) same("a container gets all of it", [f.to("y"), f.is("a")], [75, "3 at 83.3%, 100%"]);
+  if (!rods) same("a container gets all that they can make", [f.to("y"), f.is("a")], [90, "3 at 100%, 100%"]);
   else if (rods.limit === 3) same("rods take 45 of 75, and the smelters go slower", [f.to("y"), f.is("a"), f.is("m")], [45, "3 at 50%, 100%", "1 at 37.5%, 100%"]);
-  else same("more rods get no more than 75", [f.to("y"), f.is("a")], [75, "3 at 83.3%, 100%"]);
-  same("the count is exact, and the clock speed is the most", f.at("a").signs, { limit: "=", clock: "<" });
+  else same("more rods get no more than 3 smelters make", [f.to("y"), f.is("a")], [90, "3 at 100%, 100%"]);
+  same("the count is exact, and the clock speed is the one of the person", [f.at("a").limit, f.at("a").clock, f.at("a").signs], [3, 1, { limit: "=", clock: "<" }]);
   // The plan goes in a file and comes back.
   const back = readPlan(JSON.stringify({ composer: 1, ...f.plan }));
   assert.deepEqual(back.places.find((p) => p.id === "a").lock, { clock: 1 });
@@ -102,6 +102,18 @@ for (const rods of [undefined, { limit: 3 }, { limit: 9 }]) {
 {
   const f = make({ a: [SMELTER, { goal: { item: INGOT, rate: 20 }, limit: 1, clock: 1, signs: { clock: "=" } }] }, []);
   same("an output of 20", [f.is("a"), f.red("a")], ["1 at 100%, 66.7%", []]);
+}
+// The clock speed that is available: the one of the person, or the one that makes the output of the person, or 100%.
+for (const [own, clock] of [
+  [{ clock: 2, limit: 3 }, 2],
+  [{ goal: { item: INGOT, rate: 75 } }, 0.8333],
+  [{}, 1],
+  [{ clock: 2, goal: { item: INGOT, rate: 75 } }, 2],
+]) {
+  const f = make({ a: [SMELTER, own], x: [PLATES, { goal: { item: PLATE, rate: 50 } }] }, [`a x ${INGOT}`]),
+    before = f.is("a");
+  f.lock("a");
+  same(`${JSON.stringify(own)} has`, [+f.at("a").clock.toFixed(4), f.is("a")], [clock, before]);
 }
 // What always had to work still does, thus the lock changes nothing.
 for (const [name, own, is] of [

@@ -2747,7 +2747,7 @@ function showGraph() {
       { copies, speed, efficiency, byOutput, why = "" } = result.copies[c.id],
       // With at most or at least, it can be another number than the one of the person. A lock has only numbers that are met.
       countMet = !!c.lock || copies === c.limit,
-      clockMet = !!c.lock || (c.clock !== undefined && isMet(speed, c.clock, signOf(c, "clock"))),
+      clockMet = c.clock !== undefined && isMet(speed, c.clock, signOf(c, "clock")),
       locked = !!c.lock,
       net = (out: boolean) =>
         side(
@@ -4284,7 +4284,7 @@ function lockButton(all: (Place | Outpost)[]): Node[] {
       ariaPressed: String(on),
       disabled: !some.length,
       title: some.length
-        ? "Keep the count as it is now, and the clock speed as the most. Unlock it, and your own numbers come back."
+        ? "Keep the count as it is now and the clock speed that is available, as if you built it. Unlock it, and your own numbers come back."
         : "It does not work now, so it has no numbers to lock.",
     }),
   ];
@@ -5100,7 +5100,7 @@ function placeDetails(p: Place): Node[] {
             max: +(top * 100).toFixed(2),
             why: top < MOST_CLOCK ? "Faster than that, one of its machines, belts or pipes can't keep up." : undefined,
             props: {
-              placeholder: String(+((copies ? speed : 1) * 100).toFixed(1)),
+              placeholder: String(+(((p.lock && p.clock) || (copies ? speed : 1)) * 100).toFixed(1)),
               title: "Leave it empty to take what is needed, up to 100%. If the nodes that you have are not enough for a set output, it can be up to 250%.",
             },
           }),
