@@ -7,6 +7,8 @@ import {
   HUES,
   SPREAD,
   addOutpost,
+  anyInputs,
+  bringTo,
   bundlesAt,
   colorOf,
   copyOf,
@@ -15,17 +17,21 @@ import {
   giveHues,
   isOpen,
   keepIn,
+  leaveOut,
   mendOutposts,
   moveInto,
+  nameInput,
   outOf,
   paste,
   pathTo,
   placesIn,
   sendOut,
+  tidyInputs,
   tradeOf,
 } from "../src/outposts.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { connect, dropRates, fill, giveWork, makersOf, newId, work } from "../src/plan.ts";
+import { readPlan } from "../src/mend.ts";
 import { setRate } from "../src/gates.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { DEPOT, MERGER, SINK, SPLITTER, STORAGE, isSink, sinkSource, storageSource } from "../src/sinks.ts";
@@ -482,6 +488,89 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   Object.assign(p, before);
   const [twin] = paste(p, copyOf(p, [b.id]), undefined, newId);
   check(twin.rates.out[INGOT] === 45, "a copy loses its rates");
+}
+// Inputs: what the person gets from the input of an outpost, what waits there, and what a copy keeps of it.
+{
+  const sources = new Map([...all, ...[STORAGE, DEPOT].map((key) => [key, storageSource(key)]), ...[MERGER, SPLITTER].map((key) => [key, junctionSource(key)])]),
+    INGOT = "Desc_IronIngot",
+    SCREW = "Desc_IronScrew",
+    make = () => {
+      const p = { places: [], links: [], outposts: [] },
+        a = addOutpost(p),
+        b = addOutpost(p, a.id),
+        put = (source, level) => {
+          const q = { id: newId(p.places), source: sources.has(source) ? source : makersOf(source, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, ...(level && { in: level }) };
+          p.places.push(q);
+          return q;
+        };
+      return { p, a, b, put, smelter: put(INGOT), box: put(STORAGE, b.id), depot: put(DEPOT, b.id) };
+    },
+    join = (p, from, to, item = INGOT) => check(!connect(p, sources, from, to, item), `inputs: ${from.source} to ${to.source}`),
+    solved = (p) => (giveWork(p, sources), work(p, sources)),
+    twinOf = (p, id) => {
+      const old = new Set(p.places),
+        [top] = paste(p, copyOf(p, [id]), undefined, newId);
+      return { top, places: p.places.filter((q) => !old.has(q)) };
+    };
+  {
+    // From outside to a container and its depot, in two outposts.
+    const { p, a, b, smelter, box, depot } = make();
+    join(p, smelter, box);
+    join(p, box, depot);
+    const { top, places } = twinOf(p, a.id),
+      [box2, depot2] = places;
+    check(p.links.length === 2 && JSON.stringify(box2.gets) === JSON.stringify({ "any 1": top.id }), `inputs: a copy gets ${JSON.stringify(box2.gets)}`);
+    check(p.belts.length === 1 && p.belts[0].from === box2.id && p.belts[0].to === depot2.id, "inputs: the belt in a copy is not for any item");
+    check(anyInputs(p, top.id).size === 1 && anyInputs(p, box2.in).size === 1 && !anyInputs(p, a.id).size, "inputs: it does not go through both outposts");
+    check(bundlesAt(p, top.id).some((q) => q.from === GATE.in && q.to === box2.in) && bundlesAt(p, box2.in).some((q) => q.from === GATE.in && q.to === box2.id), "inputs: no line to it"); // prettier-ignore
+    const again = twinOf(p, top.id).places[0];
+    check(Object.keys(again.gets).join() === "any 2", `inputs: a copy of a copy shares its input: ${Object.keys(again.gets)}`);
+    nameInput(box2, "any 1", INGOT);
+    check(tradeOf(p, sources, solved(p), top.id).in.get(INGOT) === 0, "inputs: an item that does not come yet does not show");
+    check(endsFor(p, sources, solved(p), top.id, INGOT, false)[0] === box2, "inputs: a connection does not find what waits");
+    leaveOut(p, box2, INGOT, top.id);
+    check(box2.gets[INGOT] === box2.in, "inputs: it does not come from the input of the inner outpost any more");
+    // A rate is for its item.
+    setRate(p, b.id, INGOT, false, 10);
+    check(twinOf(p, a.id).places[0].gets[INGOT], "inputs: a copy with a rate loses the item");
+    setRate(p, b.id, INGOT, false);
+    depot.asks = { [INGOT]: 5 };
+    check(twinOf(p, a.id).places[0].gets[INGOT], "inputs: a copy with a rate at the depot loses the item");
+  }
+  {
+    // One item to two places stays one input, and two items stay two. What a machine needs keeps its item.
+    const { p, b, put, smelter, box, depot } = make(),
+      screws = put(SCREW);
+    join(p, smelter, box);
+    join(p, smelter, depot);
+    join(p, screws, box, SCREW);
+    const [c, d] = twinOf(p, b.id).places;
+    check(Object.keys(c.gets).length === 2 && Object.keys(d.gets).length === 1 && c.gets[Object.keys(d.gets)[0]], `inputs: ${Object.keys(c.gets)} and ${Object.keys(d.gets)}`);
+    const rods = put("Desc_IronRod", b.id);
+    join(p, box, rods);
+    check(twinOf(p, b.id).places[0].gets[INGOT], "inputs: a copy does not say what the machine needs");
+  }
+  {
+    // What nothing takes yet.
+    const { p, a, b, smelter, box } = make(),
+      want = -all.get(smelter.source).piece.net[RAW.find((i) => all.get(smelter.source).piece.net[i])];
+    bringTo(smelter, INGOT, a.id);
+    const made = solved(p).spare[smelter.id][INGOT];
+    check(want > 0 && made > 0 && tradeOf(p, sources, solved(p), a.id).in.get(INGOT) === made, "inputs: what waits does not show at the outpost");
+    check(
+      bundlesAt(p).some((q) => q.from === smelter.id && q.to === a.id && q.brings.length),
+      "inputs: no line to the outpost",
+    );
+    check(JSON.stringify(readPlan(JSON.stringify({ composer: 1, ...p })).places[0].brings) === JSON.stringify(smelter.brings), "inputs: a file loses what waits");
+    bringTo(smelter, INGOT, b.id);
+    tidyInputs(p);
+    check(smelter.brings[INGOT].join() === b.id && bundlesAt(p, a.id).some((q) => q.from === GATE.in && q.to === b.id), "inputs: it does not go on to the inner outpost");
+    dissolve(p, b.id);
+    check(smelter.brings[INGOT].join() === a.id, "inputs: without the inner outpost, it does not wait in the outer one");
+    join(p, smelter, box);
+    tidyInputs(p);
+    check(!smelter.brings, "inputs: it still waits with a connection");
+  }
 }
 // What a storage asks for is made, and it gets no more than that. Another storage gets what is left over.
 {

@@ -182,12 +182,16 @@ export const sinksIt = (s: Source, item: string) => isSink(s) && (isElevator(s.k
 
 /** The items that come to a sink, each one once. */
 export const sunkAt = (plan: Plan, id: string) => [...new Set(plan.links.filter((l) => l.to === id).map((l) => l.item))];
+/** An input of an outpost that is for no item yet has one of these in place of an item, such as "any 1". Places with the same one share that input. */
+export const isAny = (item?: string) => !!item?.startsWith("any ");
+/** The items that come to a place, also those that only its outpost waits for. */
+export const comesTo = (plan: Plan, { id, gets }: Pick<Place, "id" | "gets">) => [...new Set([...sunkAt(plan, id), ...Object.keys(gets ?? {}).filter((i) => !isAny(i))])];
 /** The items that a container has: what comes in, and what goes out, also if nothing brings it yet. */
-export function storedAt(plan: Plan, { id, source, sends, rules }: Place): string[] {
+export function storedAt(plan: Plan, { id, source, sends, gets, rules }: Place): string[] {
   if (!passesOn(source)) return [];
   return [
     ...new Set([
-      ...sunkAt(plan, id),
+      ...comesTo(plan, { id, gets }),
       ...plan.links.filter((l) => l.from === id).map((l) => l.item),
       ...Object.keys(sends ?? {}),
       ...Object.values(rules ?? {}).filter((r) => !isGeneral(r)),
@@ -198,7 +202,7 @@ export function storedAt(plan: Plan, { id, source, sends, rules }: Place): strin
 export const isJoined = ({ links }: Pick<Plan, "links">, { id, source }: Pick<Place, "id" | "source">, item: string, byHand = false) =>
   links.some((l) => l.item === item && (l.to === id || (byHand && passesOn(source) && l.from === id)));
 /** The items with a rate that nothing is connected for, such as those of a copy. The rates wait for a connection. */
-export const waitingAt = (plan: Pick<Plan, "links">, p: Place) => [...new Set(Object.keys({ ...p.asks, ...p.fills }))].filter((i) => !isJoined(plan, p, i, true));
+export const waitingAt = (plan: Pick<Plan, "links">, p: Place) => [...new Set(Object.keys({ ...p.asks, ...p.fills }))].filter((i) => !isJoined(plan, p, i, true) && !p.gets?.[i]);
 /** If an outpost has a place in it, also in another outpost in there. */
 function holds(plan: Pick<Plan, "outposts">, outpost: string, level: Place["in"]): boolean {
   for (let at = level; at; at = plan.outposts?.find((o) => o.id === at)?.in) if (at === outpost) return true;

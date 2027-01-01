@@ -8,13 +8,15 @@ import { DEPOT, INDUSTRIAL, INDUSTRIAL_STACK, STACK, isJunction, passesOn, stora
 /** The depots that stand on a container, each with that container. */
 export function stacked(plan: Plan): Map<Place, Place> {
   const found = new Map<Place, Place>(),
+    // A belt that carries nothing yet counts too, thus the depot stands there from the start.
+    lines = [...plan.links, ...(plan.belts ?? [])],
     isDepot = new Set(plan.places.filter((p) => p.source === DEPOT).map((p) => p.id));
   for (const depot of plan.places) {
     if (depot.source !== DEPOT) continue;
-    const container = plan.places.find((p) => p.id === plan.links.find((l) => l.to === depot.id)?.from);
-    if (!container || !passesOn(container.source) || isJunction(container.source) || container.in !== depot.in || storedAt(plan, container).length !== 1) continue;
-    const others = plan.links.filter((l) => l.from === container.id && l.to !== depot.id);
-    if (plan.links.some((l) => l.to === depot.id && l.from !== container.id) || others.some((l) => isDepot.has(l.to))) continue;
+    const container = plan.places.find((p) => p.id === lines.find((l) => l.to === depot.id)?.from);
+    if (!container || !passesOn(container.source) || isJunction(container.source) || container.in !== depot.in || storedAt(plan, container).length > 1) continue;
+    const others = lines.filter((l) => l.from === container.id && l.to !== depot.id);
+    if (lines.some((l) => l.to === depot.id && l.from !== container.id) || others.some((l) => isDepot.has(l.to))) continue;
     if (container.source === INDUSTRIAL || (!others.length && !container.sends)) found.set(depot, container);
   }
   return found;
