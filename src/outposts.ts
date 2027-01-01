@@ -492,7 +492,6 @@ function keepInputs(plan: Plan, clip: Clip) {
 export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: string }[]) => string): (Place | Outpost)[] {
   const { places, links, belts = [], outposts } = structuredClone(clip),
     names = new Map<string, string>(),
-    taken = new Set((plan.outposts ?? []).map((o) => o.name)),
     top: (Place | Outpost)[] = [];
   for (const o of outposts) names.set(o.id, addOutpost(plan, level).id);
   /** An input that is for no item yet is another one than that of the original. */
@@ -506,7 +505,7 @@ export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: 
     const c = outpostOf(plan, names.get(o.id))!;
     // It has its own settings, not those of the level that it comes to.
     delete c.fixed;
-    Object.assign(c, o, { id: c.id, in: where(o), name: !o.in && taken.has(o.name) ? `${o.name} copy` : o.name });
+    Object.assign(c, o, { id: c.id, in: where(o) });
     // A copy is another outpost, thus it gets a hue of its own.
     delete c.hue;
     if (!o.in) top.push(c);

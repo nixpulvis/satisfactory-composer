@@ -978,7 +978,7 @@ async function pasteText(text: string, node?: [number, number]) {
   data = { ...data, ...mendParts(data) };
   const places = await withSources(data, plan, ...parsed(past, next));
   if (!places.length && !data.outposts.length) return;
-  whenPlaced(() =>
+  const add = () =>
     change(() => {
       const old = idsNow(),
         top = paste(plan, { ...data, places }, open, newId),
@@ -997,8 +997,10 @@ async function pasteText(text: string, node?: [number, number]) {
         drawn();
       } else for (const c of top) delete c.node;
       pick(...top.map((c) => c.id));
-    }),
-  );
+    });
+  // Where all have their places, a copy does not wait for the belts of the last change. Thus several can come quickly one after the other.
+  if (isPlaced(plan)) add();
+  else whenPlaced(add);
 }
 /** If the person writes in a field, marked a text or has a question open, the browser copies and pastes by itself. */
 const FIELDS = "input:not([type=checkbox], [type=range]), select",

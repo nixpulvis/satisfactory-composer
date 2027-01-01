@@ -862,9 +862,11 @@ await Promise.all([
     await outposts.locator(".name").click();
     await copyHere(page);
     await shut();
-    const copy = page.locator(".card.outpost", { hasText: "copy" });
     await spaced();
     plan = await saved();
+    const [first, second] = plan.outposts,
+      copy = page.locator(`.card.outpost[data-id="${second.id}"]`);
+    check(`inputs: a copy has the same name: ${second.name}`, second.name === first.name);
     check(
       `inputs: a copy has an input for any item: ${await copy.innerText()}`,
       plan.links.length === 2 &&
@@ -886,7 +888,7 @@ await Promise.all([
     const plates = card("Rotor Assembler");
     await drop(dot(plates, "out", "Rotor"), copy);
     await page.click("#undo");
-    const original = page.locator(".card.outpost").filter({ hasNotText: "copy" });
+    const original = page.locator(`.card.outpost[data-id="${first.id}"]`);
     await drop(dot(plates, "out", "Rotor"), original);
     plan = await saved();
     check("inputs: a drag onto the outpost makes a new input", plan.places.some((p) => p.brings?.Desc_Rotor) && /Rotor/.test(await original.innerText()));
@@ -2577,6 +2579,20 @@ await Promise.all([
         await page.evaluate(() => window.release());
         await page.waitForFunction(() => JSON.parse(localStorage["satisfactory-composer"]).manual, undefined, { timeout: 60000 });
         await page.click("#undo");
+        // A copy does not wait for the belts of the one before.
+        await placed(page);
+        await page.evaluate(() => (window.held = []));
+        const cards = await page.locator(".card").count();
+        await page.locator(".card .name", { hasText: "Stator Assembler" }).first().click();
+        for (const n of [1, 2, 3]) {
+          await copyHere(page);
+          await page.waitForFunction((n) => document.querySelectorAll(".card").length === n, cards + n, { timeout: 10000 });
+        }
+        check("busy: copies do not wait for the belts", (await page.locator("#model").getAttribute("aria-busy")) === "true");
+        await page.evaluate(() => window.release());
+        await placed(page);
+        check("busy: the copies stand in nothing else", !(await page.locator(".card.warned").count()));
+        for (let i = 0; i < 3; i++) await page.click("#undo");
       }
       await placed(page);
       check(`${what}: the sign goes away`, !(await page.locator("#working").isVisible()));
