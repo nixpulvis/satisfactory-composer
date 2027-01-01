@@ -68,17 +68,17 @@ for (const rods of [undefined, { limit: 3 }, { limit: 9 }]) {
   const own = JSON.stringify(f.plan.places.map(({ most: _, ...p }) => p));
   f.lock("a");
   same("a lock changes nothing", [f.is("a"), f.is("m"), f.to("x")], ["3 at 83.3%, 100%", "1 at 62.5%, 100%", 75]);
-  same("it has the numbers of the person", f.at("a").lock, { clock: 1 });
+  same("it has the numbers of the person, and how much it did", f.at("a").lock, { clock: 1, run: 2.5 });
   f.plan.outposts[0].standby = true;
   delete f.plan.outposts[1].standby;
   f.now();
-  if (!rods) same("a container gets all that they can make", [f.to("y"), f.is("a")], [90, "3 at 100%, 100%"]);
+  if (!rods) same("a container gets what the plates got", [f.to("y"), f.is("a")], [75, "3 at 83.3%, 100%"]);
   else if (rods.limit === 3) same("rods take 45 of 75, and the smelters go slower", [f.to("y"), f.is("a"), f.is("m")], [45, "3 at 50%, 100%", "1 at 37.5%, 100%"]);
   else same("more rods get no more than 3 smelters make", [f.to("y"), f.is("a")], [90, "3 at 100%, 100%"]);
   same("the count is exact, and the clock speed is the one of the person", [f.at("a").limit, f.at("a").clock, f.at("a").signs], [3, 1, { limit: "=", clock: "<" }]);
   // The plan goes in a file and comes back.
   const back = readPlan(JSON.stringify({ composer: 1, ...f.plan }));
-  assert.deepEqual(back.places.find((p) => p.id === "a").lock, { clock: 1 });
+  assert.deepEqual(back.places.find((p) => p.id === "a").lock, { clock: 1, run: 2.5 });
   f.plan.places.forEach(unlock);
   f.plan.outposts[0].standby = undefined;
   f.plan.outposts[1].standby = true;
@@ -114,6 +114,22 @@ for (const [own, clock] of [
     before = f.is("a");
   f.lock("a");
   same(`${JSON.stringify(own)} has`, [+f.at("a").clock.toFixed(4), f.is("a")], [clock, before]);
+}
+// Two lines from the same smelters, and then only the second one. Its container gets the ingots of the first one, and a machine there comes before it.
+for (const [more, left] of [
+  [{}, 75],
+  [{ x2: [RODS, { limit: 2, in: "two" }] }, 45],
+]) {
+  const f = make(
+    { a: [SMELTER, {}], x: [PLATES, { goal: { item: PLATE, rate: 50 }, in: "one" }], y: [STORAGE, { in: "two" }], z: [DEPOT, { in: "two" }], ...more },
+    [`a x ${INGOT}`, `a y ${INGOT}`, `y z ${INGOT}`, ...(more.x2 ? [`a x2 ${INGOT}`] : [])],
+    [{ id: "one", name: "One" }, { id: "two", name: "Two", standby: true }], // prettier-ignore
+  );
+  f.lock("a");
+  f.plan.outposts[0].standby = true;
+  delete f.plan.outposts[1].standby;
+  f.now();
+  same("the container of the other line", [f.to("y"), f.is("a")], [left, "3 at 83.3%, 100%"]);
 }
 // The end of a line, in a file and back.
 {

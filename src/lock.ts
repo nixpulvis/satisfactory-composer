@@ -7,7 +7,10 @@ import { placesIn } from "./outposts.ts";
 /** The numbers that a lock takes the place of. */
 const LOCKED = ["limit", "clock", "goal", "signs"] as const;
 /** The numbers of the person while a place is locked. They come back when the person unlocks it. */
-export type Own = Pick<Place, (typeof LOCKED)[number]>;
+export type Own = Pick<Place, (typeof LOCKED)[number]> & {
+  /** How much it did at the lock, in copies at 100%. It still does that for containers and sinks. What asks for more gets it, up to the available clock speed. */
+  run?: number;
+};
 
 /** Only what has machines can be locked. What comes to a sink or a storage follows from the machines before it. */
 export const canLock = ({ source }: Pick<Place, "source">) => source !== SINK && !takesParts(source);
@@ -37,11 +40,12 @@ export function lock(plan: Plan, sources: Sources, result: Pick<Result, "copies"
   // An end of a line keeps the goal of the page here too, because that says that the person set no output.
   const own = Object.fromEntries(LOCKED.flatMap((key) => (p[key] === undefined ? [] : [[key, p[key]]])));
   delete p.goal;
-  Object.assign(p, now, { lock: own });
+  const { copies, speed, efficiency = 1 } = result.copies[p.id];
+  Object.assign(p, now, { lock: { ...own, run: copies * speed * efficiency } });
 }
 export function unlock(p: Place) {
   if (!p.lock) return;
-  const own = p.lock;
+  const { run: _, ...own } = p.lock;
   for (const key of LOCKED) delete p[key];
   delete p.lock;
   Object.assign(p, own);

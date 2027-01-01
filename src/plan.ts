@@ -374,13 +374,16 @@ function withoutPassers(plan: Plan, sources: Sources): { plan: Plan; sources: So
  */
 function asksWithoutLocks(plan: Plan, sources: Sources): Map<string, number> {
   if (!plan.places.some((p) => p.lock)) return new Map();
-  // A locked machine that got its place at the end of a line later, for example because what it was for is on standby, makes all that it can.
-  const ends = plan.places.filter((p) => p.goal && (!p.lock || p.lock.goal) && (p.goal.auto || ownSign(p, "goal") === "<"));
-  if (!ends.length) return new Map();
+  const open = plan.places.filter((p) => p.goal && (p.goal.auto || ownSign(p, "goal") === "<")),
+    // A locked machine that is the end of a line only now, for example because what it was for is on standby, makes what it made before.
+    late = open.filter((p) => p.lock && !p.lock.goal),
+    ends = open.filter((p) => !late.includes(p)),
+    enough = new Map(late.flatMap((p) => (p.lock!.run === undefined ? [] : [[p.id, p.lock!.run]])));
+  if (!ends.length) return enough;
   const free = { ...structuredClone(plan), places: structuredClone(plan.places).map(ownOf) };
   giveWork(free, sources);
   const { runs } = work(free, sources);
-  return new Map(ends.map((p) => [p.id, runs[p.id] ?? 0]));
+  return new Map([...enough, ...ends.map((p) => [p.id, runs[p.id] ?? 0] as const)]);
 }
 export function work(whole: Plan, all: Sources): Result {
   const { plan, sources } = withoutPassers(whole, all),
@@ -723,12 +726,16 @@ function solved(
   }
   for (const id of fillers) s.reached[id] = s.runs[id];
   for (const id of depots) s.reached[id] = 1;
-  // The same for the output that a locked place had.
+  // A locked place still makes what it made at the lock, if that has a place to go, such as a container. Nobody has to ask for it.
   const wanted = places.flatMap((p) => {
-      const goal = p.lock?.goal;
-      if (!goal || goal.auto || p.goal || ownSign(ownOf(p), "goal") || off.has(p.id)) return [];
-      const more = leaves(p, goal.item) || plan.links.some((l) => l.from === p.id && l.item === goal.item && toSink(plan, sources, l));
-      return more ? [{ id: p.id, item: goal.item, run: Math.max(s.runs[p.id], Math.min(mostRun(p), goal.rate / rateOf(of(p.id), goal.item))) }] : [];
+      if (!p.lock || p.goal || off.has(p.id)) return [];
+      const { goal, run = Infinity } = p.lock,
+        item = Object.keys(of(p.id).piece.net).find(
+          (i) =>
+            rateOf(of(p.id), i) > 0 &&
+            (plan.links.some((l) => l.from === p.id && l.item === i && toSink(plan, sources, l)) || (goal && !goal.auto && goal.item === i && leaves(p, i))),
+        );
+      return item === undefined ? [] : [{ id: p.id, item, run: Math.max(s.runs[p.id], Math.min(mostRun(p), run)) }];
     }),
     set = [...toSinks.map((p) => [p.id, p.goal!.item] as const), ...wanted.map((q) => [q.id, q.item] as const)];
   againInTurn(new Map(set), new Map(wanted.map((q) => [q.id, q.run])));
