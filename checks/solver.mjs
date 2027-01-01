@@ -1,6 +1,6 @@
 // Random factories with random outputs, counts and clock speeds. What the app works out must keep to the rules that a person sees:
 // a number that is set is never passed, one of them is used in full, and each other one says why it is not.
-import { Item, ItemMap } from "satisfactory-engine/plan";
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import { machineKey, machineSource, machinesFor, usualMachine } from "../src/machines.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { comesAfter, connect, fill, giveWork, outputRun, topSpeed, work } from "../src/plan.ts";

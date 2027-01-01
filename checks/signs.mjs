@@ -1,6 +1,6 @@
 // At most, exactly and at least: what each number of the person does with each sign, and what happens with what is then too much. Then random
 // factories with all of them. For more of these: COUNT=10000 SEED=2 node checks/signs.mjs
-import { Item, ItemMap } from "satisfactory-engine/plan";
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import { elevatorKey, elevatorSource } from "../src/elevator.ts";
 import { gatesIn, timesThrough } from "../src/gates.ts";
 import { machineSource } from "../src/machines.ts";

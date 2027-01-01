@@ -1,5 +1,5 @@
 // The Space Elevator: what it takes in each phase, how long that takes, and the belts to its inputs.
-import { Item, ItemMap } from "satisfactory-engine/plan";
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import { itemsOf, needsOf, timeInput, elevatorKey, elevatorSource, minutesIn, phaseFor, phaseText, timeText } from "../src/elevator.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";

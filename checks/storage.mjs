@@ -1,6 +1,5 @@
 // What comes out of a container: it goes to what needs it, then to what takes the rest, and only then does it stay.
-import { Generator } from "satisfactory-engine/factory";
-import { Item, ItemMap } from "satisfactory-engine/plan";
+import { Generator, Item, ItemMap } from "satisfactory-engine/factory";
 import { sendOut, tradeOf } from "../src/outposts.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";

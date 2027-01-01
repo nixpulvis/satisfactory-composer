@@ -1,6 +1,6 @@
 // All that takes long after a change: where the blueprints stand, and the way of each belt and pipe. It knows nothing about the page, because it runs
 // in a worker (background.ts).
-import { Item } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/factory";
 import { arrange, arrangeIn } from "./arrange.ts";
 import { isPlaced, someFixed, spreadOf, waitingIn } from "./outposts.ts";
 import type { Joint, Place, Plan, Result, Source, Sources } from "./plan.ts";

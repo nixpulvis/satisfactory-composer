@@ -1,5 +1,5 @@
 // What is on standby: it makes nothing and takes nothing, its connections stay, and the rest of the plan works as the game does around it.
-import { Item, ItemMap } from "satisfactory-engine/plan";
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import { machineSource } from "../src/machines.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { readPlan } from "../src/mend.ts";

@@ -1,5 +1,5 @@
 // The mergers and splitters of a person: they change no number, each belt has an opening of its own, and the belts have room.
-import { Item, ItemMap } from "satisfactory-engine/plan";
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { junctionSource, pastJunctions } from "../src/junctions.ts";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";

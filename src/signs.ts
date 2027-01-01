@@ -1,5 +1,5 @@
 // Whether a number of the person is the most, the least, or exactly what they want.
-import { Item } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/factory";
 import type { Outpost, Place } from "./plan.ts";
 
 /** "<" is at most, "=" is exactly, and ">" is at least. */

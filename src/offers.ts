@@ -1,5 +1,5 @@
 // What a person can add, and the order in which each list shows it: the one of Add, and the one at the end of a connection.
-import { Item } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/factory";
 import type { Facts, Group } from "./chooser";
 import type { Source } from "./plan";
 

@@ -1,7 +1,6 @@
 // Makes a plan from outside safe to use. A link or a file can be damaged, or somebody changed it by hand, and one bad number must not stop the page.
-import { Item } from "satisfactory-engine/plan";
+import { Belt as ConveyorBelt, Plan as SharedPlan, type PlanData, type PlanFile, Item } from "satisfactory-engine/factory";
 import { jointFrom, outpostFrom, placeFrom } from "./saved.ts";
-import { Belt as ConveyorBelt, Plan as SharedPlan, type PlanData, type PlanFile } from "satisfactory-engine/factory";
 import { isElevator, neededOf } from "./elevator.ts";
 import { DEPOT, STACK, STORAGE, UPLOADS, passesOn, sunkAt } from "./sinks.ts";
 import { HUES, SPREAD } from "./outposts.ts";

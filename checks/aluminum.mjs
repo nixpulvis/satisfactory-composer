@@ -1,5 +1,5 @@
 // Large aluminum lines: the water that the scrap gives back goes in before the water of the pumps, and both need more than one pipe.
-import { Item, ItemMap } from "satisfactory-engine/plan";
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import { pieceOf } from "../src/piece.ts";
 import { exampleFactory } from "../src/example/index.ts";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";

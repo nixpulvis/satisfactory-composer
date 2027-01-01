@@ -1,6 +1,6 @@
 // Whole production lines as cards and connections of the graph, from the blueprints of the example and from single machines, after Arrange.
 import { pieceOf } from "../src/piece.ts";
-import { Item } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/factory";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";

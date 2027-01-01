@@ -1,6 +1,5 @@
 // The Space Elevator. It takes the Project Parts of one phase, as a container that is never full, and says how long the phase takes.
-import { Belt, Building, Factory } from "satisfactory-engine/factory";
-import { Item, Phase, number } from "satisfactory-engine/plan";
+import { Belt, Building, Factory, Item, Phase, number } from "satisfactory-engine/factory";
 import { pieceOf } from "./piece.ts";
 import type { Source } from "./plan.ts";
 

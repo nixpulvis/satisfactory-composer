@@ -1,6 +1,5 @@
 // What a plan needs to know about a blueprint, or about something else that it can have a place for.
-import type { Analysis, Factory, NetworkSolution, Stackable } from "satisfactory-engine/factory";
-import type { FactoryPort, Item } from "satisfactory-engine/plan";
+import type { Analysis, Factory, NetworkSolution, Stackable, FactoryPort, Item } from "satisfactory-engine/factory";
 
 /** An opening of a blueprint. */
 export type Port = FactoryPort;

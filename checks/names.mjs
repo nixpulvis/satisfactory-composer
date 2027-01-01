@@ -1,5 +1,5 @@
 // Arrange gives the same factory the same picture, whatever the person added or connected first.
-import { Item } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/factory";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, work } from "../src/plan.ts";

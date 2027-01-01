@@ -1,6 +1,5 @@
 // The copies of a place, as a stack of the library. A place without rows and floors is one row on the ground.
-import { Stack, type Belt, type Building, type Factory, type Gate, type Spot, type Stackable } from "satisfactory-engine/factory";
-import { Item, clashes, type Lane } from "satisfactory-engine/plan";
+import { Stack, type Belt, type Building, type Factory, type Gate, type Spot, type Stackable, Item, clashes, type Lane } from "satisfactory-engine/factory";
 import { type Port } from "./piece.ts";
 import { beltMark } from "./belts.ts";
 import { mineOf } from "./mines.ts";

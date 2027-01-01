@@ -3,8 +3,7 @@
 import { pieceOf } from "../src/piece.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { Belt, Factory, Generator, Pipe } from "satisfactory-engine/factory";
-import { Item, Recipe, clashes } from "satisfactory-engine/plan";
+import { Belt, Factory, Generator, Pipe, Item, Recipe, clashes } from "satisfactory-engine/factory";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { fuelKey, fuelled, fuelsOf } from "../src/fuels.ts";
 import { insideOf } from "../src/inside.ts";

@@ -1,8 +1,6 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
-import { Machine, Network, type Factory } from "satisfactory-engine/factory";
-import { ItemMap, Item, number } from "satisfactory-engine/plan";
+import { Machine, Network, type Factory, type Output as OutputRate, ItemMap, Item, number } from "satisfactory-engine/factory";
 import { type Piece, type Port, type Solution } from "./piece.ts";
-import type { Output as OutputRate } from "satisfactory-engine/factory";
 import { isEnough, maxBelt, mostOn } from "./belts.ts";
 import { asksOut, gatesIn, hasMost, hasRate, solverGates, timesThrough, type Gate, type PlanNode } from "./gates.ts";
 import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";

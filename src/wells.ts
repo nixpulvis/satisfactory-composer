@@ -1,8 +1,7 @@
 // A resource well: a pressurizer in the middle, and an extractor on each of its sub-nodes. All extractors have the clock speed of the pressurizer,
 // which has all of the power. The places of the sub-nodes are different for each well of the game, thus here they stand in a row. A large well
 // makes more than one pipe can carry, and has more pipes then.
-import { Building, Extractor, Factory, Machine, Pipe, PowerLine, Stack, type BuildingPort, type Gate } from "satisfactory-engine/factory";
-import { Item, type Purity } from "satisfactory-engine/plan";
+import { Building, Extractor, Factory, Machine, Pipe, PowerLine, Stack, type BuildingPort, type Gate, Item, type Purity } from "satisfactory-engine/factory";
 import { facing, floorOf, openingAt } from "./blocks.ts";
 import { type Piece, type Port } from "./piece.ts";
 import type { Vec3 } from "./router.ts";

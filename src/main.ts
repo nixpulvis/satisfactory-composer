@@ -17,9 +17,11 @@ import {
   type PlanFile,
   LAYERS,
   kindOf,
+  ItemMap,
+  Item,
+  Phase,
 } from "satisfactory-engine/factory";
 import { MATERIALS, Model, beltParts, cssColor, box, Viewer, frame, merge, repeat, groupAt, type PortLine, type Vec3 } from "satisfactory-engine/model";
-import { ItemMap, Item, Phase } from "satisfactory-engine/plan";
 import { pieceOf, type Port } from "./piece.ts";
 import { createBackground } from "./background";
 import { closeChooser, openChooser, type Choice, type Facts } from "./chooser";

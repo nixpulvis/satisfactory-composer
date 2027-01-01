@@ -1,5 +1,5 @@
 // The texts of the connections in the graph: none covers a card, an input, an output or another text, and it is clear whose text each one is.
-import { Item } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/factory";
 import { CARD } from "../src/plan.ts";
 import { labelsOf, wideOf, wiresOf } from "../src/wires.ts";
 import { computerPlan, productionLines } from "./lines.mjs";

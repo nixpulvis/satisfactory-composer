@@ -15,8 +15,10 @@ import {
   type PlaceOptions,
   kindOf,
   type BuildingData,
+  Item,
+  Recipe,
+  type MachineType,
 } from "satisfactory-engine/factory";
-import { Item, Recipe, type MachineType } from "satisfactory-engine/plan";
 import { facing, floorOf, openingAt } from "./blocks.ts";
 import { pieceOf, type Port } from "./piece.ts";
 import { RAW, withoutLoneMergers } from "./mines.ts";

@@ -1,7 +1,6 @@
 // Large factories, where one belt or pipe is not enough for a connection.
 import { pieceOf } from "../src/piece.ts";
-import { Belt, Pipe } from "satisfactory-engine/factory";
-import { Item } from "satisfactory-engine/plan";
+import { Belt, Pipe, Item } from "satisfactory-engine/factory";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { SPREAD } from "../src/outposts.ts";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";

@@ -1,5 +1,5 @@
 // The mix of several sources at one input: each brings its share, also through containers, and it goes with the plan.
-import { Item, ItemMap } from "satisfactory-engine/plan";
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import { machineSource } from "../src/machines.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { readPlan } from "../src/mend.ts";

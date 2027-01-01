@@ -1,7 +1,6 @@
 // What goes through the containers. The solver knows only machines and ends. Thus it gets a plan where each connection that leaves a container
 // starts at the machines that fill it, and the container only takes what is left over. Then all goes back on the connections of the person.
-import { Item, ItemMap } from "satisfactory-engine/plan";
-import type { Cap } from "satisfactory-engine/factory";
+import { type Cap, Item, ItemMap } from "satisfactory-engine/factory";
 import type { Solution } from "./piece.ts";
 import { hasMost, hasRate, timesThrough, type Gate } from "./gates.ts";
 import { isOpen, outOf, shownAs } from "./outposts.ts";

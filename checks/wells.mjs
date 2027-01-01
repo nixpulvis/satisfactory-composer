@@ -1,5 +1,5 @@
 // Resource wells: their numbers, their pipes in 3D, and the lines from them. A large well needs more than one pipe.
-import { Item } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/factory";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource, wellKey } from "../src/mines.ts";
 import { SPREAD } from "../src/outposts.ts";

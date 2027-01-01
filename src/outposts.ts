@@ -1,6 +1,6 @@
 // Outposts: a part of the factory with a name, such as a mine or a steel works. An outpost is like a folder: it holds blueprints and
 // other outposts. The connections always join two blueprints, thus an outpost changes no number.
-import { Item, ItemMap } from "satisfactory-engine/plan";
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import { isElevator } from "./elevator.ts";
 import { PRIORITY, SINK, SMART, isAny, isSink, takesParts } from "./sinks.ts";
 import { outputFor, portOf } from "./smart.ts";

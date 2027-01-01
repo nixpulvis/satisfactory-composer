@@ -1,6 +1,6 @@
 // The most that a sink or a storage takes of what is left over: what a Dimensional Depot uploads in a minute, and what the person set as at most. What
 // is more goes to the others that take what is left over, or it stays where it is.
-import { ItemMap, Item } from "satisfactory-engine/plan";
+import { ItemMap, Item } from "satisfactory-engine/factory";
 import type { Solution } from "./piece.ts";
 import { gatesIn, hasMost, timesThrough } from "./gates.ts";
 import { needsOf } from "./elevator.ts";

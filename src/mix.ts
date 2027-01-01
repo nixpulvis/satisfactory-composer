@@ -1,6 +1,5 @@
 // How several sources share what one input takes. Without a mix, the solver takes those that need the fewest machines.
-import { ItemMap, Item } from "satisfactory-engine/plan";
-import { type Mix } from "satisfactory-engine/factory";
+import { type Mix, ItemMap, Item } from "satisfactory-engine/factory";
 import { goesFirst, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { isSink } from "./sinks.ts";
 import { stepsOf } from "./through.ts";

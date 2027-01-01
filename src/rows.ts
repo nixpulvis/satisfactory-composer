@@ -1,6 +1,6 @@
 // The order of the inputs and the outputs on the cards of the graph, in which the connections cross least. It depends only on the cards and on
 // where they are, thus the same factory always looks the same.
-import { Item } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/factory";
 import { CARD } from "./plan.ts";
 
 interface Row {

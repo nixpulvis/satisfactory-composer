@@ -1,5 +1,5 @@
 // Plans that come from somebody else: damaged ones, ones without their blueprint files, and what the page does with them.
-import { Item } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/factory";
 import { PlanFiles } from "../src/loaders.ts";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { mendParts, readPlan } from "../src/mend.ts";

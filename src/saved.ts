@@ -1,6 +1,6 @@
 // A plan as text: in the browser, for Undo, on the clipboard, and on its way to the worker. There, each item is its key. Here they become objects again.
 // It does not look if the values are good: mend.ts does that for what comes from outside.
-import { Item, ItemMap } from "satisfactory-engine/plan";
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import type { Clip } from "./outposts.ts";
 import type { Joint, Outpost, Place, Plan } from "./plan.ts";
 import { ruleOf } from "./sinks.ts";

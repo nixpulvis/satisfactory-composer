@@ -1,7 +1,6 @@
 // A Smart Splitter of the person. Each of its three outputs has one rule: an item, or one of the general rules of the game. The rules decide which
 // connections there are, thus the numbers need nothing of their own for it.
-import { SmartSplitter, type Factory } from "satisfactory-engine/factory";
-import { Item, number } from "satisfactory-engine/plan";
+import { SmartSplitter, type Factory, Item, number } from "satisfactory-engine/factory";
 import { junctionSource, setSides, takesAll, whyFull } from "./junctions.ts";
 import { inputPort, newId, takes, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { inputFor } from "./priority.ts";

@@ -1,7 +1,6 @@
 // The fastest belt that the person has: no row and no connection needs a faster one, and the page says where one copy alone does.
 import { pieceOf } from "../src/piece.ts";
-import { Belt } from "satisfactory-engine/factory";
-import { Item } from "satisfactory-engine/plan";
+import { Belt, Item } from "satisfactory-engine/factory";
 import { beltMark, mostOn } from "../src/belts.ts";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";

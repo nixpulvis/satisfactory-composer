@@ -1,7 +1,6 @@
 // The rates that a person sets for what goes in and out of an outpost, as the solver of the library takes them.
-import { ItemMap, Item } from "satisfactory-engine/plan";
+import { type Cap, type Link, type NodeOptions, ItemMap, Item } from "satisfactory-engine/factory";
 import { type Piece } from "./piece.ts";
-import { type Cap, type Link, type NodeOptions } from "satisfactory-engine/factory";
 import { outOf, pathTo, placesIn, shownAs, type Level } from "./outposts.ts";
 import { HANDFUL, stepsOf } from "./through.ts";
 import { ownSign, type Sign } from "./signs.ts";

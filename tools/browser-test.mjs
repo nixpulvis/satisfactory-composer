@@ -4,8 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Factory, Plan } from "satisfactory-engine/factory";
-import { Item } from "satisfactory-engine/plan";
+import { Factory, Plan, Item } from "satisfactory-engine/factory";
 import { folder, launch, open } from "./browser.mjs";
 import { machineKey, usualMachine } from "../src/machines.ts";
 import { mineKey } from "../src/mines.ts";

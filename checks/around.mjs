@@ -1,7 +1,7 @@
 // What joins two outposts goes around all others. On the ground it leaves its own outpost, and a resource line begins and ends at the edges. The
 // outposts stand as the page puts them, at each step of the slider, and where a person could drag them.
 import { pieceOf } from "../src/piece.ts";
-import { Item } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/factory";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { EDGE, addOutpost, keepPlaces, outpostOf, pathTo, placesIn } from "../src/outposts.ts";

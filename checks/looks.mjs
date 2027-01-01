@@ -1,5 +1,5 @@
 // How the belts and the pipes look, for all checks. A check that fails is in the list of problems.
-import { Item, clashes } from "satisfactory-engine/plan";
+import { Item, clashes } from "satisfactory-engine/factory";
 import { arrange } from "../src/arrange.ts";
 import { work } from "../src/plan.ts";
 import { meets } from "../src/router.ts";

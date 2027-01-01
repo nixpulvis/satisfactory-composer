@@ -1,6 +1,6 @@
 // Random factories with containers that fill, depots, sinks and outposts with rates: nothing comes from nowhere or gets lost, no depot takes more than it
 // uploads, and what fills a container takes nothing from the rates that are set. For more of them: COUNT=10000 SEED=2 node checks/filling.mjs
-import { Item, ItemMap } from "satisfactory-engine/plan";
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import { sendOut } from "../src/outposts.ts";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { planIn } from "../src/saved.ts";

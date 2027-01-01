@@ -1,7 +1,7 @@
 // A Dimensional Depot on its container. In the plan they are two places with a connection. If the container has only one item, and it brings that to
 // one depot which nothing else fills, the depot stands on the container, and one lift joins them. A container has only one output. If it also
 // fills something else, it must be an industrial one, whose upper output goes to the depot.
-import { ItemMap } from "satisfactory-engine/plan";
+import { ItemMap } from "satisfactory-engine/factory";
 import { setSides } from "./junctions.ts";
 import type { Place, Plan, Source, Sources } from "./plan.ts";
 import { DEPOT, INDUSTRIAL, INDUSTRIAL_STACK, STACK, isJunction, passesOn, storageSource, storedAt } from "./sinks.ts";

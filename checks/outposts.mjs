@@ -1,5 +1,5 @@
 // Reflow in an outpost: only what is in it moves, it does not stand in the way of the others, and each outpost has its own step of the slider.
-import { Item, ItemMap } from "satisfactory-engine/plan";
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import { pieceOf } from "../src/piece.ts";
 import { arrangeIn } from "../src/arrange.ts";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
