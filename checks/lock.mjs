@@ -6,8 +6,11 @@ import { lock, lockable, unlock } from "../src/lock.ts";
 import { machineKey, machineSource } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
+import { junctionSource } from "../src/junctions.ts";
 import { connect, giveWork, work } from "../src/plan.ts";
-import { DEPOT, SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
+import { INPUTS, portOfInput, setPriority } from "../src/priority.ts";
+import { DEPOT, MERGER, PRIORITY, SINK, SMART, SPLITTER, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
+import { portOf, setRule } from "../src/smart.ts";
 import { check, finish } from "./looks.mjs";
 
 const ORE = "Desc_OreIron",
@@ -26,6 +29,7 @@ const ORE = "Desc_OreIron",
     [SINK, sinkSource()],
     [STORAGE, storageSource(STORAGE)],
     [DEPOT, storageSource(DEPOT)],
+    ...[MERGER, PRIORITY, SPLITTER, SMART].map((k) => [k, junctionSource(k)]),
     [ELEVATOR, elevatorSource(ELEVATOR)],
   ]),
   same = (what, a, b) => check(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`);
@@ -53,6 +57,7 @@ function make(places, links, outposts) {
       now();
     },
     to: (id) => +plan.links.reduce((sum, l) => sum + (l.to === id ? (r.flows[l.id] ?? 0) : 0), 0).toFixed(2),
+    gives: (id) => +plan.links.reduce((sum, l) => sum + (l.from === id ? (r.flows[l.id] ?? 0) : 0), 0).toFixed(2),
     is: (id) => {
       const { copies, speed, efficiency = 1 } = r.copies[id];
       return `${copies} at ${+(speed * 100).toFixed(1)}%, ${+(efficiency * 100).toFixed(1)}%`;
@@ -288,6 +293,8 @@ same("share: one that has enough leaves the rest", share(100, [20, 90]), [20, 80
 same("share: and the others part the rest", share(100, [20, 90, 90]), [20, 40, 40]);
 same("share: enough for all", share(100, [20, 30]), [20, 30]);
 same("share: all of what has no end", share(Infinity, [20, Infinity]), [20, Infinity]);
+same("share: the first turn takes what it wants, and the next one parts the rest", share(100, [30, 90, 90], [0, 1, 1]), [30, 35, 35]);
+same("share: nothing is left for the next turn", share(100, [60, 90, 10], [0, 0, 1]), [50, 50, 0]);
 {
   // A maker with two inputs takes them as its recipe says: too little of one leaves the other for those beside it.
   const net = { a: { x: 100 }, b: { y: 100 }, both: { x: -1, y: -1, z: 1 }, other: { y: -1, w: 1 } },
@@ -369,6 +376,145 @@ for (const [plates, x, problems] of [
     gets({ ...line, y: [RODS, { limit: 4, clock: 1 }], cy: [STORAGE, {}] }, [...links, `s y ${INGOT}`, `y cy ${ROD}`], ["pl", "r", "y", "c"]),
     [[38.57, 12.86, 38.57, 4.29], []],
   );
+}
+// Rule 9, with the mergers and splitters of the person. Each gives and takes as in the game: a Splitter gives each output the same, until one has
+// enough, also to a container. An Overflow output of a Smart Splitter gets only what the others do not take. A merger takes the same from each
+// input, until one has no more, and a Priority Merger first takes all from the input with the highest priority.
+{
+  const ONE = { limit: 1, clock: 1 },
+    MANY = { limit: 8, clock: 1 },
+    /** The machines locked, and what each of some gets. The connections in overflow leave the Smart Splitter s at its Overflow output. */
+    through = (places, links, ids, overflow = []) => {
+      const f = make(places, links);
+      if (overflow.length) setRule(f.plan, sources, f.at("s"), "right", "overflow", true);
+      for (const l of overflow) {
+        const [from, to, item] = l.split(" "),
+          wrong = connect(f.plan, sources, f.at(from), f.at(to), item, { from: sources.get(SMART).piece.ports.find((q) => q.id === portOf("right")) });
+        if (wrong) throw new Error(wrong);
+      }
+      f.now();
+      f.lock(...Object.keys(places));
+      return [ids.map(f.to), f.problems()];
+    },
+    from = (kind) => ({ a: [SMELTER, BUILT], s: [kind, {}] });
+  same(
+    "rule 9: a Splitter gives two machines the same",
+    through({ ...from(SPLITTER), x: [PLATES, BUILT], y: [RODS, MANY], ...STORES }, [`a s ${INGOT}`, `s x ${INGOT}`, `s y ${INGOT}`, ...TO_STORES], ["x", "y"]),
+    [[30, 30], []],
+  );
+  same(
+    "rule 9: and a container as much as a machine",
+    through({ ...from(SPLITTER), x: [PLATES, BUILT], c: [STORAGE, {}], ...STORES }, [`a s ${INGOT}`, `s x ${INGOT}`, `s c ${INGOT}`, `x cx ${PLATE}`], ["x", "c"]),
+    [[30, 30], []],
+  );
+  same(
+    "rule 9: the container gets more if the machine has enough",
+    through({ ...from(SPLITTER), x: [PLATES, { limit: 1, clock: 0.5 }], c: [STORAGE, {}], ...STORES }, [`a s ${INGOT}`, `s x ${INGOT}`, `s c ${INGOT}`, `x cx ${PLATE}`], ["x", "c"]), // prettier-ignore
+    [[15, 45], []],
+  );
+  same(
+    "rule 9: Overflow to a machine gets nothing while the other output takes all",
+    through({ ...from(SMART), x: [PLATES, BUILT], y: [RODS, MANY], ...STORES }, [`a s ${INGOT}`, `s x ${INGOT}`, ...TO_STORES], ["x", "y"], [`s y ${INGOT}`]),
+    [[60, 0], []],
+  );
+  same(
+    "rule 9: and what that one leaves",
+    through({ ...from(SMART), x: [PLATES, ONE], y: [RODS, MANY], ...STORES }, [`a s ${INGOT}`, `s x ${INGOT}`, ...TO_STORES], ["x", "y"], [`s y ${INGOT}`]),
+    [[30, 30], []],
+  );
+  same(
+    "rule 9: Overflow to a container keeps the smelters at work",
+    through({ ...from(SMART), x: [PLATES, ONE], c: [STORAGE, {}], ...STORES }, [`a s ${INGOT}`, `s x ${INGOT}`, `x cx ${PLATE}`], ["x", "c"], [`s c ${INGOT}`]),
+    [[30, 30], []],
+  );
+  // Four smelters make 120/min. The first splitter gives half to the plates, and the second one parts the other half.
+  same(
+    "rule 9: two Splitters in a row give a half and two quarters",
+    through(
+      { a: [SMELTER, { limit: 4, clock: 1 }], s: [SPLITTER, {}], t: [SPLITTER, {}], x: [PLATES, MANY], y: [RODS, MANY], z: [RODS, MANY], cz: [STORAGE, {}], ...STORES },
+      [`a s ${INGOT}`, `s x ${INGOT}`, `s t ${INGOT}`, `t y ${INGOT}`, `t z ${INGOT}`, ...TO_STORES, `z cz ${ROD}`],
+      ["x", "y", "z"],
+    ),
+    [[60, 30, 30], []],
+  );
+  // Two smelters and one more at a merger, for plates that take 45/min.
+  for (const [kind, high, a, b] of [
+    [MERGER, undefined, 22.5, 22.5],
+    [PRIORITY, "b", 15, 30],
+    [PRIORITY, "a", 45, 0],
+  ]) {
+    const f = make({ a: [SMELTER, BUILT], b: [SMELTER, ONE], m: [kind, {}], x: [PLATES, { limit: 2, clock: 0.75 }], cx: [STORAGE, {}] }, [
+      `a m ${INGOT}`,
+      `b m ${INGOT}`,
+      `m x ${INGOT}`,
+      `x cx ${PLATE}`,
+    ]);
+    if (high) setPriority(f.at("m"), INPUTS.find((q) => portOfInput(q.side) === f.plan.links.find((l) => l.from === high).toPort).side, 2); // prettier-ignore
+    f.now();
+    f.lock("a", "b", "x");
+    same(`rule 9: a ${kind}${high ? ` with ${high} first` : ""}`, [f.gives("a"), f.gives("b"), f.to("x"), f.problems()], [a, b, 45, []]);
+  }
+}
+// Rule 9, with any tree of splitters after built smelters. What each end gets is known without the page: a splitter can take what its ends take
+// together, and it gives each usual output the same, until one has enough. Overflow gets what those leave.
+{
+  let seed = Number(process.env.SEED ?? 1);
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647,
+    pick = (all) => all[Math.floor(random() * all.length)],
+    sum = (all) => all.reduce((a, b) => a + b, 0),
+    port = (side) => sources.get(SMART).piece.ports.find((q) => q.id === portOf(side));
+  let trees = 0;
+  for (let n = 0; n < Number(process.env.COUNT ?? 250); n++) {
+    const places = {},
+      joins = [],
+      rules = [],
+      /** A splitter with two or three ends, or an end: machines that take so much, or a container. */
+      grow = (depth) => {
+        const id = `n${Object.keys(places).length}`,
+          kind = pick(depth < 2 ? [SPLITTER, SMART, SPLITTER, SMART, PLATES, RODS, STORAGE] : [PLATES, RODS, STORAGE]);
+        if (kind === STORAGE) return (places[id] = [STORAGE, {}]) && { id, takes: Infinity };
+        if (kind === PLATES || kind === RODS) {
+          const numbers = { limit: 1 + Math.floor(random() * 4), clock: pick([0.25, 0.5, 1]) };
+          places[id] = [kind, numbers];
+          places[`c${id}`] = [STORAGE, {}];
+          joins.push([id, `c${id}`, kind === PLATES ? PLATE : ROD]);
+          return { id, takes: numbers.limit * numbers.clock * (kind === PLATES ? 30 : 15) };
+        }
+        places[id] = [kind, {}];
+        const sides = kind === SMART ? ["left", "center", "right"].slice(0, 2 + Math.floor(random() * 2)) : Array(2 + Math.floor(random() * 2)).fill(),
+          // The last output of a Smart Splitter is Overflow, two times of three.
+          overflow = kind === SMART && random() < 0.67 ? sides.at(-1) : undefined,
+          ends = sides.map((side) => ({ ...grow(depth + 1), side, last: !!side && side === overflow }));
+        if (overflow) rules.push([id, overflow]);
+        for (const end of ends) joins.push([id, end.id, INGOT, end.side]);
+        return { id, ends, overflow, takes: sum(ends.map((q) => q.takes)) };
+      },
+      root = grow(0);
+    if (!root.ends) continue;
+    trees++;
+    const smelters = 1 + Math.floor(random() * 6),
+      f = make({ a: [SMELTER, { limit: smelters, clock: 1 }], ...places }, []),
+      wanted = {},
+      /** What comes to a splitter goes on to its ends, and what comes to an end is what it gets. */
+      give = (node, rate) => {
+        if (!node.ends) return void (wanted[node.id] = +rate.toFixed(2));
+        share(rate, node.ends.map((q) => q.takes), node.ends.map((q) => +q.last)).forEach((part, i) => give(node.ends[i], part)); // prettier-ignore
+      };
+    for (const [id, side] of rules) setRule(f.plan, sources, f.at(id), side, "overflow", true);
+    for (const [from, to, item, side] of [["a", root.id, INGOT], ...joins.reverse()]) {
+      const wrong = connect(f.plan, sources, f.at(from), f.at(to), item, side ? { from: port(side) } : {});
+      if (wrong) throw new Error(`tree ${n}: ${wrong}`);
+    }
+    f.now();
+    f.lock(...f.plan.places.map((p) => p.id));
+    give(root, Math.min(30 * smelters, root.takes));
+    const got = Object.fromEntries(Object.keys(wanted).map((id) => [id, f.to(id)]));
+    check(
+      Object.keys(wanted).every((id) => Math.abs(wanted[id] - got[id]) < 0.02),
+      `rule 9, tree ${n} after ${smelters} smelters: ${JSON.stringify(got)}, not ${JSON.stringify(wanted)}, ${JSON.stringify(root)}`,
+    );
+  }
+  check(trees > 100 || process.env.COUNT, `only ${trees} trees of splitters`);
 }
 
 // Rule 7. Machines, blueprints and mines can be locked. A sink, a container, a depot and a Space Elevator have no machines to lock.

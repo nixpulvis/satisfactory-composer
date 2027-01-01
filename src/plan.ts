@@ -19,15 +19,15 @@ import {
   type Cap,
   type Stop,
 } from "satisfactory-engine/plan";
-import { settle } from "./built.ts";
+import { settle, type Belt as Carried, type Maker } from "./built.ts";
 import { type Lock, ownOf } from "./lock.ts";
 import { isEnough, maxBelt, mostOn } from "./belts.ts";
 import { asksOut, gatesIn, hasMost, hasRate, solverGates, timesThrough, type Gate } from "./gates.ts";
-import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
+import { INPUTS, inputFor, levelAt, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
 import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from "./junctions.ts";
 import { recipeOf } from "./machines.ts";
 import { mendMixes, mixesOf } from "./mix.ts";
-import { HANDFUL, pastStorage, type Held, type Past } from "./through.ts";
+import { HANDFUL, pastStorage, stepsOf, type Held, type Past } from "./through.ts";
 import { mineOf } from "./mines.ts";
 import {
   DEPOT,
@@ -545,12 +545,18 @@ function solved(
     /** If the item of its goal goes to others. Then the goal is only a limit, and the ends after it say how much they need. */
     passes = (p: Place) =>
       outputOf(p) !== undefined && (isAsked(p, p.goal!.item) || plan.links.some((l) => l.from === p.id && l.item === p.goal!.item && !toSink(plan, sources, l))),
+    /**
+     * The ends without a number grow together, each by the same number of machines. Without a count, one machine is one copy at the clock speed
+     * that the person set. With a count, the clock speed is only the most that the copies do, so that a clock speed that they keep to anyway
+     * changes nothing.
+     */
+    oneCopy = (p: Place) => (p.limit === undefined ? usualClock(p) : 1),
     aims = (p: Place): Goal | undefined => {
       if (off.has(p.id) || of(p.id).missing || (p.goal && isAsked(p, p.goal.item))) return;
       if (slow.has(p.id)) return slow.get(p.id);
-      if (p.goal?.most) return { ...p.goal, rate: p.goal.rate * usualClock(p) };
+      if (p.goal?.most) return { ...p.goal, rate: p.goal.rate * oneCopy(p) };
       // At most is a limit, and then an end makes what it would make without a number.
-      if (p.goal && !passes(p) && ownSign(p, "goal") === "<") return { item: p.goal.item, rate: rateOf(sources.get(p.source)!, p.goal.item) * usualClock(p), most: true };
+      if (p.goal && !passes(p) && ownSign(p, "goal") === "<") return { item: p.goal.item, rate: rateOf(sources.get(p.source)!, p.goal.item) * oneCopy(p), most: true };
       if (!p.goal || !passes(p)) return p.goal;
       if (places.some((q) => ((q.goal && !passes(q)) || asksForSome(plan, q)) && comesAfter(plan, p.id, q.id))) return;
       return { item: p.goal.item, rate: rateOf(sources.get(p.source)!, p.goal.item), most: true };
@@ -740,19 +746,23 @@ function solved(
   /**
    * A connection of the person to a container or a sink that takes all that comes, as toSink, but also if it asks for at least a rate first. Not one
    * that takes only so much: a rate of its own that is not at least, a rate to fill it, a rate of an outpost on the way that is not at least, and a
-   * depot, which has its upload speed. Behind a container, a depot is fine, because the container holds the rest.
+   * depot, which has its upload speed. Behind a container, a depot is fine, because the container holds the rest. Past a merger or a splitter, one
+   * belt with room is enough, because it takes what the others there leave.
    */
-  const hasRoom = (l: Joint, seen: string[] = []): boolean => {
+  const hasRoom = (l: Joint, seen: string[] = [], held = false): boolean => {
     const to = real.places.find((p) => p.id === l.to);
-    if (!to || !isSink(sources.get(to.source)) || isOnStandby(real, to)) return false;
+    if (!to || isOnStandby(real, to)) return false;
+    const on = isJunction(to.source) ? real.links.filter((q) => q.from === to.id && q.item === l.item) : [];
+    if (on.length) return !gates.some((g) => g.item === l.item && g.sign !== ">" && timesThrough(real, g, l) > 0) && on.some((q) => !seen.includes(q.to) && hasRoom(q, [...seen, to.id], held)); // prettier-ignore
+    if (!isSink(sources.get(to.source))) return false;
     const atMost = to.asks?.[l.item] !== undefined && signOf(to, `asks ${l.item}`) === "<",
       exactly = !!asksOf(real, to)?.[l.item] && !takesMore(real, to, l.item);
     if (atMost || exactly || to.fills?.[l.item] !== undefined) return false;
     if (gates.some((g) => g.item === l.item && g.sign !== ">" && timesThrough(real, g, l) > 0)) return false;
     // A depot uploads only so much. Behind a container it is fine, because that holds the rest.
-    if (to.source === DEPOT) return seen.length > 0;
+    if (to.source === DEPOT) return held;
     if (!takesParts(to.source)) return true;
-    return !real.links.some((q) => q.from === to.id && q.item === l.item && !seen.includes(q.to) && !hasRoom(q, [...seen, to.id]));
+    return !real.links.some((q) => q.from === to.id && q.item === l.item && !seen.includes(q.to) && !hasRoom(q, [...seen, to.id], true));
   };
   // Locked machines run as in the game: while what they make has a place to go, such as a container, they use all of their clock speed.
   const wanted = places.flatMap((p) => {
@@ -779,35 +789,82 @@ function solved(
         return [{ id: q.id, net: q.piece.net, open: q.open, least: q.least, most }];
       }),
       made = new Set(makers.map((q) => q.id)),
-      leaving = links.filter((l) => made.has(l.from) && !made.has(l.to)),
-      outputs = [...new Map(leaving.map((l) => [`${l.from} ${l.item}`, l])).values()],
-      settled = settle(
-        makers,
-        links,
-        outputs.map(({ from, item }) => ({
+      /** A merger or a splitter passes an item on. For each item it is a maker of its own, with the belts of the person before and after it. */
+      passers = new Map<string, Maker>(),
+      belts = new Map<string, Carried>(),
+      /** The belts that each connection of the solver goes over. */
+      over = new Map<string, string[]>(),
+      /** What leaves the makers, by the output where it parts from them: the connections of the solver, and those of the person that begin there. */
+      leaving = new Map<string, { from: string; item: string; evenly: boolean; links: string[]; first: Joint[] }>(),
+      placeOf = (id: string) => real.places.find((p) => p.id === id);
+    for (const l of links) {
+      const steps = stepsOf(l as Joint),
+        { item } = l;
+      let from = l.from,
+        part: Joint[] = [];
+      steps.forEach((step, i) => {
+        part.push(step);
+        const last = i === steps.length - 1,
+          passes = !last && isJunction(placeOf(step.to)?.source);
+        // A container on the way is no end of a belt here: what comes out of it is what goes in.
+        if (!passes && !last) return;
+        const to = passes ? `${step.to} ${item}` : l.to,
+          start = placeOf(part[0].from),
+          overflow = start?.source === SMART && start.rules?.[sideOf(part[0].fromPort)!] === "overflow";
+        if (passes && !passers.has(to)) passers.set(to, { id: to, net: {}, most: Infinity, passes: item });
+        // What comes from something else is not known here. Then too little of it holds nothing back.
+        if (from === l.from && !made.has(from)) {
+          if (passes) passers.get(to)!.open = [item];
+        } else if (passes || made.has(to)) {
+          const id = part.map((q) => q.id).join(" ");
+          belts.set(id, { id, from, to, item, overflow, priority: passes ? levelAt(placeOf(step.to)!, step.toPort) : 0 });
+          over.set(l.id, [...(over.get(l.id) ?? []), id]);
+        } else {
+          // At a usual output of a splitter, a container gets as much as each belt there. Anywhere else it gets what the belts leave.
+          // Each output of a splitter has its own part. What is not at one gets what the belts leave, all of it together.
+          const evenly = from !== l.from && !overflow,
+            key = from === l.from ? `${from} ${item}` : `${from} ${item} ${part[0].id}`,
+            old = leaving.get(key) ?? { from, item, evenly, links: [], first: [] };
+          leaving.set(key, { ...old, links: [...old.links, l.id], first: [...old.first, part[0]] });
+        }
+        from = to;
+        part = [];
+      });
+    }
+    const settled = settle(
+        [...makers, ...passers.values()],
+        [...belts.values()],
+        [...leaving].map(([id, { from, item, evenly, links: ids, first }]) => ({
+          id,
           from,
           item,
+          evenly,
           // What has room takes all that a built machine has left. All others take what the plan gives them.
           takes:
-            places.find((p) => p.id === from)!.lock && real.links.some((l) => l.from === from && l.item === item && hasRoom(l))
+            links.some((l) => ids.includes(l.id) && places.find((p) => p.id === l.from)?.lock) && first.some((q) => hasRoom(q))
               ? Infinity
-              : leaving.reduce((sum, l) => sum + (l.from === from && l.item === item ? (s.flows[l.id] ?? 0) : 0), 0),
+              : ids.reduce((sum, id) => sum + (s.flows[id] ?? 0), 0),
         })),
       ),
       /** A little more than the number, so that a rounding error holds nothing back. */
       about = (rate: number) => rate * (1 + 1e-9) + 1e-9,
       most = new Map(makers.flatMap((q) => (settled.runs[q.id] < Infinity ? [[q.id, Math.min(q.most, about(settled.runs[q.id]))] as const] : []))),
-      rest = settled.left.flatMap(({ from, item, rate }) =>
-        rate < Infinity ? [{ id: `left ${from} ${item}`, rate: about(rate), links: leaving.filter((l) => l.from === from && l.item === item).map((l) => l.id) }] : [],
-      );
-    again(new Map(), asBefore, most, rest, new Map(makers.flatMap((q) => (places.find((p) => p.id === q.id)!.lock ? [[q.id, settled.runs[q.id]] as const] : []))));
+      rest = settled.left.flatMap(({ id, rate }) => (rate < Infinity ? [{ id: `left ${id}`, rate: about(rate), links: leaving.get(id!)!.links }] : [])),
+      // The solver sees each way past mergers and splitters as a connection of its own. It may not carry more over a belt there than the belt does.
+      carried = [...belts.values()].flatMap((b) =>
+        (passers.has(b.from) || passers.has(b.to)) && settled.flows[b.id] < Infinity
+          ? [{ id: `belt ${b.id}`, rate: about(settled.flows[b.id]), links: links.filter((l) => over.get(l.id)?.includes(b.id)).map((l) => l.id) }]
+          : [],
+      ),
+      isShort = (l: { id: string }) => !!over.get(l.id)?.some((id) => settled.short.includes(id)) || rest.some((c) => c.links.includes(l.id));
+    again(new Map(), asBefore, most, [...rest, ...carried], new Map(makers.flatMap((q) => (places.find((p) => p.id === q.id)!.lock ? [[q.id, settled.runs[q.id]] as const] : []))));
     // What the person asks for can get less now, and the page says so.
     for (const q of all) {
       if (!q.goal || q.goal.most || s.reached[q.id] === undefined || !(q.goal.rate > 0)) continue;
       const part = Math.max(0, left(q, q.goal.item) / q.goal.rate);
       if (part > s.reached[q.id] - 1e-6) continue;
       s.reached[q.id] = part;
-      const from = links.find((l) => l.to === q.id && (settled.short.includes(l.id) || rest.some((c) => c.links.includes(l.id))))?.from;
+      const from = links.find((l) => l.to === q.id && isShort(l))?.from;
       if (from) shared.set(q.id, from);
     }
   }
