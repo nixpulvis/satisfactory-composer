@@ -84,7 +84,7 @@ const found = new WeakMap<Factory, Lane[]>();
 export function lanesIn({ factory, piece, missing }: Source): Lane[] {
   if (missing) return [];
   // A machine and a mine have openings with names of their own.
-  if (!found.has(factory)) found.set(factory, factory.analysis.lanesAt(piece.ports));
+  if (!found.has(factory)) found.set(factory, factory.layout.lanesAt(piece.ports));
   return found.get(factory)!;
 }
 /** The blueprint as this place needs it, with the lanes of its turned inputs the other way round. */
@@ -100,7 +100,7 @@ export const marksIn = (s: Source, stack: Stack<Port>, copy: number, rate: (port
   );
 /** The marks that the belts and the pipes between the lanes and the machines need. All copies have the same. */
 export function innerMarks(s: Source, itemAt: (port: Port) => Item | undefined, speed: number, max?: number): Map<string, number> {
-  const flows = s.factory.analysis.flowsWith(({ id }) => {
+  const flows = s.factory.layout.flowsWith(({ id }) => {
       const item = itemAt(s.piece.ports.find((port) => port.id === id)!);
       return item === undefined ? undefined : item;
     }),

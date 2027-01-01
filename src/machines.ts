@@ -229,7 +229,10 @@ export function machineSource(key: string): Source | undefined {
       ...piece,
       ports: used,
       // What the machine makes and also needs is still something to know.
-      notes: [...piece.notes.filter((n) => n.includes("also needs")), ...(model.ports.length ? [] : ["The openings of this machine are not at their exact places here."])],
+      notes: [
+        ...factory.analysis.problems.filter(({ kind }) => kind === "not connected").map(({ text }) => text),
+        ...(model.ports.length ? [] : ["The openings of this machine are not at their exact places here."]),
+      ],
     },
   };
 }

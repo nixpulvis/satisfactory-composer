@@ -128,7 +128,7 @@ for (const { id, name } of EXAMPLES) {
     check(slow ? most?.mark === need : !most, `${name}: says Mk.${most?.mark} for ${port.items.map((i) => i.name)}, and not Mk.${need}`);
   }
   // Two copies, with what joins them.
-  const moved = (i) => new Factory({ buildings: factory.buildings.map((b) => ({ ...b, position: stack.toWorld(b.position, stack.spot(i)) })) }).analysis.lines,
+  const moved = (i) => new Factory({ buildings: factory.buildings.map((b) => ({ ...b, position: stack.toWorld(b.position, stack.spot(i)) })) }).layout.lines,
     [one, two] = [moved(0), moved(1)],
     lines = Object.fromEntries(Object.keys(one).map((kind) => [kind, [...one[kind], ...two[kind]]])),
     here = joins.filter((j) => !j.copy),
@@ -292,7 +292,7 @@ for (const { id, name } of EXAMPLES) {
       `${name}: the turned inputs are not at the other end`,
     );
     check(JSON.stringify(piece.net) === JSON.stringify(s.piece.net), `${name}: another rate with turned inputs`);
-    check(other.analysis.clashes.length <= factory.analysis.clashes.length, `${name}: turned inputs clash`);
+    check(other.layout.clashes.length <= factory.layout.clashes.length, `${name}: turned inputs clash`);
   }
 }
 
@@ -733,7 +733,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
       row = [0, 1, 2].flatMap((i) =>
         machineShape(s.factory, marks, !i, i === 2).buildings.map((b) => ({ ...b, id: `${i} ${b.id}`, position: [b.position[0] + i * max[0], b.position[1], b.position[2]] })),
       );
-    for (const c of clashes(new Factory({ buildings: row }).analysis.lines)) check(false, `${s.name}: ${c.what} in one place, at ${c.at}`);
+    for (const c of clashes(new Factory({ buildings: row }).layout.lines)) check(false, `${s.name}: ${c.what} in one place, at ${c.at}`);
     // Only a merger with one more machine before it stays.
     const mergers = row.filter((b) => b.type === "ConveyorAttachmentMerger").map((b) => b.id);
     check(mergers.length === r.out.filter(([i]) => !i.isFluid).length * 2 && !mergers.some((id) => id.startsWith("0 ")), `${s.name}: mergers ${mergers}`);
@@ -1131,7 +1131,7 @@ for (const [key, openings, high, depots, lifts] of [
     count = (type) => factory.buildings.filter((b) => b.type.startsWith(type)).length,
     at = (type) => factory.buildings.find((b) => b.type.startsWith(type))?.position;
   check(piece.ports.length === openings && piece.space.min.join() === "0,0,0" && piece.space.max[0] % 8 === 0 && piece.space.max[2] % 8 === 0, `${name}: its opening and its size`);
-  check(!piece.notes.length && !factory.analysis.clashes.length, `${name}: clashes`);
+  check(!piece.notes.length && !factory.layout.clashes.length, `${name}: clashes`);
   check(count("StorageContainer") === Number(high > 0) && count("CentralStorage") === depots && count("ConveyorLift") === lifts, `${name}: its buildings`);
   if (depots) check(at("CentralStorage")[1] === 1 + high && piece.space.max[1] > at("CentralStorage")[1] + 4, `${name}: where the depot is`);
 }

@@ -65,7 +65,7 @@ for (const nodes of [
           g = gates[i].at;
         check(near(at[0] - W / 2, g[0]) && near(at[1], g[1]) && near(at[2] - L / 2, g[2]), `${name}: opening ${i} is at ${g}, and its pipe ends at ${at}`);
       }
-      const { clashes } = shape.analysis;
+      const { clashes } = shape.layout;
       check(!clashes.length, `${name}: ${JSON.stringify(clashes[0])}`);
     }
 

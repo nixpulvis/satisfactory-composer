@@ -242,23 +242,15 @@ export interface Short {
   by: { id: string; copies: number; speed: number; rate?: number }[];
 }
 
-const fullest = new WeakMap<Factory, number>();
 /** The most that one of the belts of a blueprint carries at the speed of the file. */
-function fullestBelt(factory: Factory) {
-  if (!fullest.has(factory)) {
-    const { flows } = factory.analysis,
-      belts = factory.buildings.filter((b) => b.type.startsWith("Conveyor"));
-    fullest.set(factory, Math.max(0, ...belts.map((b) => Math.abs(flows.get(b.id)?.perMinute ?? 0))));
-  }
-  return fullest.get(factory)!;
-}
+const fullestBelt = ({ analysis, buildings }: Factory) =>
+  Math.max(0, ...buildings.filter((b) => b.type.startsWith("Conveyor")).map((b) => Math.abs(analysis.of(b).flow?.perMinute ?? 0)));
 /** The highest clock speed of a source, before one of its machines, belts or pipes is at its end. A mine is one machine. max is the fastest belt. */
 export function topSpeed({ key, factory, piece }: Source, max?: number): number {
   const mine = mineOf(key),
-    speed = mine ? Machine.maxClock : factory.analysis.mostSpeed,
-    belt = !mine ? fullestBelt(factory) : mine.item.isFluid ? 0 : Math.max(0, ...piece.net.values()),
+    belt = mine && !mine.item.isFluid ? Math.max(0, ...piece.net.values()) : 0,
     // At the usual speed, what is too much for a belt is a problem that the page shows.
-    top = belt > 0 ? Math.min(speed, Math.max(1, mostOn(false, max) / belt)) : speed;
+    top = !mine ? factory.analysis.mostSpeed({ belt: max }) : belt > 0 ? Math.min(Machine.maxClock, Math.max(1, mostOn(false, max) / belt)) : Machine.maxClock;
   return Math.floor(top * 1e4 + 1e-6) / 1e4;
 }
 /**

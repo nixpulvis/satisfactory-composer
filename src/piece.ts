@@ -16,7 +16,7 @@ export const pieceOf = ({ analysis, ports, space, built, floorBelow }: Factory):
   net: analysis.net,
   machines: analysis.machines,
   production: analysis.power.production,
-  notes: analysis.notes,
+  notes: analysis.problems.map(({ text }) => text),
   ports,
   space,
   built,
