@@ -921,6 +921,9 @@ button.dot {
 .speed {
   padding-inline-end: 6px;
 }
+.count-set {
+  margin-inline: 4px auto;
+}
 .foot {
   display: flex;
   align-items: center;
@@ -1618,6 +1621,46 @@ input[aria-invalid="true"] {
 }
 .unit:has(#limit) input {
   padding-inline-end: 80px;
+}
+.unit.signed input {
+  padding-inline-start: 46px;
+}
+.unit > .sign {
+  right: auto;
+  inset: 4px auto 4px 4px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  border: 1px solid #4d505c;
+  border-radius: 4px;
+  background: #2f3140;
+  font-size: 17px;
+  line-height: 1;
+  color: var(--set);
+  pointer-events: auto;
+}
+/* Without a number, it says what one would mean. */
+.unit > .sign.unset {
+  color: var(--soft);
+}
+/* The list of the browser, which fits on each screen, below our own sign. */
+.sign select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.sign select:disabled {
+  cursor: default;
+}
+.sign:has(:enabled):hover {
+  background: #3b3e50;
+}
+.sign:focus-within {
+  outline: 3px solid var(--or);
 }
 .together {
   display: contents;

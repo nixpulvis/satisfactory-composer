@@ -44,7 +44,7 @@ export interface Card {
   /** How much of it the person built. */
   built?: string;
   /** Which of the two the person set. If the copies don't need all of the speed that is set, it is a text of its own. */
-  set?: { count: boolean; speed: boolean | string };
+  set?: { count: boolean | string; speed: boolean | string };
   /** Why the limit is too low. */
   held?: string;
   warn?: string;
@@ -573,7 +573,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
               el(
                 "div",
                 { className: "foot" },
-                el("b", { className: c.held ? "held" : c.set?.count ? "set" : "", title: c.held ?? "" }, c.count),
+                el("b", { className: c.held ? "held" : c.set?.count === true ? "set" : "", title: c.held ?? "" }, c.count),
+                ...(typeof c.set?.count === "string" ? [el("span", { className: "count-set" }, "of ", el("span", { className: "set" }, c.set.count))] : []),
                 ...(c.built ? [el("span", { className: "is-built", title: "Built" }, c.built)] : []),
                 ...(c.fill
                   ? [

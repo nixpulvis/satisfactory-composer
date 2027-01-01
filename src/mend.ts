@@ -4,6 +4,7 @@ import type { OwnFile } from "./loaders.ts";
 import { isElevator, neededOf } from "./elevator.ts";
 import { DEPOT, STACK, STORAGE, UPLOADS, passesOn, sunkAt } from "./sinks.ts";
 import { HUES, SPREAD } from "./outposts.ts";
+import { isSign } from "./signs.ts";
 import { CARD, MOST_COUNT, newId, type Belt, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
 
 /** Farther than this from the middle, nothing can be. The map of the game is about 7,500 m wide. */
@@ -18,6 +19,7 @@ const FAR = 100_000,
   isGoal = (v: unknown) => isRecord(v) && typeof v.item === "string" && isNumber(v.rate, 0),
   isStack = (v: unknown) => isRecord(v) && isWhole(v.rows) && isWhole(v.floors);
 
+const isSigns = (v: unknown) => isRecord(v) && Object.values(v).every(isSign);
 /** Leave out the values that are not good. The page then takes what it takes for a new blueprint. */
 function mendPlace(p: Record<string, unknown>) {
   const good: Record<string, (v: unknown) => boolean> = {
@@ -39,6 +41,7 @@ function mendPlace(p: Record<string, unknown>) {
     points: (v) => isNumber(v) && v > 0,
     minutes: (v) => isNumber(v) && v > 0,
     sends: (v) => isRecord(v) && Object.values(v).every(isId),
+    signs: isSigns,
     gets: (v) => isRecord(v) && Object.values(v).every(isId),
     brings: (v) => isRecord(v) && Object.values(v).every((ids) => Array.isArray(ids) && ids.every(isId)),
   };
@@ -61,7 +64,7 @@ function mendRates(rates: unknown): Outpost["rates"] {
   });
   return sides.length ? Object.fromEntries(sides) : undefined;
 }
-const mendOutpost = ({ node, in: up, drawn, standby, id, name, spread, fixed, reflow, hue, rates }: Record<string, unknown>) =>
+const mendOutpost = ({ node, in: up, drawn, standby, id, name, spread, fixed, reflow, hue, rates, signs }: Record<string, unknown>) =>
   ({
     id,
     name: typeof name === "string" ? name : "Outpost",
@@ -73,6 +76,7 @@ const mendOutpost = ({ node, in: up, drawn, standby, id, name, spread, fixed, re
     ...(fixed === true && { fixed }),
     ...((reflow === "level" || reflow === "all") && { reflow }),
     ...(mendRates(rates) && { rates: mendRates(rates) }),
+    ...(isSigns(signs) && { signs }),
     ...(HUES[hue as number] !== undefined && { hue }),
   }) as Outpost;
 

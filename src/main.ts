@@ -163,7 +163,9 @@ import {
   takesParts,
   uploadOf,
   asksForSome,
+  fillsOf,
 } from "./sinks";
+import { SIGNS, dropSigns, isSign, symbolOf, ownSign, setSign, signOf, type Key, type Sign } from "./signs";
 import { beltsAt, junctionSource } from "./junctions";
 import { INPUTS, LEVELS, inputOf, portOfInput, putFirst, setPriority, withPriorities } from "./priority";
 import { OUTPUTS, firstRule, itemsThrough, outputFor, portOf, ruleName, setRule, sideOf, sendAll, sortSmart, whyClosed, disconnect, withRules } from "./smart";
@@ -233,10 +235,83 @@ import {
   type Source,
   setPhase,
   giveTime,
+  usualSign,
 } from "./plan";
 
 /** A field with its unit in it. */
 const withUnit = (input: HTMLElement, unit: string) => el("span", { className: "unit" }, input, el("span", { ariaHidden: "true" }, unit));
+/**
+ * Let the person choose if a number is the most, the least, or exactly what they want. sign is the one that it has now, or nothing if those of
+ * several places differ. In an empty field, take sets the number that the field shows. Without it, the field has no number to take.
+ */
+function withSign(unit: HTMLElement, owners: (Place | Outpost)[], key: Key, sign: Sign | undefined, take?: () => void) {
+  const input = unit.querySelector("input")!,
+    set = !!input.value,
+    disabled = !set && !take,
+    choose = (to: Sign, number = input.value) =>
+      change(() => {
+        // A number that is only typed yet comes first.
+        unsaved.get(input)?.();
+        unsaved.delete(input);
+        if (!number) take?.();
+        owners.forEach((q) => setSign(q, key, to));
+      }),
+    select = el(
+      "select",
+      {
+        id: `${input.id}-sign`,
+        ariaLabel: "At most, exactly or at least",
+        title: disabled ? "Type a number first." : `${SIGNS.find((q) => q.sign === sign)?.text ?? "Different"}. In the number, press <, = or > to change it.`,
+        // The Tab key goes from number to number.
+        tabIndex: -1,
+        disabled,
+        onchange: () => (input.dataset.wrong === undefined ? choose(select.value as Sign) : showDetails()),
+      },
+      // In an empty field, each sign is a choice, also the one that it shows.
+      ...(set && sign ? [] : [el("option", { value: "", selected: true, disabled: true, hidden: set ? false : true }, "Different")]),
+      ...SIGNS.map((q) => el("option", { value: q.sign, selected: set && q.sign === sign }, `${q.mark} ${q.text}`)),
+    );
+  input.addEventListener("keydown", (e) => {
+    if (!isSign(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    const to = e.key,
+      number = input.value;
+    // A number that is only typed yet comes first.
+    if (number !== input.defaultValue) input.dispatchEvent(new Event("change"));
+    if ((number || take) && input.dataset.wrong === undefined) setTimeout(() => choose(to, number));
+  });
+  unit.classList.add("signed");
+  // The list shows the words too, but the field has only room for the sign.
+  unit.append(el("span", { className: set ? "sign" : "sign unset" }, el("span", { ariaHidden: "true" }, sign ? symbolOf(sign) : "…"), select));
+  return unit;
+}
+/** What the numbers do that the person typed, while the list of signs beside them is open. */
+const unsaved = new WeakMap<HTMLInputElement, () => void>();
+/**
+ * Put a number that the person typed in the plan. This draws the details again. If the person goes on to another field, that one must have the
+ * focus first, or it gets lost. The list of its signs would close, thus the number waits for that.
+ */
+function commit(input: HTMLInputElement, set: () => void, run: (f: () => void) => void = (f) => change(f)) {
+  setTimeout(() => {
+    const at = document.activeElement;
+    if (at?.id !== `${input.id}-sign` || !input.isConnected) return run(set);
+    unsaved.set(input, set);
+    at.addEventListener("blur", () => setTimeout(() => unsaved.delete(input) && run(set)), { once: true });
+  });
+}
+/** The same for one place or outpost. now is the number that the empty field shows, and take sets it. */
+const signed = (unit: HTMLElement, q: Place | Outpost, key: Key, now: number, take: (v: number) => void) => withSign(unit, [q], key, usualOr(q, key), taking(now, take));
+/** What the page works out has long fractions. So many digits are more than enough for the plan. */
+const taking = (now: number, take: (v: number) => void) => (now > 0 && now < Infinity ? () => take(+now.toPrecision(7)) : undefined);
+/** The sign of a number: the one of the person, or what the number means without one. */
+const usualOr = (q: Place | Outpost, key: Key) => ownSign(q, key) ?? usualSign(plan, sources, q, key);
+/** The sign for a text, if it is not what this kind of number usually is. */
+const markFor = (q: Place | Outpost, key: Key) => {
+  const sign = ownSign(q, key);
+  return sign && sign !== usualSign(plan, sources, { ...q, signs: undefined }, key) ? symbolOf(sign) + " " : "";
+};
+/** If a number is just what the person set. With at least, it can also be more. */
+const isMet = (now: number, set: number, sign: Sign) => now > set * 0.9995 && (sign !== ">" || now < set * 1.0005);
 const field = (label: Child, input: HTMLElement, all = false) => el("label", { className: all ? "all" : "" }, el("span", {}, label), input);
 const pair = (a: Child, b: string) => el("div", { className: "pair" }, el("span", {}, a), el("span", {}, b));
 const rates = (o: Record<string, number>) => Object.entries(o).map(([i, v]): [string, string] => [itemName(i), rateText(i, v)]);
@@ -590,6 +665,7 @@ function change(f: () => void, undo = true) {
   putOnTop(plan);
   if (plan === old) dropRates(plan, oldLinks);
   giveWork(plan, sources);
+  for (const q of [...plan.places, ...(plan.outposts ?? [])]) dropSigns(q);
   giveHues(plan);
   if (undo && JSON.stringify(plan) !== before) {
     past.push(before);
@@ -702,8 +778,9 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
     return sunk(id) > 0.001 ? (stores ? `${number(sunk(id))}/min` : `${number(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
   };
 /** What a container keeps to fill it, of all items with a rate for that. */
-function fillText({ id, fills }: Place): { rate: string; set?: string } | undefined {
-  const some = Object.entries(fills ?? {});
+function fillText(p: Place): { rate: string; set?: string } | undefined {
+  const { id } = p,
+    some = Object.entries(fillsOf(p) ?? {});
   if (!some.length) return;
   const set = some.reduce((sum, [, rate]) => sum + rate, 0),
     now = some.reduce((sum, [item, rate]) => sum + Math.min(rate, Math.max(0, sunk(id, item) - sentFrom(id, item))), 0);
@@ -2565,10 +2642,18 @@ function showGraph() {
       rows.map((q): Side => {
         const rate = outpostOf(plan, id)!.rates?.[out ? "out" : "in"]?.[q.item];
         if (rate === undefined) return q;
-        const now = tradeOf(plan, sources, result, id)[out ? "out" : "in"].get(q.item) ?? 0,
-          full = now > rate * 0.9995,
-          low = result.tight.find((g) => g.outpost === id && g.item === q.item && g.out === out);
-        return { ...q, held: low && heldRate(low), set: full || rateText(q.item, rate), ...(!full && { rate: number(now) }) };
+        const o = outpostOf(plan, id)!,
+          key: Key = `${out ? "out" : "in"} ${q.item}`,
+          now = tradeOf(plan, sources, result, id)[out ? "out" : "in"].get(q.item) ?? 0,
+          full = isMet(now, rate, usualOr(o, key)),
+          low = result.tight.find((g) => g.outpost === id && g.item === q.item && g.out === out),
+          mark = markFor(o, key);
+        return {
+          ...q,
+          held: low ? heldRate(low) : unmetAt(id, key),
+          set: full || mark + rateText(q.item, rate),
+          rate: full ? mark + q.rate : number(now),
+        };
       }),
     problems = (ids: string[]) =>
       result.problems
@@ -2610,6 +2695,9 @@ function showGraph() {
     const s = sourceOf(c),
       standby = isOnStandby(plan, c),
       { copies, speed } = result.copies[c.id],
+      // With at most or at least, it can be another number than the one of the person.
+      countMet = copies === c.limit,
+      clockMet = c.clock !== undefined && isMet(speed, c.clock, signOf(c, "clock")),
       net = (out: boolean) =>
         side(
           c.id,
@@ -2644,11 +2732,18 @@ function showGraph() {
                   // It has a row for each item of its phase, also before that comes.
                   if (isElevator(c.source) && !q.joined) return { ...q, rate: "" };
                   if (handed(c.id, q.item) > 0.001) return { ...q, rate: "By hand" };
-                  const rate = c.asks?.[q.item],
-                    full = rate !== undefined && sunk(c.id, q.item) > rate * 0.9995;
-                  return rate === undefined || standby
-                    ? q
-                    : { ...q, set: full || rateText(q.item, rate), ...(!full && { rate: number(sunk(c.id, q.item)), held: `Only ${q.rate} is possible.` }) };
+                  const rate = c.asks?.[q.item];
+                  if (rate === undefined || standby) return q;
+                  const now = sunk(c.id, q.item),
+                    sign = signOf(c, `asks ${q.item}`),
+                    full = isMet(now, rate, sign),
+                    mark = markFor(c, `asks ${q.item}`);
+                  return {
+                    ...q,
+                    set: full || mark + rateText(q.item, rate),
+                    rate: full ? mark + q.rate : number(now),
+                    ...(now < rate * 0.9995 && sign !== "<" && { held: `Only ${q.rate} is possible.` }),
+                  };
                 })
                 .concat(
                   isElevator(c.source)
@@ -2681,12 +2776,15 @@ function showGraph() {
       missing: s.missing,
       h: cardHeight(plan, sources, result, c.id),
       standby,
-      count: s.missing ? "Needs its file" : standby ? "Standby" : copies ? `${number(copies)} ×` : "Not used",
-      speed: copies && !s.missing ? `at ${percent(speed)}` : undefined,
+      count: s.missing ? "Needs its file" : standby ? "Standby" : copies ? `${countMet ? markFor(c, "limit") : ""}${number(copies)} ×` : "Not used",
+      speed: copies && !s.missing ? (c.clock !== undefined && clockMet && markFor(c, "clock") ? markFor(c, "clock") + percent(speed) : `at ${percent(speed)}`) : undefined,
       // A clock speed is only the highest one. If less is enough, the card shows both.
       built: !copies || !c.built ? undefined : isBuilt(c) ? "✓" : `${number(c.built)} built`,
-      set: { count: c.limit !== undefined, speed: c.clock !== undefined && (speed > c.clock * 0.9995 || percent(c.clock)) },
-      held: standby ? undefined : heldText(c.id, false),
+      set: {
+        count: c.limit !== undefined && (countMet || withMark(c, "limit", number(c.limit))),
+        speed: c.clock !== undefined && (clockMet || markFor(c, "clock") + percent(c.clock)),
+      },
+      held: standby ? undefined : heldText(c.id, false) || unmetAt(c.id, "clock"),
       warn: problems([c.id]),
       inputs: net(false),
       outputs: net(true).map((o) => {
@@ -2694,8 +2792,14 @@ function showGraph() {
         if (!all || standby || o.item !== c.goal!.item) return o;
         // The output is the most that it makes, thus the card shows both numbers if it makes less.
         const run = result.runs[c.id] ?? 0,
-          full = run > all * 0.9995;
-        return { ...o, held: heldText(c.id, true), set: full || rateText(o.item, c.goal!.rate), ...(!full && { rate: number(run * rateOf(s, o.item)) }) };
+          full = isMet(run, all, usualOr(c, "goal")),
+          mark = markFor(c, "goal");
+        return {
+          ...o,
+          held: heldText(c.id, true) || unmetAt(c.id, "goal"),
+          set: full || mark + rateText(o.item, c.goal!.rate),
+          rate: full ? mark + o.rate : number(run * rateOf(s, o.item)),
+        };
       }),
     };
   });
@@ -3190,9 +3294,9 @@ function numberInput(id: string, value: number | undefined, set: (v: number | un
           v = input.validity.badInput ? NaN : +text,
           wrong = text || input.validity.badInput ? (check?.(v) ?? wrongNumber(v, options)) : undefined;
         if (wrong) input.dataset.wrong = "";
+        else delete input.dataset.wrong;
         if (wrong) return showError(input, wrong, ...(why && v > max! ? [" " + why] : []));
-        // This draws the details again. If the person goes on to another field, that one must have the focus first, or it gets lost.
-        setTimeout(() => run(() => set(text ? v : undefined)));
+        commit(input, () => set(text ? v : undefined), run);
       },
     });
   return input;
@@ -3514,7 +3618,7 @@ function fuelField(p: Place, fuels: string[]) {
 const makesAll = (p: Place) => (result.runs[p.id] ?? 0) > (outputRun(p, sourceOf(p)) ?? Infinity) * 0.9995;
 /** The part of a set output that a place could make, but nothing takes it. A sink can take it. */
 function notMade(p: Place, item: string): number {
-  if (isOnStandby(plan, p)) return 0;
+  if (isOnStandby(plan, p) || ownSign(p, "goal") === "<") return 0;
   const why = sizedBy(p),
     { speed } = result.copies[p.id];
   if (p.goal?.item !== item || !outputRun(p, sourceOf(p)) || makesAll(p) || (p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995)) return 0;
@@ -3531,7 +3635,7 @@ function sizedBy(p: Place): Place | undefined {
     return q !== p && (makesAll(q) || (q.limit && at?.speed > (q.clock ?? 1) * 0.9995)) && ends.some((e) => e.id in result.most && comesAfter(plan, q.id, e.id));
   });
   // If no end is open, an output at the end of the line decides, or a sink or a storage that asks for a rate.
-  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || asksForSome(plan, q) || q.fills) && comesAfter(plan, p.id, q.id));
+  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || asksForSome(plan, q) || fillsOf(q)) && comesAfter(plan, p.id, q.id));
 }
 /** Change what a mine is. All of them have the same opening, thus the connections stay. */
 function remake(p: Place, key: string) {
@@ -3547,16 +3651,23 @@ function free(p: Place) {
   delete p.points;
   delete p.minutes;
   delete p.mix;
+  delete p.signs;
   if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: rateOf(sourceOf(p), p.goal.item), auto: true, most: true };
 }
+/** The clock speed that a field without a number shows. */
+const speedOf = ({ id }: Place) => (result.copies[id].copies ? result.copies[id].speed : 1);
 /** Why a rate of an outpost is too low. */
 const heldRate = ({ item, now, need }: Result["tight"][number]) => (need === undefined ? `Only ${rateText(item, now)} is possible.` : `${rateText(item, need)} is needed.`);
+/** Why the plan can't keep to a number of a place or an outpost. */
+const unmetAt = (id: string, key: Key) => result.unmet.find((q) => q.id === id && q.key === key)?.text;
 /** A number that the person set, on a line of its own that says what it is for. */
 interface Row {
   label: string;
   text: string;
   held: boolean;
 }
+/** A number with its sign. */
+const withMark = (q: Place | Outpost, key: Key, text: string) => `${symbolOf(usualOr(q, key))} ${text}`;
 /** The rates that the person set at a sink or a storage with several items, each with its item. */
 function ratesAt(p: Place): Row[] {
   const items = isSink(sourceOf(p)) ? itemsAt(p) : [];
@@ -3566,8 +3677,10 @@ function ratesAt(p: Place): Row[] {
       set = p.asks?.[item],
       fill = p.fills?.[item];
     if (!set && !fill) return [];
-    const texts = [...(set ? [rateText(item, set)] : []), ...(fill ? [`${rateText(item, fill)} to fill`] : [])];
-    return [{ label: itemName(item), text: texts.join(", "), held: (set ?? 0) * 0.9995 > now || (fill ?? 0) * 0.9995 > now - sentFrom(p.id, item) }];
+    const texts = [...(set ? [withMark(p, `asks ${item}`, rateText(item, set))] : []), ...(fill ? [`${withMark(p, `fills ${item}`, rateText(item, fill))} to fill`] : [])],
+      // At most is never too little.
+      [asks, fills] = [signOf(p, `asks ${item}`) === "<" ? 0 : (set ?? 0), fillsOf(p)?.[item] ?? 0];
+    return [{ label: itemName(item), text: texts.join(", "), held: asks * 0.9995 > now || fills * 0.9995 > now - sentFrom(p.id, item) }];
   });
 }
 /** The shares of a custom mix, each with its source. */
@@ -3578,6 +3691,7 @@ const sharesAt = (p: Place): Row[] =>
       return l ? [{ label: shortNameOf(byId(l.from)), text: percent(share), held: false }] : [];
     }),
   );
+const gateKey = (g: { item: string; out: boolean }): Key => `${g.out ? "out" : "in"} ${g.item}`;
 /** The outputs, the counts, the clock speeds, the rates and the mixes that the person set, and the rates of some outposts. */
 function constraints(places: Place[], outposts: Outpost[]): Node[] {
   const { short, tight } = result,
@@ -3588,25 +3702,34 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       name: `${outpostOf(plan, g.outpost)!.name} ${g.out ? "output" : "input"}`,
       text: "",
       held: false,
-      rows: [{ label: itemName(g.item), text: rateText(g.item, g.rate), held: tight.some((q) => q.id === g.id) }],
+      rows: [
+        {
+          label: itemName(g.item),
+          text: withMark(outpostOf(plan, g.outpost)!, gateKey(g), rateText(g.item, g.rate)),
+          held: tight.some((q) => q.id === g.id) || !!unmetAt(g.outpost, gateKey(g)),
+        },
+      ],
       go: () => goTo(g.outpost),
       clear: () => setRate(plan, g.outpost, g.item, g.out),
     }));
   const ofPlaces = places.flatMap((p) => {
-    const held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)) || !!heldTime(p),
+    const held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)) || !!heldTime(p) || result.unmet.some((q) => q.id === p.id),
       goal = p.goal && !p.goal.auto ? p.goal : undefined,
       several = Object.values(tradeIn(sourceOf(p).piece)).filter((v) => v > 0).length > 1,
       rates = ratesAt(p),
-      rows = [...(goal && several ? [{ label: itemName(goal.item), text: rateText(goal.item, goal.rate), held }] : []), ...rates, ...sharesAt(p)];
+      rows = [...(goal && several ? [{ label: itemName(goal.item), text: withMark(p, "goal", rateText(goal.item, goal.rate)), held }] : []), ...rates, ...sharesAt(p)];
     const texts = [
-      ...(goal && !several ? [rateText(goal.item, goal.rate)] : []),
-      ...(p.limit !== undefined ? [`${number(p.limit)} ${copyWord(p, p.limit)}`] : []),
-      ...(p.clock !== undefined ? [percent(p.clock)] : []),
+      ...(goal && !several ? [withMark(p, "goal", rateText(goal.item, goal.rate))] : []),
+      ...(p.limit !== undefined ? [withMark(p, "limit", `${number(p.limit)} ${copyWord(p, p.limit)}`)] : []),
+      ...(p.clock !== undefined ? [withMark(p, "clock", percent(p.clock))] : []),
       ...(rates.length
         ? []
-        : [...Object.entries(p.asks ?? {}).map(([item, rate]) => rateText(item, rate)), ...Object.entries(p.fills ?? {}).map(([item, rate]) => `${rateText(item, rate)} to fill`)]),
-      ...(p.points ? [`${number(p.points)} points/min`] : []),
-      ...(p.minutes ? [timeText(p.minutes)] : []),
+        : [
+            ...Object.entries(p.asks ?? {}).map(([item, rate]) => withMark(p, `asks ${item}`, rateText(item, rate))),
+            ...Object.entries(p.fills ?? {}).map(([item, rate]) => `${withMark(p, `fills ${item}`, rateText(item, rate))} to fill`),
+          ]),
+      ...(p.points ? [withMark(p, "points", `${number(p.points)} points/min`)] : []),
+      ...(p.minutes ? [withMark(p, "minutes", timeText(p.minutes))] : []),
     ];
     if (!texts.length && !rows.length) return [];
     return [{ name: sourceOf(p).name, text: texts.join(", "), held, rows, go: () => goTo(p.id), clear: () => free(p) }];
@@ -3654,26 +3777,33 @@ function sharedClock(places: Place[]): Node[] {
       { className: "fields" },
       field(
         "Clock",
-        withUnit(
-          numberInput(
-            "clock",
-            now && +(now * 100).toFixed(4),
-            (v) =>
-              some.forEach((p) => {
-                if (v) p.clock = v / 100;
-                else delete p.clock;
-              }),
-            {
-              min: 1,
-              max: +(top * 100).toFixed(2),
-              why: top < MOST_CLOCK ? "Faster than that, one of the machines, belts or pipes can't keep up." : undefined,
-              props: {
-                placeholder: some.some((p) => p.clock !== undefined) || !speed ? "Different" : speed.replace("%", ""),
-                title: "The highest clock speed of all that you chose. Leave it empty to take what is needed, up to 100%.",
+        withSign(
+          withUnit(
+            numberInput(
+              "clock",
+              now && +(now * 100).toFixed(4),
+              (v) =>
+                some.forEach((p) => {
+                  if (v) p.clock = v / 100;
+                  else delete p.clock;
+                }),
+              {
+                min: 1,
+                max: +(top * 100).toFixed(2),
+                why: top < MOST_CLOCK ? "Faster than that, one of the machines, belts or pipes can't keep up." : undefined,
+                props: {
+                  placeholder: some.some((p) => p.clock !== undefined) || !speed ? "Different" : speed.replace("%", ""),
+                  title: "The clock speed of all that you chose. Leave it empty to take what is needed, up to 100%.",
+                },
               },
-            },
+            ),
+            "%",
           ),
-          "%",
+          some,
+          "clock",
+          same((p) => usualOr(p, "clock")),
+          // Each has its own speed now, and keeps that.
+          () => some.forEach((p) => (p.clock ??= +speedOf(p).toPrecision(7))),
         ),
         true,
       ),
@@ -3745,28 +3875,26 @@ function rateFields(o: Outpost, out: boolean): Node[] {
   const fields = el("div", { className: "fields", id: `rates-${way}` });
   for (const [item, now] of list) {
     const set = o.rates?.[way]?.[item],
-      input = numberInput(
-        `rate-${way}-${item}`,
-        set,
-        (v) => {
-          if (out && v) for (const p of endsFor(plan, sources, result, o.id, item, true)) sendOut(plan, p, item, o.id);
-          setRate(plan, o.id, item, out, v);
+      put = (v?: number) => {
+        if (out && v) for (const p of endsFor(plan, sources, result, o.id, item, true)) sendOut(plan, p, item, o.id);
+        setRate(plan, o.id, item, out, v);
+      },
+      input = numberInput(`rate-${way}-${item}`, set, put, {
+        check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
+        props: {
+          placeholder: number(now),
+          title: out ? "How much goes out. Leave it empty to send out what the others need, or what is left." : "How much comes in. Leave it empty to take what is needed.",
         },
-        {
-          check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
-          props: {
-            placeholder: number(now),
-            title: out
-              ? "The most that goes out. Leave it empty to send out what the others need, or what is left."
-              : "The most that comes in. Leave it empty to take what is needed.",
-          },
-        },
-      );
+      });
     const ends = outpostEnds(o, item, out);
-    fields.append(field(itemName(item), withUnit(input, unit(item).trim()), true), ends);
+    const key: Key = `${way} ${item}`,
+      bad = unmetAt(o.id, key);
+    fields.append(field(itemName(item), signed(withUnit(input, unit(item).trim()), o, key, now, put), true), ends);
     if (set === undefined) continue;
     const low = result.tight.find((g) => g.outpost === o.id && g.item === item && g.out === out);
     if (low) showError(input, heldRate(low));
+    else if (bad) showError(input, bad);
+    else if (now > set * 1.0005 && ownSign(o, key) === ">") input.closest("label")!.after(el("p", { className: "note all" }, `${rateText(item, now)} is needed.`));
     else if (now < set * 0.9995) input.closest("label")!.after(el("p", { className: "note all" }, `Only ${rateText(item, now)} is needed.`));
   }
   // These are for no item yet, thus they have no rate.
@@ -4169,7 +4297,8 @@ const beltField = (): Node =>
 function heldPoints(p: Place): string | undefined {
   const now = pointsAt(p.id),
     own = Object.entries(p.asks ?? {}).reduce((sum, [i, rate]) => sum + rate * sinkPoints(i), 0);
-  if (!p.points || isOnStandby(plan, p) || Math.abs(now - p.points) < p.points * 0.0005) return;
+  const sign = signOf(p, "points");
+  if (!p.points || isOnStandby(plan, p) || sign === "<" || (sign === ">" && now > p.points) || Math.abs(now - p.points) < p.points * 0.0005) return;
   const items = sunkAt(plan, p.id);
   // Then no item is there that can bring more or less.
   return items.length && (own > p.points || items.every((i) => p.asks?.[i]))
@@ -4186,7 +4315,7 @@ function neededRow(p: Place, item: string): Node {
 const minutesAt = (p: Place) => minutesFor(phaseOf(p.source), partsAt(p));
 /** Why a Space Elevator does not complete its phase in the time that the person set. While a part is not connected, the card says that. */
 function heldTime(p: Place): string | undefined {
-  if (!p.minutes) return;
+  if (!p.minutes || signOf(p, "minutes") === ">") return;
   const now = minutesAt(p);
   if (now === Infinity || now < p.minutes * 1.0005) return;
   const own = Math.max(...phaseOf(p.source).needs.map(([item, count]) => (p.asks?.[item] ? count / p.asks[item] : 0)));
@@ -4209,16 +4338,19 @@ function timeField(p: Place): Node {
           input.dataset.wrong = "";
           return showError(input, minutes === 0 ? "This must be more than 0." : "Write hours and minutes, such as 8:30, or hours, such as 8.5.");
         }
-        // As at a number: the next field must have the focus first.
-        setTimeout(() =>
-          change(() => {
-            if (minutes) p.minutes = minutes;
-            else delete p.minutes;
-          }),
-        );
+        delete input.dataset.wrong;
+        commit(input, () => (minutes ? (p.minutes = minutes) : delete p.minutes));
       },
     }),
-    fields = el("div", { className: "together" }, field("Time to complete", withUnit(input, "h"), true)),
+    fields = el(
+      "div",
+      { className: "together" },
+      field(
+        "Time to complete",
+        signed(withUnit(input, "h"), p, "minutes", now, (v) => (p.minutes = v)),
+        true,
+      ),
+    ),
     held = heldTime(p);
   if (held) showError(input, held);
   return fields;
@@ -4226,7 +4358,7 @@ function timeField(p: Place): Node {
 /** What the field of the time does not say. */
 function timeNote(p: Place): Node[] {
   const now = minutesAt(p),
-    text = now === Infinity ? phaseText(p.source, partsAt(p)) : p.minutes && now < p.minutes * 0.9995 ? `Only ${timeText(now)} is needed.` : "";
+    text = now === Infinity ? phaseText(p.source, partsAt(p)) : p.minutes && signOf(p, "minutes") !== ">" && now < p.minutes * 0.9995 ? `Only ${timeText(now)} is needed.` : "";
   return text ? [el("p", { className: "note all", id: now === Infinity ? "phase-note" : "less" }, text)] : [];
 }
 /** The phase of a Space Elevator, and how long it takes with what comes in. */
@@ -4261,19 +4393,15 @@ function sinkInputs(p: Place, items: string[]): Node[] {
     const hand = handed(p.id, item) > 0.001,
       now = hand ? handed(p.id, item) : sunk(p.id, item),
       set = p.asks?.[item],
-      input = numberInput(
-        `ask-${item}`,
-        set,
-        (v) => {
-          const { [item]: _, ...rest } = p.asks ?? {};
-          p.asks = v ? { ...rest, [item]: v } : rest;
-        },
-        {
-          check: (v) =>
-            !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v < (p.fills?.[item] ?? 0) ? `${rateText(item, p.fills![item])} of it is to fill.` : undefined,
-          props: { placeholder: number(now), title: "How much it asks for. Leave it empty to take only what the others leave over." },
-        },
-      );
+      sign = signOf(p, `asks ${item}`),
+      put = (v?: number) => {
+        const { [item]: _, ...rest } = p.asks ?? {};
+        p.asks = v ? { ...rest, [item]: v } : rest;
+      },
+      input = numberInput(`ask-${item}`, set, put, {
+        check: (v) => (!(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v < (p.fills?.[item] ?? 0) ? `${rateText(item, p.fills![item])} of it is to fill.` : undefined),
+        props: { placeholder: number(now), title: "How much it asks for. Leave it empty to take only what the others leave over." },
+      });
     const links = plan.links.filter((l) => l.to === p.id && l.item === item),
       // The field of the points has them already.
       single = items.length === 1,
@@ -4287,11 +4415,12 @@ function sinkInputs(p: Place, items: string[]): Node[] {
       });
     if (!links.length) for (const show of inputJoints(p, item)) ends.push({ show, rate: rateText(item, 0), points: undefined });
     fields.append(
-      field(itemName(item), withUnit(input, unit(item).trim()), true),
+      field(itemName(item), signed(withUnit(input, unit(item).trim()), p, `asks ${item}`, now, put), true),
+      ...(set !== undefined && !hand && sign !== "=" && !isMet(now, set, sign) && (sign === "<" || now > set) ? [staysNote(item, now, sign)] : []),
       ...(hand ? [el("p", { className: "soft" }, "Nothing brings it here, so put it in by hand.")] : []),
       endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)]), ...(isElevator(p.source) ? [neededRow(p, item)] : [])),
     );
-    if (set !== undefined && !isOnStandby(plan, p) && now < set * 0.9995)
+    if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && now < set * 0.9995)
       showError(
         input,
         p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${number(uploadOf(plan))}/min.` : `Only ${rateText(item, now)} is possible.`,
@@ -4301,28 +4430,28 @@ function sinkInputs(p: Place, items: string[]): Node[] {
   }
   return [el("h3", {}, "Inputs"), fields];
 }
+/** What comes where the person set a most or a least, if it is another number. */
+const staysNote = (item: string, now: number, sign: Sign) =>
+  el("p", { className: "note all" }, sign === "<" ? `Only ${rateText(item, now)} is left over.` : `With what is left over, it is ${rateText(item, now)}.`);
 /** How much of an item a container keeps to fill up, on top of what goes on. */
 function addFill(fields: Element, p: Place, item: string) {
   const now = Math.max(0, sunk(p.id, item) - sentFrom(p.id, item)),
     set = p.fills?.[item],
-    input = numberInput(
-      `fill-${item}`,
-      set,
-      (v) => {
-        const { [item]: _, ...rest } = p.fills ?? {};
-        p.fills = v ? { ...rest, [item]: v } : rest;
+    put = (v?: number) => {
+      const { [item]: _, ...rest } = p.fills ?? {};
+      p.fills = v ? { ...rest, [item]: v } : rest;
+    },
+    input = numberInput(`fill-${item}`, set, put, {
+      check: (v) => (!(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v > (p.asks?.[item] ?? Infinity) ? `Only ${rateText(item, p.asks![item])} comes in.` : undefined),
+      props: {
+        placeholder: number(now),
+        title: "How much stays here to fill it, on top of what goes on. The rates that you set after it come first. Leave it empty to keep only what is left over.",
       },
-      {
-        check: (v) =>
-          !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v > (p.asks?.[item] ?? Infinity) ? `Only ${rateText(item, p.asks![item])} comes in.` : undefined,
-        props: {
-          placeholder: number(now),
-          title: "How much stays here to fill it, on top of what goes on. The rates that you set after it come first. Leave it empty to keep only what is left over.",
-        },
-      },
-    );
-  fields.append(field("Fill", withUnit(input, unit(item).trim()), true));
-  if (set !== undefined && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is left after what goes on.`);
+    });
+  const sign = signOf(p, `fills ${item}`);
+  fields.append(field("Fill", signed(withUnit(input, unit(item).trim()), p, `fills ${item}`, now, put), true));
+  if (set !== undefined && !isMet(now, set, sign) && sign !== "=" && (sign === "<" || now > set)) fields.append(staysNote(item, now, sign));
+  if (set !== undefined && sign !== "<" && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is left after what goes on.`);
 }
 /** How many points a sink asks for, from all its items. */
 function pointsField(p: Place): Node {
@@ -4331,7 +4460,15 @@ function pointsField(p: Place): Node {
       props: { placeholder: number(pointsAt(p.id)), title: "How many points it asks for. The items without a rate bring them, all with the same rate." },
     }),
     held = heldPoints(p),
-    fields = el("div", { className: "fields" }, field("Points", withUnit(input, "points/min"), true));
+    fields = el(
+      "div",
+      { className: "fields" },
+      field(
+        "Points",
+        signed(withUnit(input, "points/min"), p, "points", pointsAt(p.id), (v) => (p.points = v)),
+        true,
+      ),
+    );
   if (held) showError(input, held);
   return fields;
 }
@@ -4802,35 +4939,50 @@ function placeDetails(p: Place): Node[] {
     note = standby
       ? ""
       : !p.goal
-        ? "As much as the others need."
+        ? (["limit", "clock"] as const).some((key) => p[key] !== undefined && (ownSign(p, key) ?? "<") !== "<")
+          ? ""
+          : "As much as the others need."
         : !p.goal.most || (result.grown[p.id] ?? p.id) !== p.id
           ? ""
           : p.id in result.most
             ? "As much as possible."
             : `One ${copyWord(p, 1)}, because no count is set.`,
+    set = p.goal && !p.goal.auto,
+    /** The sign that a number for this item has, or would have. */
+    signAs = (i: string) => {
+      const q = { ...p, goal: { item: i, rate: 1 } };
+      return set && i !== item ? usualSign(plan, sources, { ...q, signs: undefined }, "goal") : usualOr(q, "goal");
+    },
     // One number sets them all, because a machine makes its items together.
     outputs = made.map((i, k) =>
       field(
         itemName(i),
-        withUnit(
-          numberInput(
-            k ? `goal-${i}` : "goal",
-            i !== item || p.goal?.most ? undefined : p.goal?.rate,
-            (v) => {
-              // An empty field of another item changes nothing.
-              if (!v && i !== item) return;
-              // At the end of a line, no other blueprint says how much is needed (giveWork takes this away in the middle of one).
-              p.goal = v ? { item: i, rate: v } : { item: i, rate: rateOf(s, i), auto: true, most: true };
-            },
-            {
-              check: (v) => (v > 0 || Number.isNaN(v) ? undefined : `This must be more than 0. ${leave}.`),
-              props: {
-                placeholder: number(rateNow(i)),
-                title: `The most that it makes in all. ${leave}.`,
+        withSign(
+          withUnit(
+            numberInput(
+              k ? `goal-${i}` : "goal",
+              i !== item || p.goal?.most ? undefined : p.goal?.rate,
+              (v) => {
+                // An empty field of another item changes nothing.
+                if (!v && i !== item) return;
+                if (i !== item) setSign(p, "goal");
+                // At the end of a line, no other blueprint says how much is needed (giveWork takes this away in the middle of one).
+                p.goal = v ? { item: i, rate: v } : { item: i, rate: rateOf(s, i), auto: true, most: true };
               },
-            },
+              {
+                check: (v) => (v > 0 || Number.isNaN(v) ? undefined : `This must be more than 0. ${leave}.`),
+                props: {
+                  placeholder: number(rateNow(i)),
+                  title: `How much it makes in all. ${leave}.`,
+                },
+              },
+            ),
+            unit(i).trim(),
           ),
-          unit(i).trim(),
+          [p],
+          "goal",
+          signAs(i),
+          taking(rateNow(i), (v) => (p.goal = { item: i, rate: v })),
         ),
         true,
       ),
@@ -4838,28 +4990,40 @@ function placeDetails(p: Place): Node[] {
     goal = outputs[made.indexOf(item)],
     limit = field(
       "Count",
-      withUnit(
-        numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), {
-          max: MOST_COUNT,
-          props: { placeholder: number(copies), title: "Leave it empty to take as many as needed. The whole plan keeps to what you set." },
-        }),
-        copyWord(p, 2),
+      signed(
+        withUnit(
+          numberInput("limit", p.limit, (v) => (v === undefined ? delete p.limit : (p.limit = v)), {
+            max: MOST_COUNT,
+            props: { placeholder: number(copies), title: "Leave it empty to take as many as needed. The whole plan keeps to what you set." },
+          }),
+          copyWord(p, 2),
+        ),
+        p,
+        "limit",
+        copies,
+        (v) => (p.limit = v),
       ),
     ),
     top = topSpeed(s, maxBelt(plan)),
     clock = field(
       "Clock",
-      withUnit(
-        numberInput("clock", p.clock && +(p.clock * 100).toFixed(4), (v) => (v ? (p.clock = v / 100) : delete p.clock), {
-          min: 1,
-          max: +(top * 100).toFixed(2),
-          why: top < MOST_CLOCK ? "Faster than that, one of its machines, belts or pipes can't keep up." : undefined,
-          props: {
-            placeholder: String(+((copies ? speed : 1) * 100).toFixed(1)),
-            title: "The highest clock speed. Leave it empty to take what is needed, up to 100%. If the nodes that you have are not enough for a set output, it can be up to 250%.",
-          },
-        }),
-        "%",
+      signed(
+        withUnit(
+          numberInput("clock", p.clock && +(p.clock * 100).toFixed(4), (v) => (v ? (p.clock = v / 100) : delete p.clock), {
+            min: 1,
+            max: +(top * 100).toFixed(2),
+            why: top < MOST_CLOCK ? "Faster than that, one of its machines, belts or pipes can't keep up." : undefined,
+            props: {
+              placeholder: String(+((copies ? speed : 1) * 100).toFixed(1)),
+              title: "Leave it empty to take what is needed, up to 100%. If the nodes that you have are not enough for a set output, it can be up to 250%.",
+            },
+          }),
+          "%",
+        ),
+        p,
+        "clock",
+        speedOf(p),
+        (v) => (p.clock = v),
       ),
     );
   const making = el(
@@ -4926,15 +5090,23 @@ function placeDetails(p: Place): Node[] {
       ...(made.length && most.speed <= top ? [" ", button(`Overclock to ${percent(faster)}`, () => change(() => (p.clock = faster)), { id: "overclock" })] : []),
     );
   }
+  const badGoal = unmetAt(p.id, "goal"),
+    badClock = unmetAt(p.id, "clock");
+  if (goal && badGoal) showError(goal.querySelector("input")!, badGoal);
+  if (badClock) showError(clock.querySelector("input")!, badClock);
   const why = sizedBy(p),
     // An output and a count decide before all clock speeds.
-    byClock = why && why.limit === undefined && !asksForSome(plan, why) && !why.fills && !makesAll(why),
+    byClock = why && why.limit === undefined && !asksForSome(plan, why) && !fillsOf(why) && !makesAll(why),
     ratesOf = (some: Record<string, number>) => Object.entries(some).map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`),
     // A sink can ask for points and for rates, and a container for a rate that has a part to fill it.
-    asks = [...(why?.points ? [`${number(why.points)} points/min`] : []), ...ratesOf(why?.asks ?? {})],
-    fills = ratesOf(why?.fills ?? {}),
+    // At most asks for nothing.
+    asks = [
+      ...(why?.points && signOf(why, "points") !== "<" ? [`${number(why.points)} points/min`] : []),
+      ...ratesOf(Object.fromEntries(Object.entries(why?.asks ?? {}).filter(([i]) => signOf(why!, `asks ${i}`) !== "<"))),
+    ],
+    fills = ratesOf((why && fillsOf(why)) ?? {}),
     asked = [
-      ...(why?.minutes ? [`completes its phase in ${timeText(why.minutes)}`] : []),
+      ...(why?.minutes && signOf(why, "minutes") !== ">" ? [`completes its phase in ${timeText(why.minutes)}`] : []),
       ...(asks.length ? [`asks for ${asks.join(" and ")}`] : []),
       ...(fills.length ? [`fills with ${fills.join(" and ")}`] : []),
     ],
@@ -4951,9 +5123,9 @@ function placeDetails(p: Place): Node[] {
                 : ` has a count of ${number(why.limit!)}.`,
         ]
       : ["."],
-    slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,
+    slow = p.clock !== undefined && !badClock && copies > 0 && speed < p.clock * 0.9995,
     // It makes less than the output that is set, and that is no error, because the others do not need more.
-    less = !!goal && !standby && !short && !low && outputRun(p, s) !== undefined && !makesAll(p),
+    less = !!goal && !standby && !short && !low && !badGoal && outputRun(p, s) !== undefined && !makesAll(p),
     full = p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995;
   if (less)
     goal.after(
@@ -4981,6 +5153,11 @@ function placeDetails(p: Place): Node[] {
       ),
     );
   }
+  // At least is not enough for the others.
+  if (goal && !badGoal && ownSign(p, "goal") === ">" && amount > p.goal!.rate * 1.0005) goal.after(el("p", { className: "note all" }, `${rateText(item, amount)} is needed.`));
+  if (p.clock !== undefined && !badClock && signOf(p, "clock") === ">" && speed > p.clock * 1.0005) amounts.push(el("p", { className: "note" }, `${percent(speed)} is needed.`));
+  if (p.limit !== undefined && ownSign(p, "limit") && copies !== p.limit && !standby)
+    amounts.push(el("p", { className: "note" }, `${copies < p.limit ? "Only " : ""}${number(copies)} ${copyWord(p, copies)} ${copies === 1 ? "is" : "are"} needed.`));
   if (speed > 1.00001) amounts.push(el("p", { className: "soft", id: "shards" }, counted(pieceShards(s.piece, speed) * copies, "Power Shard")));
 
   const parts: Node[] = [
