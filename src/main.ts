@@ -2296,19 +2296,25 @@ function showModel() {
   if (now === shown && shownTab === tabs.id()) return;
   shown = now;
   shownTab = tabs.id();
-  viewer.show({
-    key: `plan ${tabs.id()} ${open ?? ""} ${inside ?? ""}`,
-    label: inside ? `3D model of ${sourceOf(byId(inside)).name}` : `3D model of ${outpostOf(plan, open)?.name ?? tabs.name()}, ${countText(placesIn(plan, open))}`,
-    build,
-    camera() {
-      const piece = inside && sourceOf(byId(inside)).piece,
-        b = piece ? new THREE.Box3(new THREE.Vector3(...piece.space.min), new THREE.Vector3(...piece.space.max)) : all(),
-        size = b.getSize(new THREE.Vector3());
-      return { az: -2.85, el: 0.8, dist: Math.max(piece ? 45 : 70, Math.hypot(size.x, size.z) * 1.5), cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2 };
+  const name = inside ? sourceOf(byId(inside)).name : (outpostOf(plan, open)?.name ?? tabs.name()),
+    piece = inside && sourceOf(byId(inside)).piece,
+    { min, max } = piece ? new THREE.Box3(new THREE.Vector3(...piece.space.min), new THREE.Vector3(...piece.space.max)) : all();
+  viewer.show(
+    { name, draw: build },
+    {
+      key: `plan ${tabs.id()} ${open ?? ""} ${inside ?? ""}`,
+      label: `3D model of ${name}${inside ? "" : `, ${countText(placesIn(plan, open))}`}`,
+      camera: {
+        az: -2.85,
+        el: 0.8,
+        dist: Math.max(piece ? 45 : 70, Math.hypot(max.x - min.x, max.z - min.z) * 1.5),
+        cx: (min.x + max.x) / 2,
+        cy: 6,
+        cz: (min.z + max.z) / 2,
+      },
+      focus: chosenBox,
     },
-    height: () => 6,
-    focus: chosenBox,
-  });
+  );
 }
 /** The space that the chosen things take in the 3D view. */
 function chosenBox() {
