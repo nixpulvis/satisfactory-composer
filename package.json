@@ -19,7 +19,7 @@
   "dependencies": {
     "@fontsource/barlow": "^5.0.0",
     "@fontsource/barlow-semi-condensed": "^5.0.0",
-    "satisfactory-engine": "git+https://github.com/nixpulvis/satisfactory-engine.git#e69517d8611d34a214b07dd00550b3f566003898",
+    "satisfactory-engine": "git+https://github.com/nixpulvis/satisfactory-engine.git#80fa914b7e3a6702bfa70772c0ae2dc504f596a6",
     "three": "^0.188.0"
   },
   "devDependencies": {
