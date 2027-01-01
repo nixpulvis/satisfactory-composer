@@ -2128,16 +2128,19 @@ await Promise.all([
     const smelter = page.locator(".card .name", { hasText: "Smelter" });
     await smelter.click({ button: "right" });
     check("rate: the details say who needs it", (await page.locator("#details").innerText()).includes("Store asks for 1/min of Iron Ingot at its Input."));
-    const foot = () =>
-        page
-          .locator(".card", { has: page.locator(".name", { hasText: "Smelter" }) })
-          .locator(".foot")
-          .innerText(),
-      before = [await foot(), await page.locator("#unused").innerText()];
     await smelter.click();
     await page.keyboard.press("l");
     await page.waitForSelector("#locked");
-    check("rate: a lock changes no number", JSON.stringify([await foot(), await page.locator("#unused").innerText()]) === JSON.stringify(before));
+    // The rate is at least, thus the container takes all that the locked smelters make.
+    check(
+      "rate: a locked one fills the container",
+      (
+        await page
+          .locator(".card", { has: page.locator(".name", { hasText: "Smelter" }) })
+          .locator(".foot")
+          .innerText()
+      ).includes("100%") && !(await page.locator("#unused").count()),
+    );
     await page.keyboard.press("l");
     check("rate: and it unlocks", !(await page.locator("#locked").count()) && (await page.locator("#unused").count()) === 1);
   }),
@@ -2209,18 +2212,15 @@ await Promise.all([
     await press("Mine", "l");
     await press("Smelter", "l");
     check("built: the press changes no number", [await foot("Mine"), await foot("Smelter")].join() === sized.join());
-    // The plates stop, and the container of the other outpost takes what they took.
+    // The plates stop, and the container of the other outpost takes all that the smelters make, as in the game.
     await press("One", "s");
     await press("Two", "s");
-    check(
-      `built: the smelters still make what they made: ${await foot("Smelter")}, ${await foot("Two")}`,
-      [await foot("Mine"), await foot("Smelter")].join() === sized.join() && (await card("Two").innerText()).includes("75/min"),
-    );
-    check("built: the details say why", (await note("Smelter")) === "It runs at 83.3%, as when you locked it.");
-    check("built: and those of the mine before it", (await note("Mine")) === "Only 62.5% is needed, because Smelter: Iron Ingot is locked.");
-    // Without the lock, a container asks for nothing.
+    const full = [await foot("Mine"), await foot("Smelter"), await foot("Two")];
+    check(`built: the smelters fill the container: ${full}`, full.slice(0, 2).join() === "1 × at 75%,3 × at 100%" && (await card("Two").innerText()).includes("90/min"));
+    check("built: the details of the mine say why", (await note("Mine")) === "Only 75% is needed, because Smelter: Iron Ingot is locked.");
+    // Without the lock, nothing is built, and a container asks for nothing.
     await press("Smelter", "l");
-    check(`built: without the lock, nothing is made for a container: ${await foot("Smelter")}`, !(await foot("Smelter")).includes("83.3%"));
+    check(`built: without the lock, the smelters are not there: ${await foot("Smelter")}`, !(await foot("Smelter")).startsWith("3 ×"));
   }),
   visit("lock", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(lockPlan))}` }, async (page) => {
     const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),

@@ -1,4 +1,4 @@
-// A lock says that machines are built. Each rule of it has its cases here, under its name.
+// A lock says that machines are built, and they run as built machines do in the game. Each rule of it has its cases here, under its name.
 import assert from "node:assert/strict";
 import { elevatorKey, elevatorSource } from "../src/elevator.ts";
 import { lock, lockable, unlock } from "../src/lock.ts";
@@ -85,7 +85,7 @@ for (const [numbers, is, count, clock = numbers.clock ?? 1] of [
   [{ clock: 2, goal: { item: INGOT, rate: 75 }, signs: { goal: ">" } }, "2 at 125%, 100%", 2],
 ]) {
   const name = JSON.stringify(numbers),
-    f = make({ a: [SMELTER, structuredClone(numbers)], x: [PLATES, { goal: { item: PLATE, rate: 50 } }], c: [STORAGE] }, [`a x ${INGOT}`, `a c ${INGOT}`]),
+    f = make({ a: [SMELTER, structuredClone(numbers)], x: [PLATES, { goal: { item: PLATE, rate: 50 } }] }, [`a x ${INGOT}`]),
     before = own(f),
     all = f.all();
   same(`${name} before the lock`, f.is("a"), is);
@@ -97,7 +97,7 @@ for (const [numbers, is, count, clock = numbers.clock ?? 1] of [
     [+a.clock.toFixed(4), a.goal?.auto ? undefined : a.goal, a.signs.clock, a.signs.goal],
     [+clock.toFixed(4), numbers.goal, numbers.signs?.clock, numbers.signs?.goal],
   );
-  same(`rule 5, ${name}: the press changes no number`, f.all(), all);
+  same(`rule 5, ${name}: the press changes no number, if no container takes more`, f.all(), all);
   // Rule 6. Unlock gives back exactly the numbers and the signs of the person. A file keeps the lock.
   const file = readPlan(JSON.stringify({ composer: 1, ...f.plan })).places.find((p) => p.id === "a");
   assert.deepEqual(file.lock, a.lock);
@@ -110,44 +110,56 @@ for (const [numbers, is, count, clock = numbers.clock ?? 1] of [
   const f = make({ m: [MINE, { limit: 1 }], a: [SMELTER, { goal: { item: INGOT, rate: 240 } }] }, [`m a ${ORE}`]);
   same("one node for 240", f.is("m"), "1 at 200%, 100%");
   f.lock("m");
-  same("rule 2: a mine that is overclocked has that clock speed", [f.at("m").clock, f.is("m"), f.at("m").lock], [2, "1 at 200%, 100%", { limit: 1, run: 2 }]);
+  same("rule 2: a mine that is overclocked has that clock speed", [f.at("m").clock, f.is("m"), f.at("m").lock], [2, "1 at 200%, 100%", { limit: 1 }]);
 }
 
-// Rule 3. A locked machine still makes what it made at the lock, while that has a place to go. One line of smelters is sized for the plates of One, and
-// then only Two works.
-{
-  // A container takes what the plates took, and the smelters do not speed up to fill it.
-  const f = make({ m: [MINE], a: [SMELTER], x: PLATES_50, y: [STORAGE, { in: "two" }] }, [`m a ${ORE}`, `a x ${INGOT}`, `a y ${INGOT}`], structuredClone(ONE_AND_TWO));
-  f.lock("a");
-  same("rule 5: the press changes no number", [f.is("a"), f.is("m"), f.to("x"), f.to("y")], ["3 at 83.3%, 100%", "1 at 62.5%, 100%", 75, 0]);
-  f.swap();
-  same("rule 3: the container gets what the plates got", [f.is("a"), f.is("m"), f.to("y"), f.asBuilt(), f.problems()], ["3 at 83.3%, 100%", "1 at 62.5%, 100%", 75, ["a"], []]);
-}
+// Rule 3. A locked machine runs as a built one does in the game: at its full clock speed while what it makes has a place to go, and it makes less only if
+// too little comes in or nothing takes it. One line of smelters is sized for the plates of One, and then only Two works.
 for (const [name, two, is, gets] of [
+  // A container takes all that comes.
+  ["rule 3: a container gets all that they can make", { c: [STORAGE, { in: "two" }] }, "3 at 100%, 100%", { c: 90 }],
+  ["rule 3: and so does a sink", { c: [SINK, { in: "two" }] }, "3 at 100%, 100%", { c: 90 }],
+  ["rule 3: and a container before a depot", { c: [STORAGE, { in: "two" }], d: [DEPOT, { in: "two" }] }, "3 at 100%, 100%", { c: 90 }],
+  // At least is a rate and all that is left.
+  ["rule 3: and a container that asks for at least 20", { c: [STORAGE, { asks: { [INGOT]: 20 }, signs: { [`asks ${INGOT}`]: ">" }, in: "two" }] }, "3 at 100%, 100%", { c: 90 }],
+  // Exactly and at most take only so much, thus the machines wait as with a full belt.
+  [
+    "rule 3: a container that asks for exactly 20 gets 20",
+    { c: [STORAGE, { asks: { [INGOT]: 20 }, signs: { [`asks ${INGOT}`]: "=" }, in: "two" }] },
+    "3 at 22.2%, 100%",
+    { c: 20 },
+  ],
   // Machines that need less: they get it, and nothing takes the rest.
   ["rule 3: less, if nothing takes it", { y: [RODS, { limit: 3, in: "two" }] }, "3 at 50%, 100%", { y: 45 }],
   // Machines that ask for more than it made get more, up to its count and its clock speed.
-  ["rule 3: more, if something asks for it, up to the count and the clock speed", { y: [RODS, { limit: 9, in: "two" }] }, "3 at 100%, 100%", { y: 90 }],
-  // Both: the machines come first, and the container gets the rest of what it made.
-  ["rule 3: a machine comes before the container", { y: [RODS, { limit: 3, in: "two" }], c: [STORAGE, { in: "two" }] }, "3 at 83.3%, 100%", { y: 45, c: 30 }],
-  // A container that brings it on to a depot.
-  ["rule 3: a container before a depot", { c: [STORAGE, { in: "two" }], d: [DEPOT, { in: "two" }] }, "3 at 83.3%, 100%", { c: 75 }],
-  // A sink is a place to go, too.
-  ["rule 3: a sink", { c: [SINK, { in: "two" }] }, "3 at 83.3%, 100%", { c: 75 }],
-  // A container with a rate of its own takes that.
-  ["rule 3: a container that asks for exactly 20", { c: [STORAGE, { asks: { [INGOT]: 20 }, signs: { [`asks ${INGOT}`]: "=" }, in: "two" }] }, "3 at 22.2%, 100%", { c: 20 }],
+  ["rule 3: more for machines, up to the count and the clock speed", { y: [RODS, { limit: 9, in: "two" }] }, "3 at 100%, 100%", { y: 90 }],
+  // Both: the machines come first, and the container gets the rest.
+  ["rule 3: a machine comes before the container", { y: [RODS, { limit: 3, in: "two" }], c: [STORAGE, { in: "two" }] }, "3 at 100%, 100%", { y: 45, c: 45 }],
   // Nothing in Two: it stops, as a machine with a full output.
   ["rule 3: nothing, if it has no place to go", {}, "0 at 0%, 100%", {}],
 ]) {
   const f = make(
-    { a: [SMELTER], x: PLATES_50, ...two },
-    [`a x ${INGOT}`, ...Object.keys(two).map((id) => (id === "d" ? `c d ${INGOT}` : `a ${id} ${INGOT}`))],
+    { m: [MINE], a: [SMELTER], x: PLATES_50, ...two },
+    [`m a ${ORE}`, `a x ${INGOT}`, ...Object.keys(two).map((id) => (id === "d" ? `c d ${INGOT}` : `a ${id} ${INGOT}`))],
     structuredClone(ONE_AND_TWO),
   );
   f.lock("a");
+  same(`${name}: three smelters for the plates`, [f.is("a"), f.to("x")], ["3 at 83.3%, 100%", 75]);
   f.swap();
   same(name, [f.is("a"), ...Object.keys(gets).map(f.to)], [is, ...Object.values(gets)]);
-  same(`${name}: the count stays`, f.at("a").limit, 3);
+  same(`${name}: the count stays, and nothing is a fault`, [f.at("a").limit, f.problems(), f.red("a")], [3, [], []]);
+}
+// Rule 3. The example of the person: two locked miners with a clock speed of at most 200% give a container all that they make at 200%.
+// What takes only so much gets that, and the miners make no more, as with a full belt.
+for (const [name, more, gets, is] of [
+  ["a container", {}, 480, "2 at 200%, 100%"],
+  ["a container that asks for at least 1", { asks: { [ORE]: 1 }, signs: { [`asks ${ORE}`]: ">" } }, 480, "2 at 200%, 100%"],
+  ["a container that asks for exactly 1", { asks: { [ORE]: 1 }, signs: { [`asks ${ORE}`]: "=" } }, 1, "2 at 0.4%, 100%"],
+  ["a container that takes at most 1", { asks: { [ORE]: 1 }, signs: { [`asks ${ORE}`]: "<" } }, 1, "2 at 0.4%, 100%"],
+]) {
+  const f = make({ m: [MINE, { limit: 2, clock: 2 }], c: [STORAGE, more] }, [`m c ${ORE}`]);
+  f.lock("m");
+  same(`rule 3: two miners at 200% and ${name}`, [f.to("c"), f.is("m"), f.problems(), f.red("m")], [gets, is, [], []]);
 }
 // Rule 3. Less, if too little comes in. With a clock speed of at most, that is no fault. With one of exactly, the machines wait, and the page says so.
 for (const [sign, is, red] of [
@@ -190,7 +202,8 @@ for (const [sign, is, red] of [
   f.now();
   same("rule 4: one constructor for rods, and nothing for the container", [f.is("a"), f.is("y"), f.to("c")], ["2 at 100%, 100%", "1 at 100%, 100%", 0]);
 }
-// Rules 4 and 5 for many plans: a lock on one place, or on all of them, changes no count, no clock speed and no rate. With containers, too.
+// Rules 4 and 5 for many plans: without a container or a sink, a lock on one place, or on all of them, changes no count, no clock speed and no rate.
+// With one, the locked machines fill it: nothing does less, no count changes, and no problem comes.
 {
   let seed = 1,
     bad = 0,
@@ -229,8 +242,18 @@ for (const [sign, is, red] of [
       if (f.problems().length || ids.some((id) => f.red(id).length)) continue;
       tried++;
       f.lock(...some);
-      const now = [f.all(), ...f.problems(), ...ids.flatMap(f.red)].join("; ");
-      if (now !== before && !bad++) same(`rule 5: a lock on ${some} in ${JSON.stringify(places)} ${links}`, now, before);
+      const now = [f.all(), ...f.problems(), ...ids.flatMap(f.red)].join("; "),
+        // Each place as its id, its count, its clock speed and how much it does.
+        does = (text) => text.split("; ").filter((t) => t.includes(" at ")).map((t) => t.replace(/ at |%?, (gets )?/g, " ").split(" ")), // prettier-ignore
+        was = does(before),
+        fills = ids.includes("s") || ids.includes("t"),
+        // What must work at a clock speed of exactly or at least makes whole copies, and more of them can be too much.
+        whole = ids.some((id) => ["=", ">"].includes(places[id][1].signs?.clock)),
+        fine = fills
+          ? (whole || (!f.problems().length && !ids.some((id) => f.red(id).length))) &&
+            does(f.all()).every(([id, count, , run], i) => "st".includes(id) || (+run >= +was[i][3] - 0.005 && (!some.includes(id) || count === was[i][1])))
+          : now === before;
+      if (!fine && !bad++) same(`rule 5: a lock on ${some} in ${JSON.stringify(places)} ${links}`, now, before);
     }
   }
   check(!bad, `rule 5: a lock changes ${bad} of ${tried} plans`);
@@ -267,14 +290,10 @@ for (const [sign, is, red] of [
   same("rule 2: its output stays", f.at("a").goal, { item: INGOT, rate: 45 });
 }
 
-// Files. A file that somebody changed by hand, and the lock of an older file, which does not say what the place made.
+// Files. A file that somebody changed by hand.
 {
   const f = make({ a: [SMELTER], x: [PLATES, { goal: { item: PLATE, rate: 50 } }] }, [`a x ${INGOT}`]),
     read = (lock) => readPlan(JSON.stringify({ composer: 1, ...f.plan, places: f.plan.places.map((p) => (p.id === "a" ? { ...p, lock } : p)) }));
-  same("bad numbers", [read(3).places[0].lock, read({ clock: "x", limit: 2, run: -1, x: 5 }).places[0].lock], [undefined, { limit: 2 }]);
-  f.lock("a");
-  const old = read({});
-  giveWork(old, sources);
-  same("an older lock still has its count", work(old, sources).copies.a.copies, 3);
+  same("bad numbers", [read(3).places[0].lock, read({ clock: "x", limit: 2, x: 5 }).places[0].lock], [undefined, { limit: 2 }]);
 }
-finish("A lock keeps the count of now and what the person set, and the machines still make what they made.");
+finish("A lock keeps the count of now and what the person set, and the machines run as in the game.");

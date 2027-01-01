@@ -4294,7 +4294,7 @@ function lockButton(all: (Place | Outpost)[]): Node[] {
       ariaPressed: String(on),
       disabled: !some.length,
       title: some.length
-        ? "As if you built it: the count stays, and so does what it makes, while that has a place to go. Unlock it, and your own numbers come back."
+        ? "As if you built it: the count stays, and it runs as in the game. Unlock it, and your own numbers come back."
         : "It does not work now, so it has no numbers to lock.",
     }),
   ];
@@ -5213,7 +5213,7 @@ function placeDetails(p: Place): Node[] {
       ...(asks.length ? [`asks for ${asks.join(" and ")}`] : []),
       ...(fills.length ? [`fills with ${fills.join(" and ")}`] : []),
     ],
-    // A locked place after it still makes what it made at the lock, and that needs its parts.
+    // A locked place after it fills a container or a sink as fast as it can, and that needs its parts.
     built = plan.places.find((q) => q !== p && result.asBuilt.includes(q.id) && comesAfter(running(), p.id, q.id)),
     // A sink or a storage without a number of its own gets what the input rate of its outpost asks for. That rate is the number of the person.
     rated = why && !why.asks && !why.points && !why.minutes ? (plan.outposts ?? []).find((o) => Object.keys(broughtIn(plan, why, o.id)).length) : undefined,
@@ -5254,12 +5254,8 @@ function placeDetails(p: Place): Node[] {
       el(
         "p",
         { className: "note all", id: "unused" },
-        // What is locked still makes what it made at the lock, if that has a place to go, or as much of it as is possible.
-        asBuilt
-          ? result.runs[p.id] > p.lock!.run! * 0.9995
-            ? `It runs at ${percent(speed)}, as when you locked it.`
-            : `It ran at ${percent(p.lock!.run! / copies)} when you locked it. Now only ${percent(speed)} is possible.`
-          : `Only ${percent(speed)} is needed`,
+        // What is locked fills a container or a sink as fast as it can, as in the game. That has room, thus only its inputs hold it back.
+        asBuilt ? `Only ${percent(speed)} is possible. Not enough comes in.` : `Only ${percent(speed)} is needed`,
         ...(asBuilt ? [] : makesAll(p) ? [` for ${rateText(item, p.goal!.rate)}.`] : because),
         ...(byClock && !p.lock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)
           ? [
