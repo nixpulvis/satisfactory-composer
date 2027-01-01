@@ -588,7 +588,7 @@ const COPPER = Item.of("Desc_CopperIngot"),
       for (const b of branches)
         for (const item of b.links.map(itemOf)) {
           const others = branches.filter((o) => o !== b).flatMap((o) => o.rules),
-            passes = b.rules.some((q) => q.type === "any" || q.type === "overflow" || q.item === item || (q.type === "undefined" && !others.some((o) => o.item === item)));
+            passes = b.rules.some((q) => q === "any" || q === "overflow" || q === item || (q === "undefined" && !others.includes(item)));
           check(passes, `random ${n}: ${item} can't pass a splitter`);
         }
   }

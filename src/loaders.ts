@@ -1,6 +1,6 @@
 // The ways that blueprint files come into the page. Each one is a loader, and the page does the same with what any of them brings.
 import { BlueprintError, type Added } from "satisfactory-engine/blueprint";
-import { Factory, type PlanFile } from "satisfactory-engine/factory";
+import { Plan, type Factory, type PlanFile } from "satisfactory-engine/factory";
 
 export interface Loaded {
   blueprints: { file: PlanFile; factory: Factory }[];
@@ -13,19 +13,12 @@ export interface BlueprintLoader {
   load(): Promise<Loaded>;
 }
 
-const toText = (b: ArrayBuffer) => {
-    let s = "";
-    for (const c of new Uint8Array(b)) s += String.fromCharCode(c);
-    return btoa(s);
-  },
-  toBuffer = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
-
 /** Read all files, and go on after one that is not a blueprint. */
 function readAll(files: PlanFile[]): Loaded {
   const all: Loaded = { blueprints: [], problems: [], bad: [] };
   for (const file of files)
     try {
-      all.blueprints.push({ file, factory: Factory.readBlueprint(file.name, toBuffer(file.main), file.config ? toBuffer(file.config) : undefined) });
+      all.blueprints.push({ file, factory: Plan.readBlueprint(file) });
     } catch (e) {
       // One bad file must not stop the others.
       if (!(e instanceof BlueprintError)) console.error(e);
@@ -58,10 +51,7 @@ export class PickedFiles implements BlueprintLoader {
       files = await Promise.all(
         this.added
           .filter((a) => /\.sbp$/i.test(a.path))
-          .map(async ({ path, file }): Promise<PlanFile> => {
-            const config = await configs.get(stem(path))?.arrayBuffer();
-            return { name: stem(path).split("/").at(-1)!, main: toText(await file.arrayBuffer()), ...(config && { config: toText(config) }) };
-          }),
+          .map(async ({ path, file }) => Plan.packBlueprint(stem(path).split("/").at(-1)!, await file.arrayBuffer(), await configs.get(stem(path))?.arrayBuffer())),
       ),
       all = readAll(files);
     if (!files.length) all.problems.push("Choose files that end in .sbp. The game makes one for each blueprint.");

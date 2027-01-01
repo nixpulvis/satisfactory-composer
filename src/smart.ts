@@ -1,6 +1,7 @@
 // A Smart Splitter of the person. Each of its three outputs has one rule: an item, or one of the general rules of the game. The rules decide which
 // connections there are, thus the numbers need nothing of their own for it.
 import { SmartSplitter, type Factory, Item, number } from "satisfactory-engine/factory";
+import { withChanged } from "./blocks.ts";
 import { junctionSource, setSides, takesAll, whyFull } from "./junctions.ts";
 import { inputPort, newId, takes, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { inputFor } from "./priority.ts";
@@ -199,17 +200,8 @@ export function sortSmart(plan: Plan, sources: Sources) {
   setSides(plan);
 }
 /** The blueprint with the rules, which the model shows as signs at the outputs. */
-export const withRules = (factory: Factory, rules: Rules = {}) => {
-  const [left, center, right] = (["left", "center", "right"] as const).map((side) => {
-    const rule = rules[side] ?? "none";
-    return rule;
-  });
-  return factory.with({
-    buildings: factory.buildings.map((b) =>
-      b instanceof SmartSplitter ? new SmartSplitter({ id: b.id, at: b.position, rotation: b.rotation, ends: b.ends, left, center, right }) : b,
-    ),
-  });
-};
+export const withRules = (factory: Factory, rules: Rules = {}) =>
+  withChanged(factory, SmartSplitter, { left: rules.left ?? "none", center: rules.center ?? "none", right: rules.right ?? "none" });
 
 /** What stops a Smart Splitter, or sends too much to one of its outputs. */
 export function smartProblems(

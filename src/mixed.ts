@@ -1,11 +1,10 @@
 // Belts that carry more than one item, because they start at one opening. Where they part, a Smart Splitter sends each item on its way.
 import { Item } from "satisfactory-engine/factory";
 import type { Vec3 } from "./router.ts";
+import { GENERAL, isGeneral, type Rule } from "./sinks.ts";
 import { sameStart, type Strand } from "./strands.ts";
 import type { Ways } from "./ways.ts";
 
-/** What an output of a Smart Splitter lets through: all, one item, all that has no other rule, or only what no other output can take. */
-export type Rule = { type: "any" | "undefined" | "overflow" } | { type: "item"; item: Item };
 export interface Branch {
   /** The belts that go on there. */
   links: string[];
@@ -58,18 +57,18 @@ export function sortersOf({ strands, ways, splits, overflows }: Pick<Ways, "stra
       // One side can take all that no other one has a rule for.
       wide = all.filter((s) => !takesAll(s) && !s.rests.length && s.items.length > 1),
       rulesOf = (s: (typeof all)[number]): Rule[] => {
-        if (takesAll(s)) return [{ type: "any" }];
-        if (wide.length === 1 && wide[0] === s && !s.items.some((i) => s.others.includes(i))) return [{ type: "undefined" }];
-        return [...s.items.map((item): Rule => ({ type: "item", item })), ...(s.rests.length ? [{ type: "overflow" } as const] : [])];
+        if (takesAll(s)) return ["any"];
+        if (wide.length === 1 && wide[0] === s && !s.items.some((i) => s.others.includes(i))) return ["undefined"];
+        return [...s.items, ...(s.rests.length ? ["overflow" as const] : [])];
       },
       branches = all.map((s): Branch => ({ links: s.links, rules: rulesOf(s) }));
     // A splitter that sorts nothing does this too.
-    if (branches.every(({ rules: [r] }) => r.type === "any")) return [];
+    if (branches.every(({ rules: [r] }) => r === "any")) return [];
     return [{ at, type: typeOf(branches), branches }];
   });
   // Overflow also lets other items through that can't go on. Behind it, the way to what takes the rest must take them too, or they block the belt.
   const size = (s: Sorter) => s.branches.reduce((sum, b) => sum + b.links.length, 0),
-    open = (b: Branch) => b.rules.some((r) => r.type !== "item"),
+    open = (b: Branch) => b.rules.some(isGeneral),
     strays: string[][] = [];
   for (const s of sorters.sort((a, b) => size(b) - size(a))) {
     const behind = strays.some((l) => s.branches.every((b) => b.links.every((id) => l.includes(id))));
@@ -78,14 +77,13 @@ export function sortersOf({ strands, ways, splits, overflows }: Pick<Ways, "stra
         ends = s.branches.filter((b) => b.links.some((id) => isRest(byId.get(id)!))),
         // It can take all that has no rule, if no other output takes its items too.
         alone = ends.find((b) => s.branches.every((o) => o === b || !itemsOf(o).some((i) => itemsOf(b).includes(i))));
-      if (alone) alone.rules = [{ type: "undefined" }];
-      else ends[0]?.rules.push({ type: "overflow" });
+      if (alone) alone.rules = ["undefined"];
+      else ends[0]?.rules.push("overflow");
       s.type = typeOf(s.branches);
     }
-    for (const b of s.branches) if (b.rules.some((r) => r.type === "overflow") || (behind && open(b))) strays.push(b.links);
+    for (const b of s.branches) if (b.rules.includes("overflow") || (behind && open(b))) strays.push(b.links);
   }
   return sorters;
 }
 /** What a person sets at an output, in the words of the game. */
-export const rulesText = ({ rules }: Branch) =>
-  rules.map((r) => (r.type === "item" ? r.item.name : { any: "Any", undefined: "Any Undefined", overflow: "Overflow" }[r.type])).join(", ");
+export const rulesText = ({ rules }: Branch) => rules.map((r) => (r === "any" ? "Any" : isGeneral(r) ? GENERAL[r] : r.name)).join(", ");

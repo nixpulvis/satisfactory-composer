@@ -1,5 +1,5 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
-import { Machine, Network, type Factory, type Output as OutputRate, ItemMap, Item, number } from "satisfactory-engine/factory";
+import { Belt as ConveyorBelt, Lift, Machine, Network, type Factory, type Output as OutputRate, ItemMap, Item, number } from "satisfactory-engine/factory";
 import { type Piece, type Port, type Solution } from "./piece.ts";
 import { isEnough, maxBelt, mostOn } from "./belts.ts";
 import { asksOut, gatesIn, hasMost, hasRate, solverGates, timesThrough, type Gate, type PlanNode } from "./gates.ts";
@@ -244,7 +244,7 @@ export interface Short {
 
 /** The most that one of the belts of a blueprint carries at the speed of the file. */
 const fullestBelt = ({ analysis, buildings }: Factory) =>
-  Math.max(0, ...buildings.filter((b) => b.type.startsWith("Conveyor")).map((b) => Math.abs(analysis.of(b).flow?.perMinute ?? 0)));
+  Math.max(0, ...buildings.filter((b) => b instanceof ConveyorBelt || b instanceof Lift).map((b) => Math.abs(analysis.of(b).flow?.perMinute ?? 0)));
 /** The highest clock speed of a source, before one of its machines, belts or pipes is at its end. A mine is one machine. max is the fastest belt. */
 export function topSpeed({ key, factory, piece }: Source, max?: number): number {
   const mine = mineOf(key),

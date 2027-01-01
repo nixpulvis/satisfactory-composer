@@ -1,5 +1,5 @@
 // The copies of a place, as a stack of the library. A place without rows and floors is one row on the ground.
-import { Stack, type Belt, type Building, type Factory, type Gate, type Spot, type Stackable, Item, clashes, type Lane } from "satisfactory-engine/factory";
+import { Pipe, Stack, type Belt, type Building, type Factory, type Gate, type Spot, type Stackable, Item, clashes, type Lane } from "satisfactory-engine/factory";
 import { type Port } from "./piece.ts";
 import { beltMark } from "./belts.ts";
 import { mineOf } from "./mines.ts";
@@ -100,17 +100,13 @@ export const marksIn = (s: Source, stack: Stack<Port>, copy: number, rate: (port
   );
 /** The marks that the belts and the pipes between the lanes and the machines need. All copies have the same. */
 export function innerMarks(s: Source, itemAt: (port: Port) => Item | undefined, speed: number, max?: number): Map<string, number> {
-  const flows = s.factory.layout.flowsWith(({ id }) => {
-      const item = itemAt(s.piece.ports.find((port) => port.id === id)!);
-      return item === undefined ? undefined : item;
-    }),
+  const flows = s.factory.layout.flowsWith(({ id }) => itemAt(s.piece.ports.find((port) => port.id === id)!)),
     lanes = new Set(lanesIn(s).flatMap(({ lines }) => [...lines]));
   return new Map(
-    s.factory.buildings.flatMap((b) =>
-      flows.get(b.id)?.perMinute && speed > 0 && !lanes.has(b.id)
-        ? [[b.id, beltMark(Math.abs(flows.get(b.id)!.perMinute) * speed, b.type.startsWith("Pipeline"), max)] as const]
-        : [],
-    ),
+    s.factory.buildings.flatMap((b): [string, number][] => {
+      const rate = Math.abs(flows.get(b.id)?.perMinute ?? 0) * speed;
+      return rate > 0 && !lanes.has(b.id) ? [[b.id, beltMark(rate, b instanceof Pipe, max)]] : [];
+    }),
   );
 }
 /** Which mark some copies of a row need. down is if it is slower than the one in the file. */

@@ -21,7 +21,7 @@ import {
   Item,
   Phase,
 } from "satisfactory-engine/factory";
-import { MATERIALS, Model, beltParts, cssColor, box, Viewer, frame, merge, repeat, groupAt, type PortLine, type Vec3 } from "satisfactory-engine/model";
+import { MATERIALS, Model, beltParts, cssColor, box, Viewer, frame, merge, pathLength, repeat, groupAt, type PortLine, type Vec3 } from "satisfactory-engine/model";
 import { pieceOf, type Port } from "./piece.ts";
 import { createBackground } from "./background";
 import { closeChooser, openChooser, type Choice, type Facts } from "./chooser";
@@ -1651,8 +1651,7 @@ const lineKey = (pipe: boolean, mark: number) => `${pipe ? "Pipe" : "Belt"} Mk.$
     const { name, layer } = kindOf(type);
     ranks.set(name, layers.indexOf(layer));
     addPart(to, name, n);
-  },
-  lengthOf = (path: Vec3[]) => path.slice(1).reduce((sum, q, i) => sum + Math.hypot(...q.map((v, k) => v - path[i][k])), 0);
+  };
 const shapes = new Map<string, THREE.Object3D>(),
   /** The belts in each shape, for the items on them. */
   belts = new Map<string, Vec3[][]>(),
@@ -1685,7 +1684,8 @@ function shapeAs(key: string, make: () => Factory) {
       own: Parts = new Map();
     factory.draw(m);
     for (const b of factory.buildings) {
-      if (b instanceof Belt || b instanceof Pipe || b instanceof Lift) addPart(own, lineKey(b instanceof Pipe, b.mark), lengthOf(b instanceof Lift ? [[0, 0, 0], b.top] : b.path));
+      if (b instanceof Belt || b instanceof Pipe || b instanceof Lift)
+        addPart(own, lineKey(b instanceof Pipe, b.mark), pathLength(b instanceof Lift ? [[0, 0, 0], b.top] : b.path));
       else if (kindOf(b.type).shape.is !== "wire") addBuilding(own, b.type);
     }
     partsOf.set(key, own);
@@ -1781,9 +1781,9 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
       tiles = (m: number) => Math.ceil(m / 8 - 1e-6);
     // A single machine is in no blueprint.
     for (let i = 0; i < copies; i++) for (const [key, n] of shapeAt(i).parts) addPart(isSingle(p) ? added : inside, key, n);
-    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) addPart(added, lineKey(port.pipe, markOn((rate(port) / copies) * behind, port.pipe)), lengthOf(path));
+    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) addPart(added, lineKey(port.pipe, markOn((rate(port) / copies) * behind, port.pipe)), pathLength(path));
     for (const { port, parts, joints, holes } of stack.feeds) {
-      for (const { path, share } of parts) addPart(added, lineKey(port.pipe, markOn(rate(port) * share, port.pipe)), lengthOf(path));
+      for (const { path, share } of parts) addPart(added, lineKey(port.pipe, markOn(rate(port) * share, port.pipe)), pathLength(path));
       if (joints.length) split(port.pipe, port.out ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter", joints.length);
       if (holes.length) addBuilding(added, "FoundationPassthrough_Pipe", holes.length);
     }
@@ -1794,7 +1794,7 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
   }
   const ids = new Set(own.map((l) => l.id)),
     ours = (links: string[]) => links.some((id) => ids.has(id));
-  for (const { path, pipe, rate } of linesBetween(own)) addPart(added, lineKey(pipe, markOn(rate, pipe)), lengthOf(path));
+  for (const { path, pipe, rate } of linesBetween(own)) addPart(added, lineKey(pipe, markOn(rate, pipe)), pathLength(path));
   /** If a Smart Splitter is there, in place of a splitter. */
   const sorted = (at: Vec3) => sorters.some((q) => sameSpot(q.at, at));
   for (const q of splits) if (ours(q.links) && !sorted(q.at)) split(q.item.isFluid, q.merges ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter");
@@ -1933,7 +1933,6 @@ function fits(p: Place, port: Port) {
 }
 
 /** A machine in a blueprint can be faster than 100%. */
-const clockText = (v: number) => `${+(v * 100).toFixed(1)}%`;
 /** The machines of the open blueprint, to find the one below the pointer. */
 let partBoxes: { id: string; box: THREE.Box3 }[] = [];
 const openBlueprint = (): (Inside & { p: Place; s: Source; speed: number }) | undefined => {
@@ -1960,8 +1959,7 @@ function buildInside(model: Model, { p, s, parts, speed }: NonNullable<ReturnTyp
   if (floorBelow)
     box(model.root, { size: [max[0] - min[0], floorBelow, max[2] - min[2]], at: [(min[0] + max[0]) / 2, floorBelow / 2, (min[2] + max[2]) / 2], material: MATERIALS.slab });
   for (const [id, { building, name, speed: own }] of parts) {
-    const { shape } = kindOf(building.type),
-      [w, h, l] = "h" in shape && "w" in shape && "l" in shape ? [shape.w, shape.h, shape.l] : [8, 8, 8],
+    const { width: w, length: l, height: h } = building.size,
       space = new THREE.Box3(new THREE.Vector3(-w / 2, 0, -l / 2), new THREE.Vector3(w / 2, h, l / 2)).applyMatrix4(
         new THREE.Matrix4().compose(new THREE.Vector3(...raised(building.position)), new THREE.Quaternion(...building.rotation), new THREE.Vector3(1, 1, 1)),
       ),
@@ -1969,7 +1967,7 @@ function buildInside(model: Model, { p, s, parts, speed }: NonNullable<ReturnTyp
       on = id === part;
     partBoxes.push({ id, box: space });
     if (on) frame(model.root, { size: [size.x, size.y, size.z], at: [middle.x, middle.y, middle.z] }).material = PICKED;
-    model.label(name, [middle.x, space.max.y, middle.z], { sub: own === undefined ? "" : `at ${clockText(own * speed)}`, color: on ? "#fa9549" : undefined });
+    model.label(name, [middle.x, space.max.y, middle.z], { sub: own === undefined ? "" : `at ${percent(own * speed)}`, color: on ? "#fa9549" : undefined });
   }
 }
 
@@ -2123,7 +2121,7 @@ function build(model: Model) {
     drawSplitter(at, all, false, (links) => {
       const own = branches.find((b) => links.every((id) => b.links.includes(id)));
       // The belt that comes in has all of them.
-      return own ? { rules: own.rules.map((r) => r.type) } : {};
+      return own ? { rules: own.rules.map((r) => (isGeneral(r) ? r : "item")) } : {};
     });
     // The details of its belts have the settings.
     model.label(type, [at[0], at[1] + 2, at[2]]);
@@ -2615,7 +2613,7 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
       fixed: true,
       title: name,
       h: rowsHeight(inputs.length, outputs.length),
-      count: [...(at === undefined ? [] : [clockText(at * speed)]), ...power(at === undefined ? needs : needs * Machine.powerFactor(speed), makes)].join(", ") || "No recipe",
+      count: [...(at === undefined ? [] : [percent(at * speed)]), ...power(at === undefined ? needs : needs * Machine.powerFactor(speed), makes)].join(", ") || "No recipe",
       inputs,
       outputs,
     };

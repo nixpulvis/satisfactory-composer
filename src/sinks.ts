@@ -1,8 +1,8 @@
 // AWESOME Sinks, and the storage, which works the same way in a plan. The app has one of its own, and a blueprint of the person can have one too. A sink gets only what the other connections leave
 // over, thus it changes no other number.
-import { Belt, Building, Factory, Lift, Machine, PowerLine, type BuildingPort, type BuildingData, ItemMap, Item } from "satisfactory-engine/factory";
+import { Belt, Building, Factory, Lift, Machine, PowerLine, type BuildingPort, type BuildingData, type SplitterFilter, ItemMap, Item } from "satisfactory-engine/factory";
 import { floorOf } from "./blocks.ts";
-import { pieceOf } from "./piece.ts";
+import { pieceOf, raisedTo } from "./piece.ts";
 import { maxBelt, mostOn } from "./belts.ts";
 import { needsOf, isElevator, neededOf, whyNotInPhase } from "./elevator.ts";
 import type { Place, Plan, Source } from "./plan";
@@ -52,11 +52,11 @@ export const SMART = "smart splitter";
 export const PRIORITY = "priority merger";
 export const isMerger = (key?: string) => key === MERGER || key === PRIORITY;
 export const isJunction = (key?: string) => isMerger(key) || key === SPLITTER || key === SMART;
-/** The rules of its outputs that are for no item of their own, in the words of the game. */
-/** The general ones: what a splitter of the library takes too. */
-export type General = "any" | "undefined" | "overflow";
+/** The rules of its outputs that are for no item of their own. */
+export type General = Exclude<SplitterFilter, Item | "none">;
 /** What an output lets through. */
 export type Rule = Item | General;
+/** Their names in the game. */
 export const GENERAL: Record<General, string> = { any: "Any item", undefined: "Any Undefined", overflow: "Overflow" };
 export const isGeneral = (rule?: Rule): rule is General => typeof rule === "string";
 /** The rule that a text means. */
@@ -118,15 +118,14 @@ export function storageSource(key = STORAGE): Source {
   const name = key === DEPOT ? DEPOT_NAME : industrial ? INDUSTRIAL_NAME : STORAGE_NAME,
     factory = new Factory({ name, designer: [2, 1, 1 + Number(industrial) + Number(withDepot)], buildings }),
     piece = pieceOf(factory),
-    // The library does not know how high these are.
+    // The heights of those that are not a box.
     tall: Record<string, number> = { CentralStorage: 4.4, StorageContainerMk2: 8 },
-    top = Math.max(piece.space.max[1], ...buildings.map((b) => b.position[1] + (tall[b.type] ?? 0))),
-    raised = ({ min, max: [x, , z] }: Source["piece"]["space"]): Source["piece"]["space"] => ({ min, max: [x, top, z] });
+    top = Math.max(piece.space.max[1], ...buildings.map((b) => b.position[1] + (tall[b.type] ?? 0)));
   return {
     key,
     name,
     factory,
-    piece: { ...piece, space: raised(piece.space), built: raised(piece.built), ports: piece.ports.map((q) => (q.out ? q : { ...q, sink: true, stores: true })) },
+    piece: { ...raisedTo(top, piece), ports: piece.ports.map((q) => (q.out ? q : { ...q, sink: true, stores: true })) },
   };
 }
 /** The container of a stack, with the lift to what is on it, or the uploader on it. All openings of the container are still there. */

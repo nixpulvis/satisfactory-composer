@@ -1,6 +1,6 @@
 // What is inside a blueprint: its machines, and which of them bring items to which. It is a small plan of its own, thus the graph shows it as
 // it shows an outpost. Belts, splitters and containers only pass items on, so they are part of the connections and not cards.
-import { Machine, type BuildingData, ItemMap } from "satisfactory-engine/factory";
+import { Machine, type Building, ItemMap } from "satisfactory-engine/factory";
 import { pieceOf } from "./piece.ts";
 import { layout, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 
@@ -8,7 +8,7 @@ import { layout, type Plan, type Result, type Source, type Sources } from "./pla
 export const INSIDE = "inside";
 const [FROM, TO] = ["outside in", "outside out"];
 export interface Part {
-  building: BuildingData;
+  building: Building;
   /** What it is, and what it makes. */
   name: string;
   /** Its clock speed, with the time that it waits. Nothing for a sink, or for a machine without a recipe. */

@@ -1,6 +1,7 @@
 // A Priority Merger of the person. Each of its three inputs has a priority. What it passes on comes from the input with the highest one, and the others
 // bring only what is missing. Inputs with the same priority share, as those of a merger do.
 import { PriorityMerger, type Factory } from "satisfactory-engine/factory";
+import { withChanged } from "./blocks.ts";
 import { allBeltsAt, beltsAt, junctionSource, sidesOf } from "./junctions.ts";
 import { mainItem, toSink, type Belt, type Joint, type Place, type Plan, type Source, type Sources } from "./plan.ts";
 import { PRIORITY, isMerger, takesParts } from "./sinks.ts";
@@ -67,13 +68,9 @@ export function lowInputs(places: Place[], links: Joint[]): string[][] {
     });
 }
 /** The blueprint with the priorities, which the model shows as lines at the inputs. */
-export const withPriorities = (factory: Factory, all: Priorities = {}) => {
-  const [left, center, right] = ([all.left, all.center, all.right] as const).map((n = 0) => (["low", "medium", "high"] as const)[n]);
-  return factory.with({
-    buildings: factory.buildings.map((b) =>
-      b instanceof PriorityMerger ? new PriorityMerger({ id: b.id, at: b.position, rotation: b.rotation, ends: b.ends, left, center, right }) : b,
-    ),
-  });
+export const withPriorities = (factory: Factory, { left = 0, center = 0, right = 0 }: Priorities = {}) => {
+  const [l, c, r] = [left, center, right].map((n) => (["low", "medium", "high"] as const)[n]);
+  return withChanged(factory, PriorityMerger, { left: l, center: c, right: r });
 };
 /**
  * The mergers where something that a machine only has left beside its product comes in together with what others make for this place. If the others fill
