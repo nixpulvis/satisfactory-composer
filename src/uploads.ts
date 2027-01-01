@@ -93,29 +93,38 @@ export function limitSinks(plan: Plan, sources: Sources, s: Solution): { from: s
     s.spare[from] = { ...s.spare[from], [item]: (s.spare[from]?.[item] ?? 0) + rate };
     if (!goesOut) left.push({ from, item, rate });
   };
-  const more: Parameters<typeof give>[] = [];
-  for (const p of plan.places) {
-    for (const limit of limitsOf(p.id)) {
-      const { items, most, worth = () => 1, strict } = limit;
-      if (!(comesIn(p.id, limit) - most > 1e-6)) continue;
-      const asks = asksOf(plan, p),
-        /** What it asks for stays. */
-        kept = (i: string) => (strict ? 0 : Math.min(flow(p.id, i, "to"), asks?.[i] ?? 0)),
-        comes = Object.fromEntries(items.map((i) => [i, worth(i) * (flow(p.id, i, "to") - kept(i))])),
-        gets = shareOf(comes, most - sum(items.map((i) => worth(i) * kept(i))));
-      for (const i of items) {
-        const over = (comes[i] - gets[i]) / worth(i),
-          all = flow(p.id, i, "to");
-        // One that carries nothing can be without a flow.
-        if (!(over > 1e-6)) continue;
-        for (const l of plan.links.filter((l) => l.to === p.id && l.item === i)) {
-          const part = ((s.flows[l.id] ?? 0) * over) / all;
-          add(l, -part);
-          if (part > 1e-6) more.push([l.from, l.item, part]);
+  /** Take away what is too much for a place, and say from where that came. */
+  const takeBack = () => {
+    const more: Parameters<typeof give>[] = [];
+    for (const p of plan.places) {
+      for (const limit of limitsOf(p.id)) {
+        const { items, most, worth = () => 1, strict } = limit;
+        if (!(comesIn(p.id, limit) - most > 1e-6)) continue;
+        const asks = asksOf(plan, p),
+          /** What it asks for stays. */
+          kept = (i: string) => (strict ? 0 : Math.min(flow(p.id, i, "to"), asks?.[i] ?? 0)),
+          comes = Object.fromEntries(items.map((i) => [i, worth(i) * (flow(p.id, i, "to") - kept(i))])),
+          gets = shareOf(comes, most - sum(items.map((i) => worth(i) * kept(i))));
+        for (const i of items) {
+          const over = (comes[i] - gets[i]) / worth(i),
+            all = flow(p.id, i, "to");
+          // One that carries nothing can be without a flow.
+          if (!(over > 1e-6)) continue;
+          for (const l of plan.links.filter((l) => l.to === p.id && l.item === i)) {
+            const part = ((s.flows[l.id] ?? 0) * over) / all;
+            add(l, -part);
+            if (part > 1e-6) more.push([l.from, l.item, part]);
+          }
         }
       }
     }
+    return more;
+  };
+  // What one in a line can't take comes back to the one before it, and that can be too much for this one. Each round goes one place back.
+  for (let i = 0; i <= plan.places.length; i++) {
+    const more = takeBack();
+    if (!more.length) break;
+    for (const q of more) give(...q);
   }
-  for (const q of more) give(...q);
   return left;
 }

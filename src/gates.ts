@@ -48,6 +48,8 @@ export const timesThrough = (plan: Plan, { outpost, item, out }: Pick<Gate, "out
 };
 /** If a person set a rate for what a place sends out. */
 export const hasRate = (plan: Plan, p: Place, item: string) => pathTo(plan, p.in).some((o) => o.rates?.out?.[item] !== undefined);
+/** The same, if the rate must go out, and is not only the most. */
+export const asksOut = (plan: Plan, p: Place, item: string) => pathTo(plan, p.in).some((o) => o.rates?.out?.[item] !== undefined && ownSign(o, `out ${item}`) !== "<");
 /** The same, if it is the most. */
 export const hasMost = (plan: Plan, p: Place, item: string) => pathTo(plan, p.in).some((o) => o.rates?.out?.[item] !== undefined && ownSign(o, `out ${item}`) !== ">");
 
@@ -78,11 +80,12 @@ export function solverGates(plan: Plan, sources: Sources, toSink: (l: Joint) => 
       least = sign && sign !== "<" ? rate : undefined,
       all = placesIn(plan, outpost as Level),
       own = new Set(all.map((p) => p.id)),
-      crossing = plan.links.filter((l) => timesThrough(plan, g, l)),
+      // Nothing comes from a place on standby or goes to one, and that is no problem.
+      crossing = plan.links.filter((l) => timesThrough(plan, g, l) && [l.from, l.to].every((id) => runs(plan.places.find((p) => p.id === id)!))),
       // The ends of the outposts around this one take from it too.
       ends = links.filter((l) => out && l.item === item && own.has(l.from));
     if (!out) {
-      const rest = all.filter((p) => net(p, item) < 0 && (isOpen(p, item) || !plan.links.some((l) => l.to === p.id && l.item === item)));
+      const rest = all.filter((p) => net(p, item) < 0 && runs(p) && (isOpen(p, item) || !plan.links.some((l) => l.to === p.id && l.item === item)));
       if (crossing.length || rest.length)
         caps.push({ id, rate: most, least, links: [...idsOf(g, crossing), ...(least ? takersFor(g, crossing) : [])], rest: rest.map((p) => ({ stop: p.id, item })) });
       continue;

@@ -250,6 +250,9 @@ function withSign(unit: HTMLElement, owners: (Place | Outpost)[], key: Key, sign
     disabled = !set && !take,
     choose = (to: Sign, number = input.value) =>
       change(() => {
+        // A number that is only typed yet comes first.
+        unsaved.get(input)?.();
+        unsaved.delete(input);
         if (!number) take?.();
         owners.forEach((q) => setSign(q, key, to));
       }),
@@ -262,7 +265,7 @@ function withSign(unit: HTMLElement, owners: (Place | Outpost)[], key: Key, sign
         // The Tab key goes from number to number.
         tabIndex: -1,
         disabled,
-        onchange: () => choose(select.value as Sign),
+        onchange: () => (input.dataset.wrong === undefined ? choose(select.value as Sign) : showDetails()),
       },
       // In an empty field, each sign is a choice, also the one that it shows.
       ...(set && sign ? [] : [el("option", { value: "", selected: true, disabled: true, hidden: set ? false : true }, "Different")]),
@@ -281,6 +284,20 @@ function withSign(unit: HTMLElement, owners: (Place | Outpost)[], key: Key, sign
   // The list shows the words too, but the field has only room for the sign.
   unit.append(el("span", { className: set ? "sign" : "sign unset" }, el("span", { ariaHidden: "true" }, sign ? symbolOf(sign) : "…"), select));
   return unit;
+}
+/** What the numbers do that the person typed, while the list of signs beside them is open. */
+const unsaved = new WeakMap<HTMLInputElement, () => void>();
+/**
+ * Put a number that the person typed in the plan. This draws the details again. If the person goes on to another field, that one must have the
+ * focus first, or it gets lost. The list of its signs would close, thus the number waits for that.
+ */
+function commit(input: HTMLInputElement, set: () => void, run: (f: () => void) => void = (f) => change(f)) {
+  setTimeout(() => {
+    const at = document.activeElement;
+    if (at?.id !== `${input.id}-sign` || !input.isConnected) return run(set);
+    unsaved.set(input, set);
+    at.addEventListener("blur", () => setTimeout(() => unsaved.delete(input) && run(set)), { once: true });
+  });
 }
 /** The same for one place or outpost. now is the number that the empty field shows, and take sets it. */
 const signed = (unit: HTMLElement, q: Place | Outpost, key: Key, now: number, take: (v: number) => void) => withSign(unit, [q], key, usualOr(q, key), taking(now, take));
@@ -3277,9 +3294,9 @@ function numberInput(id: string, value: number | undefined, set: (v: number | un
           v = input.validity.badInput ? NaN : +text,
           wrong = text || input.validity.badInput ? (check?.(v) ?? wrongNumber(v, options)) : undefined;
         if (wrong) input.dataset.wrong = "";
+        else delete input.dataset.wrong;
         if (wrong) return showError(input, wrong, ...(why && v > max! ? [" " + why] : []));
-        // This draws the details again. If the person goes on to another field, that one must have the focus first, or it gets lost.
-        setTimeout(() => run(() => set(text ? v : undefined)));
+        commit(input, () => set(text ? v : undefined), run);
       },
     });
   return input;
@@ -3601,7 +3618,7 @@ function fuelField(p: Place, fuels: string[]) {
 const makesAll = (p: Place) => (result.runs[p.id] ?? 0) > (outputRun(p, sourceOf(p)) ?? Infinity) * 0.9995;
 /** The part of a set output that a place could make, but nothing takes it. A sink can take it. */
 function notMade(p: Place, item: string): number {
-  if (isOnStandby(plan, p)) return 0;
+  if (isOnStandby(plan, p) || ownSign(p, "goal") === "<") return 0;
   const why = sizedBy(p),
     { speed } = result.copies[p.id];
   if (p.goal?.item !== item || !outputRun(p, sourceOf(p)) || makesAll(p) || (p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995)) return 0;
@@ -3618,7 +3635,7 @@ function sizedBy(p: Place): Place | undefined {
     return q !== p && (makesAll(q) || (q.limit && at?.speed > (q.clock ?? 1) * 0.9995)) && ends.some((e) => e.id in result.most && comesAfter(plan, q.id, e.id));
   });
   // If no end is open, an output at the end of the line decides, or a sink or a storage that asks for a rate.
-  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || asksForSome(plan, q) || q.fills) && comesAfter(plan, p.id, q.id));
+  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || asksForSome(plan, q) || fillsOf(q)) && comesAfter(plan, p.id, q.id));
 }
 /** Change what a mine is. All of them have the same opening, thus the connections stay. */
 function remake(p: Place, key: string) {
@@ -4321,13 +4338,8 @@ function timeField(p: Place): Node {
           input.dataset.wrong = "";
           return showError(input, minutes === 0 ? "This must be more than 0." : "Write hours and minutes, such as 8:30, or hours, such as 8.5.");
         }
-        // As at a number: the next field must have the focus first.
-        setTimeout(() =>
-          change(() => {
-            if (minutes) p.minutes = minutes;
-            else delete p.minutes;
-          }),
-        );
+        delete input.dataset.wrong;
+        commit(input, () => (minutes ? (p.minutes = minutes) : delete p.minutes));
       },
     }),
     fields = el(
@@ -5084,13 +5096,17 @@ function placeDetails(p: Place): Node[] {
   if (badClock) showError(clock.querySelector("input")!, badClock);
   const why = sizedBy(p),
     // An output and a count decide before all clock speeds.
-    byClock = why && why.limit === undefined && !asksForSome(plan, why) && !why.fills && !makesAll(why),
+    byClock = why && why.limit === undefined && !asksForSome(plan, why) && !fillsOf(why) && !makesAll(why),
     ratesOf = (some: Record<string, number>) => Object.entries(some).map(([i, rate]) => `${rateText(i, rate)} of ${itemName(i)}`),
     // A sink can ask for points and for rates, and a container for a rate that has a part to fill it.
-    asks = [...(why?.points ? [`${number(why.points)} points/min`] : []), ...ratesOf(why?.asks ?? {})],
-    fills = ratesOf(why?.fills ?? {}),
+    // At most asks for nothing.
+    asks = [
+      ...(why?.points && signOf(why, "points") !== "<" ? [`${number(why.points)} points/min`] : []),
+      ...ratesOf(Object.fromEntries(Object.entries(why?.asks ?? {}).filter(([i]) => signOf(why!, `asks ${i}`) !== "<"))),
+    ],
+    fills = ratesOf((why && fillsOf(why)) ?? {}),
     asked = [
-      ...(why?.minutes ? [`completes its phase in ${timeText(why.minutes)}`] : []),
+      ...(why?.minutes && signOf(why, "minutes") !== ">" ? [`completes its phase in ${timeText(why.minutes)}`] : []),
       ...(asks.length ? [`asks for ${asks.join(" and ")}`] : []),
       ...(fills.length ? [`fills with ${fills.join(" and ")}`] : []),
     ],

@@ -19,7 +19,7 @@ import {
   type Stop,
 } from "satisfactory-engine/plan";
 import { isEnough, maxBelt, mostOn } from "./belts.ts";
-import { gatesIn, hasMost, hasRate, solverGates, timesThrough, type Gate } from "./gates.ts";
+import { asksOut, gatesIn, hasMost, hasRate, solverGates, timesThrough, type Gate } from "./gates.ts";
 import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
 import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from "./junctions.ts";
 import { recipeOf } from "./machines.ts";
@@ -282,8 +282,9 @@ export function topSpeed({ key, blueprint, piece }: Source, max?: number): numbe
  * That is no faster than its belt. A clock speed that the person set stays, and the page says if it is too much for the belts.
  */
 function mostClock(plan: Plan, p: Place, s: Source) {
-  const needed = () =>
-      plan.places.some((q) => ((q.goal && !q.goal.most) || Object.keys(s.piece.net).some((i) => hasRate(plan, q, i)) || asksForSome(plan, q)) && comesAfter(plan, p.id, q.id)),
+  // At most is no reason to go faster.
+  const wants = (q: Place) => !!q.goal && !q.goal.most && ownSign(q, "goal") !== "<",
+    needed = () => plan.places.some((q) => (wants(q) || Object.keys(s.piece.net).some((i) => asksOut(plan, q, i)) || asksForSome(plan, q)) && comesAfter(plan, p.id, q.id)),
     /** With at least, it can go faster if all copies together are too few for what is needed. */
     more = () => (p.limit !== undefined && signOf(p, "limit") !== ">" ? Math.max(p.clock!, topSpeed(s, maxBelt(plan))) : Math.max(p.clock!, 1)),
     clock =
@@ -733,8 +734,16 @@ function solved(
   // All nodes that the person has come first, and then the clock speed.
   const copiesAt = (p: Place, run: number) => {
       const sign = signOf(p, "limit"),
-        { copies, speed } = copiesOf(run, { clock: clock(p), have: sign === "=" ? p.limit : undefined });
-      return sign === ">" && p.limit && copies && copies < p.limit ? copiesOf(run, { clock: clock(p), have: p.limit }) : { copies, speed };
+        have = p.limit;
+      if (have === undefined || sign === "=") return copiesOf(run, { clock: clock(p), have });
+      if (sign === ">") {
+        const now = copiesOf(run, { clock: clock(p) });
+        return now.copies && now.copies < have ? copiesOf(run, { clock: clock(p), have }) : now;
+      }
+      // With at most, they go faster than usual only if they are too few.
+      const usual = p.clock === undefined || signOf(p, "clock") === ">" ? Math.max(p.clock ?? 1, 1) : p.clock,
+        now = copiesOf(run, { clock: Math.min(usual, clock(p)) });
+      return now.copies > have ? copiesOf(run, { clock: clock(p), have }) : now;
     },
     copies = Object.fromEntries(places.map((p) => [p.id, copiesAt(p, s.runs[p.id])])),
     asked = new Map(all.map((q) => [q.id, q.goal?.rate ?? 0])),

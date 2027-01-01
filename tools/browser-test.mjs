@@ -2035,6 +2035,27 @@ await Promise.all([
     await page.keyboard.press("Enter");
     await placed(page);
     check(`signs: a key and then a number: ${JSON.stringify(await mine())}`, (await mine()).signs.goal === ">" && (await mine()).goal.rate === 45);
+    // The list stays open beside a number that is only typed yet, and the number comes with the sign, or when the person goes on.
+    const list = await sign("goal").elementHandle();
+    await page.fill("#goal", "50");
+    await sign("goal").focus();
+    await page.waitForTimeout(200);
+    check("signs: the list stays open beside a new number", await list.evaluate((q) => q.isConnected));
+    await list.selectOption("<");
+    await placed(page);
+    check("signs: the new number and its sign", (await mine()).goal.rate === 50 && (await mine()).signs.goal === "<");
+    await page.fill("#goal", "55");
+    await sign("goal").focus();
+    await page.focus("#limit");
+    await placed(page);
+    check("signs: a new number without a new sign", (await mine()).goal.rate === 55 && (await mine()).signs.goal === "<");
+    // After a wrong number, the keys work again.
+    await page.fill("#goal", "0");
+    await page.press("#goal", "Enter");
+    await page.fill("#goal", "60");
+    await page.keyboard.press(">");
+    await placed(page);
+    check("signs: a key after a wrong number", (await mine()).goal.rate === 60 && (await mine()).signs.goal === ">");
   }),
   // Only Reflow and Arrange put things in order. Nobody moved anything here, and still all of it stays.
   visit("stays", "", {}, async (page) => {

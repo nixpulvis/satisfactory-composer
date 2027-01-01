@@ -172,6 +172,42 @@ same("nothing is wrong with at most", run({ m: [MINE, goal(60, "<")], s: [SMELTE
   const f = run({ m: [MINE, FULL], j: [SPLITTER], s: [SMELTER, { limit: 1 }], c: [STORAGE] }, [`m j ${ORE}`, `j s ${ORE}`, `j c ${ORE}`]);
   same("past a splitter", both(f), [30, 90]);
 }
+// Found in a review.
+same("at most 4 nodes, and 2 are enough", count(4, "<", 240), "2 at 100%");
+same("at most 1 node, and it must go faster", count(1, "<", 240), "1 at 200%");
+{
+  const says = ({ r }) => [r.problems.map((q) => q.text), r.short.length];
+  // Less than one copy at the end of a line is no problem with at most.
+  const f = run({ s: [SMELTER, goal(20, "<", INGOT)], c: [STORAGE] }, [`s c ${INGOT}`]);
+  same("at most 20 from a smelter that can make 30", [f.to("c"), ...says(f)], [20, [], 0]);
+  // At most is no reason to make a mine faster than usual.
+  const g = run({ m: [MINE, { limit: 1 }], s: [SMELTER, goal(200, "<", INGOT)] }, LINE.slice(0, 1));
+  same("at most 200, and a mine that makes 120", [g.at("m"), ...says(g)], ["1 at 100%", [], 0]);
+  // An outpost on standby has nothing that could keep to its rates.
+  const site = (way, item, sign) => ({ outposts: [{ id: "o", name: "Site", standby: true, rates: { [way]: { [item]: 50 } }, ...signs({ [`${way} ${item}`]: sign }) }] });
+  for (const sign of ["=", ">"]) {
+    const a = run({ m: [MINE], s: [SMELTER, { in: "o" }] }, LINE.slice(0, 1), site("in", ORE, sign)),
+      b = run({ s: [SMELTER, { in: "o" }], w: [WIRES] }, [`s w ${INGOT}`], site("out", INGOT, sign)),
+      c = run({ m: [MINE], s: [SMELTER, { in: "o" }], c: [STORAGE, { in: "o" }], d: [STORAGE] }, [...LINE, `m d ${ORE}`], site("in", ORE, sign));
+    // The same, where only what is in it is on standby.
+    const only = (o) => ({ outposts: o.outposts.map(({ standby: _, ...rest }) => rest) }),
+      d = run({ m: [MINE], s: [SMELTER, { in: "o", standby: true }] }, LINE.slice(0, 1), only(site("in", ORE, sign))),
+      e = run({ s: [SMELTER, { in: "o", standby: true }], w: [WIRES] }, [`s w ${INGOT}`], only(site("out", INGOT, sign)));
+    same(
+      `an outpost on standby with ${sign}`,
+      [a, b, c, d, e].map((q) => q.unmet),
+      ["", "", "", "", ""],
+    );
+  }
+  // At most in an outpost asks for no part of its rate.
+  const h = run({ m: [MINE], c: [STORAGE, { in: "o", ...asks(15, "<") }], d: [STORAGE, { in: "o" }] }, [`m c ${ORE}`, `m d ${ORE}`], {
+    outposts: [{ id: "o", name: "Site", rates: { in: { [ORE]: 50 } } }],
+  });
+  same("50 comes in for two containers", h.to("c") + h.to("d"), 50);
+  // What the second container refuses must not stay in the first one.
+  const k = run({ m: [MINE, FULL], a: [STORAGE, { fills: { [ORE]: 10 }, ...signs({ [`fills ${ORE}`]: "<" }) }], b: [STORAGE, asks(15, "<")] }, [`m a ${ORE}`, `a b ${ORE}`]);
+  same("two containers in a line", [k.to("a"), k.to("b"), k.unmet], [25, 15, "m clock: 95/min of Copper Ore has nowhere to go."]);
+}
 
 // ---- Random factories ----
 const COUNT = +(process.env.COUNT ?? 1500);

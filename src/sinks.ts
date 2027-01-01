@@ -259,7 +259,7 @@ export function broughtIn(plan: Plan, p: Place, only?: string): Record<string, n
         if (!ends) return [];
         const all = [...ends],
           free = all.filter(([q]) => !q.asks?.[item] && !q.points && !q.minutes),
-          left = rate - all.reduce((sum, [q, times]) => sum + times * (q.asks?.[item] ?? 0), 0);
+          left = rate - all.reduce((sum, [q, times]) => sum + times * (signOf(q, `asks ${item}`) === "<" ? 0 : (q.asks?.[item] ?? 0)), 0);
         return free.some(([q]) => q.id === p.id) && left > 1e-6 ? [left / free.reduce((sum, [, times]) => sum + times, 0)] : [];
       });
       return parts.length ? [[item, Math.min(...parts)]] : [];
