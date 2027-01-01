@@ -8,8 +8,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { readBlueprint, usualPaint } from "satisfactory-engine/blueprint";
-import { pieceOf } from "satisfactory-engine/plan";
+import { Factory } from "satisfactory-engine/factory";
+import { pieceOf } from "../src/piece.ts";
 
 const GUIDE_DIR = path.resolve(process.argv[2] ?? "../satisfactory-guide"),
   load = (f) => import(pathToFileURL(path.join(GUIDE_DIR, f)).href),
@@ -42,19 +42,19 @@ const PLANTS = [
   { id: "fuel-generator", name: "Fuel Generator", gens: 1, of: GEN.fuel },
 ].map((g) => {
   const file = fs.readFileSync(path.join(GUIDE_DIR, "blueprints/general", g.name + ".sbp")),
-    b = readBlueprint(g.name, new Uint8Array(file).buffer),
+    b = Factory.readBlueprint(g.name, new Uint8Array(file).buffer),
     round = (v) => (typeof v === "number" ? +v.toFixed(4) : Array.isArray(v) ? v.map(round) : v),
     // The ids of a file are different each time that somebody saves it.
     ids = new Map(b.buildings.map((q, i) => [q.id, `${g.id} ${i}`]));
   files[g.name] = b.buildings.map(
-    ({ id, type, position, rotation, scale, path, top, topTurn, holes, length, paint, ends, wire, line }) =>
+    ({ id, type, position, rotation, scale, path, top, topTurn, holes, length, paint, usualPaint, ends, wire, line }) =>
       buildings.push(
         JSON.parse(
           JSON.stringify({
             ...{ id: ids.get(id), type, position: round(position), path: round(path), top: round(top), topTurn: round(topTurn), length, line: round(line) },
             rotation: rotation.join() === "0,0,0,1" ? undefined : round(rotation),
             scale: scale.join() === "1,1,1" ? undefined : round(scale),
-            paint: paint === usualPaint(type) ? undefined : paint,
+            paint: paint === usualPaint ? undefined : paint,
             wire: wire?.map((end) => ids.get(end)),
             holes: holes?.map((hole) => hole && ids.get(hole)),
             ends: ends?.map(({ name, pipe, to }) => ({ name, pipe, to: to && [ids.get(to[0]), to[1]] })),
@@ -121,10 +121,13 @@ const idOf = (k) => {
 };
 /** What one blueprint makes and uses. */
 const netOf = ({ name, size }) =>
-  pieceOf({
-    ...{ name, description: "", designer: [size, size, size], cost: [], gameBuild: 0 },
-    buildings: files[name].map((i) => ({ rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...buildings[i] })),
-  }).net;
+  pieceOf(
+    new Factory({
+      name,
+      designer: [size, size, size],
+      buildings: files[name].map((i) => ({ rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...buildings[i] })),
+    }),
+  ).net;
 const designs = Object.entries(DESIGNS).flatMap(([id, list]) =>
   list.map((step) => {
     const want = needs(id, step),
@@ -132,7 +135,7 @@ const designs = Object.entries(DESIGNS).flatMap(([id, list]) =>
     return {
       name: `${id} ${step.n}`,
       end: idOf(id).id,
-      item: Object.keys(net).find((i) => net[i] > 0),
+      item: [...net.keys()].find((i) => net.get(i) > 0),
       rate: step.rate,
       makes: Object.fromEntries([...PLAN[id].rows, id].map((k) => [idOf(k).id, want[k]])),
     };

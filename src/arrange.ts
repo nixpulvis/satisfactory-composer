@@ -96,7 +96,7 @@ export function stackFor(p: Place, s: Source, copies: number, spread: number): P
   let best: { v: number; stack: Place["stack"] } | undefined;
   for (let floors = 1; floors <= Math.min(most, copies); floors++)
     for (let rows = 1; rows * floors <= copies; rows++) {
-      const q = { ...p, x: 0, y: 0, z: 0, turn: 0, stack: { rows, floors, auto: true } },
+      const q: Place = { ...p, at: [0, 0, 0], turns: 0, stack: { rows, floors, auto: true } },
         stack = stackOf(q, s, copies),
         name = [stack.rows, stack.columns, stack.floors].join();
       if (known.has(name)) continue;
@@ -109,7 +109,7 @@ export function stackFor(p: Place, s: Source, copies: number, spread: number): P
   return best?.stack;
 }
 
-const found = new Map<string, Pick<Place, "id" | "x" | "y" | "z" | "turn" | "stack">[]>();
+const found = new Map<string, Pick<Place, "id" | "at" | "turns" | "stack">[]>();
 /**
  * Put all places on the ground, or only those in an outpost. An outpost in it stands apart. What is in that one gets an order by itself, with its own
  * step, or it stays as it is. Where Reflow is off, only the outposts get an order, each at its place.
@@ -132,15 +132,15 @@ export function arrange(plan: Plan, sources: Sources, result: Pick<Result, "copi
         p.in,
         copies[p.id]?.copies,
         p.stack?.auto ? 0 : p.stack,
-        sources.get(p.source)?.piece.min,
-        sources.get(p.source)?.piece.max,
+        sources.get(p.source)?.piece.space.min,
+        sources.get(p.source)?.piece.space.max,
         p.most,
         p.pipes,
       ]),
       // How much they carry says something only where one belt is not enough.
       plan.links.map((l) => [l.id, l.from, l.fromPort, l.to, l.toPort, l.way, plan.places.some((p) => p.most && (p.id === l.from || p.id === l.to)) && flows[l.id]]),
       plan.outposts?.map((o) => [o.id, o.in, spreadOf(plan, o.id), !!o.fixed]),
-      fresh || places.filter((p) => p.in !== id).map((p) => [p.id, p.x, p.y, p.z, p.turn, p.stack]),
+      fresh || places.filter((p) => p.in !== id).map((p) => [p.id, ...p.at, p.turns, p.stack]),
     ]),
     key = [spread, id, what, all].join(),
     old = found.get(key);
@@ -148,7 +148,7 @@ export function arrange(plan: Plan, sources: Sources, result: Pick<Result, "copi
   for (const p of places) p.back = p.front = p.turned = undefined;
   level(plan, sources, result, spread, id, what, id ? undefined : all);
   if (found.size > 20) found.delete(found.keys().next().value!);
-  found.set(key, places.map(({ id, x, y, z, turn, stack }) => ({ id, x, y, z, turn, stack }))); // prettier-ignore
+  found.set(key, places.map(({ id, at, turns, stack }) => ({ id, at, turns, stack }))); // prettier-ignore
 }
 
 /** The space of some places, if one of them has its blueprint. */
@@ -163,7 +163,7 @@ function spaceOf(places: Place[], sources: Sources, { copies }: Pick<Result, "co
 export function arrangeIn(plan: Plan, sources: Sources, result: Pick<Result, "copies" | "flows">, id: string, what: Reflow, beside = false) {
   const inside = placesIn(plan, id),
     old = spaceOf(inside, sources, result),
-    spots = () => inside.map((p) => [p.x, p.z, p.turn, p.stack]),
+    spots = () => inside.map((p) => [p.at[0], p.at[2], p.turns, p.stack]),
     was = JSON.stringify(spots());
   if (!old) return;
   arrange(plan, sources, result, id, what);
@@ -196,7 +196,7 @@ export function arrangeIn(plan: Plan, sources: Sources, result: Pick<Result, "co
         if (v < least && free([x, z])) [best, least] = [[x, z], v];
       }
   }
-  for (const p of inside) ((p.x += best[0]), (p.z += best[1]));
+  for (const p of inside) p.at = [p.at[0] + best[0], p.at[1], p.at[2] + best[1]];
 }
 
 /** The layout that the search found one step before the least area, and the plan that it is for. Who moves the slider step by step needs it again. */
@@ -229,7 +229,7 @@ function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flow
       own = { ...p },
       shapesOf = (stack: Place["stack"]) =>
         (mine ? [0] : [0, 1, 2, 3]).map((turn): Shape => {
-          const q = { ...p, x: 0, y: 0, z: 0, turn, stack },
+          const q: Place = { ...p, at: [0, 0, 0], turns: turn, stack },
             { min, max } = space(q, s, copiesAt(p)),
             outs = s.piece.ports.map((o) => portAt(q, s, o, copiesAt(p)).out);
           return {
@@ -246,8 +246,8 @@ function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flow
       shapes: shapesOf(stackFor(own, s, copiesAt(p), step)),
       at,
       put(x, z, { turn, stack }) {
-        const { min } = space(Object.assign(p, { x: 0, y: 0, z: 0, turn, stack }), s, copiesAt(p));
-        ((p.x = x - min[0]), (p.z = z - min[2]));
+        const { min } = space(Object.assign(p, { at: [0, 0, 0], turns: turn, stack }), s, copiesAt(p));
+        p.at = [x - min[0], 0, z - min[2]];
       },
     });
     parts.set(p.id, at(Math.max(spread, SPREAD.usual)));
@@ -260,14 +260,14 @@ function level(plan: Plan, sources: Sources, work: Pick<Result, "copies" | "flow
     const box = alone ? level(plan, sources, work, spreadOf(plan, o.id), o.id, what) : (spaceOf(inside, sources, work) ?? boxOf([])),
       by = APART[spread],
       [x0, z0] = [box.x0 - by, box.z0 - by],
-      at = inside.map((p): Vec2 => [p.x, p.z]);
+      at = inside.map((p) => p.at);
     const part: Part = {
       id: o.id,
       mine: false,
       shapes: [{ turn: 0, ...sized(box.w + 2 * by, box.l + 2 * by), ends: endsOf(inside.filter((p) => sources.has(p.source)), x0, z0), open: [false, false, false, false] }], // prettier-ignore
       at: () => part,
       put(x, z) {
-        inside.forEach((p, i) => ((p.x = at[i][0] + onGrid(x - x0)), (p.z = at[i][1] + onGrid(z - z0))));
+        inside.forEach((p, i) => (p.at = [at[i][0] + onGrid(x - x0), at[i][1], at[i][2] + onGrid(z - z0)]));
       },
     };
     parts.set(o.id, part);

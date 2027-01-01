@@ -1,7 +1,8 @@
 // What joins two outposts goes around all others. On the ground it leaves its own outpost, and a resource line begins and ends at the edges. The
 // outposts stand as the page puts them, at each step of the slider, and where a person could drag them.
-import { itemName, pieceOf } from "satisfactory-engine/plan";
-import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
+import { pieceOf } from "../src/piece.ts";
+import { Item } from "satisfactory-engine/factory";
+import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { EDGE, addOutpost, keepPlaces, outpostOf, pathTo, placesIn } from "../src/outposts.ts";
 import { fill, giveWork, makersOf, work } from "../src/plan.ts";
@@ -11,7 +12,7 @@ import { space } from "../src/stack.ts";
 import { DECK } from "../src/ways.ts";
 import { check, finish, looks } from "./looks.mjs";
 
-const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: pieceOf(exampleBlueprint(g.id)) }]));
+const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]));
 for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
 let lines = 0,
   belts = 0,
@@ -19,7 +20,7 @@ let lines = 0,
 
 /** A factory with an outpost for each list of items, with what makes them. Names with a slash are in the outpost before it. */
 function factory(item, rate, groups) {
-  const end = { id: "end", source: makersOf(item, all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate } },
+  const end = { id: "end", source: makersOf(item, all.values())[0].key, at: [0, 0, 0], turns: 0, output: { item, rate } },
     plan = { places: [end], links: [], outposts: [] },
     made = new Map();
   fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
@@ -28,7 +29,7 @@ function factory(item, rate, groups) {
     const o = addOutpost(plan, made.get(name.split("/").slice(0, -1).join("/"))?.id);
     o.name = name;
     made.set(name, o);
-    for (const p of plan.places) if (items.some((i) => all.get(p.source).piece.net[i] > 0)) p.in = o.id;
+    for (const p of plan.places) if (items.some((i) => all.get(p.source).piece.net.get(i) > 0)) p.in = o.id;
   }
   return { plan, r: work(plan, all) };
 }
@@ -53,7 +54,7 @@ function lay(f, name) {
       if (a && b) continue;
       const long = (y) => path.slice(1).reduce((sum, q, i) => sum + (path[i][1] === q[1] && y(q[1]) ? within([path[i][0], path[i][2]], [q[0], q[2]], min, max, -0.1) : 0), 0),
         through = a || b ? 0 : long(() => true);
-      check(through < 0.1, `${name}: ${itemName(l.item)} from ${l.from} to ${l.to} goes ${Math.round(through)} m through ${o.name}`);
+      check(through < 0.1, `${name}: ${l.item.name} from ${l.from} to ${l.to} goes ${Math.round(through)} m through ${o.name}`);
     }
   }
   for (const u of found.resourceLines) {
@@ -84,17 +85,17 @@ function lay(f, name) {
 }
 
 const motor = {
-    Iron: ["Desc_IronIngot", "Desc_OreIron"],
-    Steel: ["Desc_SteelIngot", "Desc_Coal", "Desc_SteelPipe"],
-    Copper: ["Desc_CopperIngot", "Desc_OreCopper", "Desc_Wire"],
-    Rotors: ["Desc_Rotor", "Desc_IronScrew", "Desc_IronRod"],
+    Iron: [Item.of("Desc_IronIngot"), Item.of("Desc_OreIron")],
+    Steel: [Item.of("Desc_SteelIngot"), Item.of("Desc_Coal"), Item.of("Desc_SteelPipe")],
+    Copper: [Item.of("Desc_CopperIngot"), Item.of("Desc_OreCopper"), Item.of("Desc_Wire")],
+    Rotors: [Item.of("Desc_Rotor"), Item.of("Desc_IronScrew"), Item.of("Desc_IronRod")],
   },
   // The same, with one in another one.
-  nested = { ...motor, "Steel/Pipes": ["Desc_SteelPipe"], "Rotors/Screws": ["Desc_IronScrew"] };
+  nested = { ...motor, "Steel/Pipes": [Item.of("Desc_SteelPipe")], "Rotors/Screws": [Item.of("Desc_IronScrew")] };
 for (const [kind, groups] of Object.entries({ motor, nested }))
   for (const rate of [10, 40])
     for (let spread = 0; spread < 5; spread++) {
-      const f = factory("Desc_Motor", rate, groups);
+      const f = factory(Item.of("Desc_Motor"), rate, groups);
       for (const o of [f.plan, ...f.plan.outposts]) o.spread = spread;
       lay(f, `${kind} with ${rate}/min, step ${spread}`);
       if (spread !== 2) continue;
@@ -106,9 +107,9 @@ for (const [kind, groups] of Object.entries({ motor, nested }))
         [middle, ...top.filter((o) => o !== middle)].forEach((o, i) => {
           const { min } = edges(f, o.id),
             by = [0, 1].map((k) => Math.round((spots[i][k] - min[k]) / 8) * 8);
-          for (const p of placesIn(f.plan, o.id)) ((p.x += by[0]), (p.z += by[1]));
+          for (const p of placesIn(f.plan, o.id)) p.at = [p.at[0] + by[0], p.at[1], p.at[2] + by[1]];
         });
-        for (const p of f.plan.places.filter((p) => !p.in)) ((p.x = 0), (p.z = -400 - 200 * f.plan.places.filter((q) => !q.in).indexOf(p)));
+        for (const p of f.plan.places.filter((p) => !p.in)) p.at = [0, p.at[1], -400 - 200 * f.plan.places.filter((q) => !q.in).indexOf(p)];
         const boxes = top.map((o) => edges(f, o.id));
         check(boxes.every((a, i) => boxes.slice(i + 1).every((b) => [0, 1].some((k) => a.max[k] <= b.min[k] || b.max[k] <= a.min[k]))), `${kind} with ${rate}/min, ${middle.name} in the middle: the outposts of this check overlap`); // prettier-ignore
         lay(f, `${kind} with ${rate}/min, ${middle.name} in the middle`);

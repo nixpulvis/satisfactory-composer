@@ -1,68 +1,31 @@
 // A splitter or a merger that a person puts between others. In a plan it is a container that keeps nothing: what comes in goes on, and what can't go
 // on stays where it comes from. A merger has three inputs and one output, and a splitter has one input and three outputs.
-import type { Blueprint, Building } from "satisfactory-engine/blueprint";
-import { BELTS, itemName, number, pieceOf } from "satisfactory-engine/plan";
+import { Belt as ConveyorBelt, Factory, Merger, PriorityMerger, SmartSplitter, Splitter, Item, numberFormat } from "satisfactory-engine/factory";
+import { floorOf } from "./blocks.ts";
+import { pieceOf } from "./piece.ts";
 import { isOverflow, toSink, type Belt, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
-import { unit } from "./power.ts";
 import { DEPOT, MERGER, PRIORITY, SMART, SPLITTER, isJunction, isMerger, picksSides, storedAt, uploadOf } from "./sinks.ts";
 import { LEVELS, levelAt } from "./priority.ts";
 import { settle } from "./settle.ts";
 import { sideOf } from "./smart.ts";
 import type { Via } from "./through.ts";
 
-const NAMES: Record<string, string> = { [MERGER]: "Conveyor Merger", [SPLITTER]: "Conveyor Splitter", [SMART]: "Smart Splitter", [PRIORITY]: "Priority Merger" },
-  TYPES: Record<string, string> = {
-    [MERGER]: "ConveyorAttachmentMerger",
-    [SPLITTER]: "ConveyorAttachmentSplitter",
-    [SMART]: "ConveyorAttachmentSplitterSmart",
-    [PRIORITY]: "ConveyorAttachmentMergerPriority",
-  },
+const CLASSES = { [MERGER]: Merger, [SPLITTER]: Splitter, [SMART]: SmartSplitter, [PRIORITY]: PriorityMerger },
   /** The most belts at the side that has more than one. */
-  MOST = 3,
-  /** The sides of the building, in the order in which they get their belts: the back or the front first. */
-  SIDES: [out: string, into: string, x: number, z: number][] = [
-    ["Output1", "Input1", 1, 0],
-    ["Output2", "Input2", 0, 1],
-    ["Output3", "Input3", 0, -1],
-  ];
+  MOST = 3;
 
 /** The building in the middle of a foundation, with a belt from each opening to the edge. */
 export function junctionSource(key: string): Source {
-  const merges = isMerger(key),
-    buildings: Building[] = [],
-    add = (type: string, position: Building["position"], more: Partial<Building> = {}) => {
-      const b: Building = { id: String(buildings.length), type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more };
-      buildings.push(b);
-      return b;
-    },
-    body = add(TYPES[key], [4, 2, 4], { ends: [] }),
-    /** A belt between the edge and an opening. It begins where the items come from. */
-    belt = (name: string, x: number, z: number, out: boolean) => {
-      const near = [4 + x, 4 + z],
-        far = [4 + 4 * x, 4 + 4 * z],
-        [a, b] = out ? [near, far] : [far, near],
-        joined = { name: out ? "ConveyorAny0" : "ConveyorAny1", pipe: false, to: [body.id, name] as [string, string] },
-        open = { name: out ? "ConveyorAny1" : "ConveyorAny0", pipe: false },
-        it = add("ConveyorBeltMk" + BELTS.length, [a[0], 2, a[1]], {
-          path: [
-            [0, 0, 0],
-            [b[0] - a[0], 0, b[1] - a[1]],
-          ],
-          ends: out ? [joined, open] : [open, joined],
-        });
-      body.ends!.push({ name, pipe: false, to: [it.id, joined.name] });
-    };
-  if (merges) {
-    for (const [, name, x, z] of SIDES) belt(name, -x, z, false);
-    belt("Output1", 1, 0, true);
-  } else {
-    belt("Input1", -1, 0, false);
-    for (const [name, , x, z] of SIDES) belt(name, x, z, true);
-  }
-  add("Foundation_8x1_01", [4, 0.5, 4]);
-  const blueprint: Blueprint = { name: NAMES[key], description: "", designer: [1, 1, 1], cost: [], buildings, gameBuild: 0 },
-    piece = pieceOf(blueprint);
-  return { key, name: blueprint.name, blueprint, piece: { ...piece, ports: piece.ports.map(({ turns: _, ...q }) => (q.out ? q : { ...q, sink: true, stores: true })) } };
+  const body = new CLASSES[key as keyof typeof CLASSES]({ id: "0", at: [4, 2, 4] }),
+    belts = [body.inputs, body.outputs]
+      .flatMap((ports) => ports.sort((a, b) => a.name.localeCompare(b.name)))
+      .map((port, i) => {
+        const edge = port.way.map((v, k) => (k === 1 ? 2 : 4 + 4 * Math.round(v))) as [number, number, number];
+        return new ConveyorBelt(port.out ? [port, edge] : [edge, port], { id: String(i + 1), mark: ConveyorBelt.speeds.length });
+      }),
+    factory = new Factory({ name: body.name, designer: [1, 1, 1], buildings: [body, ...belts, ...floorOf(8, 8)] }),
+    piece = pieceOf(factory);
+  return { key, name: factory.name, factory, piece: { ...piece, ports: piece.ports.map(({ turns: _, ...q }) => (q.out ? q : { ...q, sink: true, stores: true })) } };
 }
 
 /** The openings at the side with three of them, by the kind of the building. */
@@ -93,7 +56,7 @@ export const allBeltsAt = (plan: Plan, p: Place) => group<Joint | Belt>(plan, p,
 /** Why a merger or a splitter has no opening for one more belt. */
 export function whyFull(plan: Plan, p: Place) {
   if (!isJunction(p.source) || p.source === SMART) return;
-  return allBeltsAt(plan, p).length > MOST ? `A ${NAMES[p.source]} has only three ${isMerger(p.source) ? "inputs" : "outputs"}. Add another one.` : undefined;
+  return allBeltsAt(plan, p).length > MOST ? `A ${junctionSource(p.source).name} has only three ${isMerger(p.source) ? "inputs" : "outputs"}. Add another one.` : undefined;
 }
 /** Give each belt an opening of its own. One that has a good one keeps it. */
 export function setSides(plan: Plan) {
@@ -143,12 +106,12 @@ export function pastJunctions(plan: Plan, sources: Sources): Flat {
   const joints = new Map(plan.places.filter((p) => isJunction(p.source)).map((p) => [p.id, p])),
     flat: Flat = { plan, flows: {}, short: new Set(), spread: (flows) => flows, fill: (s) => void (flat.flows = s.flows) };
   if (!joints.size) return flat;
-  const outs = (id: string, item: string) => plan.links.filter((l) => l.from === id && l.item === item),
-    isOpen = (id: string, item: string) => !!joints.get(id)!.sends?.[item] || !outs(id, item).length,
+  const outs = (id: string, item: Item) => plan.links.filter((l) => l.from === id && l.item === item),
+    isOpen = (id: string, item: Item) => !!joints.get(id)!.sends?.get(item) || !outs(id, item).length,
     /** If an item gets somewhere from there. */
-    leads = (id: string, item: string, seen: string[] = []): boolean =>
+    leads = (id: string, item: Item, seen: string[] = []): boolean =>
       outs(id, item).some((l) => !joints.has(l.to) || isOpen(l.to, item) || (!seen.includes(l.to) && leads(l.to, item, [...seen, l.to]))),
-    passes = (id: string, item: string) => joints.has(id) && !isOpen(id, item) && leads(id, item, [id]),
+    passes = (id: string, item: Item) => joints.has(id) && !isOpen(id, item) && leads(id, item, [id]),
     ways = (l: Joint, seen: string[] = []): Joint[][] =>
       !passes(l.to, l.item) ? [[l]] : seen.includes(l.to) ? [] : outs(l.to, l.item).flatMap((q) => ways(q, [...seen, l.to]).map((way) => [l, ...way])),
     links = plan.links
@@ -170,7 +133,7 @@ export function pastJunctions(plan: Plan, sources: Sources): Flat {
     },
     /** A Priority Merger first takes from the input with the highest priority. */
     takes = (l: Joint) => LEVELS.length - levelAt(joints.get(l.to)!, l.toPort),
-    settleItem = (item: string, all: Record<string, number>) => {
+    settleItem = (item: Item, all: Record<string, number>) => {
       const own = plan.links.filter((l) => l.item === item),
         on = (id: string) => passes(id, item),
         nodes = [...joints.keys()].filter(on),
@@ -230,14 +193,14 @@ export function splitterProblems(
           return [
             {
               place: p.id,
-              text: `${itemName(other)} can block ${nameOf(to)}. Use a Smart Splitter.`,
+              text: `${other.name} can block ${nameOf(to)}. Use a Smart Splitter.`,
             },
           ];
       }
       const greedy = belts.filter((b) => b.links.some((l) => takesAll(plan, sources, l))).sort((a, b) => a.flow - b.flow)[0],
         most = [...belts].sort((a, b) => b.flow - a.flow)[0];
       if (!greedy || most.flow <= greedy.flow + 0.01 || !items.some((i) => short.has(`${p.id} ${i}`))) return [];
-      const rate = (v: number) => `${number(v)}${unit(items[0])}`;
+      const rate = (v: number) => `${numberFormat(v)}${items[0].unit}`;
       return [
         {
           place: p.id,

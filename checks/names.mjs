@@ -1,5 +1,6 @@
 // Arrange gives the same factory the same picture, whatever the person added or connected first.
-import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
+import { Item } from "satisfactory-engine/factory";
+import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, work } from "../src/plan.ts";
 import { check, finish } from "./looks.mjs";
@@ -10,11 +11,11 @@ const random = (n) => (seed = (seed * 48271) % 2147483647) % n,
   shuffled = (list) => list.map((v) => [random(1e6), v]).sort((a, b) => a[0] - b[0]).map(([, v]) => v), // prettier-ignore
   all = new Map(),
   get = (item) => {
-    const s = RAW.includes(item) ? mineSource(mineKey(item)) : usualRecipe(item) && machineSource(machineKey(usualRecipe(item)));
+    const s = RAW.includes(item) ? mineSource(mineKey(item)) : usualMachine(item) && machineSource(machineKey(usualMachine(item)));
     if (s) all.set(s.key, s);
     return s;
   },
-  place = (id, source, goal) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...(goal && { goal }) }),
+  place = (id, source, output) => ({ id, source, at: [0, 0, 0], turns: 0, ...(output && { output }) }),
   /** The cards from the first column to the last one, from top to bottom, by name. */
   picture = (plan) => {
     layout(plan, all, work(plan, all), undefined);
@@ -43,7 +44,7 @@ const random = (n) => (seed = (seed * 48271) % 2147483647) % n,
 
 const lines = ["AluminumIngot", "Computer", "Motor", "ModularFrame", "ModularFrameHeavy", "CircuitBoard", "SpaceElevatorPart_2", "IronPlateReinforced"];
 for (const name of lines) {
-  const item = "Desc_" + name,
+  const item = Item.of("Desc_" + name),
     end = place("end", get(item).key, { item, rate: 20 }),
     plan = { places: [end], links: [] };
   fill(plan, all, end, get);
@@ -65,12 +66,12 @@ ${first}`,
     );
 }
 // Machines with the same name, which only their connections tell apart: two lines of iron rods, and one of them goes on to screws.
-const rod = get("Desc_IronRod").key,
-  screw = get("Desc_IronScrew").key,
-  ingot = get("Desc_IronIngot").key,
+const rod = get(Item.of("Desc_IronRod")).key,
+  screw = get(Item.of("Desc_IronScrew")).key,
+  ingot = get(Item.of("Desc_IronIngot")).key,
   twins = { places: [place("a", rod), place("b", rod), place("c", screw), place("d", ingot), place("e", ingot)], links: [] },
   of = (id) => twins.places.find((p) => p.id === id);
-for (const [from, to, item] of [["d", "a", "IronIngot"], ["e", "b", "IronIngot"], ["b", "c", "IronRod"]]) check(!connect(twins, all, of(from), of(to), "Desc_" + item), `no ${item}`); // prettier-ignore
+for (const [from, to, item] of [["d", "a", "IronIngot"], ["e", "b", "IronIngot"], ["b", "c", "IronRod"]]) check(!connect(twins, all, of(from), of(to), Item.of("Desc_" + item)), `no ${item}`); // prettier-ignore
 giveWork(twins, all);
 same("two lines of iron rods", twins);
 finish(`${lines.length + 1} production lines look the same in any order.`);

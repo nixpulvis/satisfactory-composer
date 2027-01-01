@@ -1,36 +1,24 @@
 // The ways that blueprint files come into the page. Each one is a loader, and the page does the same with what any of them brings.
-import { BlueprintError, readBlueprint, type Added, type Blueprint } from "satisfactory-engine/blueprint";
+import { BlueprintError, type Added } from "satisfactory-engine/blueprint";
+import { Plan, type Factory, type PlanFile } from "satisfactory-engine/factory";
 
-/** A blueprint file as text, as a plan has it. */
-export interface OwnFile {
-  name: string;
-  main: string;
-  config?: string;
-}
 export interface Loaded {
-  blueprints: { file: OwnFile; blueprint: Blueprint }[];
+  blueprints: { file: PlanFile; factory: Factory }[];
   /** What the page could not read, for the person. */
   problems: string[];
   /** The files with these problems. */
-  bad: OwnFile[];
+  bad: PlanFile[];
 }
 export interface BlueprintLoader {
   load(): Promise<Loaded>;
 }
 
-const toText = (b: ArrayBuffer) => {
-    let s = "";
-    for (const c of new Uint8Array(b)) s += String.fromCharCode(c);
-    return btoa(s);
-  },
-  toBuffer = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
-
 /** Read all files, and go on after one that is not a blueprint. */
-function readAll(files: OwnFile[]): Loaded {
+function readAll(files: PlanFile[]): Loaded {
   const all: Loaded = { blueprints: [], problems: [], bad: [] };
   for (const file of files)
     try {
-      all.blueprints.push({ file, blueprint: readBlueprint(file.name, toBuffer(file.main), file.config ? toBuffer(file.config) : undefined) });
+      all.blueprints.push({ file, factory: Plan.readBlueprint(file) });
     } catch (e) {
       // One bad file must not stop the others.
       if (!(e instanceof BlueprintError)) console.error(e);
@@ -42,8 +30,8 @@ function readAll(files: OwnFile[]): Loaded {
 
 /** The files that a plan has in it. */
 export class PlanFiles implements BlueprintLoader {
-  private readonly files: OwnFile[];
-  constructor(files: OwnFile[]) {
+  private readonly files: PlanFile[];
+  constructor(files: PlanFile[]) {
     this.files = files;
   }
   async load() {
@@ -63,10 +51,7 @@ export class PickedFiles implements BlueprintLoader {
       files = await Promise.all(
         this.added
           .filter((a) => /\.sbp$/i.test(a.path))
-          .map(async ({ path, file }): Promise<OwnFile> => {
-            const config = await configs.get(stem(path))?.arrayBuffer();
-            return { name: stem(path).split("/").at(-1)!, main: toText(await file.arrayBuffer()), ...(config && { config: toText(config) }) };
-          }),
+          .map(async ({ path, file }) => Plan.packBlueprint(stem(path).split("/").at(-1)!, await file.arrayBuffer(), await configs.get(stem(path))?.arrayBuffer())),
       ),
       all = readAll(files);
     if (!files.length) all.problems.push("Choose files that end in .sbp. The game makes one for each blueprint.");

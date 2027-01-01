@@ -1,7 +1,7 @@
 // What is inside a blueprint: its machines, and which of them bring items to which. It is a small plan of its own, thus the graph shows it as
 // it shows an outpost. Belts, splitters and containers only pass items on, so they are part of the connections and not cards.
-import { describeBuilding, type Building } from "satisfactory-engine/blueprint";
-import { RECIPES, isGenerator, isMachine, numbersOf, routesOf } from "satisfactory-engine/plan";
+import { Machine, type Building, ItemMap } from "satisfactory-engine/factory";
+import { pieceOf } from "./piece.ts";
 import { layout, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 
 /** The level of the machines. What comes from outside and goes there is not at this level, so the graph shows it as gates. */
@@ -17,7 +17,7 @@ export interface Part {
   needs: number;
   makes: number;
   /** The items in a minute: above 0 is what it makes. */
-  net: Record<string, number>;
+  net: ItemMap;
 }
 export interface Inside {
   plan: Plan;
@@ -34,38 +34,45 @@ export function insideOf(source: Source): Inside {
   return inside;
 }
 
-function look({ blueprint }: Source): Inside {
-  const { buildings } = blueprint,
-    { piece, branches } = numbersOf(blueprint),
+function look({ factory }: Source): Inside {
+  const { buildings, analysis } = factory,
+    piece = pieceOf(factory),
     parts = new Map<string, Part>();
   for (const b of buildings) {
-    const work = piece.works.get(b.id),
-      sink = b.type === "ResourceSink";
-    if (!sink && !isMachine(b.type) && !isGenerator(b.type)) continue;
-    const { name, recipe } = describeBuilding(b, blueprint),
-      net: Part["net"] = {};
-    for (const [item, v] of work?.out ?? []) net[item] = v;
-    for (const [item, v] of work?.in ?? []) net[item] = (net[item] ?? 0) - v;
+    const sink = b.type === "ResourceSink";
+    if (!sink && !(b instanceof Machine)) continue;
+    const { name, recipe } = analysis.describe(b),
+      work = analysis.of(b),
+      net: Part["net"] = new ItemMap(work.out);
+    for (const [item, v] of work.in) net.set(item, (net.get(item) ?? 0) - v);
     // One belt can bring more than one item to a sink. Then only their sum is known.
-    if (sink) for (const { out, items, perMinute = 0 } of branches.get(b.id) ?? []) if (!out) for (const item of items) net[item] = -(items.length > 1 ? 0 : perMinute);
-    const made = recipe?.name ?? (b.recipeClass && RECIPES[b.recipeClass]?.name);
+    if (sink) for (const { items } of work.branches) for (const item of items) if (!net.has(item)) net.set(item, 0);
+    const machine = b instanceof Machine ? b : undefined,
+      made = recipe?.name ?? machine?.recipe?.name;
     parts.set(b.id, {
       building: b,
       name: made ? `${name}: ${made}` : name,
-      ...(work && !sink && Object.keys(net).length && { speed: (b.clock ?? 1) * work.efficiency }),
-      needs: work?.consumption ?? 0,
-      makes: work?.production ?? 0,
+      ...(!sink && net.size && { speed: (machine?.clock ?? 1) * work.efficiency }),
+      needs: work.consumption,
+      makes: work.production,
       net,
     });
   }
 
   const nets = new Map([...[...parts].map(([id, p]) => [id, p.net] as const), [FROM, piece.net], [TO, piece.net]]),
     plan: Plan = {
-      places: [...nets.keys()].map((id) => ({ id, source: id, x: 0, y: 0, z: 0, turn: 0, ...(parts.has(id) && { in: INSIDE }) })),
+      places: [...nets.keys()].map((id) => ({ id, source: id, at: [0, 0, 0], turns: 0, ...(parts.has(id) && { in: INSIDE }) })),
       // The library follows the belts and the pipes, for the flows of the 3D model too.
-      links: routesOf(blueprint, piece).map(({ from = FROM, to = TO, item }) => ({ id: [from, to, item].join(" "), from, fromPort: "", to, toPort: "", item })),
+      links: analysis.routes.map(({ from: { id: from } = { id: FROM }, to: { id: to } = { id: TO }, item }) => ({
+        id: [from, to, item].join(" "),
+        from,
+        fromPort: "",
+        to,
+        toPort: "",
+        item,
+      })),
     },
-    sources: Sources = new Map([...nets].map(([id, net]) => [id, { key: id, name: parts.get(id)?.name ?? "", blueprint, piece: { ...piece, net, ports: [] } }])),
+    sources: Sources = new Map([...nets].map(([id, net]) => [id, { key: id, name: parts.get(id)?.name ?? "", factory, piece: { ...piece, net, ports: [] } }])),
     result: Result = {
       runs: {},
       flows: {},

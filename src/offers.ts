@@ -1,4 +1,5 @@
 // What a person can add, and the order in which each list shows it: the one of Add, and the one at the end of a connection.
+import { Item } from "satisfactory-engine/factory";
 import type { Facts, Group } from "./chooser";
 import type { Source } from "./plan";
 
@@ -29,9 +30,9 @@ export interface Offer {
   words: string;
   facts(): Facts;
   /** What it makes, its main product first, if that is known without its blueprint. */
-  makes?: string[];
+  makes?: Item[];
   /** What it needs, if that is known without its blueprint. */
-  needs?: string[];
+  needs?: Item[];
   /** Only when it is necessary, because it takes time to read a blueprint. */
   source(): Source;
 }

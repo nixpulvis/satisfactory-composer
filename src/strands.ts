@@ -43,7 +43,7 @@ export function strandsOf(plan: Plan, sources: Sources, { copies, flows }: Pick<
         // The openings from one side to the other, and the connections in the same order, so that the belts do not cross.
         k = gates[0]?.out[0] ? 2 : 0,
         side = ({ at }: { at: Vec3 }) => at[k] + at[1] / 1000,
-        other = (l: Joint) => ((q) => (k ? q?.z : q?.x) ?? 0)(place.get(out ? l.to : l.from)),
+        other = (l: Joint) => place.get(out ? l.to : l.from)?.at[k] ?? 0,
         rest = gates.map((g, gate) => ({ gate, at: g.at, flow: (all * g.copies) / count })).sort((a, b) => side(a) - side(b)),
         found = new Map<string, Piece[]>();
       for (const l of [...links].sort((a, b) => other(a) - other(b))) {

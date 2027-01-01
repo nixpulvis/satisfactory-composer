@@ -1,12 +1,13 @@
 // The factory as a graph: a card for each blueprint, with its inputs on the left and its outputs on the right.
 // It knows only what it draws. The page says what a drop or a press does.
+import { Item } from "satisfactory-engine/factory";
 import { along } from "satisfactory-engine/model";
 import { bent, el, follow, isRight, noMenu, pullLine, svg } from "./dom";
 import { CARD } from "./plan";
 import { labelsOf, wideOf, wiresOf } from "./wires";
 
 export interface Side {
-  item: string;
+  item?: Item;
   name: string;
   /** The text of the rate. */
   rate: string;
@@ -59,15 +60,15 @@ export interface Card {
   /** What shows in place of the inputs and outputs while there are none. */
   empty?: string;
   /** A sink also takes items that it does not have yet, and so do an outpost and its output. */
-  accepts?(item: string): boolean;
+  accepts?(item: Item): boolean;
   /** A container also gives items that nothing brings to it yet, and so does the input of an outpost. */
-  gives?(item: string): boolean;
+  gives?(item: Item): boolean;
 }
 export interface Wire {
   id: string;
   from: string;
   to: string;
-  item: string;
+  item?: Item;
   /** What it carries. It shows only if the card does not say the same. */
   text: string;
   idle: boolean;
@@ -78,7 +79,7 @@ export interface Wire {
 export interface End {
   id: string;
   /** Without a text, it is the input of a sink for any item that it takes. */
-  item: string;
+  item?: Item;
   out: boolean;
   /** The input or the output, if the card has them by their ports. */
   port?: string;
@@ -101,7 +102,7 @@ export interface GraphActions {
   into(ids: string[], outpost: string): void;
   open(id: string): void;
   /** The person let go of a connection on a card, and maybe on the input or output of this item. */
-  join(end: End, id: string, at: [number, number], item?: string, port?: string): void;
+  join(end: End, id: string, at: [number, number], item?: Item, port?: string): void;
   /** The person let go of a connection where nothing is, or pressed an input or an output. */
   pull(end: End, spot: Spot): void;
   /** Add a blueprint here. */
@@ -354,8 +355,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     // The output of an outpost has an own row for each item.
     return !end.item && !!(end.out ? o.gives && c.accepts && c.kind !== "gate" : o.accepts && c.gives);
   };
+  const itemOf = ({ dataset: { item } }: HTMLElement) => (item ? Item.of(item) : undefined);
   /** If an input or an output is for the item of a connection. */
-  const fits = (end: End, { item }: { item: string }) => !!item && (item === end.item || (!end.item && !!(end.out ? card(end.id).gives : card(end.id).accepts)?.(item)));
+  const fits = (end: End, { item }: { item?: Item }) => !!item && (item === end.item || (!end.item && !!(end.out ? card(end.id).gives : card(end.id).accepts)?.(item)));
   function pull(e: PointerEvent, end: End) {
     if (e.button) return;
     e.stopPropagation();
@@ -366,7 +368,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       under = (p: PointerEvent) => at(p, ".card")?.dataset.id,
       /** If the connection can go to this input or output of a card. */
       takesAt = (id: string, h: HTMLElement) =>
-        takes(end, card(id)) && (h.dataset.out === "1") !== end.out && (fits(end, { item: h.dataset.item! }) || (!h.dataset.item && (!!end.item || any(end, card(id))))),
+        takes(end, card(id)) && (h.dataset.out === "1") !== end.out && (fits(end, { item: itemOf(h) }) || (!h.dataset.item && (!!end.item || any(end, card(id))))),
       /** What is connected to this sink or this container already. */
       has = (id: string, h: HTMLElement) =>
         !end.item &&
@@ -374,7 +376,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
           (l) =>
             l[end.out ? "to" : "from"] === id &&
             l[end.out ? "from" : "to"] === end.id &&
-            l.item === h.dataset.item &&
+            l.item === itemOf(h) &&
             (!h.dataset.port || l[end.out ? "toPort" : "port"] === h.dataset.port),
         ),
       /** What the connection goes to if the person lets go here: one input or output, or else the whole card. */
@@ -412,7 +414,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
           r = box.getBoundingClientRect();
         if (id) {
           const goal = target(p);
-          return goal && act.join(end, id, [p.clientX, p.clientY], goal.dataset.item || undefined, goal.dataset.port);
+          return goal && act.join(end, id, [p.clientX, p.clientY], itemOf(goal), goal.dataset.port);
         }
         if (p.clientX > r.left && p.clientX < r.right && p.clientY > r.top && p.clientY < r.bottom) act.pull(end, spot(p.clientX, p.clientY));
       },
@@ -554,7 +556,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
               ...(typeof s.set === "string" ? [" of ", el("span", { className: "set" }, s.set)] : []),
             ),
           );
-        b.dataset.item = s.item;
+        b.dataset.item = s.item?.key ?? "";
         if (s.port) b.dataset.port = s.port;
         b.dataset.out = out ? "1" : "0";
         dot.onpointerdown = (p) => pull(p, e);

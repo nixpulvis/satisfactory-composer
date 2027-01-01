@@ -1,6 +1,7 @@
 // What goes through the containers. The solver knows only machines and ends. Thus it gets a plan where each connection that leaves a container
 // starts at the machines that fill it, and the container only takes what is left over. Then all goes back on the connections of the person.
-import type { Cap, Solution } from "satisfactory-engine/plan";
+import { type Cap, Item, ItemMap } from "satisfactory-engine/factory";
+import type { Solution } from "./piece.ts";
 import { hasMost, hasRate, timesThrough, type Gate } from "./gates.ts";
 import { isOpen, outOf, shownAs } from "./outposts.ts";
 import { isOverflow, storageFirst, takesRest, toSink, type Joint, type Place, type Plan, type Source, type Sources } from "./plan.ts";
@@ -18,7 +19,7 @@ export const stepsOf = (l: Joint): Joint[] => (l as Partial<Via>).by?.flatMap(st
 export interface Held {
   id: string;
   place: string;
-  item: string;
+  item: Item;
   rate: number;
   sign: Sign;
 }
@@ -26,7 +27,7 @@ export interface Held {
 export interface ByHand {
   id: string;
   place: string;
-  item: string;
+  item: Item;
 }
 export interface Past {
   plan: Plan;
@@ -53,9 +54,9 @@ export interface Past {
 /** How many of an item one copy of what the person puts in counts as. It is so many that this counts as no machine where the solver takes the fewest. */
 export const HANDFUL = 10000;
 /** An item from the person. It has no size, no power and no openings. */
-function handSource(item: string): Source {
+function handSource(item: Item): Source {
   const s = storageSource(STORAGE);
-  return { ...s, key: `hand ${item}`, name: "By hand", piece: { ...s.piece, net: { [item]: HANDFUL }, ports: [] } };
+  return { ...s, key: `hand ${item}`, name: "By hand", piece: { ...s.piece, net: new ItemMap([[item, HANDFUL]]), ports: [] } };
 }
 const sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
 
@@ -64,7 +65,7 @@ function withFills(plan: Plan, sources: Sources): { plan: Plan; owner: Map<strin
   const owner = new Map<string, string>(),
     blocked = new Set<string>(),
     before = new Set<string>(),
-    uploads = new Map<string, Record<string, number>>(),
+    uploads = new Map<string, ItemMap>(),
     /** What each of these depots uploads of all its items without a rate. */
     rooms = new Map<string, number>(),
     links: Joint[] = [],
@@ -72,30 +73,32 @@ function withFills(plan: Plan, sources: Sources): { plan: Plan; owner: Map<strin
     places = plan.places.map((p) => {
       if (!p.fills || !passesOn(p.source)) return p;
       const { fills: _all, ...rest } = p,
-        fills = Object.fromEntries(Object.entries(fillsOf(p) ?? {}).filter(([item]) => isJoined(plan, p, item))),
+        fills = new ItemMap([...(fillsOf(p) ?? [])].filter(([item]) => isJoined(plan, p, item))),
         { asks: _, sends: __, ...bare } = rest;
-      for (const [item, rate] of Object.entries(fills)) {
+      for (const [item, rate] of fills) {
         const id = `fill ${p.id} ${item}`,
           depots = plan.links.filter((l) => l.from === p.id && l.item === item && toSink(plan, sources, l)).map((l) => plan.places.find((q) => q.id === l.to)!);
         if (depots.some((q) => q.source !== DEPOT) || (isOpen(plan, p, item) && !hasMost(plan, p, item))) blocked.add(id);
         else
           for (const q of depots) {
-            const asks = asksOf(plan, q) ?? {},
-              room = uploadOf(plan) - sum(Object.values(asks));
+            const asks = asksOf(plan, q) ?? new ItemMap(),
+              room = uploadOf(plan) - sum([...asks.values()]);
             if (!(room > 1e-6)) continue;
             before.add(`${q.id} ${item}`);
             rooms.set(q.id, room);
-            uploads.set(q.id, { ...uploads.get(q.id), [item]: room });
+            uploads.set(q.id, new ItemMap([...(uploads.get(q.id) ?? []), [item, room]]));
           }
         owner.set(id, p.id);
-        ends.push({ ...bare, id, asks: { [item]: rate } });
+        ends.push({ ...bare, id, asks: new ItemMap([[item, rate]]) });
         links.push({ id, from: p.id, fromPort: "", to: id, toPort: "", item });
       }
       return rest;
     });
   if (!owner.size) return { plan, owner, blocked, before, rooms };
   // From here on, the rates are what a depot can upload. For several items together, that is a cap.
-  const all = places.map((p) => (p.source === DEPOT && (p.asks || uploads.has(p.id)) ? { ...p, asks: { ...asksOf(plan, p), ...uploads.get(p.id) } } : p));
+  const all = places.map((p) =>
+    p.source === DEPOT && (p.asks || uploads.has(p.id)) ? { ...p, asks: new ItemMap([...(asksOf(plan, p) ?? []), ...(uploads.get(p.id) ?? [])]) } : p,
+  );
   return { plan: { ...plan, upload: Infinity, places: [...all, ...ends], links: [...plan.links, ...links] }, owner, blocked, before, rooms };
 }
 /** flows are those of the plan with the containers, from the solution before, if there is one. Those in bare are without what fills containers. */
@@ -111,8 +114,8 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
   const rests = new Set(outOfStore.filter((l) => toSink(plan, sources, l)).map((l) => l.id)),
     /** Those, and the ones that also ask for a rate. */
     takers = new Set(outOfStore.filter((l) => takesRest(plan, sources, l)).map((l) => l.id)),
-    into = (id: string, item: string) => plan.links.filter((l) => l.to === id && l.item === item),
-    outFrom = (id: string, item: string) => plan.links.filter((l) => l.from === id && l.item === item),
+    into = (id: string, item: Item) => plan.links.filter((l) => l.to === id && l.item === item),
+    outFrom = (id: string, item: Item) => plan.links.filter((l) => l.from === id && l.item === item),
     /** The ways from the machines to the start of a connection, through the containers. */
     waysTo = (l: Joint, seen: string[] = []): Joint[][] =>
       !isStore.has(l.from) ? [[l]] : seen.includes(l.from) ? [] : into(l.from, l.item).flatMap((q) => waysTo(q, [...seen, l.from]).map((way) => [...way, l])),
@@ -124,7 +127,7 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
             asksOf(
               plan,
               plan.places.find((p) => p.id === l.to)!,
-            )?.[l.item]),
+            )?.get(l.item)),
       )
       .map((l) => ({ l, ways: waysTo(l) })),
     // Two ways can start with the same connection and end with the same one. They stay two.
@@ -135,13 +138,13 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
       return before.length ? before.flatMap((q) => unfilled(q, [...seen, l.from]).map((way) => [...way, l])) : [[l]];
     },
     // If no machine brings an item to a user, the person puts it in the first container by hand.
-    isFed = (to: string, item: string) => into(to, item).some((l) => !isStore.has(l.from)) || users.some((u) => u.l.to === to && u.l.item === item && u.ways.length),
+    isFed = (to: string, item: Item) => into(to, item).some((l) => !isStore.has(l.from)) || users.some((u) => u.l.to === to && u.l.item === item && u.ways.length),
     // Each source of a mix has a share of its own, thus one machine does not do the work of another one there.
-    isMixed = (l: Joint) => !!plan.places.find((p) => p.id === l.to)?.mix?.[l.item],
+    isMixed = (l: Joint) => !!plan.places.find((p) => p.id === l.to)?.mix?.get(l.item),
     byHand = users.filter(({ l, ways }) => (isMixed(l) ? !ways.length : !isFed(l.to, l.item))).flatMap(({ l }) => unfilled(l)),
     // A rate of a container that nothing fills is what the person puts in.
     handRates = stores.flatMap((p) =>
-      Object.keys((passesOn(p.source) && p.asks) || {})
+      [...((passesOn(p.source) && p.asks?.keys()) || [])]
         .filter((item) => signOf(p, `asks ${item}`) !== "<" && !into(p.id, item).length && outFrom(p.id, item).length)
         .map((item) => ({ from: p.id, item })),
     ),
@@ -153,7 +156,7 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
     ],
     vias = [...users.flatMap((u) => u.ways.map((by) => viaOf(by, by[0].from))), ...byHand.map((by) => viaOf(by, `hand ${by[0].from} ${by[0].item}`))],
     held = stores.flatMap((p) =>
-      Object.entries(p.asks ?? {})
+      [...(p.asks ?? [])]
         .filter(([item]) => vias.some((v) => v.item === item && v.by.some((q) => q.from === p.id)))
         .map(([item, rate]): Held => ({ id: `most ${p.id} ${item}`, place: p.id, item, rate, sign: signOf(p, `asks ${item}`) })),
     ),
@@ -168,7 +171,7 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
     /** The ones that keep nothing. Those that are not exact still take what is left over. */
     full = held.filter((h) => (!flows && h.sign === "=") || keeps.get(h)! < 1e-6),
     /** The containers that send an item of a place out of an outpost, with the ways to them. */
-    sendersOf = (from: string, item: string, outpost: string) =>
+    sendersOf = (from: string, item: Item, outpost: string) =>
       sending
         .filter((c) => outOf(plan, c, item).some((o) => o.id === outpost))
         .flatMap((c) => into(c.id, item).flatMap((l) => waysTo(l)))
@@ -178,8 +181,8 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
       if (mine.length)
         return {
           ...p,
-          asks: Object.fromEntries(
-            Object.entries(p.asks!).flatMap(([item, rate]) => {
+          asks: new ItemMap(
+            [...p.asks!].flatMap(([item, rate]) => {
               const h = mine.find((q) => q.item === item);
               return h && full.includes(h) ? [] : [[item, h ? keeps.get(h)! : rate]];
             }),
@@ -188,37 +191,37 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
       if (isStore.has(p.id)) return p;
       // Where an output has a rate, what a container sends out comes from the machines.
       const sends = sending.flatMap((c) =>
-        Object.entries(c.sends!)
+        [...c.sends!]
           .filter(([item, to]) => hasRate(plan, c, item) && shownAs(plan, p.id, to) && sendersOf(p.id, item, to).length)
-          .filter(([item]) => (sources.get(p.source)?.piece.net[item] ?? 0) > 0),
+          .filter(([item]) => (sources.get(p.source)?.piece.net.get(item) ?? 0) > 0),
       );
-      return sends.length ? { ...p, sends: { ...Object.fromEntries(sends), ...p.sends } } : p;
+      return sends.length ? { ...p, sends: new ItemMap([...new ItemMap(sends), ...(p.sends ?? [])]) } : p;
     }),
     past: Plan = {
       ...plan,
       places: [
         ...places,
         ...hands.map(({ id, place, item }): Place => {
-          const { x, y, z, turn, in: level } = plan.places.find((p) => p.id === place)!;
-          return { id, source: `hand ${item}`, x, y, z, turn, ...(level && { in: level }) };
+          const { at, turns, in: level } = plan.places.find((p) => p.id === place)!;
+          return { id, source: `hand ${item}`, at, turns, ...(level && { in: level }) };
         }),
       ],
       links: [...plan.links.filter((l) => !isStore.has(l.from)), ...vias, ...handIn].filter((l) => !full.some((h) => h.sign === "=" && h.place === l.to && h.item === l.item)),
     },
     /** The ones of an outpost with a rate for this item, that a connection or an output goes out of. */
-    limited = (item: string, leaves: (outpost: string) => boolean) =>
-      (plan.outposts ?? []).some((o) => o.rates?.out?.[item] !== undefined && ownSign(o, `out ${item}`) !== ">" && leaves(o.id)),
+    limited = (item: Item, leaves: (outpost: string) => boolean) =>
+      (plan.outposts ?? []).some((o) => o.rates?.out?.get(item) !== undefined && ownSign(o, `out ${item}`) !== ">" && leaves(o.id)),
     leavesFrom = (l: Joint, outpost: string) => !!shownAs(plan, l.from, outpost) && !shownAs(plan, l.to, outpost),
     /** How much more an outpost with a rate lets in on a connection. */
     room = (s: Solution, l: Joint) => {
       const enters = (q: Joint, o: string) => q.item === l.item && !shownAs(plan, q.from, o) && !!shownAs(plan, q.to, o),
         rooms = (plan.outposts ?? [])
-          .filter((o) => o.rates?.in?.[l.item] !== undefined && ownSign(o, `in ${l.item}`) !== ">" && enters(l, o.id))
-          .map((o) => o.rates!.in![l.item] - sum(plan.links.filter((q) => enters(q, o.id)).map((q) => s.flows[q.id] ?? 0)));
+          .filter((o) => o.rates?.in?.get(l.item) !== undefined && ownSign(o, `in ${l.item}`) !== ">" && enters(l, o.id))
+          .map((o) => o.rates!.in!.get(l.item)! - sum(plan.links.filter((q) => enters(q, o.id)).map((q) => s.flows[q.id] ?? 0)));
       return Math.max(0, Math.min(Infinity, ...rooms));
     },
     add = (s: Solution, id: string, rate: number) => (s.flows[id] = (s.flows[id] ?? 0) + rate),
-    addSpare = (s: Solution, id: string, item: string, rate: number) => (s.spare[id] = { ...s.spare[id], [item]: (s.spare[id]?.[item] ?? 0) + rate });
+    addSpare = (s: Solution, id: string, item: Item, rate: number) => (s.spare[id] = new ItemMap([...s.spare[id], [item, (s.spare[id]?.get(item) ?? 0) + rate]]));
   /** The ways of what a place sends out through a rate. They share it. times is how often one goes through it, on average. */
   const waysOut = (from: string, gate: Gate) => {
     const { item, outpost } = gate,
@@ -258,8 +261,8 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
     fill(s) {
       // What each container gets that nothing after it needs.
       const rest = new Map<string, number>(),
-        left = (id: string, item: string) => rest.get(id + " " + item) ?? 0,
-        put = (id: string, item: string, rate: number) => rest.set(id + " " + item, left(id, item) + rate);
+        left = (id: string, item: Item) => rest.get(id + " " + item) ?? 0,
+        put = (id: string, item: Item, rate: number) => rest.set(id + " " + item, left(id, item) + rate);
       for (const l of past.links) if (isStore.has(l.to) && !(l as Partial<Via>).by) put(l.to, l.item, s.flows[l.id] ?? 0);
       for (const { id } of handIn) delete s.flows[id];
       for (const { id, by } of vias) {
