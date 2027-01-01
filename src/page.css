@@ -1653,7 +1653,10 @@ input[aria-invalid="true"] {
   opacity: 0;
   cursor: pointer;
 }
-.sign:hover {
+.sign select:disabled {
+  cursor: default;
+}
+.sign:has(:enabled):hover {
   background: #3b3e50;
 }
 .sign:focus-within {

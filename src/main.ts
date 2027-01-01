@@ -94,7 +94,7 @@ import {
   type Bundle,
   type Clip,
 } from "./outposts";
-import { gatesIn, setRate, timesThrough } from "./gates";
+import { gatesIn, setRate } from "./gates";
 import { INSIDE, insideOf, type Inside } from "./inside";
 import { PickedFiles, PlanFiles, sameName, type BlueprintLoader, type OwnFile } from "./loaders";
 import { mixable, withShare } from "./mix";
@@ -165,7 +165,7 @@ import {
   asksForSome,
   fillsOf,
 } from "./sinks";
-import { SIGNS, chosenSign, dropSigns, isSign, symbolOf, ownSign, setSign, signOf, type Key, type Sign } from "./signs";
+import { SIGNS, dropSigns, isSign, symbolOf, ownSign, setSign, signOf, type Key, type Sign } from "./signs";
 import { beltsAt, junctionSource } from "./junctions";
 import { INPUTS, LEVELS, inputOf, portOfInput, putFirst, setPriority, withPriorities } from "./priority";
 import { OUTPUTS, firstRule, itemsThrough, outputFor, portOf, ruleName, setRule, sideOf, sendAll, sortSmart, whyClosed, disconnect, withRules } from "./smart";
@@ -240,41 +240,54 @@ import {
 
 /** A field with its unit in it. */
 const withUnit = (input: HTMLElement, unit: string) => el("span", { className: "unit" }, input, el("span", { ariaHidden: "true" }, unit));
-/** Let the person choose if a number is the most, the least, or exactly what they want. sign is the one that it has now, or nothing if those of several places differ. */
-function withSign(unit: HTMLElement, owners: (Place | Outpost)[], key: Key, sign: Sign | undefined, disabled = false) {
+/**
+ * Let the person choose if a number is the most, the least, or exactly what they want. sign is the one that it has now, or nothing if those of
+ * several places differ. In an empty field, take sets the number that the field shows. Without it, the field has no number to take.
+ */
+function withSign(unit: HTMLElement, owners: (Place | Outpost)[], key: Key, sign: Sign | undefined, take?: () => void) {
   const input = unit.querySelector("input")!,
-    choose = (to: Sign) => change(() => owners.forEach((q) => setSign(q, key, to))),
+    set = !!input.value,
+    disabled = !set && !take,
+    choose = (to: Sign, number = input.value) =>
+      change(() => {
+        if (!number) take?.();
+        owners.forEach((q) => setSign(q, key, to));
+      }),
     select = el(
       "select",
       {
         id: `${input.id}-sign`,
         ariaLabel: "At most, exactly or at least",
-        title: `${SIGNS.find((q) => q.sign === sign)?.text ?? "Different"}. In the number, press <, = or > to change it.`,
+        title: disabled ? "Type a number first." : `${SIGNS.find((q) => q.sign === sign)?.text ?? "Different"}. In the number, press <, = or > to change it.`,
         // The Tab key goes from number to number.
         tabIndex: -1,
         disabled,
         onchange: () => choose(select.value as Sign),
       },
-      ...(sign ? [] : [el("option", { value: "", selected: true, disabled: true }, "Different")]),
-      ...SIGNS.map((q) => el("option", { value: q.sign, selected: q.sign === sign }, `${q.mark} ${q.text}`)),
+      // In an empty field, each sign is a choice, also the one that it shows.
+      ...(set && sign ? [] : [el("option", { value: "", selected: true, disabled: true, hidden: set ? false : true }, "Different")]),
+      ...SIGNS.map((q) => el("option", { value: q.sign, selected: set && q.sign === sign }, `${q.mark} ${q.text}`)),
     );
   input.addEventListener("keydown", (e) => {
-    if (disabled || !isSign(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!isSign(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
-    const to = e.key;
+    const to = e.key,
+      number = input.value;
     // A number that is only typed yet comes first.
-    if (input.value !== input.defaultValue) input.dispatchEvent(new Event("change"));
-    setTimeout(() => choose(to));
+    if (number !== input.defaultValue) input.dispatchEvent(new Event("change"));
+    if ((number || take) && input.dataset.wrong === undefined) setTimeout(() => choose(to, number));
   });
   unit.classList.add("signed");
   // The list shows the words too, but the field has only room for the sign.
-  unit.append(el("span", { className: input.value ? "sign" : "sign unset" }, el("span", { ariaHidden: "true" }, sign ? symbolOf(sign) : "…"), select));
+  unit.append(el("span", { className: set ? "sign" : "sign unset" }, el("span", { ariaHidden: "true" }, sign ? symbolOf(sign) : "…"), select));
   return unit;
 }
-/** The same for one place or outpost. */
-const signed = (unit: HTMLElement, q: Place | Outpost, key: Key) => withSign(unit, [q], key, usualOr(q, key));
+/** The same for one place or outpost. now is the number that the empty field shows, and take sets it. */
+const signed = (unit: HTMLElement, q: Place | Outpost, key: Key, now: number, take: (v: number) => void) => withSign(unit, [q], key, usualOr(q, key), taking(now, take));
+/** What the page works out has long fractions. So many digits are more than enough for the plan. */
+const taking = (now: number, take: (v: number) => void) => (now > 0 && now < Infinity ? () => take(+now.toPrecision(7)) : undefined);
 /** The sign of a number: the one of the person, or what the number means without one. */
-const usualOr = (q: Place | Outpost, key: Key) => chosenSign(q, key) ?? usualSign(plan, sources, q, key);
+const usualOr = (q: Place | Outpost, key: Key) => ownSign(q, key) ?? usualSign(plan, sources, q, key);
 /** The sign for a text, if it is not what this kind of number usually is. */
 const markFor = (q: Place | Outpost, key: Key) => {
   const sign = ownSign(q, key);
@@ -634,15 +647,8 @@ function change(f: () => void, undo = true) {
   tidyInputs(plan);
   putOnTop(plan);
   if (plan === old) dropRates(plan, oldLinks);
-  for (const q of [...plan.places, ...(plan.outposts ?? [])])
-    dropSigns(q, (item) =>
-      plan.links.some(
-        (l) =>
-          l.item === item &&
-          ("source" in q ? l.to === q.id : timesThrough(plan, { outpost: q.id, item, out: true }, l) || timesThrough(plan, { outpost: q.id, item, out: false }, l)),
-      ),
-    );
   giveWork(plan, sources);
+  for (const q of [...plan.places, ...(plan.outposts ?? [])]) dropSigns(q);
   giveHues(plan);
   if (undo && JSON.stringify(plan) !== before) {
     past.push(before);
@@ -3631,6 +3637,8 @@ function free(p: Place) {
   delete p.signs;
   if (p.goal && !p.goal.auto) p.goal = { item: p.goal.item, rate: rateOf(sourceOf(p), p.goal.item), auto: true, most: true };
 }
+/** The clock speed that a field without a number shows. */
+const speedOf = ({ id }: Place) => (result.copies[id].copies ? result.copies[id].speed : 1);
 /** Why a rate of an outpost is too low. */
 const heldRate = ({ item, now, need }: Result["tight"][number]) => (need === undefined ? `Only ${rateText(item, now)} is possible.` : `${rateText(item, need)} is needed.`);
 /** Why the plan can't keep to a number of a place or an outpost. */
@@ -3777,6 +3785,8 @@ function sharedClock(places: Place[]): Node[] {
           some,
           "clock",
           same((p) => usualOr(p, "clock")),
+          // Each has its own speed now, and keeps that.
+          () => some.forEach((p) => (p.clock ??= +speedOf(p).toPrecision(7))),
         ),
         true,
       ),
@@ -3848,25 +3858,21 @@ function rateFields(o: Outpost, out: boolean): Node[] {
   const fields = el("div", { className: "fields", id: `rates-${way}` });
   for (const [item, now] of list) {
     const set = o.rates?.[way]?.[item],
-      input = numberInput(
-        `rate-${way}-${item}`,
-        set,
-        (v) => {
-          if (out && v) for (const p of endsFor(plan, sources, result, o.id, item, true)) sendOut(plan, p, item, o.id);
-          setRate(plan, o.id, item, out, v);
+      put = (v?: number) => {
+        if (out && v) for (const p of endsFor(plan, sources, result, o.id, item, true)) sendOut(plan, p, item, o.id);
+        setRate(plan, o.id, item, out, v);
+      },
+      input = numberInput(`rate-${way}-${item}`, set, put, {
+        check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
+        props: {
+          placeholder: number(now),
+          title: out ? "How much goes out. Leave it empty to send out what the others need, or what is left." : "How much comes in. Leave it empty to take what is needed.",
         },
-        {
-          check: (v) => (v > 0 || Number.isNaN(v) ? undefined : "This must be more than 0."),
-          props: {
-            placeholder: number(now),
-            title: out ? "How much goes out. Leave it empty to send out what the others need, or what is left." : "How much comes in. Leave it empty to take what is needed.",
-          },
-        },
-      );
+      });
     const ends = outpostEnds(o, item, out);
     const key: Key = `${way} ${item}`,
       bad = unmetAt(o.id, key);
-    fields.append(field(itemName(item), signed(withUnit(input, unit(item).trim()), o, key), true), ends);
+    fields.append(field(itemName(item), signed(withUnit(input, unit(item).trim()), o, key, now, put), true), ends);
     if (set === undefined) continue;
     const low = result.tight.find((g) => g.outpost === o.id && g.item === item && g.out === out);
     if (low) showError(input, heldRate(low));
@@ -4324,7 +4330,15 @@ function timeField(p: Place): Node {
         );
       },
     }),
-    fields = el("div", { className: "together" }, field("Time to complete", signed(withUnit(input, "h"), p, "minutes"), true)),
+    fields = el(
+      "div",
+      { className: "together" },
+      field(
+        "Time to complete",
+        signed(withUnit(input, "h"), p, "minutes", now, (v) => (p.minutes = v)),
+        true,
+      ),
+    ),
     held = heldTime(p);
   if (held) showError(input, held);
   return fields;
@@ -4368,19 +4382,14 @@ function sinkInputs(p: Place, items: string[]): Node[] {
       now = hand ? handed(p.id, item) : sunk(p.id, item),
       set = p.asks?.[item],
       sign = signOf(p, `asks ${item}`),
-      input = numberInput(
-        `ask-${item}`,
-        set,
-        (v) => {
-          const { [item]: _, ...rest } = p.asks ?? {};
-          p.asks = v ? { ...rest, [item]: v } : rest;
-        },
-        {
-          check: (v) =>
-            !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v < (p.fills?.[item] ?? 0) ? `${rateText(item, p.fills![item])} of it is to fill.` : undefined,
-          props: { placeholder: number(now), title: "How much it asks for. Leave it empty to take only what the others leave over." },
-        },
-      );
+      put = (v?: number) => {
+        const { [item]: _, ...rest } = p.asks ?? {};
+        p.asks = v ? { ...rest, [item]: v } : rest;
+      },
+      input = numberInput(`ask-${item}`, set, put, {
+        check: (v) => (!(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v < (p.fills?.[item] ?? 0) ? `${rateText(item, p.fills![item])} of it is to fill.` : undefined),
+        props: { placeholder: number(now), title: "How much it asks for. Leave it empty to take only what the others leave over." },
+      });
     const links = plan.links.filter((l) => l.to === p.id && l.item === item),
       // The field of the points has them already.
       single = items.length === 1,
@@ -4394,7 +4403,7 @@ function sinkInputs(p: Place, items: string[]): Node[] {
       });
     if (!links.length) for (const show of inputJoints(p, item)) ends.push({ show, rate: rateText(item, 0), points: undefined });
     fields.append(
-      field(itemName(item), signed(withUnit(input, unit(item).trim()), p, `asks ${item}`), true),
+      field(itemName(item), signed(withUnit(input, unit(item).trim()), p, `asks ${item}`, now, put), true),
       ...(set !== undefined && !hand && sign !== "=" && !isMet(now, set, sign) && (sign === "<" || now > set) ? [staysNote(item, now, sign)] : []),
       ...(hand ? [el("p", { className: "soft" }, "Nothing brings it here, so put it in by hand.")] : []),
       endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)]), ...(isElevator(p.source) ? [neededRow(p, item)] : [])),
@@ -4416,24 +4425,19 @@ const staysNote = (item: string, now: number, sign: Sign) =>
 function addFill(fields: Element, p: Place, item: string) {
   const now = Math.max(0, sunk(p.id, item) - sentFrom(p.id, item)),
     set = p.fills?.[item],
-    input = numberInput(
-      `fill-${item}`,
-      set,
-      (v) => {
-        const { [item]: _, ...rest } = p.fills ?? {};
-        p.fills = v ? { ...rest, [item]: v } : rest;
+    put = (v?: number) => {
+      const { [item]: _, ...rest } = p.fills ?? {};
+      p.fills = v ? { ...rest, [item]: v } : rest;
+    },
+    input = numberInput(`fill-${item}`, set, put, {
+      check: (v) => (!(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v > (p.asks?.[item] ?? Infinity) ? `Only ${rateText(item, p.asks![item])} comes in.` : undefined),
+      props: {
+        placeholder: number(now),
+        title: "How much stays here to fill it, on top of what goes on. The rates that you set after it come first. Leave it empty to keep only what is left over.",
       },
-      {
-        check: (v) =>
-          !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v > (p.asks?.[item] ?? Infinity) ? `Only ${rateText(item, p.asks![item])} comes in.` : undefined,
-        props: {
-          placeholder: number(now),
-          title: "How much stays here to fill it, on top of what goes on. The rates that you set after it come first. Leave it empty to keep only what is left over.",
-        },
-      },
-    );
+    });
   const sign = signOf(p, `fills ${item}`);
-  fields.append(field("Fill", signed(withUnit(input, unit(item).trim()), p, `fills ${item}`), true));
+  fields.append(field("Fill", signed(withUnit(input, unit(item).trim()), p, `fills ${item}`, now, put), true));
   if (set !== undefined && !isMet(now, set, sign) && sign !== "=" && (sign === "<" || now > set)) fields.append(staysNote(item, now, sign));
   if (set !== undefined && sign !== "<" && now < set * 0.9995) showError(input, `Only ${rateText(item, now)} is left after what goes on.`);
 }
@@ -4444,7 +4448,15 @@ function pointsField(p: Place): Node {
       props: { placeholder: number(pointsAt(p.id)), title: "How many points it asks for. The items without a rate bring them, all with the same rate." },
     }),
     held = heldPoints(p),
-    fields = el("div", { className: "fields" }, field("Points", signed(withUnit(input, "points/min"), p, "points"), true));
+    fields = el(
+      "div",
+      { className: "fields" },
+      field(
+        "Points",
+        signed(withUnit(input, "points/min"), p, "points", pointsAt(p.id), (v) => (p.points = v)),
+        true,
+      ),
+    );
   if (held) showError(input, held);
   return fields;
 }
@@ -4941,6 +4953,7 @@ function placeDetails(p: Place): Node[] {
               (v) => {
                 // An empty field of another item changes nothing.
                 if (!v && i !== item) return;
+                if (i !== item) setSign(p, "goal");
                 // At the end of a line, no other blueprint says how much is needed (giveWork takes this away in the middle of one).
                 p.goal = v ? { item: i, rate: v } : { item: i, rate: rateOf(s, i), auto: true, most: true };
               },
@@ -4957,8 +4970,7 @@ function placeDetails(p: Place): Node[] {
           [p],
           "goal",
           signAs(i),
-          // There is one number for all outputs, and its own field has its sign.
-          !!set && i !== item,
+          taking(rateNow(i), (v) => (p.goal = { item: i, rate: v })),
         ),
         true,
       ),
@@ -4976,6 +4988,8 @@ function placeDetails(p: Place): Node[] {
         ),
         p,
         "limit",
+        copies,
+        (v) => (p.limit = v),
       ),
     ),
     top = topSpeed(s, maxBelt(plan)),
@@ -4996,6 +5010,8 @@ function placeDetails(p: Place): Node[] {
         ),
         p,
         "clock",
+        speedOf(p),
+        (v) => (p.clock = v),
       ),
     );
   const making = el(

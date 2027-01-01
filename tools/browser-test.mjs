@@ -1973,10 +1973,11 @@ await Promise.all([
       card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
       open = (name) => card(name).locator(".name").click({ button: "right" }),
       sign = (id) => page.locator(`.unit:has(#${id}) .sign select`),
+      shown = (id) => page.locator(`.unit:has(#${id}) .sign span`).innerText(),
       foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " ");
     await placed(page);
     await open("Copper Ore Mine");
-    check("signs: an empty field has the one that its number would have", (await sign("goal").inputValue()) === "=" && (await sign("limit").inputValue()) === "=");
+    check("signs: an empty field has the one that its number would have", (await shown("goal")) === "=" && (await shown("limit")) === "=");
     check("signs: a clock speed is at most", (await sign("clock").inputValue()) === "<" && (await foot("Storage Container")).startsWith("Nothing"));
     await sign("clock").selectOption("=");
     check(
@@ -2006,18 +2007,34 @@ await Promise.all([
       `signs: a key changes it: ${JSON.stringify(now)}`,
       now.asks.Desc_OreCopper === 90 && now.signs["asks Desc_OreCopper"] === "=" && (await page.inputValue("#ask-Desc_OreCopper")) === "90",
     );
-    // The sign stays for the next number, and does nothing until then. It can also come before the number.
+    // The sign goes with its number.
     const mine = async () => (await saved()).places.find((p) => p.id === "mine");
     await open("Copper Ore Mine");
     await page.fill("#clock", "");
     await page.press("#clock", "Enter");
     await placed(page);
-    check("signs: an empty field keeps its sign", (await mine()).clock === undefined && (await sign("clock").inputValue()) === "=" && !/=/.test(await foot("Copper Ore Mine")));
-    await sign("goal").selectOption(">");
-    await page.fill("#goal", "45");
+    check("signs: a removed number has none", !(await mine()).signs && (await shown("clock")) === "≤");
+    // In an empty field, a sign sets the number that the field shows, also if it is the sign that is there.
+    for (const [id, to, number] of [
+      ["clock", "=", "100"],
+      ["goal", "=", "120"],
+    ]) {
+      await sign(id).selectOption(to);
+      await placed(page);
+      check(`signs: ${to} in an empty field sets its number: ${await page.inputValue("#" + id)}`, (await page.inputValue("#" + id)) === number && (await shown(id)) === to);
+    }
+    check("signs: then it is a constraint", (await mine()).clock === 1 && (await mine()).goal.rate === 120 && (await mine()).signs.goal === "=");
+    // A sign and then a number: the number replaces the one that the sign set.
+    await page.fill("#goal", "");
     await page.press("#goal", "Enter");
     await placed(page);
-    check(`signs: a sign before its number: ${JSON.stringify(await mine())}`, (await mine()).signs.goal === ">" && (await mine()).goal.rate === 45);
+    await page.focus("#goal");
+    await page.keyboard.press(">");
+    await placed(page);
+    await page.keyboard.type("45");
+    await page.keyboard.press("Enter");
+    await placed(page);
+    check(`signs: a key and then a number: ${JSON.stringify(await mine())}`, (await mine()).signs.goal === ">" && (await mine()).goal.rate === 45);
   }),
   // Only Reflow and Arrange put things in order. Nobody moved anything here, and still all of it stays.
   visit("stays", "", {}, async (page) => {

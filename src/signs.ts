@@ -25,10 +25,8 @@ function isSet(q: Partial<Place> & Partial<Outpost>, key: Key): boolean {
   if (name === "in" || name === "out") return q.rates?.[name]?.[item] !== undefined;
   return q[name as "limit"] !== undefined;
 }
-/** The sign that the person chose for a field, also if it has no number yet. */
-export const chosenSign = ({ signs }: Signed, key: Key): Sign | undefined => signs?.[key];
-/** The sign that the person chose for a number. Without the number, a sign does nothing. */
-export const ownSign = (q: Signed, key: Key): Sign | undefined => (isSet(q, key) ? chosenSign(q, key) : undefined);
+/** The sign that the person chose for a number. */
+export const ownSign = (q: Signed, key: Key): Sign | undefined => (isSet(q, key) ? q.signs?.[key] : undefined);
 export const signOf = (q: Signed, key: Exclude<Key, "goal" | `${"in" | "out"} ${string}`>): Sign => ownSign(q, key) ?? USUAL[key.split(" ")[0]];
 /** Choose a sign, or forget it. */
 export function setSign(q: Signed, key: Key, sign?: Sign) {
@@ -38,10 +36,7 @@ export function setSign(q: Signed, key: Key, sign?: Sign) {
   if (Object.keys(rest).length) q.signs = rest;
   else delete q.signs;
 }
-/** Forget the signs for items that the place or the outpost does not have any more. The others stay for the next number. */
-export function dropSigns(q: Place | Outpost, has: (item: string) => boolean) {
-  for (const key of Object.keys(q.signs ?? {}) as Key[]) {
-    const item = key.split(/ (.*)/)[1];
-    if (item && !isSet(q, key) && !has(item)) setSign(q, key);
-  }
+/** Forget the signs of the numbers that are not there any more. */
+export function dropSigns(q: Place | Outpost) {
+  for (const key of Object.keys(q.signs ?? {}) as Key[]) if (!isSet(q, key)) setSign(q, key);
 }
