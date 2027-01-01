@@ -77,15 +77,14 @@ for (const [what, a, gets, is] of [
 }
 // The output and the clock speed of a mine that can make 120.
 for (const [what, m, on, standby] of [
-  // A machine goes no faster because the next one is on standby. Only a number of exactly or at least makes it do more than the smelter needs.
-  ["a clock of at most 100%", { limit: 1, clock: 1 }, [30, 0], [0, 30]],
+  ["a clock of at most 100%", { limit: 1, clock: 1 }, [30, 0], [0, 120]],
   ["a clock of exactly 100%", { limit: 1, clock: 1, ...signs({ clock: "=" }) }, [30, 90], [0, 120]],
   ["a clock of exactly 250%", { limit: 1, clock: 2.5, ...signs({ clock: "=" }) }, [30, 270], [0, 300]],
   ["a clock of exactly 50% without a count", { clock: 0.5, ...signs({ clock: "=" }) }, [30, 30], [0, 60]],
   ["a clock of at least 50%", { limit: 1, clock: 0.5, ...signs({ clock: ">" }) }, [30, 30], [0, 60]],
   ["an output of at least 60", output(60, ">"), [30, 30], [0, 60]],
   ["an output of exactly 60", output(60, "="), [30, 30], [0, 60]],
-  ["an output of at most 60", output(60, "<"), [30, 0], [0, 30]],
+  ["an output of at most 60", output(60, "<"), [30, 0], [0, 60]],
   ["an output without a sign", output(60), [30, 30], [0, 60]],
 ]) {
   const [a, b] = [mine(m), mine(m, off)];

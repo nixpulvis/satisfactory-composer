@@ -346,15 +346,13 @@ function withoutPassers(plan: Plan, sources: Sources): { plan: Plan; sources: So
     });
   return { plan: { ...plan, places }, sources: new Map([...sources, ...[...off].map(makes)]) };
 }
-/** An end that makes as much as the plan lets it: the person set no output for it, or one of at most. */
-const isFreeEnd = (p: Place) => !!p.output && (p.output.auto || ownSign(p, "output") === "<");
 /**
  * The most that each end without a number makes while something is locked: what it makes in the plan without any lock. A lock says what machines can do
  * at most, and that is no reason for others to ask for more. Without this, the ends would take all that the locked machines can do.
  */
 function mostAtEnds(plan: Plan, sources: Sources): Map<string, number> {
   if (!plan.places.some((p) => p.lock)) return new Map();
-  const ends = plan.places.filter(isFreeEnd);
+  const ends = plan.places.filter((p) => p.output && (p.output.auto || ownSign(p, "output") === "<"));
   if (!ends.length) return new Map();
   const copy = copied(plan),
     free = { ...copy, places: copy.places.map(ownOf) };
@@ -362,24 +360,10 @@ function mostAtEnds(plan: Plan, sources: Sources): Map<string, number> {
   const { runs } = work(free, sources);
   return new Map(ends.map((p) => [p.id, runs[p.id] ?? 0]));
 }
-/**
- * The most that an end without a number makes which also feeds something that a standby stops: what it makes while all is on. As in the game, a
- * machine goes no faster because the next one stops. Without this it would grow as each end does, and take from the others.
- */
-function mostBeforeStandby(plan: Plan, sources: Sources, stopped: Set<string>): Map<string, number> {
-  const ends = plan.places.filter((p) => isFreeEnd(p) && !stopped.has(p.id) && plan.links.some((l) => l.from === p.id && stopped.has(l.to)));
-  if (!ends.length) return new Map();
-  const copy = copied(plan),
-    on = { ...copy, places: copy.places.map(({ standby: _, ...p }) => p), ...(copy.outposts && { outposts: copy.outposts.map(({ standby: _, ...o }) => o) }) };
-  giveWork(on, sources);
-  const { runs } = work(on, sources);
-  return new Map(ends.map((p) => [p.id, runs[p.id] ?? 0]));
-}
 export function work(whole: Plan, all: Sources): Result {
   const { plan, sources } = withoutPassers(whole, all),
     stopped = stoppedIn(plan),
-    built = mostAtEnds(whole, all),
-    enough = new Map([...built, ...[...mostBeforeStandby(whole, all, stopped)].map(([id, run]) => [id, Math.min(run, built.get(id) ?? Infinity)] as const)]),
+    enough = mostAtEnds(whole, all),
     real = withBroughtIn(withoutWaiting(withoutStopped(plan, stopped))),
     /** What a place sends only to those that do not run, as "place item". */
     blocked = new Set(
