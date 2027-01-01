@@ -800,6 +800,208 @@ await Promise.all([
     await set("#rate-in-Desc_OreIron", "");
     check("outputs: and no more without it", !(await page.locator("#chosen .error").count()));
   }),
+  visit("inputs", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card, shut, pull, drop } = toolsOf(page),
+      FRAME = "Desc_ModularFrame",
+      outposts = page.locator(".card.outpost"),
+      gate = page.locator(".card.gate", { has: page.locator(".name", { hasText: /^Input$/ }) }),
+      output = page.locator(".card.gate", { has: page.locator(".name", { hasText: /^Output$/ }) }),
+      box = card("Storage Container"),
+      dot = (c, side, item) => c.locator(`.end.${side}`, { hasText: item }).locator(".dot"),
+      enter = (c) => c.getByRole("button", { name: "Open" }).click(),
+      leave = () => page.locator("#way button").first().click(),
+      gets = async () => (await saved()).places.map((p) => Object.keys(p.gets ?? {}).join()).filter(Boolean),
+      lines = () => page.locator("#graph .wire").count(),
+      spaced = async () => {
+        await page.click("#tidy");
+        await drawn(page, 100);
+      };
+    // An outpost with a container and a depot.
+    for (const name of ["Storage Container", "Dimensional Depot"]) {
+      await add(name);
+      await shut();
+    }
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("g");
+    await page.keyboard.press("Enter");
+    await shut();
+    await enter(outposts);
+    await spaced();
+    check("inputs: an open outpost always has an input", /Drag an input here/.test(await gate.innerText()) && /Drag an output here/.test(await output.innerText()));
+    await drop(dot(box, "out", "Any item"), card("Dimensional Depot"));
+    await drop(dot(box, "in", "Any item"), gate);
+    check(`inputs: a drag to it makes an input for any item: ${await gets()}`, (await gets()).join() === "any 1" && /Any item\s+Storage Container/.test(await gate.innerText()));
+    check("inputs: both lines show", (await lines()) === 2);
+    await leave();
+    check("inputs: the outpost has it", /Any item\s+Storage Container/.test(await outposts.innerText()));
+    // Something outside gives it an item.
+    await add("Modular Frame Assembler");
+    await shut();
+    await spaced();
+    const frames = card("Modular Frame Assembler");
+    await drop(dot(frames, "out", "Modular Frame"), outposts);
+    let plan = await saved();
+    check(
+      `inputs: an item from outside goes all the way: ${plan.links.map((l) => l.item)}`,
+      plan.links.length === 2 && plan.links.every((l) => l.item === FRAME) && (await gets()).join() === FRAME && !/Any item/.test(await outposts.innerText()),
+    );
+    // A copy keeps the way, but not the item.
+    await outposts.locator(".name").click();
+    await copyHere(page);
+    await shut();
+    const copy = page.locator(".card.outpost", { hasText: "copy" });
+    await spaced();
+    plan = await saved();
+    check(
+      `inputs: a copy has an input for any item: ${await copy.innerText()}`,
+      plan.links.length === 2 &&
+        /Any item\s+Storage Container/.test(await copy.innerText()) &&
+        !/Modular Frame/.test(await copy.innerText()) &&
+        !(await copy.evaluate((c) => c.classList.contains("warned"))),
+    );
+    await enter(copy);
+    check("inputs: and its lines inside", (await lines()) === 2 && !/Modular Frame/.test(await page.locator("#graph").innerText()));
+    await leave();
+    await add("Rotor Assembler");
+    await shut();
+    await spaced();
+    await drop(dot(copy, "in", "Any item"), card("Rotor Assembler"));
+    plan = await saved();
+    check(`inputs: another item comes to the copy: ${plan.links.map((l) => l.item)}`, plan.links.filter((l) => l.item === "Desc_Rotor").length === 2);
+    await page.click("#undo");
+    // An item that nothing takes yet makes a new input.
+    const plates = card("Rotor Assembler");
+    await drop(dot(plates, "out", "Rotor"), copy);
+    await page.click("#undo");
+    const original = page.locator(".card.outpost").filter({ hasNotText: "copy" });
+    await drop(dot(plates, "out", "Rotor"), original);
+    plan = await saved();
+    check("inputs: a drag onto the outpost makes a new input", plan.places.some((p) => p.brings?.Desc_Rotor) && /Rotor/.test(await original.innerText()));
+    await enter(original);
+    check("inputs: it shows inside, and goes nowhere yet", /Rotor/.test(await gate.innerText()) && (await lines()) === 2);
+    await drop(dot(gate, "out", "Rotor"), card("Dimensional Depot"));
+    plan = await saved();
+    check("inputs: from there it goes to what takes it", !plan.places.some((p) => p.brings) && plan.links.filter((l) => l.item === "Desc_Rotor").length === 1);
+    // A right click on the line takes it away.
+    await page.click("#undo");
+    await leave();
+    const cut = await page.evaluate(() => [...document.querySelectorAll("#graph .hit")].find((h) => /Desc_Rotor/.test(h.dataset.wire))?.dataset.wire);
+    check("inputs: the line outside is there", !!cut);
+    await page.locator(`#graph .hit[data-wire="${cut}"]`).dispatchEvent("pointerdown", { button: 2, pointerId: 1, isPrimary: true });
+    await page.evaluate(() => dispatchEvent(new PointerEvent("pointerup", { button: 2, pointerId: 1, isPrimary: true })));
+    check("inputs: a right click takes it away", !(await saved()).places.some((p) => p.brings) && !/Rotor/.test(await original.innerText()));
+    // In an outpost with nothing in it.
+    await add("Outpost");
+    await shut();
+    await spaced();
+    const empty = page.locator(".card.outpost", { hasText: "Empty" });
+    await drop(dot(plates, "out", "Rotor"), empty);
+    await enter(empty);
+    await drawn(page, 100);
+    check("inputs: an empty outpost has what comes in", /Rotor/.test(await gate.innerText()) && /Drag an output/.test(await output.innerText()));
+    const at = await gate.boundingBox();
+    await pull(dot(gate, "out", "Rotor"), at.x + at.width + 60, at.y + 30);
+    await page.keyboard.type("Storage Container");
+    await page.locator(".choices button").first().click();
+    await shut();
+    plan = await saved();
+    check("inputs: a new container takes it", plan.links.some((l) => l.item === "Desc_Rotor") && /Rotor/.test(await box.innerText()));
+  }),
+  visit("more inputs", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, card, shut, pull, drop } = toolsOf(page),
+      INGOT = "Desc_IronIngot",
+      // The Input has the name of the container too.
+      box = page.locator(".card.sink", { hasText: "Storage Container" }),
+      outposts = page.locator(".card.outpost"),
+      gate = page.locator(".card.gate", { has: page.locator(".name", { hasText: /^Input$/ }) }),
+      dot = (c, side, item) => c.locator(`.end.${side}`, { hasText: item }).locator(".dot"),
+      enter = (c) => c.getByRole("button", { name: "Open" }).click(),
+      gets = async () => (await saved()).places.map((p) => Object.keys(p.gets ?? {}).join("+")).join(),
+      undo = () => page.click("#undo"),
+      choose = async (name) => {
+        await page.keyboard.type(name);
+        await page.locator(".choices button").first().click();
+        await shut();
+      },
+      spaced = async () => {
+        await page.click("#tidy");
+        await drawn(page, 100);
+      },
+      group = async () => {
+        await page.keyboard.press("ControlOrMeta+a");
+        await page.keyboard.press("g");
+        await page.keyboard.press("Enter");
+        await shut();
+      };
+    for (const name of ["Storage Container", "Iron Plate Constructor x4"]) {
+      await add(name);
+      await shut();
+    }
+    await group();
+    await enter(outposts);
+    await spaced();
+    const plates = card("Iron Plate Constructor x4");
+    // The list has the input too, for who does not drag.
+    await dot(box, "in", "Any item").click();
+    await page.locator(".choices button", { hasText: /^Input/ }).click();
+    check("more inputs: from the list", (await gets()) === "any 1,");
+    // As with the sinks, a second drag to the same row changes nothing. On the name of the card, it takes the line away.
+    await drop(dot(box, "in", "Any item"), gate.locator(".end"));
+    check("more inputs: a second drag changes nothing", (await gets()) === "any 1,");
+    await drop(dot(gate, "out", "Any item"), box);
+    check("more inputs: joined again, it goes away", (await gets()) === ",");
+    await undo();
+    await drop(dot(plates, "in", "Iron Ingot"), gate);
+    check(`more inputs: a machine gets its item from there: ${await gets()}`, (await gets()) === `any 1,${INGOT}` && /Iron Ingot/.test(await gate.innerText()));
+    await plates.locator(".name").click({ button: "right" });
+    check("more inputs: the details say so", /Input of Outpost 1/.test(await page.locator("#chosen").innerText()));
+    await shut();
+    await undo();
+    await drop(dot(gate, "out", "Any item"), dot(plates, "in", "Iron Ingot"));
+    check(`more inputs: a machine gives the input its item: ${await gets()}`, (await gets()) === `${INGOT},${INGOT}`);
+    await undo();
+    // A new container at the input.
+    const at = await gate.boundingBox();
+    await pull(dot(gate, "out", "Any item"), at.x + 40, at.y + at.height + 120);
+    await choose("Dimensional Depot");
+    check(`more inputs: a new depot gets it too: ${await gets()}`, (await gets()) === "any 1,,any 1");
+    await undo();
+    await gate.locator(".name").click({ button: "right" });
+    check("more inputs: the details of the outpost have it", /Any item/.test(await page.locator("#chosen").innerText()));
+    await shut();
+    // From the input of an outpost to that of the one around it.
+    await page.locator("#way button").first().click();
+    await outposts.locator(".name").click({ button: "right" });
+    await page.selectOption("#where", "new");
+    await shut();
+    await enter(outposts);
+    await spaced();
+    await drop(dot(outposts, "in", "Any item"), gate);
+    const plan = await saved();
+    check(
+      "more inputs: it comes into both outposts",
+      plan.places[0].gets["any 1"] === plan.outposts.find((o) => !o.in).id && (await page.locator("#graph .wire").count()) === 1 && /Any item/.test(await gate.innerText()),
+    );
+    await page.locator("#way button").first().click();
+    // Outside, the list has all that can go there.
+    await dot(outposts, "in", "Any item").click();
+    await choose("Storage Container");
+    check("more inputs: an empty container outside brings all", (await saved()).belts?.length === 1 && (await page.locator("#graph .wire").count()) === 1);
+    await undo();
+    await dot(outposts, "in", "Any item").click();
+    await choose("Rotor Assembler");
+    check(`more inputs: a blueprint from the list: ${await gets()}`, (await gets()) === "Desc_Rotor,," && (await saved()).links.length === 1);
+    await undo();
+    // What the storage does not take.
+    await add("Crude Oil Well");
+    await shut();
+    await spaced();
+    await drop(dot(card("Crude Oil Well"), "out", "Crude Oil"), dot(outposts, "in", "Any item"));
+    check("more inputs: no fluid goes to a container", /takes no fluids/.test(await page.locator("#error").innerText()) && !(await saved()).links.length);
+    await page.reload();
+    await page.locator(".card.outpost").waitFor();
+    check("more inputs: the inputs stay after a reload", (await gets()) === "any 1,,");
+  }),
   visit("mines", "", {}, async (page) => {
     const { text, total, shut, add, clear, more, saved, card, sums } = toolsOf(page);
     // Mines and resource lines: the example has both. A mine changes with its node, and a connection can go on the ground.

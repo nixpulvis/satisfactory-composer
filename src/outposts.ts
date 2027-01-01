@@ -1,8 +1,9 @@
 // Outposts: a part of the factory with a name, such as a mine or a steel works. An outpost is like a folder: it holds blueprints and
 // other outposts. The connections always join two blueprints, thus an outpost changes no number.
-import { PRIORITY, SMART, isSink, takesParts } from "./sinks.ts";
+import { isElevator } from "./elevator.ts";
+import { PRIORITY, SINK, SMART, isAny, isSink, takesParts } from "./sinks.ts";
 import { outputFor, portOf } from "./smart.ts";
-import type { Belt, Joint, Outpost, Place, Plan, Result, Sources } from "./plan";
+import { newId, type Belt, type Joint, type Outpost, type Place, type Plan, type Result, type Sources } from "./plan.ts";
 
 /** The outpost that is open. Without one, it is the whole factory. */
 export type Level = string | undefined;
@@ -47,11 +48,14 @@ export function mendOutposts(plan: Plan) {
     }
   }
   for (const p of plan.places)
-    if (p.sends)
-      setSends(
-        p,
-        outermost(levelsOf(plan, p), () => true),
-      );
+    for (const way of WAYS)
+      if (p[way])
+        setWay(
+          p,
+          way,
+          outermost(levelsOf(plan, p, way), () => true),
+        );
+  tidyInputs(plan);
 }
 /** What stands for a blueprint or an outpost at a level: itself, the outpost that has it, or nothing if it is not in there. */
 export function shownAs(plan: Plan, id: string, level: Level): string | undefined {
@@ -100,12 +104,19 @@ function fromOklch(light: number, chroma: number, hue: number) {
   return "#" + rgb.map((v) => Math.min(1, Math.max(0, v))).map((v) => Math.round(255 * (v > 0.0031308 ? 1.055 * v ** (1 / 2.4) - 0.055 : 12.92 * v)).toString(16).padStart(2, "0")).join(""); // prettier-ignore
 }
 
-/** The outposts that an item of a place goes out of, because the person sent it to their output. The outer one is the first. */
-export function outOf(plan: Plan, p: Place, item: string): Outpost[] {
-  const path = p.sends?.[item] ? pathTo(plan, p.in) : [],
-    first = path.findIndex((o) => o.id === p.sends![item]);
+/** What the person sent to the output of an outpost, and what the person gets from its input. Both work the same way. */
+const WAYS = ["sends", "gets"] as const;
+type Way = (typeof WAYS)[number];
+/** The outposts that an item goes through that way. The outer one is the first. */
+function through(plan: Plan, p: Place, way: Way, item: string): Outpost[] {
+  const path = p[way]?.[item] ? pathTo(plan, p.in) : [],
+    first = path.findIndex((o) => o.id === p[way]![item]);
   return first < 0 ? [] : path.slice(first);
 }
+/** The outposts that an item comes into on its way to a place, because the person took it from their input. The outer one is the first. */
+export const intoOf = (plan: Plan, p: Place, item: string) => through(plan, p, "gets", item);
+/** The outposts that an item of a place goes out of, because the person sent it to their output. The outer one is the first. */
+export const outOf = (plan: Plan, p: Place, item: string) => through(plan, p, "sends", item);
 /** If an item goes out of an outpost, and nothing is connected to it there. Then all that is left of it goes that way. */
 export function isOpen(plan: Plan, p: Place, item: string) {
   const [outer] = outOf(plan, p, item);
@@ -119,16 +130,82 @@ export function sendOut(plan: Plan, p: Place, item: string, level: string) {
 export function keepIn(plan: Plan, p: Place, item: string, level: string) {
   const levels = outOf(plan, p, item),
     at = levels.findIndex((o) => o.id === level);
-  if (at >= 0) setSends(p, { ...p.sends, [item]: levels[at + 1]?.id });
+  if (at >= 0) setWay(p, "sends", { ...p.sends, [item]: levels[at + 1]?.id });
 }
-function setSends(p: Place, sends: Record<string, string | undefined>) {
-  const some = Object.entries(sends).filter(([, to]) => to);
-  if (some.length) p.sends = Object.fromEntries(some) as Record<string, string>;
-  else delete p.sends;
+/** Get an item from the input of an outpost. It comes into all outposts between the two. */
+export function takeIn(plan: Plan, p: Place, item: string, level: string) {
+  if (!intoOf(plan, p, item).some((o) => o.id === level)) p.gets = { ...p.gets, [item]: level };
 }
-/** For each item that goes out of outposts, the outermost one of those that has says yes to. */
+/** The item does not come from the input of this outpost any more, but still from those of the outposts in it. */
+export function leaveOut(plan: Plan, p: Place, item: string, level: string) {
+  const levels = intoOf(plan, p, item),
+    at = levels.findIndex((o) => o.id === level);
+  if (at >= 0) setWay(p, "gets", { ...p.gets, [item]: levels[at + 1]?.id });
+}
+/** The inputs of an outpost that are for no item yet, each with the places that it goes to. */
+export function anyInputs(plan: Plan, level: Level): Map<string, Place[]> {
+  const all = new Map<string, Place[]>();
+  for (const p of plan.places)
+    for (const key of Object.keys(p.gets ?? {})) if (isAny(key) && intoOf(plan, p, key).some((o) => o.id === level)) all.set(key, [...(all.get(key) ?? []), p]);
+  return all;
+}
+/** A name for one more input that is for no item yet. */
+export function newAny(places: Place[], taken: string[] = []): string {
+  let n = 1;
+  while (taken.includes(`any ${n}`) || places.some((p) => p.gets?.[`any ${n}`])) n++;
+  return `any ${n}`;
+}
+/** An input that was for no item yet gets one, or comes together with another input. */
+export function nameInput(p: Place, key: string, item: string) {
+  const { [key]: level, ...rest } = p.gets ?? {};
+  if (level) setWay(p, "gets", { [item]: level, ...rest });
+}
+/** Send an item to an outpost where nothing takes it yet. */
+export function bringTo(p: Place, item: string, outpost: string) {
+  const now = p.brings?.[item] ?? [];
+  if (!now.includes(outpost)) p.brings = { ...p.brings, [item]: [...now, outpost] };
+}
+function setBrings(p: Place, keep: (item: string, outpost: string) => boolean) {
+  const some = Object.entries(p.brings ?? {}).flatMap(([item, ids]) => {
+    const left = ids.filter((id) => keep(item, id));
+    return left.length ? [[item, left] as const] : [];
+  });
+  if (some.length) p.brings = Object.fromEntries(some);
+  else delete p.brings;
+}
+/** Take away what a place sends to an outpost where nothing takes it yet. to is the card of that outpost at a level, or the output there. */
+export const takeBack = (plan: Plan, p: Place, item: string, level: Level, to: string) => setBrings(p, (i, id) => i !== item || (shownAs(plan, id, level) ?? GATE.out) !== to);
+/** The places that send an item to this outpost where nothing takes it yet. */
+export const bringersTo = (plan: Plan, outpost: Level, item?: string) =>
+  plan.places.filter((p) => Object.entries(p.brings ?? {}).some(([i, ids]) => (!item || i === item) && ids.includes(outpost!)));
+/** Once something in an outpost takes what comes there, the connection says it all. What goes on to an outpost in it needs only that one. An input for any item gets the items that come on a belt. */
+export function tidyInputs(plan: Plan) {
+  for (const p of plan.places) {
+    if (p.brings)
+      setBrings(
+        p,
+        (item, id) =>
+          !!outpostOf(plan, id) &&
+          !p.brings![item].some((q) => q !== id && shownAs(plan, q, id)) &&
+          !shownAs(plan, p.id, id) &&
+          !plan.links.some((l) => l.from === p.id && l.item === item && shownAs(plan, l.to, id)),
+      );
+    for (const key of Object.keys(p.gets ?? {}).filter(isAny)) {
+      const level = p.gets![key],
+        belts = (plan.belts ?? []).filter((b) => b.to === p.id && !shownAs(plan, b.from, level)),
+        items = plan.links.filter((l) => l.to === p.id && belts.some((b) => b.from === l.from)).map((l) => l.item);
+      if (items.length) setWay(p, "gets", { ...Object.fromEntries(items.map((i) => [i, level])), ...p.gets, [key]: undefined });
+    }
+  }
+}
+function setWay(p: Place, way: Way, to: Record<string, string | undefined>) {
+  const some = Object.entries(to).filter(([, id]) => id);
+  if (some.length) p[way] = Object.fromEntries(some) as Record<string, string>;
+  else delete p[way];
+}
+/** For each item that goes through outposts, the outermost one of those that has says yes to. */
 const outermost = (levels: Record<string, string[]>, has: (id: string) => boolean) => Object.fromEntries(Object.entries(levels).map(([item, ids]) => [item, ids.find(has)]));
-const levelsOf = (plan: Plan, p: Place) => Object.fromEntries(Object.keys(p.sends ?? {}).map((item) => [item, outOf(plan, p, item).map((o) => o.id)]));
+const levelsOf = (plan: Plan, p: Place, way: Way) => Object.fromEntries(Object.keys(p[way] ?? {}).map((item) => [item, through(plan, p, way, item).map((o) => o.id)]));
 
 /** The items that go in and out of an outpost, or of some blueprints by their ids, and how many in a minute. */
 export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Level | Set<string>) {
@@ -172,6 +249,18 @@ export function tradeOf(plan: Plan, sources: Sources, result: Result, some: Leve
         );
     }
   }
+  // What an input is for shows before something comes, and so does what comes before something takes it.
+  for (const p of plan.places) {
+    const within = inside.has(p.id);
+    if (within && typeof some === "string")
+      for (const item of Object.keys(p.gets ?? {})) if (!isAny(item) && !all.in.has(item) && intoOf(plan, p, item).some((o) => o.id === some)) all.in.set(item, 0);
+    for (const [item, ids] of Object.entries(p.brings ?? {})) {
+      const rest = result.spare[p.id]?.[item] ?? 0,
+        isIn = (id: string) => typeof some === "string" && (id === some || !!shownAs(plan, id, some));
+      if (within && !all.out.has(item) && ids.some((id) => !isIn(id))) all.out.set(item, rest);
+      if (!within && ids.some(isIn)) all.in.set(item, (all.in.get(item) ?? 0) + rest);
+    }
+  }
   return all;
 }
 
@@ -181,8 +270,11 @@ export function endsFor(plan: Plan, sources: Sources, result: Result, id: string
   if (p) return [p];
   // A container is only an end if the person sends the item out of it.
   const sends = (q: Place) => !!q.sends?.[item] || plan.links.some((l) => l.from === q.id && l.item === item && !shownAs(plan, l.to, id)),
+    comes = (q: Place) => !!q.gets?.[item] || plan.links.some((l) => l.to === q.id && l.item === item && !shownAs(plan, l.from, id)),
     all = placesIn(plan, id).filter(
-      (q) => (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0 || (takesParts(q.source) && (out ? sends(q) : (result.needs[q.id]?.[item] ?? 0) > 0)),
+      (q) =>
+        (out ? 1 : -1) * (sources.get(q.source)!.piece.net[item] ?? 0) > 0 ||
+        (out ? takesParts(q.source) && sends(q) : isSink(sources.get(q.source)) && ((result.needs[q.id]?.[item] ?? 0) > 0 || comes(q))),
     ),
     free = all.filter((q) => (out && outOf(plan, q, item).some((o) => o.id === id)) || !plan.links.some((l) => l.item === item && (out ? l.from : l.to) === q.id)),
     rest = all.filter((q) => (result[out ? "spare" : "needs"][q.id]?.[item] ?? 0) > 0);
@@ -190,7 +282,7 @@ export function endsFor(plan: Plan, sources: Sources, result: Result, id: string
   // Then those that are connected outside already, and not those that only work for others in the outpost.
   const inside = new Set(placesIn(plan, id).map((q) => q.id)),
     joined = all.filter((q) => plan.links.some((l) => l.item === item && (out ? l.from === q.id && !inside.has(l.to) : l.to === q.id && !inside.has(l.from))));
-  return joined.length ? joined : all;
+  return joined.length || !out ? joined : all;
 }
 
 /** The ends of the connections that leave an outpost, as they show inside it. */
@@ -203,6 +295,10 @@ export interface Bundle {
   links: Joint[];
   /** The places that the person sent to the output here. They can have no connection outside yet. */
   sends: Place[];
+  /** The places that get the item from the input here. Nothing may come there yet, and then the item can still be any (isAny in sinks.ts). */
+  gets: Place[];
+  /** The places that send the item to an outpost where nothing takes it yet. */
+  brings: Place[];
   /** The output of a Smart Splitter where it starts. */
   port?: string;
   /** The input of a Priority Merger where it ends. */
@@ -215,7 +311,7 @@ export function bundlesAt(plan: Plan, level: Level): Bundle[] {
     smart = (id?: string) => is(SMART, id),
     at = (from: string, to: string, item: string, toPort?: string) => {
       const id = [from, to, item, ...(toPort ? [toPort] : [])].join(" ");
-      if (!all.has(id)) all.set(id, { id, from, to, item, links: [], sends: [], ...(toPort && { toPort }) });
+      if (!all.has(id)) all.set(id, { id, from, to, item, links: [], sends: [], gets: [], brings: [], ...(toPort && { toPort }) });
       return all.get(id)!;
     };
   for (const l of plan.links) {
@@ -233,6 +329,24 @@ export function bundlesAt(plan: Plan, level: Level): Bundle[] {
         one.sends.push(p);
         if (side) one.port ??= portOf(side);
       }
+  for (const p of plan.places) {
+    for (const item of Object.keys(p.gets ?? {})) {
+      if (!intoOf(plan, p, item).some((o) => o.id === level)) continue;
+      const to = shownAs(plan, p.id, level)!,
+        // With a connection, it is at the same input.
+        now = [...all.values()].find((b) => b.from === GATE.in && b.item === item && b.links.some((l) => l.to === p.id));
+      (now ?? at(GATE.in, to, item)).gets.push(p);
+    }
+    for (const [item, ids] of Object.entries(p.brings ?? {}))
+      for (const id of ids) {
+        const [a, b] = [shownAs(plan, p.id, level), shownAs(plan, id, level)];
+        if ((!a && !b) || a === b) continue;
+        const one = at(a ?? GATE.in, b ?? GATE.out, item),
+          side = smart(a) && outputFor(p, item);
+        if (!one.brings.includes(p)) one.brings.push(p);
+        if (side) one.port ??= portOf(side);
+      }
+  }
   return [...all.values()];
 }
 
@@ -258,7 +372,7 @@ export function addOutpost(plan: Plan, level: Level, node?: [number, number]): O
 /** Move blueprints and outposts to another level. An outpost can't go in itself. */
 export function moveInto(plan: Plan, ids: string[], level: Level) {
   const inside = new Set(pathTo(plan, level).map((o) => o.id)),
-    sent = plan.places.filter((p) => p.sends).map((p) => ({ p, levels: levelsOf(plan, p) }));
+    sent = WAYS.flatMap((way) => plan.places.filter((p) => p[way]).map((p) => ({ p, way, levels: levelsOf(plan, p, way) })));
   for (const id of ids) {
     const one = plan.places.find((p) => p.id === id) ?? outpostOf(plan, id);
     if (!one || inside.has(id) || one.in === level) continue;
@@ -266,11 +380,12 @@ export function moveInto(plan: Plan, ids: string[], level: Level) {
     else delete one.in;
     delete one.node;
   }
-  // What went to an output still goes out of the same outposts, if it is still in them.
-  for (const { p, levels } of sent) {
+  // What went to an output or came from an input still goes through the same outposts, if it is still in them.
+  for (const { p, way, levels } of sent) {
     const path = pathTo(plan, p.in).map((o) => o.id);
-    setSends(
+    setWay(
       p,
+      way,
       outermost(levels, (id) => path.includes(id)),
     );
   }
@@ -279,7 +394,11 @@ export function moveInto(plan: Plan, ids: string[], level: Level) {
 export function dissolve(plan: Plan, id: string) {
   const o = outpostOf(plan, id)!;
   moveInto(plan, [...plan.places, ...plan.outposts!].filter((q) => q.in === id).map((q) => q.id), o.in); // prettier-ignore
+  // What came to it where nothing takes it yet comes to the one around it.
+  for (const p of plan.places)
+    if (o.in && p.brings) p.brings = Object.fromEntries(Object.entries(p.brings).map(([item, ids]) => [item, [...new Set(ids.map((q) => (q === id ? o.in! : q)))]]));
   plan.outposts = plan.outposts!.filter((q) => q !== o);
+  tidyInputs(plan);
 }
 /** Blueprints and outposts that the person copied, with the connections between them. */
 export interface Clip {
@@ -295,19 +414,79 @@ export function copyOf(plan: Plan, ids: string[]): Clip {
     has = new Set(places.map((p) => p.id)),
     // What the person chose is in no outpost of the copy.
     out = <T extends Place | Outpost>(q: T): T => (ids.includes(q.id) ? { ...q, in: undefined } : q),
-    outposts = (plan.outposts ?? []).filter((o) => inside(o.id));
-  return {
+    outposts = (plan.outposts ?? []).filter((o) => inside(o.id)),
+    isCopied = (id: string) => outposts.some((o) => o.id === id);
+  const clip: Clip = {
     places: places.map((p) => {
       // Nobody built the copy yet.
       const c: Place = { ...out(p), built: undefined };
-      // An output of an outpost that is not in the copy stays behind.
-      if (p.sends) setSends(c, ids.includes(p.id) ? {} : outermost(levelsOf(plan, p), (id) => outposts.some((o) => o.id === id)));
+      // An output or an input of an outpost that is not in the copy stays behind.
+      for (const way of WAYS) if (p[way]) setWay(c, way, ids.includes(p.id) ? {} : outermost(levelsOf(plan, p, way), isCopied));
+      if (p.brings) setBrings(c, (_, id) => isCopied(id));
       return c;
     }),
     links: plan.links.filter((l) => has.has(l.from) && has.has(l.to)),
     ...(plan.belts && { belts: plan.belts.filter((l) => has.has(l.from) && has.has(l.to)) }),
     outposts: outposts.map(out),
   };
+  keepInputs(plan, clip);
+  return clip;
+}
+/**
+ * An outpost in a copy keeps its inputs, also if what comes there is not in the copy. Where it only goes to storage, a sink, or a merger or splitter on
+ * the way there, the input is for any item again. It keeps its item if a machine after it needs that, or if the person set something for it.
+ */
+function keepInputs(plan: Plan, clip: Clip) {
+  const placeOf = (id: string) => clip.places.find((p) => p.id === id),
+    linksTo = (id: string, item: string) => clip.links.filter((l) => l.to === id && l.item === item),
+    itemsOf = (id: string) => [...new Set(plan.links.filter((l) => l.to === id).map((l) => l.item))],
+    /** The places that an item goes to, if all of them can take any other one too. */
+    spread = (id: string, item: string, seen: string[]): string[] | undefined => {
+      if (seen.includes(id)) return seen;
+      const p = placeOf(id)!,
+        own = clip.links.filter((l) => l.from === id && l.item === item);
+      if (!(takesParts(p.source) || p.source === SINK) || isElevator(p.source)) return;
+      if (p.asks?.[item] || p.fills?.[item] || p.sends?.[item] || p.mix?.[item] || Object.values(p.rules ?? {}).includes(item)) return;
+      // One belt brings on all that comes. Only a Smart Splitter sorts.
+      if (p.source !== SMART && own.some((l) => !itemsOf(id).every((i) => plan.links.some((q) => q.from === id && q.to === l.to && q.item === i)))) return;
+      let all: string[] | undefined = [...seen, id];
+      for (const l of own) all = all && spread(l.to, item, all);
+      return all;
+    },
+    /** What comes into each outermost outpost of the copy, by the item, and where it goes. */
+    inputs = new Map<string, { item: string; level: string; to: Set<string> }>();
+  for (const l of plan.links) {
+    const p = placeOf(l.to),
+      outer = p && !placeOf(l.from) && pathTo(plan, plan.places.find((q) => q.id === l.to)!.in).find((o) => clip.outposts.some((q) => q.id === o.id));
+    if (!outer || !p.in) continue;
+    const key = `${outer.id} ${l.item}`;
+    if (!inputs.has(key)) inputs.set(key, { item: l.item, level: outer.id, to: new Set() });
+    inputs.get(key)!.to.add(l.to);
+  }
+  const loose: { item: string; reached: string[] }[] = [];
+  for (const { item, level, to } of inputs.values()) {
+    let reached: string[] | undefined = [];
+    for (const id of to) reached = reached && spread(id, item, reached);
+    // What something in the copy makes too has its item from there.
+    if (reached?.some((id) => linksTo(id, item).some((l) => !reached!.includes(l.from)))) reached = undefined;
+    // A rate of an outpost is for its item too.
+    if (clip.outposts.some((o) => o.rates?.in?.[item] !== undefined && [...to].some((id) => shownAs(plan, id, o.id)))) reached = undefined;
+    const name = reached ? newAny(clip.places) : item;
+    for (const id of to) {
+      const p = placeOf(id)!;
+      setWay(p, "gets", { ...p.gets, [item]: undefined, [name]: level });
+    }
+    if (reached) loose.push({ item, reached });
+  }
+  for (const { item, reached } of loose)
+    for (const l of clip.links.filter((l) => l.item === item && reached.includes(l.from))) {
+      clip.links = clip.links.filter((q) => q !== l);
+      const belts = (clip.belts ??= []),
+        sorts = placeOf(l.from)!.source === SMART;
+      if (belts.some((b) => b.from === l.from && b.to === l.to && (!sorts || b.fromPort === l.fromPort))) continue;
+      const toPort = placeOf(l.to)!.source === PRIORITY && l.toPort;
+      belts.push({ id: newId(belts), from: l.from, fromPort: l.fromPort, to: l.to, ...(toPort && { toPort }) });
+    }
 }
 /** Put a copy in a plan, on a level of it. All in it gets new names. This gives what is new on that level. */
 export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: string }[]) => string): (Place | Outpost)[] {
@@ -316,6 +495,12 @@ export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: 
     taken = new Set((plan.outposts ?? []).map((o) => o.name)),
     top: (Place | Outpost)[] = [];
   for (const o of outposts) names.set(o.id, addOutpost(plan, level).id);
+  /** An input that is for no item yet is another one than that of the original. */
+  const anys = new Map<string, string>(),
+    anyOf = (key: string) => {
+      if (!anys.has(key)) anys.set(key, newAny(plan.places, [...anys.values()]));
+      return anys.get(key)!;
+    };
   const where = (q: Place | Outpost) => (q.in && names.get(q.in)) || level;
   for (const o of outposts) {
     const c = outpostOf(plan, names.get(o.id))!;
@@ -328,7 +513,8 @@ export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: 
   }
   for (const p of places) {
     const c: Place = { ...p, id: newId(plan.places), in: where(p) };
-    if (p.sends) setSends(c, Object.fromEntries(Object.entries(p.sends).map(([item, to]) => [item, names.get(to)])));
+    for (const way of WAYS) if (p[way]) setWay(c, way, Object.fromEntries(Object.entries(p[way]).map(([item, to]) => [isAny(item) ? anyOf(item) : item, names.get(to)])));
+    if (p.brings) c.brings = Object.fromEntries(Object.entries(p.brings).map(([item, ids]) => [item, ids.flatMap((id) => names.get(id) ?? [])]));
     names.set(p.id, c.id);
     plan.places.push(c);
     if (!p.in) top.push(c);
@@ -348,5 +534,6 @@ export function paste(plan: Plan, clip: Clip, level: Level, newId: (used: { id: 
       renamed = (shares: Record<string, number>) => Object.entries(shares).flatMap(([l, v]): [string, number][] => (joints.has(l) ? [[joints.get(l)!, v]] : []));
     c.mix = Object.fromEntries(Object.entries(mix).map(([item, shares]) => [item, Object.fromEntries(renamed(shares))]));
   }
+  tidyInputs(plan);
   return top;
 }

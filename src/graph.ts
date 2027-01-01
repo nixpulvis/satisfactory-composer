@@ -58,9 +58,9 @@ export interface Card {
   missing?: boolean;
   /** What shows in place of the inputs and outputs while there are none. */
   empty?: string;
-  /** A sink also takes items that it does not have yet, and so does the output of an outpost. */
+  /** A sink also takes items that it does not have yet, and so do an outpost and its output. */
   accepts?(item: string): boolean;
-  /** A container also gives items that nothing brings to it yet. */
+  /** A container also gives items that nothing brings to it yet, and so does the input of an outpost. */
   gives?(item: string): boolean;
 }
 export interface Wire {
@@ -351,7 +351,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   /** If both ends are for any item. */
   const any = (end: End, c: Card) => {
     const o = card(end.id);
-    return !end.item && c.kind === "sink" && o.kind === "sink" && !!(end.out ? o.gives && c.accepts : o.accepts && c.gives);
+    // The output of an outpost has an own row for each item.
+    return !end.item && !!(end.out ? o.gives && c.accepts && c.kind !== "gate" : o.accepts && c.gives);
   };
   /** If an input or an output is for the item of a connection. */
   const fits = (end: End, { item }: { item: string }) => !!item && (item === end.item || (!end.item && !!(end.out ? card(end.id).gives : card(end.id).accepts)?.(item)));
@@ -367,7 +368,15 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       takesAt = (id: string, h: HTMLElement) =>
         takes(end, card(id)) && (h.dataset.out === "1") !== end.out && (fits(end, { item: h.dataset.item! }) || (!h.dataset.item && (!!end.item || any(end, card(id))))),
       /** What is connected to this sink or this container already. */
-      has = (id: string, h: HTMLElement) => !end.item && links.some((l) => l[end.out ? "to" : "from"] === id && l[end.out ? "from" : "to"] === end.id && l.item === h.dataset.item),
+      has = (id: string, h: HTMLElement) =>
+        !end.item &&
+        links.some(
+          (l) =>
+            l[end.out ? "to" : "from"] === id &&
+            l[end.out ? "from" : "to"] === end.id &&
+            l.item === h.dataset.item &&
+            (!h.dataset.port || l[end.out ? "toPort" : "port"] === h.dataset.port),
+        ),
       /** What the connection goes to if the person lets go here: one input or output, or else the whole card. */
       target = (p: PointerEvent) => {
         const id = under(p),

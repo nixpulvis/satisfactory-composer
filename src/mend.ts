@@ -39,6 +39,8 @@ function mendPlace(p: Record<string, unknown>) {
     points: (v) => isNumber(v) && v > 0,
     minutes: (v) => isNumber(v) && v > 0,
     sends: (v) => isRecord(v) && Object.values(v).every(isId),
+    gets: (v) => isRecord(v) && Object.values(v).every(isId),
+    brings: (v) => isRecord(v) && Object.values(v).every((ids) => Array.isArray(ids) && ids.every(isId)),
   };
   const kept = Object.entries(p).filter(([k, v]) => !(k in good) || good[k](v)),
     turn = isNumber(p.turn) && Number.isInteger(p.turn) ? ((p.turn % 4) + 4) % 4 : 0;
