@@ -1,4 +1,5 @@
 // Whole production lines as cards and connections of the graph, from the blueprints of the example and from single machines, after Arrange.
+import { pieceOf } from "../src/keyed.ts";
 import { Item } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
@@ -8,7 +9,9 @@ import { CARD, cardHeight, connect, fill, layout, makersOf, work } from "../src/
 import { orderRows } from "../src/rows.ts";
 import { wideOf } from "../src/wires.ts";
 
-const blueprints = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: exampleFactory(g.id).analysis.piece }])),
+const blueprints = new Map(
+    EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]),
+  ),
   machines = new Map(),
   get = (key) => {
     if (!machines.has(key)) machines.set(key, mineSource(key) ?? machineSource(key));

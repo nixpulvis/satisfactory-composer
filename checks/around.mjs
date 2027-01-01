@@ -1,5 +1,6 @@
 // What joins two outposts goes around all others. On the ground it leaves its own outpost, and a resource line begins and ends at the edges. The
 // outposts stand as the page puts them, at each step of the slider, and where a person could drag them.
+import { pieceOf } from "../src/keyed.ts";
 import { Item } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
@@ -11,7 +12,7 @@ import { space } from "../src/stack.ts";
 import { DECK } from "../src/ways.ts";
 import { check, finish, looks } from "./looks.mjs";
 
-const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: exampleFactory(g.id).analysis.piece }]));
+const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]));
 for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
 let lines = 0,
   belts = 0,

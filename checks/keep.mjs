@@ -1,5 +1,6 @@
 // What a person arranged by hand in an outpost stays. Random factories, with outposts in outposts: Here moves only what is on its level, with each
 // outpost in it as one piece, and so does a blueprint that gets larger. For more of them: COUNT=300 SEED=5 node checks/keep.mjs
+import { pieceOf } from "../src/keyed.ts";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { addOutpost, keepPlaces, outpostOf, outpostsIn, placesIn } from "../src/outposts.ts";
@@ -13,7 +14,7 @@ let seed = +(process.env.SEED ?? 1);
 const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647,
   int = (n) => Math.floor(random() * n),
   one = (list) => list[int(list.length)];
-const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: exampleFactory(g.id).analysis.piece }]));
+const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]));
 for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
 const spots = (places, [x, y, z] = [0, 0, 0]) => JSON.stringify(places.map((p) => [p.id, p.x - x, p.y - y, p.z - z, p.turn, p.stack])),
   /** What is in an outpost, measured from the first blueprint in it. */

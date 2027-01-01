@@ -3,6 +3,7 @@
 import type { BuildingData } from "satisfactory-engine/blueprint";
 import { Factory, Belt as ConveyorBelt } from "satisfactory-engine/factory";
 import { Item, number } from "satisfactory-engine/plan";
+import { pieceOf } from "./keyed.ts";
 import { isOverflow, toSink, type Belt, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 import { unit } from "./power.ts";
 import { DEPOT, MERGER, PRIORITY, SMART, SPLITTER, isJunction, isMerger, picksSides, storedAt, uploadOf } from "./sinks.ts";
@@ -62,7 +63,7 @@ export function junctionSource(key: string): Source {
   }
   add("Foundation_8x1_01", [4, 0.5, 4]);
   const factory = new Factory({ name: NAMES[key], designer: [1, 1, 1], buildings }),
-    { piece } = factory.analysis;
+    piece = pieceOf(factory);
   return { key, name: factory.name, factory, piece: { ...piece, ports: piece.ports.map(({ turns: _, ...q }) => (q.out ? q : { ...q, sink: true, stores: true })) } };
 }
 

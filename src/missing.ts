@@ -1,6 +1,7 @@
 // A blueprint that a plan has only by its name. It keeps its place, its card and its connections until the person adds the file.
 import { Factory } from "satisfactory-engine/factory";
-import { Item, type Port } from "satisfactory-engine/plan";
+import { Item } from "satisfactory-engine/plan";
+import { pieceOf, type Port } from "./keyed.ts";
 import type { Plan, Source } from "./plan.ts";
 import type { Vec3 } from "./router.ts";
 
@@ -30,5 +31,5 @@ export function missingSource(key: string, name: string, plans: Pick<Plan, "plac
     side.forEach((q, i) => (q.at = [out ? HALF : -HALF, 1, ((i + 1) / (side.length + 1) - 0.5) * 2 * HALF]));
   }
   const space = { min: [-HALF, 0, -HALF] as Vec3, max: [HALF, TALL, HALF] as Vec3 };
-  return { key, name, factory, missing: true, piece: { ...factory.analysis.piece, ...space, tight: space, ports: [...ports.values()], notes: [] } };
+  return { key, name, factory, missing: true, piece: { ...pieceOf(factory), ...space, tight: space, ports: [...ports.values()], notes: [] } };
 }

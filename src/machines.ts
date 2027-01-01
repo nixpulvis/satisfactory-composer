@@ -1,8 +1,9 @@
 // Single machines, to think a production line through before there is a blueprint for it. Each one stands on its own foundations. Its belts and
 // pipes go along the row, thus the copies stand side by side and share them, as in a blueprint.
-import { kindOf, withMark, type BuildingData } from "satisfactory-engine/blueprint";
-import { Factory, Machine } from "satisfactory-engine/factory";
-import { Item, BELTS, PIPES, RECIPES, isGenerator, type MachineType, type Port } from "satisfactory-engine/plan";
+import { kindOf, type BuildingData } from "satisfactory-engine/blueprint";
+import { Factory, Machine, Belt, Pipe } from "satisfactory-engine/factory";
+import { Item, Recipe, type MachineType } from "satisfactory-engine/plan";
+import { RECIPES, pieceOf, type Port } from "./keyed.ts";
 import { RAW, withoutLoneMergers } from "./mines.ts";
 import type { Source } from "./plan";
 import { purposeOf } from "./power.ts";
@@ -24,14 +25,14 @@ export const MACHINES: { machine: MachineType; name: string; recipes: string[] }
   ...new Set(
     Object.keys(RECIPES)
       .filter((r) => !isOther(r))
-      .map((r) => RECIPES[r].machine as MachineType),
+      .map((r) => RECIPES[r].machine),
   ),
 ]
   .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
   .map((machine) => ({
     machine,
     name: kindOf(machine).name,
-    recipes: new Machine(machine).recipes,
+    recipes: new Machine(machine).recipes.map((r) => r.key),
   }));
 
 export const machineKey = (recipe: string) => "machine:" + recipe;
@@ -123,11 +124,11 @@ export function machineSource(key: string): Source | undefined {
   const recipe = recipeOf(key);
   if (!recipe) return;
   const { in: needs, out: makes } = RECIPES[recipe],
-    machine = RECIPES[recipe].machine as MachineType,
+    machine = RECIPES[recipe].machine,
     // The items go through each machine from -z to +z.
     turns = new Machine(machine).ports.some((p) => p.out === false && p.way[2] > 0) ? 2 : 0,
     /** The machine at the origin. */
-    model = new Machine(machine, { recipe, turns }),
+    model = new Machine(machine, { recipe: Recipe.of(recipe), turns }),
     { width: wide, length: long } = model.size,
     sides = [needs, makes].map((l, i) =>
       openings(
@@ -154,10 +155,10 @@ export function machineSource(key: string): Source | undefined {
     },
     ports: Port[] = [];
   for (let x = 4; x < W; x += 8) for (let z = 4; z < L; z += 8) add(`floor ${x} ${z}`, "Foundation_8x1_01", [x, 0.5, z]);
-  const body: BuildingData = new Machine(machine, { id: "machine", at: [x0, FLOOR, z0], turns, recipe, ends: [] });
+  const body: BuildingData = new Machine(machine, { id: "machine", at: [x0, FLOOR, z0], turns, recipe: model.recipe, ends: [] });
   buildings.push(body);
   // The pole is in the corner from which its line goes around the machine.
-  add("pole", "PowerPoleMk1", [machine === "Blender" ? 0.5 : W - 0.5, FLOOR, machine === "OilRefinery" || isGenerator(machine) ? L - 0.5 : 0.5]);
+  add("pole", "PowerPoleMk1", [machine === "Blender" ? 0.5 : W - 0.5, FLOOR, machine === "OilRefinery" || model.isGenerator ? L - 0.5 : 0.5]);
   add("power", "PowerLine", [0, 0, 0], { wire: ["pole", "machine"], ends: undefined });
 
   sides.forEach((list, k) => {
@@ -231,7 +232,7 @@ export function machineSource(key: string): Source | undefined {
   });
   const name = machineName(recipe),
     factory = new Factory({ name, designer: [W / 8, L / 8, 4], buildings }),
-    { piece } = factory.analysis,
+    piece = pieceOf(factory),
     // An item that goes in and comes out again: the machine only needs or makes the difference.
     used = ports.filter((p) => (p.out ? piece.net[p.items[0]] > 0 : piece.net[p.items[0]] < 0));
   return {
@@ -257,15 +258,15 @@ export function machineShape(factory: Factory, marks: Record<string, number>, fi
     /** The end of a line that leads nowhere. */
     isLoose = (b: BuildingData) => (first && /^out .* before$/.test(b.id)) || (isTurned(b) ? first && / before$/.test(b.id) : last && /^in .* after$/.test(b.id)),
     gone = new Set(factory.buildings.filter(isLoose).map((b) => b.id));
-  return factory.with({
-    buildings: withoutLoneMergers(
-      factory.buildings
-        .filter((b) => !gone.has(b.id))
-        .map((b) => {
-          const mark = markOf(b),
-            type = mark ? withMark(b.type, mark) : b.type;
-          return { ...b, type, ends: b.ends?.map((e) => (e.to && gone.has(e.to[0]) ? { name: e.name, pipe: e.pipe } : e)) };
-        }),
-    ),
-  });
+  return factory
+    .with({
+      buildings: withoutLoneMergers(
+        factory.buildings
+          .filter((b) => !gone.has(b.id))
+          .map((b) => {
+            return { ...b, ends: b.ends?.map((e) => (e.to && gone.has(e.to[0]) ? { name: e.name, pipe: e.pipe } : e)) };
+          }),
+      ),
+    })
+    .withMarks(markOf, { exact: true });
 }

@@ -1,14 +1,15 @@
 // The copies of a place, as a stack of the library. A place without rows and floors is one row on the ground.
-import { markOf, type BuildingData } from "satisfactory-engine/blueprint";
-import type { Factory } from "satisfactory-engine/factory";
-import { BELTS, Stack, canHaveRows as fitsRows, clashes, markFor, type Gate, type Lane, type Port, type Spot } from "satisfactory-engine/plan";
+import { Stack, type Belt, type Building, type Factory, type Gate, type Spot, type Stackable } from "satisfactory-engine/factory";
+import { Item, clashes } from "satisfactory-engine/plan";
+import { lanesAt, stackable, type Lane, type Port } from "./keyed.ts";
+import { beltMark } from "./belts.ts";
 import { mineOf } from "./mines.ts";
 import { WellStack, pipesFor, sharesOf } from "./wells.ts";
 import type { Vec3 } from "./router.ts";
 import type { Place, Source } from "./plan.ts";
 
 export const sizeOf = ({ piece: { min, max } }: Source) => ({ w: max[0] - min[0], l: max[2] - min[2], h: max[1] - min[1] });
-export const canHaveRows = (s: Source) => fitsRows(s.piece);
+export const canHaveRows = (s: Source) => Stack.canHaveRows(stackable(s.piece));
 /** The person can choose the rows and floors. A mine is a row of nodes, and has more rows only if one belt is not enough. */
 export const canStack = (s: Source) => !mineOf(s.key);
 
@@ -19,11 +20,14 @@ export const oneRow = (p: Place, copies: number) => copies <= longest(p);
 /** If a mine sends its items out at the front of its last node. In front of each row but the last one stands the next row, thus only one row can. */
 export const inFront = (p: Place, copies: number) => !!p.front && oneRow(p, copies);
 /** A row of nodes with its opening at the front of the last one. */
-class FrontRow extends Stack {
+class FrontRow extends Stack<Port> {
   private readonly exit: Gate;
-  constructor(piece: Source["piece"], options: ConstructorParameters<typeof Stack>[1]) {
-    super(piece, options);
-    const { min, max, ports } = piece,
+  constructor(factory: Stackable<Port>, options: ConstructorParameters<typeof Stack>[1]) {
+    super(factory, options);
+    const {
+        ports,
+        space: { min, max },
+      } = factory,
       copies = Math.max(1, options.copies),
       spot = this.spot(options.back ? 0 : copies - 1),
       point = (z: number) => this.toWorld([(min[0] + max[0]) / 2, ports[0].at[1], z], spot),
@@ -47,10 +51,17 @@ export function stackOf(p: Place, s: Source, copies: number) {
   const { rows = 1, floors = 1 } = (canStack(s) && p.stack) || {},
     least = Math.ceil(copies / longest(p)),
     size = canHaveRows(s) ? { rows: Math.max(rows, Math.ceil(least / floors)), floors } : { rows: 1, floors: Math.max(floors, least) };
-  return new (inFront(p, copies) ? FrontRow : Stack)(s.piece, { copies, ...size, most: p.most, at: [p.x, p.y, p.z], turns: p.turn, back: p.turned ?? p.back });
+  return new (inFront(p, copies) ? FrontRow : Stack)(stackable(s.piece), {
+    copies,
+    ...size,
+    most: p.most,
+    at: [p.x, p.y, p.z],
+    turns: p.turn,
+    back: p.turned ?? p.back,
+  });
 }
 /** If the lines in front of the rows and floors have room for each other. */
-export function hasRoom({ feeds }: Stack): boolean {
+export function hasRoom({ feeds }: Stack<Port>): boolean {
   const [belts, pipes] = [false, true].map((pipe) => feeds.filter((f) => f.port.pipe === pipe)),
     paths = (list: typeof feeds) => list.flatMap((f) => f.parts.map((p) => p.path)),
     joints = (list: typeof feeds) => list.flatMap((f) => f.joints);
@@ -73,23 +84,26 @@ const found = new WeakMap<Factory, Lane[]>();
 export function lanesIn({ factory, piece, missing }: Source): Lane[] {
   if (missing) return [];
   // A machine and a mine have openings with names of their own.
-  if (!found.has(factory)) found.set(factory, factory.analysis.lanesAt(piece.ports));
+  if (!found.has(factory)) found.set(factory, lanesAt(factory, piece.ports));
   return found.get(factory)!;
 }
 /** The blueprint as this place needs it, with the lanes of its turned inputs the other way round. */
 export const turnedOf = (p: Place, s: Source): Factory => (p.turned ? s.factory.withTurnedLanes(lanesIn(s).filter(({ port }) => p.turned!.includes(port.id))) : s.factory);
 /** The mark of a belt, a lift or a pipe in the file that a person builds the blueprint from. */
-export const builtMark = (s: Source, b: BuildingData) => s.built ?? markOf(b);
-/** The marks that the lanes need in one copy, by the id of the belt, lift or pipe. rate is what one copy takes or gives at an opening. */
-export const marksIn = (s: Source, stack: Stack, copy: number, rate: (port: Port) => number) =>
+export const builtMark = (s: Source, b: Building) => s.built ?? (b as Belt).mark;
+/** The marks that the lanes need in one copy, by the id of the belt, lift or pipe. rate is what one copy takes or gives at an opening, and max the fastest belt. */
+export const marksIn = (s: Source, stack: Stack<Port>, copy: number, rate: (port: Port) => number, max?: number) =>
   new Map(
     lanesIn(s).flatMap(({ port, lines }) =>
       rate(port) > 0 ? [...lines].map((id): [string, number] => [id, beltMark(rate(port) * stack.carries(port, copy), port.pipe, max)]) : [],
     ),
   );
 /** The marks that the belts and the pipes between the lanes and the machines need. All copies have the same. */
-export function innerMarks(s: Source, itemAt: (port: Port) => string | undefined, speed: number): Map<string, number> {
-  const flows = s.factory.analysis.flowsWith(itemAt),
+export function innerMarks(s: Source, itemAt: (port: Port) => string | undefined, speed: number, max?: number): Map<string, number> {
+  const flows = s.factory.analysis.flowsWith(({ id }) => {
+      const item = itemAt(s.piece.ports.find((port) => port.id === id)!);
+      return item === undefined ? undefined : Item.of(item);
+    }),
     lanes = new Set(lanesIn(s).flatMap(({ lines }) => [...lines]));
   return new Map(
     s.factory.buildings.flatMap((b) =>

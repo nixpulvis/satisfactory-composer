@@ -1,24 +1,26 @@
 // The Space Elevator. It takes the Project Parts of one phase, as a container that is never full, and says how long the phase takes.
-import type { Blueprint, Building } from "satisfactory-engine/blueprint";
-import { SPACE_ELEVATOR_INPUTS } from "satisfactory-engine/model";
-import { BELTS, PHASES, itemName, minutesFor, number, pieceOf, type Phase } from "satisfactory-engine/plan";
+import { Belt, Building, Factory } from "satisfactory-engine/factory";
+import { Item, Phase, number } from "satisfactory-engine/plan";
+import { pieceOf } from "./keyed.ts";
 import type { Source } from "./plan.ts";
 
 export const ELEVATOR_NAME = "Space Elevator";
 /** The key of a Space Elevator says which phase it is for, from 1. */
 export const elevatorKey = (phase: number) => `elevator ${phase}`;
-const PHASE_OF = new Map(PHASES.map((_, i) => [elevatorKey(i + 1), i + 1]));
+const PHASE_OF = new Map(Phase.all.map((q) => [elevatorKey(q.number), q.number]));
 export const isElevator = (key?: string) => PHASE_OF.has(key ?? "");
 /** The number of its phase. */
 export const phaseNumber = (key: string) => PHASE_OF.get(key)!;
-export const phaseOf = (key: string): Phase => PHASES[phaseNumber(key) - 1];
-export const phaseName = (phase: number) => `Phase ${phase}: ${PHASES[phase - 1].name}`;
+export const phaseOf = (key: string): Phase => Phase.all[phaseNumber(key) - 1];
+export const phaseName = (phase: number) => `Phase ${phase}: ${Phase.all[phase - 1].name}`;
 /** The first phase that needs an item. */
-export const phaseFor = (item: string) => PHASES.findIndex((q) => q.needs.some(([i]) => i === item)) + 1 || undefined;
+export const phaseFor = (item: string) => Phase.all.find((q) => q.needs.some(([i]) => i.key === item))?.number;
 /** How many of an item a phase needs. */
-export const neededOf = (key: string, item: string) => phaseOf(key).needs.find(([i]) => i === item)?.[1] ?? 0;
+export const neededOf = (key: string, item: string) => needsOf(key).find(([i]) => i === item)?.[1] ?? 0;
+/** The Project Parts of its phase, and how many of each. */
+export const needsOf = (key: string) => phaseOf(key).needs.map(([item, count]): [item: string, count: number] => [item.key, count]);
 /** The Project Parts of its phase. */
-export const itemsOf = (key: string) => phaseOf(key).needs.map(([item]) => item);
+export const itemsOf = (key: string) => phaseOf(key).needs.map(([item]) => item.key);
 
 /** The hours, minutes and seconds of a time in minutes. A part of a second counts as a whole one. */
 function partsOf(minutes: number) {
@@ -42,11 +44,13 @@ export function minutesIn(text: string): number | undefined {
   if (minutes) return +hours * 60 + +minutes + +seconds / 60;
   return /^(\d+\.?\d*|\.\d+)$/.test(text) ? Math.round(+text * 3600) / 60 : undefined;
 }
+/** The minutes that a phase takes, if its parts come at these rates. */
+export const minutesOf = (key: string, rates: Record<string, number>) => phaseOf(key).minutesFor(new Map(itemsOf(key).map((item) => [Item.of(item), rates[item] ?? 0])));
 /** How long the phase takes, or how many of its parts come in, if that is not all of them. */
 export function phaseText(key: string, rates: Record<string, number>): string {
   const phase = phaseOf(key),
-    minutes = minutesFor(phase, rates),
-    come = phase.needs.filter(([item]) => rates[item] > 0).length;
+    minutes = minutesOf(key, rates),
+    come = phase.needs.filter(([item]) => rates[item.key] > 0).length;
   return minutes < Infinity ? timeText(minutes) : come ? `${come} of ${phase.needs.length} parts come in` : "Nothing comes in";
 }
 
@@ -56,31 +60,16 @@ const SIZE = 56,
   HEIGHT = 52;
 /** A Space Elevator on its foundations. Three of its inputs are at the side where the items of a factory come from, and three at the other side. */
 export function elevatorSource(key: string): Source {
-  const buildings: Building[] = [],
-    add = (type: string, position: Building["position"], more: Partial<Building> = {}) =>
-      buildings.push({ id: String(buildings.length), type, position, rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...more }),
-    names = SPACE_ELEVATOR_INPUTS.map((_, i) => `Input${i + 1}`);
-  // Its side with z below 0 looks to x = 0.
-  add("SpaceElevator", [MIDDLE, 1, MIDDLE], {
-    rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2],
-    ends: names.map((name, i) => ({ name, pipe: false, to: [String(i + 1), "ConveyorAny1"] })),
-  });
-  SPACE_ELEVATOR_INPUTS.forEach(([x, y, z], i) => {
-    const edge = z < 0 ? 0 : SIZE;
-    add("ConveyorBeltMk" + BELTS.length, [edge, y + 1, MIDDLE - x], {
-      path: [
-        [0, 0, 0],
-        [MIDDLE + z - edge, 0, 0],
-      ],
-      ends: [
-        { name: "ConveyorAny0", pipe: false },
-        { name: "ConveyorAny1", pipe: false, to: ["0", names[i]] },
-      ],
-    });
-  });
-  for (let x = 4; x < SIZE; x += 8) for (let z = 4; z < SIZE; z += 8) add("Foundation_8x1_01", [x, 0.5, z]);
-  const blueprint: Blueprint = { name: ELEVATOR_NAME, description: "", designer: [SIZE / 8, SIZE / 8, 7], cost: [], buildings, gameBuild: 0 },
-    piece = pieceOf(blueprint),
+  // Its side with z below 0 looks to x = 0. A plan has the ids of its belts.
+  const elevator = new Building("SpaceElevator", { id: "0", at: [MIDDLE, 1, MIDDLE], turns: 1 }),
+    belts = elevator.inputs.map((input, i) => {
+      const [x, y, z] = input.at;
+      return new Belt([x < MIDDLE ? 0 : SIZE, y, Math.round(z)], input, { id: String(i + 1), mark: Belt.speeds.length });
+    }),
+    steps = Array.from({ length: SIZE / 8 }, (_, i) => 4 + 8 * i),
+    floor = steps.flatMap((x) => steps.map((z) => new Building("Foundation_8x1_01", { id: `floor ${x} ${z}`, at: [x, 0.5, z] }))),
+    factory = new Factory({ name: ELEVATOR_NAME, designer: [SIZE / 8, SIZE / 8, 7], buildings: [elevator, ...belts, ...floor] }),
+    piece = pieceOf(factory),
     // The library does not know how high it is.
     raised = ([x, , z]: Source["piece"]["max"]): Source["piece"]["max"] => [x, 1 + HEIGHT, z];
   return {

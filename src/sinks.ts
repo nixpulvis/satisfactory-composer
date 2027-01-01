@@ -1,9 +1,11 @@
 // AWESOME Sinks, and the storage, which works the same way in a plan. The app has one of its own, and a blueprint of the person can have one too. A sink gets only what the other connections leave
 // over, thus it changes no other number.
 import type { BuildingData } from "satisfactory-engine/blueprint";
-import { Factory } from "satisfactory-engine/factory";
-import { Item, BELTS, RECIPES } from "satisfactory-engine/plan";
+import { Factory, Belt } from "satisfactory-engine/factory";
+import { Item } from "satisfactory-engine/plan";
+import { RECIPES, pieceOf } from "./keyed.ts";
 import { maxBelt, mostOn } from "./belts.ts";
+import { needsOf, isElevator, neededOf, whyNotInPhase } from "./elevator.ts";
 import type { Place, Plan, Source } from "./plan";
 import { ownSign, setSign, signOf, type Sign } from "./signs.ts";
 
@@ -87,7 +89,7 @@ export function sinkSource(): Source {
   add("PowerLine", [0, 0, 0], { wire: ["2", "0"] });
   for (const x of [4, 12]) for (const z of [4, 12]) add("Foundation_8x1_01", [x, 0.5, z]);
   const factory = new Factory({ name: SINK_NAME, designer: [2, 2, 3], buildings });
-  return { key: SINK, name: SINK_NAME, factory, piece: factory.analysis.piece };
+  return { key: SINK, name: SINK_NAME, factory, piece: pieceOf(factory) };
 }
 
 /**
@@ -145,7 +147,7 @@ export function storageSource(key = STORAGE): Source {
   for (const x of [4, 12]) add("Foundation_8x1_01", [x, 0.5, 4]);
   const name = key === DEPOT ? DEPOT_NAME : industrial ? INDUSTRIAL_NAME : STORAGE_NAME,
     factory = new Factory({ name, designer: [2, 1, 1 + Number(industrial) + Number(withDepot)], buildings }),
-    { piece } = factory.analysis,
+    piece = pieceOf(factory),
     // The library does not know how high these are.
     tall: Record<string, number> = { CentralStorage: 4.4, StorageContainerMk2: 8 },
     top = Math.max(piece.max[1], ...buildings.map((b) => b.position[1] + (tall[b.type] ?? 0))),
@@ -297,9 +299,9 @@ export function asksOf(plan: Plan, p: Place): Record<string, number> | undefined
     asks = Object.keys(all).length ? all : undefined;
   // It can't ask for more than it uploads.
   if (source === DEPOT && asks) return shareOf(asks, uploadOf(plan));
-  if (minutes && isElevator(source)) {
-    const parts = phaseOf(source).needs.filter(([i]) => !p.asks?.[i] && isJoined(plan, p, i));
-    return parts.length ? { ...asks, ...Object.fromEntries(parts.map(([i, count]) => [i, count / minutes])) } : asks;
+  if (p.minutes && isElevator(source)) {
+    const parts = needsOf(source).filter(([i]) => !asks?.[i] && isJoined(plan, p, i));
+    return parts.length ? { ...asks, ...Object.fromEntries(parts.map(([i, count]) => [i, count / p.minutes!])) } : asks;
   }
   if (!points) return asks;
   const free = sunkAt(plan, id).filter((i) => !asks?.[i] && Item.of(i).sinkPoints > 0),

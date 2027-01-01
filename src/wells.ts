@@ -1,20 +1,22 @@
 // A resource well: a pressurizer in the middle, and an extractor on each of its sub-nodes. All extractors have the clock speed of the pressurizer,
 // which has all of the power. The places of the sub-nodes are different for each well of the game, thus here they stand in a row. A large well
 // makes more than one pipe can carry, and has more pipes then.
-import { withMark, type BuildingData } from "satisfactory-engine/blueprint";
-import { Factory } from "satisfactory-engine/factory";
-import { PIPES, PRESSURIZE, PURITIES, Stack, extraction, markFor, type Gate, type Purity } from "satisfactory-engine/plan";
+import type { BuildingData } from "satisfactory-engine/blueprint";
+import { Factory, Machine, Pipe, Stack, type Gate } from "satisfactory-engine/factory";
+import { Recipe, type Purity } from "satisfactory-engine/plan";
+import { extraction, stackable, type Piece, type Port } from "./keyed.ts";
 import type { Vec3 } from "./router.ts";
 
 export const PRESSURIZER = "FrackingSmasher";
-/** The number of sub-nodes of each purity, in the order of PURITIES. */
+/** The number of sub-nodes of each purity, in the order of Recipe.purities. */
 export type Nodes = number[];
 /** Without a word of the person. */
 export const USUAL: Nodes = [0, 6, 0];
 /** The most sub-nodes of one purity. The wells of the game have fewer. */
 export const MOST_NODES = 20;
 
-const KINDS = Object.keys(PURITIES) as Purity[],
+const KINDS = Object.keys(Recipe.purities) as Purity[],
+  PRESSURIZE = new Machine(PRESSURIZER).recipes[0].key,
   EXTRACTOR = "FrackingExtractor",
   /** What an extractor takes from a normal sub-node in a minute. */
   RATE = 60,
@@ -28,7 +30,7 @@ const KINDS = Object.keys(PURITIES) as Purity[],
 
 export const isNodes = (n: Nodes) => n.length === KINDS.length && n.every((v) => Number.isInteger(v) && v >= 0 && v <= MOST_NODES) && n.some((v) => v > 0);
 const purities = (nodes: Nodes) => nodes.flatMap((n, i) => Array<Purity>(n).fill(KINDS[i])),
-  ratesIn = (nodes: Nodes) => purities(nodes).map((p) => RATE * PURITIES[p]);
+  ratesIn = (nodes: Nodes) => purities(nodes).map((p) => RATE * Recipe.purities[p]);
 /** Such as "2 impure and 4 normal nodes". */
 export function nodesText(nodes: Nodes) {
   const parts = nodes.flatMap((n, i) => (n ? [`${n} ${KINDS[i]}`] : [])),
@@ -77,7 +79,7 @@ export function wellFactory(
     },
     /** A pipe in the direction of the fluid. */
     pipe = (from: [number, number], to: [number, number], rate: number) =>
-      add(withMark("Pipeline", speed ? markFor(rate * speed, true) || PIPES.length : 1), [from[0], Y, from[1]], {
+      add(speed && Pipe.markFor(rate * speed) !== 1 ? "PipelineMK2" : "Pipeline", [from[0], Y, from[1]], {
         path: [
           [0, 0, 0],
           [to[0] - from[0], 0, to[1] - from[1]],
@@ -118,26 +120,26 @@ export function wellFactory(
 }
 
 /** Wells one behind the other. Each one has pipes of its own. */
-export class WellStack extends Stack {
+export class WellStack extends Stack<Port> {
   private readonly pipes: number[];
   private readonly shares: number[];
   private readonly wells: number;
   private readonly left: boolean;
   constructor(
-    piece: ConstructorParameters<typeof Stack>[0],
+    piece: Piece,
     pipes: number[],
     shares: number[],
     { copies, at, turns, back }: Pick<ConstructorParameters<typeof Stack>[1], "copies" | "at" | "turns"> & { back: boolean },
   ) {
-    super(piece as never, { copies, at, turns, back, rows: Math.max(1, copies), floors: 1, most: { [piece.ports[0].id]: 1 } });
+    super(stackable(piece), { copies, at, turns, back, rows: Math.max(1, copies), floors: 1, most: { [piece.ports[0].id]: 1 } });
     this.pipes = pipes;
     this.shares = shares;
     this.wells = Math.max(1, copies);
     this.left = back;
   }
   override gates(): Gate[] {
-    const { min, max } = this.piece,
-      port = this.piece.ports[0],
+    const { min, max } = this.factory.space,
+      port = this.factory.ports[0],
       { out } = super.gate(port);
     return Array.from({ length: this.wells }, (_, w) =>
       this.pipes.map((_, i): Gate => ({

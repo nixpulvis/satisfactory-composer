@@ -1,5 +1,7 @@
 // The fastest belt that the person has: no row and no connection needs a faster one, and the page says where one copy alone does.
-import { Item, BELTS } from "satisfactory-engine/plan";
+import { pieceOf } from "../src/keyed.ts";
+import { Belt } from "satisfactory-engine/factory";
+import { Item } from "satisfactory-engine/plan";
 import { beltMark, mostOn } from "../src/belts.ts";
 import { EXAMPLES, exampleBlueprint } from "../src/example/index.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
@@ -12,8 +14,8 @@ import { check, finish, looks, tidy } from "./looks.mjs";
 
 const all = new Map();
 for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
-  const blueprint = exampleBlueprint(g.id);
-  all.set(g.id, { key: g.id, name: g.name, blueprint, piece: pieceOf(blueprint) });
+  const factory = exampleFactory(g.id);
+  all.set(g.id, { key: g.id, name: g.name, factory, piece: pieceOf(factory) });
 }
 for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
 

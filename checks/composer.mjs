@@ -1,10 +1,10 @@
 // Checks what the app works out, with the blueprints of the example. checks/guide.json has the numbers of the guide where they come from.
 // The app only follows the belts, thus the two must agree.
+import { RECIPES, burning, pieceOf } from "../src/keyed.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { markOf } from "satisfactory-engine/blueprint";
-import { Factory } from "satisfactory-engine/factory";
-import { Item, RECIPES, burning, clashes, linesIn, markFor } from "satisfactory-engine/plan";
+import { Factory, Belt, Pipe } from "satisfactory-engine/factory";
+import { Item, clashes } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { fuelKey, fuelled, fuelsOf } from "../src/fuels.ts";
 import { POWER } from "../src/power.ts";
@@ -24,7 +24,7 @@ check(GUIDE.blueprints.length === EXAMPLES.length, "guide.json and the example a
 for (const g of GUIDE.blueprints) {
   const { name } = EXAMPLES.find((e) => e.id === g.id),
     // The files of the generators do not say what they burn.
-    p = fuelled(exampleFactory(g.id)).analysis.piece;
+    p = pieceOf(fuelled(exampleFactory(g.id)));
   for (const way of ["in", "out"])
     for (const pipe of [false, true]) {
       const found = p.ports.filter((q) => q.out === (way === "out") && q.pipe === pipe),
@@ -56,10 +56,10 @@ for (const g of GUIDE.blueprints) {
 // Inside each blueprint, every machine gets all that it needs and has a place for all that it makes, and the openings carry what the plan counts.
 for (const g of EXAMPLES) {
   const factory = fuelled(exampleFactory(g.id)),
-    piece = factory.analysis.piece,
+    piece = pieceOf(factory),
     { plan, parts, sources } = insideOf({ key: g.id, name: g.name, factory, piece }),
     joined = (id, item, out) => plan.links.some((l) => l.item === item && l[out ? "from" : "to"] === id);
-  check(parts.size === piece.machines.reduce((n, m) => n + m.count, piece.sinks), `${g.name}: ${parts.size} machines inside`);
+  check(parts.size === piece.machines.reduce((n, m) => n + m.count, factory.buildings.filter((b) => b.type === "ResourceSink").length), `${g.name}: ${parts.size} machines inside`);
   for (const [id, { name, net }] of parts)
     for (const [item, v] of Object.entries(net)) check(joined(id, item, v > 0), `${g.name}: ${Item.of(item).name} of the ${name} has no connection inside`);
   for (const [item, v] of Object.entries(piece.net)) {
@@ -72,7 +72,7 @@ for (const g of EXAMPLES) {
 
 // A saved plan keeps its connections when a blueprint gets a new version with its openings at other places.
 {
-  const sources = new Map(["iron-ingot", "iron-plate:1"].map((id) => [id, { key: id, factory: exampleFactory(id), piece: exampleFactory(id).analysis.piece }])),
+  const sources = new Map(["iron-ingot", "iron-plate:1"].map((id) => [id, { key: id, factory: exampleFactory(id), piece: pieceOf(exampleFactory(id)) }])),
     places = [...sources.keys()].map((source, i) => ({ id: "p" + i, source, x: i * 64, y: 0, z: 0, turn: 0 })),
     plan = { places, links: [] };
   check(!connect(plan, sources, places[0], places[1], "Desc_IronIngot"), "the plates do not take ingots");
@@ -85,7 +85,7 @@ for (const g of EXAMPLES) {
 // The copies of a row are joined, each belt in it is fast enough, and what joins them stands in nothing else.
 for (const { id, name } of EXAMPLES) {
   const factory = exampleFactory(id),
-    s = { key: id, name, factory, piece: factory.analysis.piece },
+    s = { key: id, name, factory, piece: pieceOf(factory) },
     copies = 4,
     stack = stackOf({ x: 0, y: 0, z: 0, turn: 0 }, s, copies),
     joins = stack.joins(lanesIn(s)),
@@ -94,12 +94,12 @@ for (const { id, name } of EXAMPLES) {
   // The marks in the file tell which item each opening is for, thus one copy alone has nothing to upgrade.
   check(!lanesIn(s).some((l) => changesFor(s, l, 1, rate(l.port)).parts.some((q) => !q.down)), `${name}: one copy alone has belts that are too slow`);
   const inner = innerMarks(s, (port) => port.items[0], 1);
-  check(!factory.buildings.some((b) => (inner.get(b.id) ?? 0) > markOf(b)), `${name}: the belts to its machines are too slow`);
+  check(!factory.buildings.some((b) => (inner.get(b.id) ?? 0) > b.mark), `${name}: the belts to its machines are too slow`);
   // The files for the game have the slowest belts. At a low rate they are right, and those of a file with faster ones must go down.
   const few = marksIn(s, stack, 0, (port) => rate(port) / 100),
     low = new Map([...innerMarks(s, (port) => port.items[0], 0.01), ...few]);
   check(
-    factory.withMarks((b) => low.get(b.id), { exact: true }).buildings.every((b) => !low.has(b.id) || markOf(b) === 1),
+    factory.withMarks((b) => low.get(b.id), { exact: true }).buildings.every((b) => !low.has(b.id) || b.mark === 1),
     `${name}: has fast belts at a low rate`,
   );
   for (const l of lanesIn(s)) {
@@ -119,20 +119,21 @@ for (const { id, name } of EXAMPLES) {
         return factory.withMarks((b) => marks.get(b.id), { exact: true }).buildings.filter((b) => lane.lines.has(b.id));
       });
     check(
-      first.every((b) => markOf(b) >= need),
+      first.every((b) => b.mark >= need),
       `${name}: the first copy has no Mk.${need} for ${port.items.map((i) => Item.of(i).name)}`,
     );
     check(
-      last.every((b) => markOf(b) >= markFor(rate(port), port.pipe)),
+      last.every((b) => b.mark >= (port.pipe ? Pipe : Belt).markFor(rate(port))),
       `${name}: the last copy is too slow for ${port.items.map((i) => Item.of(i).name)}`,
     );
     const [most] = changesFor(s, lane, copies, rate(port)).parts,
-      slow = factory.buildings.some((b) => lane.lines.has(b.id) && markOf(b) < need);
+      slow = factory.buildings.some((b) => lane.lines.has(b.id) && b.mark < need);
     check(slow ? most?.mark === need : !most, `${name}: says Mk.${most?.mark} for ${port.items.map((i) => Item.of(i).name)}, and not Mk.${need}`);
   }
   // Two copies, with what joins them.
-  const moved = (i) => factory.buildings.map((b) => ({ ...b, position: stack.toWorld(b.position, stack.spot(i)) })),
-    lines = linesIn([...moved(0), ...moved(1)]),
+  const moved = (i) => new Factory({ buildings: factory.buildings.map((b) => ({ ...b, position: stack.toWorld(b.position, stack.spot(i)) })) }).analysis.lines,
+    [one, two] = [moved(0), moved(1)],
+    lines = Object.fromEntries(Object.keys(one).map((kind) => [kind, [...one[kind], ...two[kind]]])),
     here = joins.filter((j) => !j.copy),
     paths = (pipe) => here.filter((j) => j.port.pipe === pipe).map((j) => j.path),
     before = clashes(lines).length,
@@ -145,7 +146,7 @@ for (const { id, name } of EXAMPLES) {
   const id = EXAMPLES.find((g) => g.name === "Iron Ingot Smelter").id,
     mine = mineKey("Desc_OreIron"),
     sources = new Map([
-      [id, { key: id, name: id, piece: exampleFactory(id).analysis.piece }],
+      [id, { key: id, name: id, factory: exampleFactory(id), piece: pieceOf(exampleFactory(id)) }],
       [mine, mineSource(mine)],
     ]),
     [from, to] = [sources.get(mine), sources.get(id)].map((s) => s.piece.ports.find((p) => p.items.includes("Desc_OreIron")).id);
@@ -245,7 +246,7 @@ for (const { id, name } of EXAMPLES) {
     ["Wire Constructor x2", "Stator Assembler x2", "Desc_Wire", { rows: 2, floors: 2 }],
   ]) {
     const [a, b] = [from, to].map((name) => EXAMPLES.find((e) => e.name === name)),
-      sources = new Map([a, b].map(({ id, name }) => [id, { key: id, name, factory: exampleFactory(id), piece: exampleFactory(id).analysis.piece }]));
+      sources = new Map([a, b].map(({ id, name }) => [id, { key: id, name, factory: exampleFactory(id), piece: pieceOf(exampleFactory(id)) }]));
     for (let turn = 0; turn < 4; turn++)
       for (let x = -80; x <= 80; x += 16)
         for (let z = -80; z <= 80; z += 16) {
@@ -270,7 +271,7 @@ for (const { id, name } of EXAMPLES) {
     for (const floors of [2, 3]) {
       const names = ["Computer Manufacturer", "Cable Constructor", "Circuit Board Assembler x2", "Plastic Refinery"],
         found = names.map((name) => EXAMPLES.find((e) => e.name === name)),
-        sources = new Map(found.map(({ id, name }) => [id, { key: id, name, piece: exampleFactory(id).analysis.piece }])),
+        sources = new Map(found.map(({ id, name }) => [id, { key: id, name, factory: exampleFactory(id), piece: pieceOf(exampleFactory(id)) }])),
         end = { id: "0", source: found[0].id, x: 0, y: 0, z: 0, turn: 0, limit: 2 * rows * floors, stack: { rows, floors } },
         plan = { manual: true, places: [end, ...found.slice(1).map(({ id }, i) => ({ id: String(i + 1), source: id, x: 320, y: 0, z: 160 * (i - 1), turn: 2 }))], links: [] };
       ["Desc_Cable", "Desc_CircuitBoard", "Desc_Plastic"].forEach((item, i) => connect(plan, sources, plan.places[i + 1], end, item));
@@ -283,24 +284,26 @@ for (const { id, name } of EXAMPLES) {
   // The blueprint for it takes the same items there, and nothing in it stands in something else.
   for (const { id, name } of EXAMPLES) {
     const factory = exampleFactory(id),
-      s = { factory, piece: factory.analysis.piece },
+      s = { factory, piece: pieceOf(factory) },
       ports = s.piece.ports.filter((p) => p.turns);
     if (!ports.length) continue;
     const other = turnedOf({ turned: ports.map((p) => p.id) }, s),
-      piece = other.analysis.piece,
+      piece = pieceOf(other),
       inputs = (p, way) => p.ports.filter((q) => !q.out && !q.pipe).map((q) => [q.at[0] * way, q.at[1], q.at[2], ...[...q.items].sort()].join()).sort().join(" "); // prettier-ignore
     check(
       near(s.piece.min[0], -s.piece.max[0]) ? inputs(piece, -1) === inputs(s.piece, 1) : piece.ports.length === s.piece.ports.length,
       `${name}: the turned inputs are not at the other end`,
     );
     check(JSON.stringify(piece.net) === JSON.stringify(s.piece.net), `${name}: another rate with turned inputs`);
-    check(clashes(linesIn(other.buildings)).length <= clashes(linesIn(factory.buildings)).length, `${name}: turned inputs clash`);
+    check(other.analysis.clashes.length <= factory.analysis.clashes.length, `${name}: turned inputs clash`);
   }
 }
 
 // Each blueprint that takes more than one thing, with what brings them.
 {
-  const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: exampleFactory(g.id).analysis.piece }]));
+  const all = new Map(
+    EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]),
+  );
   for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
   let scenes = 0;
   for (const s of [...all.values()]) {
@@ -328,7 +331,9 @@ for (const { id, name } of EXAMPLES) {
 // Water that goes around: the refinery of the scrap gives it back, and a pump brings the rest.
 {
   const id = (n) => EXAMPLES.find((g) => g.id === n).id,
-    all = new Map([id("alumina-solution"), id("aluminum-scrap"), id("aluminum-ingot")].map((k) => [k, { key: k, name: k, piece: exampleFactory(k).analysis.piece }]));
+    all = new Map(
+      [id("alumina-solution"), id("aluminum-scrap"), id("aluminum-ingot")].map((k) => [k, { key: k, name: k, factory: exampleFactory(k), piece: pieceOf(exampleFactory(k)) }]),
+    );
   for (const i of ["Desc_Water", "Desc_OreBauxite", "Desc_Coal"]) all.set(mineKey(i), mineSource(mineKey(i)));
   const place = (key) => ({ id: key, source: key, x: 0, y: 0, z: 0, turn: 0 }),
     make = (keys, joints) => {
@@ -495,7 +500,9 @@ for (const [rate, machines, sunk] of [
 
 // Each product goes to a blueprint that uses it and to a sink. The sink gets only what is left, and nothing else changes.
 {
-  const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: exampleFactory(g.id).analysis.piece }]));
+  const all = new Map(
+    EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]),
+  );
   all.set(SINK, sinkSource());
   let scenes = 0;
   for (const s of [...all.values()])
@@ -538,7 +545,7 @@ for (const [rate, machines, sunk] of [
 // The ratios of each factory design. The app gets only the last blueprint, the rate, and the blueprints that the design uses.
 for (const { name, end: id, item, rate, makes } of GUIDE.designs) {
   const ids = Object.keys(makes),
-    sources = new Map(ids.map((k) => [k, { key: k, name: k, piece: exampleFactory(k).analysis.piece }])),
+    sources = new Map(ids.map((k) => [k, { key: k, name: k, factory: exampleFactory(k), piece: pieceOf(exampleFactory(k)) }])),
     end = { id: "end", source: id, x: 0, y: 0, z: 0, turn: 0, goal: { item, rate } },
     plan = { places: [end], links: [] };
   fill(plan, sources, end, (i) => makersOf(i, sources.values())[0]);
@@ -603,7 +610,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
 // Two blueprints can share a foundation, but their buildings can't share a place.
 {
   const id = "steel-ingot",
-    source = { key: id, name: "Foundry", factory: exampleFactory(id), piece: exampleFactory(id).analysis.piece },
+    source = { key: id, name: "Foundry", factory: exampleFactory(id), piece: pieceOf(exampleFactory(id)) },
     { tight, min, max } = source.piece,
     deep = tight.max[2] - tight.min[2],
     warns = (by) =>
@@ -621,7 +628,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
         buildings: [{ id: "g", type: "GeneratorCoal", position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], ends: [{ name: "Input0", pipe: false }], ...more }],
       }),
     sources = new Map(
-      [{}, { recipe: burning("GeneratorCoal", "Desc_Coal") }].map((m, i) => [`g${i}`, { key: `g${i}`, name: "Coal", factory: generator(m), piece: generator(m).analysis.piece }]),
+      [{}, { recipe: burning("GeneratorCoal", "Desc_Coal") }].map((m, i) => [`g${i}`, { key: `g${i}`, name: "Coal", factory: generator(m), piece: pieceOf(generator(m)) }]),
     ),
     r = work({ places: [...sources.keys()].map((id, i) => ({ id, source: id, x: 100 * i, y: 0, z: 0, turn: 0, limit: 2 })), links: [] }, sources);
   check(near(r.load.g1.makes, 150) && r.load.g1.power === 0, `two generators make ${r.load.g1.makes} MW`);
@@ -689,7 +696,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
   // The file of a generator does not say what it burns, and the person can choose it.
   const file = exampleFactory("fuel-generator"),
     fuels = fuelsOf(file),
-    turbo = fuelled(file, "Desc_LiquidTurboFuel").analysis.piece;
+    turbo = pieceOf(fuelled(file, "Desc_LiquidTurboFuel"));
   check(fuels[0] === "Desc_LiquidFuel" && fuels.length === 5, `fuels: ${fuels}`);
   check(near(turbo.net.Desc_LiquidTurboFuel, -7.5) && near(turbo.production, 250), "a fuel generator with turbofuel");
   check(fuelKey("a", file, fuels[0]) === "a" && fuelKey("a", file, fuels[1]) !== "a" && !fuelsOf(exampleFactory("iron-ingot")).length, "the keys of the fuels");
@@ -721,7 +728,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
       row = [0, 1, 2].flatMap((i) =>
         machineShape(s.factory, marks, !i, i === 2).buildings.map((b) => ({ ...b, id: `${i} ${b.id}`, position: [b.position[0] + i * max[0], b.position[1], b.position[2]] })),
       );
-    for (const c of clashes(linesIn(row))) check(false, `${s.name}: ${c.what} in one place, at ${c.at}`);
+    for (const c of clashes(new Factory({ buildings: row }).analysis.lines)) check(false, `${s.name}: ${c.what} in one place, at ${c.at}`);
     // Only a merger with one more machine before it stays.
     const mergers = row.filter((b) => b.type === "ConveyorAttachmentMerger").map((b) => b.id);
     check(mergers.length === r.out.filter(([i]) => !Item.of(i).isFluid).length * 2 && !mergers.some((id) => id.startsWith("0 ")), `${s.name}: mergers ${mergers}`);
@@ -798,7 +805,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
 
 // Stacks: each row and each floor gets its items, and the lines of a stack never meet each other or go through its blueprints.
 for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
-  const s = { key: g.id, name: g.name, piece: fuelled(exampleFactory(g.id)).analysis.piece };
+  const s = { key: g.id, name: g.name, factory: fuelled(exampleFactory(g.id)), piece: pieceOf(fuelled(exampleFactory(g.id))) };
   for (const [copies, rows, floors, columns] of [
     [9, 3, 1, 3],
     [9, 1, 3, 3],
@@ -845,7 +852,9 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
 
 // From compact to one lane for each chain: each step takes at least as much ground as the one before, and nothing is in the way of anything.
 {
-  const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: exampleFactory(g.id).analysis.piece }]));
+  const all = new Map(
+    EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]),
+  );
   for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
   const small = [];
   for (const start of ["Motor Assembler", "Computer", "Heavy Modular Frame", "Aluminum Ingot"])
@@ -898,7 +907,9 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
 }
 // Places that rotate together keep their places to each other, stay on the foundations, and come back after four times. The belts still find their ways.
 {
-  const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: exampleFactory(g.id).analysis.piece }]));
+  const all = new Map(
+    EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]),
+  );
   for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
   for (const start of ["Motor Assembler", "Computer", "Aluminum Ingot"]) {
     const s = [...all.values()].find((q) => q.name.startsWith(start)),
@@ -1107,7 +1118,7 @@ for (const [key, openings, high, depots, lifts] of [
     count = (type) => factory.buildings.filter((b) => b.type.startsWith(type)).length,
     at = (type) => factory.buildings.find((b) => b.type.startsWith(type))?.position;
   check(piece.ports.length === openings && piece.min.join() === "0,0,0" && piece.max[0] % 8 === 0 && piece.max[2] % 8 === 0, `${name}: its opening and its size`);
-  check(!piece.notes.length && !clashes(linesIn(factory.buildings)).length, `${name}: clashes`);
+  check(!piece.notes.length && !factory.analysis.clashes.length, `${name}: clashes`);
   check(count("StorageContainer") === Number(high > 0) && count("CentralStorage") === depots && count("ConveyorLift") === lifts, `${name}: its buildings`);
   if (depots) check(at("CentralStorage")[1] === 1 + high && piece.max[1] > at("CentralStorage")[1] + 4, `${name}: where the depot is`);
 }

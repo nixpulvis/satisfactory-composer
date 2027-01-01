@@ -1,5 +1,7 @@
 // Large factories, where one belt or pipe is not enough for a connection.
-import { Item, markFor } from "satisfactory-engine/plan";
+import { pieceOf } from "../src/keyed.ts";
+import { Belt, Pipe } from "satisfactory-engine/factory";
+import { Item } from "satisfactory-engine/plan";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { SPREAD } from "../src/outposts.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
@@ -11,7 +13,9 @@ import { check, finish, looks, near, tidy } from "./looks.mjs";
 
 // More than one belt can carry: the copies stand in more rows or floors, and each part has a belt of its own to what it joins.
 {
-  const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: exampleFactory(g.id).analysis.piece }]));
+  const all = new Map(
+    EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]),
+  );
   for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
   let more = 0;
   for (const [start, rate] of [

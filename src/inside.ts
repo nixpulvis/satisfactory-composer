@@ -2,7 +2,7 @@
 // it shows an outpost. Belts, splitters and containers only pass items on, so they are part of the connections and not cards.
 import type { BuildingData } from "satisfactory-engine/blueprint";
 import { Machine } from "satisfactory-engine/factory";
-import { RECIPES } from "satisfactory-engine/plan";
+import { pieceOf } from "./keyed.ts";
 import { layout, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 
 /** The level of the machines. What comes from outside and goes there is not at this level, so the graph shows it as gates. */
@@ -37,10 +37,11 @@ export function insideOf(source: Source): Inside {
 
 function look({ factory }: Source): Inside {
   const { buildings, analysis } = factory,
-    { piece, branches } = analysis,
+    { branches, works } = analysis,
+    piece = pieceOf(factory),
     parts = new Map<string, Part>();
   for (const b of buildings) {
-    const work = piece.works.get(b.id),
+    const work = works.get(b.id),
       sink = b.type === "ResourceSink";
     if (!sink && !(b instanceof Machine)) continue;
     const { name, recipe } = analysis.describe(b),
@@ -50,7 +51,7 @@ function look({ factory }: Source): Inside {
     // One belt can bring more than one item to a sink. Then only their sum is known.
     if (sink) for (const { out, items, perMinute = 0 } of branches.get(b.id) ?? []) if (!out) for (const { key } of items) net[key] = -(items.length > 1 ? 0 : perMinute);
     const machine = b instanceof Machine ? b : undefined,
-      made = recipe?.name ?? (machine?.recipe && RECIPES[machine.recipe]?.name);
+      made = recipe?.name ?? machine?.recipe?.name;
     parts.set(b.id, {
       building: b,
       name: made ? `${name}: ${made}` : name,

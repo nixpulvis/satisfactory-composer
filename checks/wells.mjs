@@ -1,5 +1,4 @@
 // Resource wells: their numbers, their pipes in 3D, and the lines from them. A large well needs more than one pipe.
-import { clashes, linesIn, piecePower, pieceShards } from "satisfactory-engine/plan";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource, wellKey } from "../src/mines.ts";
 import { SPREAD } from "../src/outposts.ts";
@@ -13,10 +12,11 @@ const GAS = "Desc_NitrogenGas",
   OIL = "Desc_LiquidOil";
 
 // The numbers of the wiki: 30, 60 and 120 m³/min, and 150 MW for the pressurizer.
-const mixed = mineSource(wellKey(GAS, [2, 3, 1]));
+const mixed = mineSource(wellKey(GAS, [2, 3, 1])),
+  powerAt = (speed) => mixed.factory.analysis.powerAt(speed).consumption;
 check(near(mixed.piece.net[GAS], 2 * 30 + 3 * 60 + 120), `a mixed well gives ${mixed.piece.net[GAS]}`);
-check(near(piecePower(mixed.piece), 150) && near(piecePower(mixed.piece, 2.5), 503.66), `a well needs ${piecePower(mixed.piece)} and ${piecePower(mixed.piece, 2.5)} MW`);
-check(pieceShards(mixed.piece, 2.5) === 3, `a well needs ${pieceShards(mixed.piece, 2.5)} Power Shards`);
+check(near(powerAt(1), 150) && near(powerAt(2.5), 503.66), `a well needs ${powerAt(1)} and ${powerAt(2.5)} MW`);
+check(mixed.factory.analysis.powerShards(2.5) === 3, `a well needs ${mixed.factory.analysis.powerShards(2.5)} Power Shards`);
 check(topSpeed(mixed) === 2.5, "a well can't go to 250%");
 check(mineKey(GAS) === wellKey(GAS) && mineOf(mineKey(OIL)).machine === "OilPump", "a list offers another extractor");
 for (const bad of [
@@ -64,8 +64,8 @@ for (const nodes of [
           g = gates[i].at;
         check(near(at[0] - W / 2, g[0]) && near(at[1], g[1]) && near(at[2] - L / 2, g[2]), `${name}: opening ${i} is at ${g}, and its pipe ends at ${at}`);
       }
-      const lines = linesIn(shape.buildings);
-      check(!clashes(lines).length, `${name}: ${JSON.stringify(clashes(lines)[0])}`);
+      const { clashes } = shape.analysis;
+      check(!clashes.length, `${name}: ${JSON.stringify(clashes[0])}`);
     }
 
 // Whole lines, from small to more than one well with several pipes.

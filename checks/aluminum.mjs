@@ -1,4 +1,5 @@
 // Large aluminum lines: the water that the scrap gives back goes in before the water of the pumps, and both need more than one pipe.
+import { pieceOf } from "../src/keyed.ts";
 import { exampleFactory } from "../src/example/index.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineOf, mineSource } from "../src/mines.ts";
@@ -21,7 +22,7 @@ for (const own of [false, true])
             s = RAW.includes(item)
               ? mineSource(mineKey(item))
               : own && key
-                ? { key, name: key, piece: exampleFactory(key).analysis.piece }
+                ? { key, name: key, factory: exampleFactory(key), piece: pieceOf(exampleFactory(key)) }
                 : usualRecipe(item) && machineSource(machineKey(usualRecipe(item)));
           if (s) all.set(s.key, s);
           return s;

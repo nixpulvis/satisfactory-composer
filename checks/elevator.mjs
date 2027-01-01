@@ -1,6 +1,5 @@
 // The Space Elevator: what it takes in each phase, how long that takes, and the belts to its inputs.
-import { PHASES } from "satisfactory-engine/plan";
-import { timeInput, elevatorKey, elevatorSource, minutesIn, phaseFor, phaseText, timeText } from "../src/elevator.ts";
+import { itemsOf, needsOf, timeInput, elevatorKey, elevatorSource, minutesIn, phaseFor, phaseText, timeText } from "../src/elevator.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { machineKey, machineSource, usualRecipe } from "../src/machines.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
@@ -9,9 +8,10 @@ import { connect, giveWork, fill, giveTime, isOverflow, leaveIdle, setPhase, use
 import { MERGER, SINK, STORAGE, sinkSource, sinksIt, storageSource } from "../src/sinks.ts";
 import { check, finish, looks, tidy } from "./looks.mjs";
 
-const PLATING = "Desc_SpaceElevatorPart_1",
+const PHASES = [1, 2, 3, 4, 5].map(elevatorKey),
+  PLATING = "Desc_SpaceElevatorPart_1",
   FRAMEWORK = "Desc_SpaceElevatorPart_2",
-  sources = new Map([[SINK, sinkSource()], [STORAGE, storageSource()], [MERGER, junctionSource(MERGER)], ...PHASES.map((_, i) => [elevatorKey(i + 1), elevatorSource(elevatorKey(i + 1))])]), // prettier-ignore
+  sources = new Map([[SINK, sinkSource()], [STORAGE, storageSource()], [MERGER, junctionSource(MERGER)], ...PHASES.map((key) => [key, elevatorSource(key)])]), // prettier-ignore
   place = (id, source, more) => ({ id, source, x: 0, y: 0, z: 0, turn: 0, ...more }),
   /** A machine for an item, with an output of its own if there is a rate. */
   maker = (item, rate) => {
@@ -29,8 +29,8 @@ same(["8:20:30", "0:00:30", "8:20:60", "8:20", "0:05", "8", "2.5", ".5", "0", "0
 same([PLATING, FRAMEWORK, "Desc_SpaceElevatorPart_9", "Desc_IronPlate"].map(phaseFor), [1, 2, 4, undefined], "the first phase of an item");
 
 // Each part of a phase has an input of its own, and the belts to all of them have room.
-for (const [i, { needs }] of PHASES.entries()) {
-  const key = elevatorKey(i + 1),
+for (const [i, key] of PHASES.entries()) {
+  const needs = needsOf(key),
     name = `phase ${i + 1}`,
     plan = { places: [...needs.map(([item, count]) => maker(item, count / 100)), place("e", key)], links: [] };
   for (const [item] of needs) check(!join(plan, item, "e", item), `${name}: takes ${item}`);
@@ -82,7 +82,7 @@ for (const [i, { needs }] of PHASES.entries()) {
 }
 // The person sets the time, and the machines get the size for it.
 {
-  const ITEMS = PHASES[1].needs.map(([item]) => item),
+  const ITEMS = itemsOf(PHASES[1]),
     plan = { places: [...ITEMS.map((item) => maker(item)), place("e", elevatorKey(2), { minutes: 100 })], links: [] },
     e = plan.places.at(-1),
     now = () => (giveWork(plan, sources), work(plan, sources)),
@@ -108,8 +108,9 @@ for (const [i, { needs }] of PHASES.entries()) {
   same(readPlan(JSON.stringify({ composer: 1, ...plan })).places.find((p) => p.id === "e").minutes, 100, "a saved plan keeps the time");
 }
 // "Add automatically" brings the machines for all parts of each phase.
-for (const [i, { needs }] of PHASES.entries()) {
-  const all = new Map(sources),
+for (const [i, key] of PHASES.entries()) {
+  const needs = needsOf(key),
+    all = new Map(sources),
     choose = (item) => {
       const s = RAW.includes(item) ? mineSource(mineKey(item)) : usualRecipe(item) && machineSource(machineKey(usualRecipe(item)));
       if (s && !all.has(s.key)) all.set(s.key, s);

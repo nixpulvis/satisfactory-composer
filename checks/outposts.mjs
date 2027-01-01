@@ -1,4 +1,5 @@
 // Reflow in an outpost: only what is in it moves, it does not stand in the way of the others, and each outpost has its own step of the slider.
+import { pieceOf } from "../src/keyed.ts";
 import { arrangeIn } from "../src/arrange.ts";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import {
@@ -38,7 +39,7 @@ import { space } from "../src/stack.ts";
 import { reflow } from "../src/reflow.ts";
 import { check, finish, looks } from "./looks.mjs";
 
-const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, piece: exampleFactory(g.id).analysis.piece }]));
+const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]));
 for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
 const end = { id: "end", source: makersOf("Desc_Motor", all.values())[0].key, x: 0, y: 0, z: 0, turn: 0, goal: { item: "Desc_Motor", rate: 20 } },
   plan = { places: [end], links: [], spread: 1 };

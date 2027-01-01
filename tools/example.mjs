@@ -10,6 +10,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { usualPaint } from "satisfactory-engine/blueprint";
 import { Factory } from "satisfactory-engine/factory";
+import { pieceOf } from "../src/keyed.ts";
 
 const GUIDE_DIR = path.resolve(process.argv[2] ?? "../satisfactory-guide"),
   load = (f) => import(pathToFileURL(path.join(GUIDE_DIR, f)).href),
@@ -121,11 +122,13 @@ const idOf = (k) => {
 };
 /** What one blueprint makes and uses. */
 const netOf = ({ name, size }) =>
-  new Factory({
-    name,
-    designer: [size, size, size],
-    buildings: files[name].map((i) => ({ rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...buildings[i] })),
-  }).analysis.piece.net;
+  pieceOf(
+    new Factory({
+      name,
+      designer: [size, size, size],
+      buildings: files[name].map((i) => ({ rotation: [0, 0, 0, 1], scale: [1, 1, 1], ...buildings[i] })),
+    }),
+  ).net;
 const designs = Object.entries(DESIGNS).flatMap(([id, list]) =>
   list.map((step) => {
     const want = needs(id, step),

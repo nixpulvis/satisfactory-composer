@@ -1,6 +1,7 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
-import { Network, type Factory } from "satisfactory-engine/factory";
-import { Item, MOST_CLOCK, copiesOf, number, piecePower, type Goal, type Piece, type Port, type Solution } from "satisfactory-engine/plan";
+import { Machine, Network, type Factory } from "satisfactory-engine/factory";
+import { Item, number } from "satisfactory-engine/plan";
+import { PlanNetwork, type Goal, type Piece, type Port, type Solution } from "./keyed.ts";
 import { isEnough, maxBelt, mostOn } from "./belts.ts";
 import { gatesIn, hasRate, solverGates, type Gate, type PlanNode } from "./gates.ts";
 import { INPUTS, inputFor, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
@@ -37,8 +38,8 @@ import {
 } from "./sinks.ts";
 import { disconnect, firstRule, OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
 import { pipesFor } from "./wells.ts";
-import { limitSinks } from "./uploads.ts";
-import { elevatorKey, isElevator, itemsOf, neededOf, phaseOf } from "./elevator.ts";
+import { limitDepots } from "./uploads.ts";
+import { needsOf, elevatorKey, isElevator, itemsOf, neededOf } from "./elevator.ts";
 import { POWER, itemName, purposeOf, tradeIn, unit } from "./power.ts";
 import { ownSign, signOf, type Key, type Sign } from "./signs.ts";
 import { filled, sizeOf, space } from "./stack.ts";
@@ -249,7 +250,7 @@ export function topSpeed({ key, factory }: Source): number {
 /** The highest clock speed of a source, before one of its machines, belts or pipes is at its end. A mine is one machine. max is the fastest belt. */
 export function topSpeed({ key, blueprint, piece }: Source, max?: number): number {
   const mine = mineOf(key),
-    speed = mine ? MOST_CLOCK : factory.analysis.mostSpeed,
+    speed = mine ? Machine.maxClock : factory.analysis.mostSpeed,
     belt = !mine ? fullestBelt(factory) : Item.of(mine.item).isFluid ? 0 : Math.max(0, ...Object.values(piece.net)),
     // At the usual speed, what is too much for a belt is a problem that the page shows.
     top = belt > 0 ? Math.min(speed, Math.max(1, mostOn(false, max) / belt)) : speed;
@@ -487,8 +488,11 @@ function solved(
     caps = [...extra.caps, ...past.caps],
     mixes = mixesOf(places, plan.links),
     links = [...plan.links.map((l) => ({ ...l, to: asks.find((q) => q.place === l.to && q.item === l.item)?.id ?? l.to, first: early.has(l.id) })), ...extra.links],
-    all = [...stops, ...extra.stops, ...asks.map(({ id, item, rate }) => ({ id, piece: { net: { [item]: -rate, [id]: rate } }, goal: { item: id, rate } }))],
-    network = new Network({ nodes: all.map(({ id, piece }) => ({ id, ...piece })), links }),
+    all = [...stops, ...ends, ...asks.map(({ id, item, rate }) => ({ id, piece: { net: { [item]: -rate, [id]: rate } }, goal: { item: id, rate } }))],
+    network = new PlanNetwork(
+      all.map(({ id, piece }) => ({ id, ...piece })),
+      links,
+    ),
     /** The goals and the limits for the network. Each step below solves with others. */
     asked = (some: Omit<PlanNode, "piece">[]) => ({ nodes: Object.fromEntries(some.map((q) => [q.id, q])), caps, mixes, last }),
     /** Who gets an item that a place has left over. */
@@ -598,7 +602,7 @@ function solved(
   if (sunk.size) againInTurn(new Map([...sunk, ...set]), new Map(over.map((p) => [p.id, s.runs[p.id]])));
   const through = (id: string) => {
       const cap = extra.caps.find((c) => c.id === id);
-      return cap ? Math.min(cap.rate, s.throughCap(cap)) : (s.reached[id] ?? 0) * gates.find((g) => g.id === id)!.rate;
+      return cap ? Math.min(cap.rate, PlanNetwork.throughCap(cap, s)) : (s.reached[id] ?? 0) * gates.find((g) => g.id === id)!.rate;
     },
     now = new Map(gates.map((g) => [g.id, through(g.id)]));
   /** How much of what comes to a sink with a rate of its own is over that. */
@@ -683,7 +687,7 @@ function solved(
   const unsent = limitSinks(flat.plan, sources, s);
   flat.fill(s);
   // All nodes that the person has come first, and then the clock speed.
-  const copies = Object.fromEntries(places.map((p) => [p.id, s.copies(p.id, { clock: clock(p), have: p.limit })])),
+  const copies = Object.fromEntries(places.map((p) => [p.id, Network.copiesFor(s.runs[p.id] ?? 0, { clock: clock(p), have: p.limit })])),
     rates = new Map(all.map((q) => [q.id, q.goal?.rate ?? 0])),
     low = network.shortfalls(asked(all), s).map(({ id, by }): Short & { needs: Map<string, number> } => {
       const rate = rates.get(id)!;
@@ -699,7 +703,7 @@ function solved(
             const p = places.find((o) => o.id === q.id)!;
             return {
               id: q.id,
-              copies: copiesOf(q.run, { clock: clock(p) }).copies,
+              copies: Network.copiesFor(q.run, { clock: clock(p) }).copies,
               speed: p.limit ? q.run / p.limit : Infinity,
               ...(output(p) < count(p) && { rate: q.run * rateOf(sources.get(p.source)!, p.goal!.item) }),
             };
@@ -739,7 +743,11 @@ function solved(
   for (const p of places) {
     const { copies: n, speed } = copies[p.id],
       { piece, name } = of(p.id);
-    load[p.id] = { power: n * piecePower(piece, speed), makes: n * speed * piece.production, machines: n * piece.machines.reduce((a, g) => a + g.count, 0) };
+    load[p.id] = {
+      power: n * of(p.id).factory.analysis.powerAt(speed).consumption,
+      makes: n * speed * piece.production,
+      machines: n * piece.machines.reduce((a, g) => a + g.count, 0),
+    };
     power += load[p.id].power;
     machines += load[p.id].machines;
     if (p.goal && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.goal.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
@@ -1409,8 +1417,8 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
 export function giveTime(plan: Plan, sources: Sources, p: Place) {
   if (p.minutes) return;
   const { flows } = work(plan, sources),
-    times = phaseOf(p.source)
-      .needs.filter(([item]) => isJoined(plan, p, item))
+    times = needsOf(p.source)
+      .filter(([item]) => isJoined(plan, p, item))
       .map(([item, count]) => count / plan.links.reduce((sum, l) => sum + (l.to === p.id && l.item === item ? (flows[l.id] ?? 0) : 0), 0)),
     some = times.filter((t) => t < Infinity);
   if (some.length && some.length < times.length) p.minutes = Math.ceil(Math.max(...some) - 1e-6);

@@ -1,8 +1,8 @@
 // The page: the list of blueprints, the factory in 3D, and the numbers.
 import * as THREE from "three";
 import "satisfactory-engine/viewer.css";
-import { LAYERS, fromDrop, fromInput, kindOf, markOf, type Added } from "satisfactory-engine/blueprint";
-import { Belt, Building, Hypertube, Lift, Line, Machine, PowerLine, type Factory } from "satisfactory-engine/factory";
+import { LAYERS, fromDrop, fromInput, kindOf, type Added } from "satisfactory-engine/blueprint";
+import { Belt, Building, Hypertube, Lift, Line, Machine, Pipe, PowerLine, type Factory } from "satisfactory-engine/factory";
 import {
   MATERIALS,
   Model,
@@ -22,22 +22,8 @@ import {
   type PortLine,
   type Vec3,
 } from "satisfactory-engine/model";
-import {
-  Item,
-  MOST_CLOCK,
-  RECIPES,
-  SINK_POWER,
-  hasPlan,
-  isGenerator,
-  linkTo,
-  piecePower,
-  pieceShards,
-  planIn,
-  powerAt,
-  powerOf,
-  type Port,
-  type MachineType,
-} from "satisfactory-engine/plan";
+import { Item, Phase, Recipe, hasPlan, linkTo, planIn } from "satisfactory-engine/plan";
+import { RECIPES, pieceOf, type Port } from "./keyed";
 import { createBackground } from "./background";
 import { closeChooser, openChooser, type Choice, type Facts } from "./chooser";
 import { $, el, follow, hoverPanel, isRight, MAC, openDialog, pullLine, selectFields, splitButton, type Child } from "./dom";
@@ -91,9 +77,26 @@ import { mixable, withShare } from "./mix";
 import { mendParts, readPlan } from "./mend";
 import { MINERS, RAW, groundOf, inWells, mineKey, mineName, mineOf, mineShape, mineSource, purities, wellKey, type Mine } from "./mines";
 import { MOST_NODES, wellFactory } from "./wells";
+import {
+  ELEVATOR_NAME,
+  elevatorKey,
+  elevatorSource,
+  isElevator,
+  itemsOf,
+  minutesIn,
+  neededOf,
+  phaseFor,
+  phaseName,
+  phaseNumber,
+  phaseText,
+  timeInput,
+  timeText,
+  minutesOf,
+  needsOf,
+} from "./elevator";
 import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
-import { POWER, itemName, madeBy, purposeOf, rateText, tradeIn, unit } from "./power";
+import { POWER, itemName, purposeOf, rateText, tradeIn, unit } from "./power";
 import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, groupsOf, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, shortName, machineShape, machineSource, recipeOf, recipesFor, usualRecipe } from "./machines";
 import {
@@ -298,7 +301,7 @@ const sources = new Map<string, Source>(),
 let edition = 0;
 const addSource = (key: string, name: string, file: Factory, built?: number) => {
   const factory = fuelled(file);
-  putSource({ key, name, factory, piece: factory.analysis.piece, built });
+  putSource({ key, name, factory, piece: pieceOf(factory), built });
   raw.set(key, file);
   // It is new, thus the ones with another fuel are new too.
   for (const k of [...sources.keys()]) if (k !== key && baseOf(k) === key) burningSource(k);
@@ -312,7 +315,7 @@ function burningSource(key: string) {
     file = raw.get(baseOf(key));
   if (!s || s.missing || !file || !fuel || !fuelsOf(file).includes(fuel)) return;
   const factory = fuelled(file, fuel);
-  putSource({ ...s, key, factory, piece: factory.analysis.piece });
+  putSource({ ...s, key, factory, piece: pieceOf(factory) });
   return sources.get(key);
 }
 /** The same blueprint for a fuel that its generators can burn. */
@@ -466,21 +469,21 @@ function factsOf(net: Record<string, number>, main: string | undefined, power: n
 const sourceFacts = (s: Source): Facts => {
     const m = mineOf(s.key),
       { notes } = s.piece,
-      facts = factsOf(tradeIn(s.piece), mainItem(s), piecePower(s.piece));
+      facts = factsOf(tradeIn(s.piece), mainItem(s), s.factory.analysis.power.consumption);
     // Without a recipe on its machines, a blueprint has no items. The notes say so.
     if (!facts.needs && !facts.makes) facts.needs = notes.join(" ") || "Makes nothing";
     if (m) return { ...facts, needs: groundOf(m) };
     return facts;
   },
   recipeFacts = (recipe: string): Facts => {
-    const { in: needs, out } = new Machine(RECIPES[recipe].machine as MachineType, { recipe }).rates;
+    const { in: needs, out } = Recipe.of(recipe).rates;
     return factsOf(
-      tradeIn({ net: Object.fromEntries([...needs.map(([i, v]) => [i.key, -v]), ...out.map(([i, v]) => [i.key, v])]), production: madeBy(RECIPES[recipe]) }),
+      tradeIn({ net: Object.fromEntries([...needs.map(([i, v]) => [i.key, -v]), ...out.map(([i, v]) => [i.key, v])]), production: Recipe.of(recipe).production }),
       purposeOf(recipe),
-      powerOf(RECIPES[recipe]),
+      Recipe.of(recipe).consumption,
     );
   },
-  sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${SINK_POWER} MW` });
+  sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${new Building("ResourceSink").consumption} MW` });
 // What the lists offer. Each kind of thing has one function for its row, and groupsOf has the order for all lists.
 const mineOffer = (item: string): Offer => {
     // On a normal node. The details can change that.
@@ -520,7 +523,7 @@ const mineOffer = (item: string): Offer => {
     return {
       kind: "elevator",
       name: ELEVATOR_NAME,
-      words: PHASES.flatMap((q) => [q.name, ...q.needs.map(([i]) => itemName(i))]).join("\n"),
+      words: Phase.all.flatMap((q) => [q.name, ...q.needs.map(([i]) => i.name)]).join("\n"),
       facts: () => ({ needs: item ? `${number(neededOf(key, item))} for ${phaseName(phaseNumber(key))}` : "The Project Parts of a phase" }),
       source: () => storage(key),
     };
@@ -736,7 +739,9 @@ const sunk = (id: string, item?: string) => plan.links.reduce((sum, l) => sum + 
   sentFrom = (id: string, item: string) => plan.links.reduce((sum, l) => sum + (l.from === id && l.item === item ? (result.flows[l.id] ?? 0) : 0), result.spare[id]?.[item] ?? 0),
   /** The items of a sink, a depot or a container. */
   /** What a sink or a storage has, and then what it has only a rate for. */
-  itemsAt = (p: Place) => [...(passesOn(p.source) ? storedAt(plan, p) : sunkAt(plan, p.id)), ...waitingAt(plan, p)],
+  itemsAt = (p: Place) => (isElevator(p.source) ? itemsOf(p.source) : [...(passesOn(p.source) ? storedAt(plan, p) : sunkAt(plan, p.id)), ...waitingAt(plan, p)]),
+  /** What a Space Elevator gets of each item of its phase in a minute. */
+  partsAt = (p: Place) => Object.fromEntries(needsOf(p.source).map(([item]) => [item, sunk(p.id, item)])),
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * Item.of(item).sinkPoints, 0),
   sinkText = (id: string) => {
     if (isJunction(byId(id).source)) return sunk(id) > 0.001 ? `${number(sunk(id))}/min` : "Empty";
@@ -1645,8 +1650,7 @@ function shapeAs(key: string, make: () => Factory) {
       own: Parts = new Map();
     factory.draw(m);
     for (const b of factory.buildings) {
-      const path = b instanceof Line ? b.path : b instanceof Lift ? [[0, 0, 0] as Vec3, b.top] : undefined;
-      if (path && /^(Conveyor|Pipeline)/.test(b.type)) addPart(own, lineKey(b.type.startsWith("Pipeline"), markOf(b)), lengthOf(path));
+      if (b instanceof Belt || b instanceof Pipe || b instanceof Lift) addPart(own, lineKey(b instanceof Pipe, b.mark), lengthOf(b instanceof Lift ? [[0, 0, 0], b.top] : b.path));
       else if (kindOf(b.type).shape.is !== "wire") addBuilding(own, b.type);
     }
     partsOf.set(key, own);
@@ -2572,7 +2576,7 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
       fixed: true,
       title: name,
       h: rowsHeight(inputs.length, outputs.length),
-      count: [...(at === undefined ? [] : [clockText(at * speed)]), ...power(at === undefined ? needs : powerAt(needs, speed), makes)].join(", ") || "No recipe",
+      count: [...(at === undefined ? [] : [clockText(at * speed)]), ...power(at === undefined ? needs : needs * Machine.powerFactor(speed), makes)].join(", ") || "No recipe",
       inputs,
       outputs,
     };
@@ -3572,7 +3576,7 @@ function recipeField(p: Place, recipe: string) {
       },
       ...recipes.map((r) => el("option", { value: r, selected: r === recipe }, RECIPES[r].name)),
     );
-  return field(isGenerator(RECIPES[recipe].machine) ? "Fuel" : "Recipe", select, true);
+  return field(Recipe.of(recipe).production ? "Fuel" : "Recipe", select, true);
 }
 /** What the generators of a blueprint burn. The game does not save it in the file. The connections stay for the items that the new fuel needs too. */
 function fuelField(p: Place, fuels: string[]) {
@@ -3757,24 +3761,22 @@ function sharedClock(places: Place[]): Node[] {
       { className: "fields" },
       field(
         "Clock",
-        withSign(
-          withUnit(
-            numberInput(
-              "clock",
-              now && +(now * 100).toFixed(4),
-              (v) =>
-                some.forEach((p) => {
-                  if (v) p.clock = v / 100;
-                  else delete p.clock;
-                }),
-              {
-                min: 1,
-                max: +(top * 100).toFixed(2),
-                why: top < MOST_CLOCK ? "Faster than that, one of the machines, belts or pipes can't keep up." : undefined,
-                props: {
-                  placeholder: some.some((p) => p.clock !== undefined) || !speed ? "Different" : speed.replace("%", ""),
-                  title: "The clock speed of all that you chose. Leave it empty to take what is needed, up to 100%.",
-                },
+        withUnit(
+          numberInput(
+            "clock",
+            now && +(now * 100).toFixed(4),
+            (v) =>
+              some.forEach((p) => {
+                if (v) p.clock = v / 100;
+                else delete p.clock;
+              }),
+            {
+              min: 1,
+              max: +(top * 100).toFixed(2),
+              why: top < Machine.maxClock ? "Faster than that, one of the machines, belts or pipes can't keep up." : undefined,
+              props: {
+                placeholder: some.some((p) => p.clock !== undefined) || !speed ? "Different" : speed.replace("%", ""),
+                title: "The highest clock speed of all that you chose. Leave it empty to take what is needed, up to 100%.",
               },
             ),
             "%",
@@ -4291,13 +4293,13 @@ function neededRow(p: Place, item: string): Node {
   return pair(`${number(count)} needed`, rate > 0 ? timeText(count / rate) : "");
 }
 /** How long the phase of a Space Elevator takes with what comes in. */
-const minutesAt = (p: Place) => minutesFor(phaseOf(p.source), partsAt(p));
+const minutesAt = (p: Place) => minutesOf(p.source, partsAt(p));
 /** Why a Space Elevator does not complete its phase in the time that the person set. While a part is not connected, the card says that. */
 function heldTime(p: Place): string | undefined {
   if (!p.minutes || signOf(p, "minutes") === ">") return;
   const now = minutesAt(p);
   if (now === Infinity || now < p.minutes * 1.0005) return;
-  const own = Math.max(...phaseOf(p.source).needs.map(([item, count]) => (p.asks?.[item] ? count / p.asks[item] : 0)));
+  const own = Math.max(...needsOf(p.source).map(([item, count]) => (p.asks?.[item] ? count / p.asks[item] : 0)));
   return own > p.minutes * 1.0005 ? `With the rates that are set, it takes ${timeText(Math.max(own, now))}.` : `It takes at least ${timeText(now)}.`;
 }
 /** In how much time a Space Elevator must complete its phase. */
@@ -4357,7 +4359,7 @@ const phaseFields = (p: Place): Node =>
             change(() => setPhase(plan, p, phase));
           },
         },
-        ...PHASES.map((_, i) => el("option", { value: String(i + 1), selected: i + 1 === phaseNumber(p.source) }, phaseName(i + 1).replace("Phase ", ""))),
+        ...Phase.all.map(({ number: n }) => el("option", { value: String(n), selected: n === phaseNumber(p.source) }, phaseName(n).replace("Phase ", ""))),
       ),
       true,
     ),
@@ -4797,8 +4799,8 @@ function inMachines(places: Place[]): [Child, string][] {
     sloops = 0;
   for (const p of places) {
     const { copies, speed } = result.copies[p.id],
-      { piece, factory } = sourceOf(p);
-    shards += pieceShards(piece, speed) * copies;
+      { factory } = sourceOf(p);
+    shards += factory.analysis.powerShards(speed) * copies;
     sloops += factory.machines.reduce((sum, m) => sum + m.somersloops, 0) * copies;
   }
   return [...(shards ? [["Power Shards", number(shards)] as [Child, string]] : []), ...(sloops ? [["Somersloops", number(sloops)] as [Child, string]] : [])];
@@ -4986,23 +4988,17 @@ function placeDetails(p: Place): Node[] {
     top = topSpeed(s, maxBelt(plan)),
     clock = field(
       "Clock",
-      signed(
-        withUnit(
-          numberInput("clock", p.clock && +(p.clock * 100).toFixed(4), (v) => (v ? (p.clock = v / 100) : delete p.clock), {
-            min: 1,
-            max: +(top * 100).toFixed(2),
-            why: top < MOST_CLOCK ? "Faster than that, one of its machines, belts or pipes can't keep up." : undefined,
-            props: {
-              placeholder: String(+((copies ? speed : 1) * 100).toFixed(1)),
-              title: "Leave it empty to take what is needed, up to 100%. If the nodes that you have are not enough for a set output, it can be up to 250%.",
-            },
-          }),
-          "%",
-        ),
-        p,
-        "clock",
-        speedOf(p),
-        (v) => (p.clock = v),
+      withUnit(
+        numberInput("clock", p.clock && +(p.clock * 100).toFixed(4), (v) => (v ? (p.clock = v / 100) : delete p.clock), {
+          min: 1,
+          max: +(top * 100).toFixed(2),
+          why: top < Machine.maxClock ? "Faster than that, one of its machines, belts or pipes can't keep up." : undefined,
+          props: {
+            placeholder: String(+((copies ? speed : 1) * 100).toFixed(1)),
+            title: "The highest clock speed. Leave it empty to take what is needed, up to 100%. If the nodes that you have are not enough for a set output, it can be up to 250%.",
+          },
+        }),
+        "%",
       ),
     );
   const making = el(
@@ -5132,12 +5128,7 @@ function placeDetails(p: Place): Node[] {
       ),
     );
   }
-  // At least is not enough for the others.
-  if (goal && !badGoal && ownSign(p, "goal") === ">" && amount > p.goal!.rate * 1.0005) goal.after(el("p", { className: "note all" }, `${rateText(item, amount)} is needed.`));
-  if (p.clock !== undefined && !badClock && signOf(p, "clock") === ">" && speed > p.clock * 1.0005) amounts.push(el("p", { className: "note" }, `${percent(speed)} is needed.`));
-  if (p.limit !== undefined && ownSign(p, "limit") && copies !== p.limit && !standby)
-    amounts.push(el("p", { className: "note" }, `${copies < p.limit ? "Only " : ""}${number(copies)} ${copyWord(p, copies)} ${copies === 1 ? "is" : "are"} needed.`));
-  if (speed > 1.00001) amounts.push(el("p", { className: "soft", id: "shards" }, counted(pieceShards(s.piece, speed) * copies, "Power Shard")));
+  if (speed > 1.00001) amounts.push(el("p", { className: "soft", id: "shards" }, counted(s.factory.analysis.powerShards(speed) * copies, "Power Shard")));
 
   const parts: Node[] = [
     ...settings,

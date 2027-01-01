@@ -1,8 +1,6 @@
-// The most that a sink or a storage takes of what is left over: what a Dimensional Depot uploads in a minute, and what the person set as at most. What
-// is more goes to the others that take what is left over, or it stays where it is.
-import { sinkPoints, type Solution } from "satisfactory-engine/plan";
-import { gatesIn, hasMost, timesThrough } from "./gates.ts";
-import { phaseOf } from "./elevator.ts";
+// The Dimensional Depots: each one uploads only so much in a minute. What is more goes to the others that take what is left over, or it stays where it is.
+import type { Solution } from "./keyed.ts";
+import { gatesIn, hasRate, timesThrough } from "./gates.ts";
 import { isOpen } from "./outposts.ts";
 import { takesRest, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { signOf } from "./signs.ts";
