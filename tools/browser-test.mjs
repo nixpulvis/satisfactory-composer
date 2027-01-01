@@ -250,6 +250,21 @@ const signsPlan = {
   ],
   links: ["smelter", "container"].map((to) => ({ id: to, from: "mine", fromPort: "", to, toPort: "", item: "Desc_OreCopper" })),
 };
+/** Two smelters for a container in an outpost, whose input takes at least 1/min. */
+const ratePlan = {
+  composer: 1,
+  drawn: true,
+  outposts: [{ id: "store", name: "Store", node: [330, 0], rates: { in: { Desc_IronIngot: 1 } }, signs: { "in Desc_IronIngot": ">" } }],
+  places: [
+    { id: "smelter", source: machineKey("Recipe_IngotIron"), x: 0, y: 0, z: 0, turn: 0, node: [0, 0], limit: 2, clock: 1 },
+    { id: "box", source: "storage", x: 60, y: 0, z: 0, turn: 0, node: [0, 0], in: "store" },
+    { id: "depot", source: "depot", x: 90, y: 0, z: 0, turn: 0, node: [330, 0], in: "store" },
+  ],
+  links: [
+    ["smelter", "box"],
+    ["box", "depot"],
+  ].map(([from, to]) => ({ id: to, from, fromPort: "", to, toPort: "", item: "Desc_IronIngot" })),
+};
 /** A smelter for plates, and for rods that are on standby. */
 const lockPlan = {
   composer: 1,
@@ -2044,6 +2059,26 @@ await Promise.all([
     );
     await page.keyboard.press("s");
     check("waiting: and it runs again after it", (await foot("Smelter: Iron Ingot")) === made);
+  }),
+  // What asks for the items is the rate of the outpost, and nothing in it has a number.
+  visit("rate", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(ratePlan))}` }, async (page) => {
+    const smelter = page.locator(".card .name", { hasText: "Smelter" });
+    await smelter.click({ button: "right" });
+    check("rate: the details say who needs it", (await page.locator("#details").innerText()).includes("asks for 1/min of Iron Ingot"));
+    await smelter.click();
+    await page.keyboard.press("l");
+    await page.waitForSelector("#locked");
+    check(
+      "rate: a locked one fills the container",
+      (
+        await page
+          .locator(".card", { has: page.locator(".name", { hasText: "Smelter" }) })
+          .locator(".foot")
+          .innerText()
+      ).includes("100%") && !(await page.locator("#unused").count()),
+    );
+    await page.keyboard.press("l");
+    check("rate: and it unlocks", !(await page.locator("#locked").count()) && (await page.locator("#unused").count()) === 1);
   }),
   visit("lock", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(lockPlan))}` }, async (page) => {
     const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),

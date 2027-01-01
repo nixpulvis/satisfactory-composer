@@ -164,6 +164,7 @@ import {
   takesParts,
   uploadOf,
   asksForSome,
+  asksOf,
   fillsOf,
 } from "./sinks";
 import { SIGNS, dropSigns, isSign, symbolOf, ownSign, setSign, signOf, type Key, type Sign } from "./signs";
@@ -3682,17 +3683,31 @@ function notMade(p: Place, item: string): number {
   // What comes before it can hold it back too.
   return why && comesAfter(plan, why.id, p.id) ? 0 : p.goal.rate - rateOf(sourceOf(p), item) * (result.runs[p.id] ?? 0);
 }
+/** The plan with only the connections between places that are not on standby. */
+const running = (): Plan => {
+  const off = new Set(plan.places.filter((q) => isOnStandby(plan, q)).map((q) => q.id));
+  return off.size ? { ...plan, links: plan.links.filter((l) => !off.has(l.from) && !off.has(l.to)) } : plan;
+};
+/** If a locked place fills a container or a sink, which it does as fast as it can. */
+const fillsUp = (p: Place) =>
+  !!p.lock &&
+  running().links.some((l) => {
+    const to = byId(l.to);
+    return l.from === p.id && isSink(sourceOf(to)) && !isElevator(to.source) && (to.asks?.[l.item] === undefined || signOf(to, `asks ${l.item}`) !== "=");
+  });
 /** The other place that says how large the factory after this one is: with its output or its count, or without them with its clock speed. */
 function sizedBy(p: Place): Place | undefined {
-  const ends = plan.places.filter((q) => q.goal?.most && comesAfter(plan, p.id, q.id)),
+  // What is behind a standby needs nothing from here.
+  const live = running();
+  const ends = plan.places.filter((q) => q.goal?.most && comesAfter(live, p.id, q.id)),
     grown = ends.map((q) => result.grown[q.id]).find((id) => id && id !== p.id);
   if (grown) return byId(grown);
   const held = plan.places.find((q) => {
     const at = result.copies[q.id];
-    return q !== p && (makesAll(q) || (q.limit && at?.speed > (q.clock ?? 1) * 0.9995)) && ends.some((e) => e.id in result.most && comesAfter(plan, q.id, e.id));
+    return q !== p && (makesAll(q) || (q.limit && at?.speed > (q.clock ?? 1) * 0.9995)) && ends.some((e) => e.id in result.most && comesAfter(live, q.id, e.id));
   });
   // If no end is open, an output at the end of the line decides, or a sink or a storage that asks for a rate.
-  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || asksForSome(plan, q) || fillsOf(q)) && comesAfter(plan, p.id, q.id));
+  return held ?? plan.places.find((q) => q !== p && (makesAll(q) || asksForSome(plan, q) || fillsOf(q)) && comesAfter(live, p.id, q.id));
 }
 /** Change what a mine is. All of them have the same opening, thus the connections stay. */
 function remake(p: Place, key: string) {
@@ -5192,7 +5207,12 @@ function placeDetails(p: Place): Node[] {
     // At most asks for nothing.
     asks = [
       ...(why?.points && signOf(why, "points") !== "<" ? [`${number(why.points)} points/min`] : []),
-      ...ratesOf(Object.fromEntries(Object.entries(why?.asks ?? {}).filter(([i]) => signOf(why!, `asks ${i}`) !== "<"))),
+      // Without a number of its own, it can ask for what the rate of its outpost brings.
+      ...ratesOf(
+        why && !why.asks && !why.points && !why.minutes
+          ? (asksOf(plan, why) ?? {})
+          : Object.fromEntries(Object.entries(why?.asks ?? {}).filter(([i]) => signOf(why!, `asks ${i}`) !== "<")),
+      ),
     ],
     fills = ratesOf((why && fillsOf(why)) ?? {}),
     asked = [
@@ -5200,20 +5220,24 @@ function placeDetails(p: Place): Node[] {
       ...(asks.length ? [`asks for ${asks.join(" and ")}`] : []),
       ...(fills.length ? [`fills with ${fills.join(" and ")}`] : []),
     ],
-    because = why
-      ? [
-          ", because ",
-          button(sourceOf(why).name, () => goTo(why.id)),
-          makesAll(why)
-            ? ` has an output of ${rateText(why.goal!.item, why.goal!.rate)}.`
-            : byClock
-              ? ` at ${percent(why.clock!)} sets the size of the plan. `
-              : asked.length
-                ? ` ${asked.join(" and ")}.`
-                : ` has a count of ${number(why.limit!)}.`,
-        ]
-      : ["."],
+    because =
+      why && !plan.places.some((q) => q !== p && fillsUp(q) && comesAfter(running(), p.id, q.id))
+        ? [
+            ", because ",
+            button(sourceOf(why).name, () => goTo(why.id)),
+            makesAll(why)
+              ? ` has an output of ${rateText(why.goal!.item, why.goal!.rate)}.`
+              : byClock
+                ? ` at ${percent(why.clock!)} sets the size of the plan. `
+                : asked.length
+                  ? ` ${asked.join(" and ")}.`
+                  : why.limit !== undefined
+                    ? ` has a count of ${number(why.limit)}.`
+                    : " needs no more.",
+          ]
+        : ["."],
     slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,
+    isFilling = fillsUp(p),
     // It makes less than the output that is set, and that is no error, because the others do not need more.
     less = !!goal && !standby && !short && !low && !badGoal && outputRun(p, s) !== undefined && !makesAll(p),
     full = p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995;
@@ -5230,8 +5254,9 @@ function placeDetails(p: Place): Node[] {
       el(
         "p",
         { className: "note all", id: "unused" },
-        `Only ${percent(speed)} is needed`,
-        ...(makesAll(p) ? [` for ${rateText(item, p.goal!.rate)}.`] : because),
+        // A locked machine fills its container as fast as it can.
+        isFilling ? `Only ${percent(speed)} is possible. Not enough comes in.` : `Only ${percent(speed)} is needed`,
+        ...(isFilling ? [] : makesAll(p) ? [` for ${rateText(item, p.goal!.rate)}.`] : because),
         ...(byClock && !p.lock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)
           ? [
               button(`Use ${percent(p.clock!)} here instead`, () => change(() => (p.limit = copies)), {
