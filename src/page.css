@@ -29,6 +29,8 @@
   --notice: #f5dc55;
   /* A number that the person set. The others are worked out. */
   --set: #7fdc92;
+  /* Power that generators make. */
+  --good: #7fdc92;
 }
 .soft {
   color: var(--soft);
@@ -1115,7 +1117,14 @@ button.open {
 .way .outpost span {
   color: inherit;
 }
-/* It needs more power than its generators make. */
+/* Power that generators make, and power that is needed or that is not enough. */
+.power {
+  white-space: nowrap;
+}
+.power .gained {
+  color: var(--good);
+}
+.power .lacking,
 .way button .lacking {
   color: var(--bad);
 }

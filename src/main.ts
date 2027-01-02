@@ -2696,10 +2696,24 @@ const madeIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id
       size = numberFormat(Math.abs(net));
     return `${size === "0" ? "" : net < 0 ? "-" : "+"}${size} MW`;
   },
-  /** The two parts of the net: "+2,000 - 265.8 MW". */
+  /** The net with its two parts, if it has both: "+2,000 - 265.8 = +1,734.2 MW". */
   powerText = (places: Place[]) => {
-    const [made, needed] = [madeIn(places), powerIn(places)];
-    return made && needed ? `+${numberFormat(made)} - ${numberFormat(needed)} MW` : netText(places);
+    const [made, needed] = [madeIn(places), powerIn(places)],
+      net = netText(places),
+      tone = net.startsWith("-") ? "lacking" : "";
+    return el(
+      "span",
+      { className: "power" },
+      ...(made && needed
+        ? [
+            el("span", { className: "gained" }, `+${numberFormat(made)}`),
+            " ",
+            el("span", { className: "lacking" }, `- ${numberFormat(needed)}`),
+            " = ",
+            el("span", { className: tone }, net),
+          ]
+        : [el("span", { className: tone || (made ? "gained" : "") }, net)]),
+    );
   },
   powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].power, 0),
   counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
@@ -5814,8 +5828,9 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(splitters ? [counted(splitters, storage(SPLITTER).name)] : []),
         ...(smart ? [counted(smart, storage(SMART).name)] : []),
         counted(machines, "machine"),
-        powerText(places),
+        "",
       ].join(", "),
+      powerText(places),
     );
   };
 function tradeLists(t: ReturnType<typeof tradeOf>, places: Place[], { amounts = [], bring = [] }: { amounts?: Node[]; bring?: Node[] } = {}): Node[] {

@@ -5450,8 +5450,13 @@ await Promise.all([
     check("power: brings the coal and the water", (await saved()).places.length === 3 && (await saved()).links.length === 2);
     const net = await text(page.locator("#way span"));
     await page.click("#way [aria-current]");
-    const [, made, needed] = (/\+([\d.,]+) - ([\d.,]+) MW/.exec(await text(page.locator("#details"))) ?? []).map((n) => +n.replaceAll(",", ""));
+    const [, made, needed] = (/\+([\d.,]+) - ([\d.,]+) = /.exec(await text(page.locator("#details"))) ?? []).map((n) => +n.replaceAll(",", ""));
     check(`power: the details have both numbers: ${made} and ${needed}`, made === 1500 && needed > 0);
+    const parts = await page.locator("#details .power span").evaluateAll((l) => l.map((e) => `${e.innerText} ${getComputedStyle(e).color}`));
+    check(
+      `power: what is made is green, what is needed is red, and the net is as on the button: ${parts}`,
+      /^\+1,500 rgb\(127, 220, 146\)$/.test(parts[0]) && /^- [\d.,]+ rgb\(255, 129, 120\)$/.test(parts[1]) && parts[2].startsWith(net) && !/255, 129, 120/.test(parts[2]),
+    );
     check(`power: the way back shows the net: ${net}`, /^\+/.test(net) && Math.abs(+net.replace(/[+,]| MW/g, "") - (made - needed)) < 0.6);
     check("power: a net above 0 is not red", !(await isRed(page)));
     check("power: draws the generators", await drawsModel(page));
