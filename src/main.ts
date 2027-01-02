@@ -216,6 +216,7 @@ import {
   MOST_COUNT,
   takes,
   putCards,
+  rearrange,
   toFree,
   useBeside,
   work,
@@ -3135,14 +3136,13 @@ for (const type of ["dblclick", "contextmenu"] as const)
     askAny([e.clientX, e.clientY], graph.middle());
   });
 $("tidy").onclick = () => {
+  graph.hold();
   const one = openBlueprint();
   if (one) {
-    layout(one.plan, one.sources, one.result, INSIDE);
-    show();
-    return graph.fit();
+    rearrange(one.plan, one.sources, one.result, INSIDE);
+    return show();
   }
-  change(() => delete (outpostOf(plan, open) ?? plan).drawn);
-  graph.fit();
+  change(() => rearrange(plan, sources, result, open));
 };
 $("fit").onclick = graph.fit;
 

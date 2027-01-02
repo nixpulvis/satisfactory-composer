@@ -2779,9 +2779,33 @@ await Promise.all([
     check(`stays: an older file keeps its layout: ${await moved(older, 99)}`, !(await moved(older, 99)));
     await closePlan(page);
     await placed(page);
+    // Arrange keeps the view, zoomed in and also when it shows all.
+    const look = () => page.evaluate(() => document.querySelector("[data-look]").dataset.look),
+      middle = () =>
+        page.evaluate(() => {
+          const at = [...document.querySelectorAll(".card:not(.gate)")].map((c) => c.getBoundingClientRect());
+          return [(Math.min(...at.map((q) => q.left)) + Math.max(...at.map((q) => q.right))) / 2, (Math.min(...at.map((q) => q.top)) + Math.max(...at.map((q) => q.bottom))) / 2];
+        });
+    // The button hides while all shows.
+    if (await page.locator("#fit").isVisible()) await page.click("#fit");
+    const all = [await look(), await middle()];
     await page.click("#tidy");
     await placed(page);
     check(`stays: Arrange moves only the graph: ${await moved(order, n)}`, (await moved(order, n)) === "graph");
+    const then = [await look(), await middle()];
+    check(`stays: Arrange keeps the view that shows all: ${all[0]} ${then[0]}`, all[0] === then[0]);
+    check(
+      `stays: Arrange keeps the middle of the cards: ${all[1]} ${then[1]}`,
+      all[1].every((v, i) => Math.abs(v - then[1][i]) < 3),
+    );
+    await page.locator("#graph").hover();
+    await page.mouse.wheel(0, -300);
+    const near = await look(),
+      tidied = await saved();
+    await page.click("#tidy");
+    await placed(page);
+    check(`stays: Arrange keeps the zoom: ${near} ${await look()}`, near !== then[0] && (await look()) === near);
+    check(`stays: Arrange again moves nothing: ${await moved(tidied, 99)}`, !(await moved(tidied, 99)));
   }),
   visit("impossible", "", {}, async (page) => {
     const open = (name) => page.locator(".card .name", { hasText: name }).click({ button: "right" }),

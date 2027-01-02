@@ -770,6 +770,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       }
     },
     fit,
+    /** Keep the view where it is when the cards change, also if it shows all of them now. */
+    hold: () => void (whole = false),
     /** Slide the chosen cards into sight, if they are not. */
     reveal() {
       const it = chosenAt();
