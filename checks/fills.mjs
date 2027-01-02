@@ -80,6 +80,30 @@ for (const chain of [["c"], ["c", "e"]])
     giveWork(p, sources);
     gives(`overflow behind ${from} of ${chain}`, p, { s: 30, c: 30, u: 30, k: 0 });
   }
+// A mine without a count is as many as the page shows. A machine with at least takes all that these bring, and nothing else grows with it.
+for (const [sign, q] of [
+  ["count", { limit: 1, signs: { limit: ">" } }],
+  ["clock", { clock: 1, signs: { clock: ">" } }],
+])
+  for (const end of [SINK, STORAGE]) {
+    const line = (q) => plan({ m: [MINE], s: [SMELTER], u: [PLATES, q], k: [end] }, ["m s", "s u", "u k"]);
+    gives(`a ${sign} of at least before ${end}`, line(q), { s: 120, u: 120, k: 80 }, { m: 1 });
+    gives(`no number before ${end}`, line({}), { s: 30, u: 30, k: 20 }, { m: 0.25 });
+    gives(`exactly one before ${end}`, line({ limit: 1 }), { s: 30, u: 30, k: 20 }, { m: 0.25 });
+    gives(
+      `a ${sign} of at least, with a mine at half its speed`,
+      plan({ m: [MINE, { clock: 0.5 }], s: [SMELTER], u: [PLATES, q], k: [end] }, ["m s", "s u", "u k"]),
+      { u: 60 },
+      { m: 0.5 },
+    );
+    gives(
+      `a ${sign} of at least beside a line without a number`,
+      plan({ m: [MINE], s: [SMELTER], u: [PLATES, q], k: [end], t: [SMELTER] }, ["m s", "s u", "u k", "m t"]),
+      { s: 90, u: 90, t: 30 },
+      { m: 1 },
+    );
+    gives(`a ${sign} of at least for ${end} with a rate`, plan({ m: [MINE], s: [SMELTER], u: [PLATES, q], k: [end, { asks: new ItemMap([[PLATE, 40]]) }] }, ["m s", "s u", "u k"]), { k: 40 }, { m: 0.5 }); // prettier-ignore
+  }
 // When the storage is full, the sink behind the Smart Splitter gets all.
 {
   const p = plan({ s: [SMELTER, ingots(30)], d: [DEPOT], k: [SINK] }, ["s d"], { upload: 240 }),
