@@ -322,7 +322,7 @@ const isMet = (now: number, set: number, sign: Sign) => now > set * 0.9995 && (s
  */
 const showsOne = (met: boolean, mark: string) => met && (!mark || mark.startsWith(symbolOf("=")));
 const field = (label: Child, input: HTMLElement, all = false) => el("label", { className: all ? "all" : "" }, el("span", {}, label), input);
-const pair = (a: Child, b: string) => el("div", { className: "pair" }, el("span", {}, a), el("span", {}, b));
+const pair = (a: Child, b: Child) => el("div", { className: "pair" }, el("span", {}, a), el("span", {}, b));
 const rates = (o: ReadonlyMap<Item, number>) => [...o].map(([i, v]): [string, string] => [i.name, i.rateText(v)]);
 
 // ---- The blueprints ----
@@ -784,14 +784,18 @@ const sunk = (id: string, item?: Item) => plan.links.reduce((sum, l) => sum + (l
   /** How long the phase of a Space Elevator takes, or why that is not known. */
   phaseNow = (p: Place) => (isOnStandby(plan, p) ? "Standby" : isFull(p) ? "Full" : phaseText(p.source, partsAt(p))),
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * item.sinkPoints, 0),
+  /** What comes to a container in a minute, and what the person puts in by hand. */
+  ratesText = (id: string) =>
+    [...(sunk(id) > 0.001 ? [`${numberFormat(sunk(id))}/min`] : []), ...(handed(id) > 0.001 ? [`${numberFormat(handed(id))}/min by hand`] : [])].join(", "),
+  /** That it is full, which is green because the person set it. */
+  fullMark = () => el("span", { className: "set" }, "Full"),
   sinkText = (id: string) => {
     if (isJunction(byId(id).source)) return sunk(id) > 0.001 ? `${numberFormat(sunk(id))}/min` : "Empty";
     if (isElevator(byId(id).source)) return `Phase ${phaseNumber(byId(id).source)}: ${phaseNow(byId(id))}`;
     const stores = isStorage(byId(id).source);
     if (!stores && sunk(id) <= 0.001 && plan.links.some((l) => l.to === id && result.full[l.id] > 0.001)) return "Only overflow";
-    const hand = handed(id);
-    if (hand > 0.001) return (sunk(id) > 0.001 ? `${numberFormat(sunk(id))}/min, ` : "") + `${numberFormat(hand)}/min by hand`;
-    if (isFull(byId(id))) return sunk(id) > 0.001 ? `Full, ${numberFormat(sunk(id))}/min` : "Full";
+    if (isFull(byId(id))) return ["Full", ratesText(id)].filter(Boolean).join(", ");
+    if (handed(id) > 0.001) return ratesText(id);
     return sunk(id) > 0.001 ? (stores ? `${numberFormat(sunk(id))}/min` : `${numberFormat(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
   };
 /** What a container keeps to fill it, of all items with a rate for that. */
@@ -2776,10 +2780,11 @@ function showGraph() {
         title: s.name,
         h: cardHeight(plan, sources, result, c.id),
         standby,
-        count: standby ? "Standby" : sinkText(c.id),
+        count: standby ? "Standby" : isFull(c) && !isElevator(c.source) ? "Full" : sinkText(c.id),
         fill: isFull(c) ? undefined : fillText(c),
+        ...(isFull(c) && !standby && { set: { count: true, speed: false }, ...(!isElevator(c.source) && { speed: ratesText(c.id) }) }),
         ...(c.points && !standby && { set: { count: true, speed: false }, held: heldPoints(c) }),
-        ...(c.minutes && !standby && { set: { count: true, speed: false }, held: heldTime(c) }),
+        ...(c.minutes && !standby && !isFull(c) && { set: { count: true, speed: false }, held: heldTime(c) }),
         warn: problems([c.id]),
         inputs:
           c.source === PRIORITY
@@ -3719,6 +3724,7 @@ function free(p: Place) {
   delete p.minutes;
   delete p.mix;
   delete p.signs;
+  delete p.full;
   if (p.output && !p.output.auto) p.output = { item: p.output.item, rate: rateOf(sourceOf(p), p.output.item), auto: true, most: true };
 }
 /** The clock speed that a field without a number shows. */
@@ -3799,6 +3805,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
           ]),
       ...(p.points ? [withMark(p, "points", `${numberFormat(p.points)} points/min`)] : []),
       ...(p.minutes ? [withMark(p, "minutes", timeText(p.minutes))] : []),
+      ...(isFull(p) ? ["Full"] : []),
     ];
     if (!texts.length && !rows.length) return [];
     return [{ name: sourceOf(p).name, text: texts.join(", "), held, rows, go: () => goTo(p.id), clear: built.lock ? undefined : () => free(byId(p.id)) }];
@@ -4477,7 +4484,7 @@ function timeField(p: Place): Node {
 function timeNote(p: Place): Node[] {
   const now = minutesAt(p),
     text = now === Infinity ? phaseNow(p) : p.minutes && signOf(p, "minutes") !== ">" && now < p.minutes * 0.9995 ? `Only ${timeText(now)} is needed.` : "";
-  return text ? [el("p", { className: "note all", id: now === Infinity ? "phase-note" : "less" }, text)] : [];
+  return text ? [el("p", { className: "note all", id: now === Infinity ? "phase-note" : "less" }, isFull(p) && text === "Full" ? fullMark() : text)] : [];
 }
 /** The phase of a Space Elevator, and how long it takes with what comes in. */
 const phaseFields = (p: Place): Node =>
@@ -4639,7 +4646,7 @@ function phaseList(places: Place[]): Node[] {
           {},
           pair(
             button(phaseName(phaseNumber(p.source)), () => goTo(p.id)),
-            phaseNow(p),
+            isFull(p) && !isOnStandby(plan, p) ? fullMark() : phaseNow(p),
           ),
         ),
       ),
@@ -4807,13 +4814,13 @@ function sinkDetails(p: Place): Node[] {
     all = sunk(p.id),
     // The fields below have the points, and the rate of a single item.
     size = [
-      ...(isOnStandby(plan, p) ? ["Standby"] : items.length && all > 0.001 ? [] : [sinkText(p.id)]),
+      ...(isOnStandby(plan, p) ? ["Standby"] : isFull(p) ? [fullMark()] : items.length && all > 0.001 ? [] : [sinkText(p.id)]),
       ...(items.length > 1 ? [counted(items.length, "item"), ...(all > 0.001 ? [`${numberFormat(all)}/min`] : [])] : []),
       ...(items.length && !stores ? [`${numberFormat(result.load[p.id].power)} MW`] : []),
-    ].join(", ");
+    ].flatMap((part, i) => (i ? [", ", part] : [part]));
   return [
     el("h2", {}, s.name),
-    ...(size ? [el("p", { className: "soft" }, size)] : []),
+    ...(size.length ? [el("p", { className: "soft" }, ...size)] : []),
     ...standbyNote(p),
     ...(items.length ? [] : [el("p", { className: "soft" }, "Drag an output here. It takes what the other connections leave over, or a rate that you set.")]),
     ...warnings(result.problems.filter((q) => q.place === p.id)),

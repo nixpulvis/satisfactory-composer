@@ -1108,7 +1108,9 @@ button.open {
   margin-inline-end: auto;
 }
 .card .set,
-.mix .set {
+.mix .set,
+#phases .set,
+p > .set {
   color: var(--set);
 }
 .card .held {
@@ -1540,6 +1542,10 @@ button.open {
 .actions > [aria-pressed="true"] {
   color: var(--notice);
   border-color: currentColor;
+}
+/* It decides how much comes in, as a number of the person does. */
+.actions > #full[aria-pressed="true"] {
+  color: var(--set);
 }
 .halves.small {
   margin: 6px 0 4px;

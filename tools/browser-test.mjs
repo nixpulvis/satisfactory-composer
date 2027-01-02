@@ -2284,6 +2284,10 @@ await Promise.all([
     check("full: the button in the details", (await page.locator("#full").getAttribute("aria-pressed")) === "false");
     await page.locator("#full").click();
     check(`full: it takes in nothing more: ${await now()}`, (await now()) === "Full, 1 × at 25%" && (await page.locator("#full").getAttribute("aria-pressed")) === "true");
+    // The person set it, so it is green, as each number of the person.
+    const greens = [card("Storage Container").locator(".foot b"), page.locator("#details .set", { hasText: "Full" }), page.locator("#full")],
+      colors = await Promise.all([...greens, card("Smelter").locator(".set").first()].map((q) => q.evaluate((e) => getComputedStyle(e).color)));
+    check(`full: it is green: ${colors}`, new Set(colors).size === 1);
     await page.keyboard.press("f");
     check(`full: the key F: ${await now()}`, (await now()) === "90/min, 1 × at 100%");
     // For all that is chosen, and it stays with the plan.
@@ -2293,6 +2297,11 @@ await Promise.all([
     await page.reload();
     await page.waitForSelector(".card");
     check(`full: it stays with the plan: ${await now()}`, (await now()) === "Full, 1 × at 25%");
+    await page.click("#way button");
+    const list = page.locator("#constraints li", { hasText: "Storage Container" });
+    check("full: it is a constraint of the plan", (await list.locator(".set").innerText()).startsWith("Full"));
+    await list.getByRole("button", { name: "Clear" }).click();
+    check(`full: the list can clear it: ${await now()}`, (await now()) === "90/min, 1 × at 100%");
     for (const [name, text] of [
       ["Dimensional Depot", "Full"],
       ["Space Elevator", "Phase 1: Full"],
