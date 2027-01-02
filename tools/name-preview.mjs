@@ -22,9 +22,10 @@ const page = new URL("../dist/index.html", import.meta.url),
   style = `display:block;height:${height}px;padding:0 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;background:${color};color:${text};text-decoration:none;font:600 10px/${height}px system-ui,sans-serif`,
   // On a phone, the details can be as large as the page. They leave the strip free too.
   css = `.stage{height:calc(100dvh - ${height}px)}@media(max-width:700px){[data-size="most"] .details{top:${height}px}}`,
-  // On an iPhone, a tap did not open a new tab, thus a finger opens the pull request in this one.
-  click = "if (matchMedia('(pointer: coarse)').matches) this.target = '_self'",
-  banner = `<a id="preview-branch" href="${address}" target="_blank" rel="noopener" title="Open the pull request" onclick="${click}" style="${style}">${name} #${address.split("/").pop()}</a>`;
+  // Safari on an iPhone makes no click of a tap with one finger at the top edge of the page, but the page gets the touch, so that opens the link.
+  // Where the browser would make a click, preventDefault stops it, so the link never opens twice.
+  tap = `const t = event.changedTouches; if (t.length === 1 && !event.touches.length && t[0].clientY < ${height}) { event.preventDefault(); window.open(this.href) || (location.href = this.href); }`,
+  banner = `<a id="preview-branch" href="${address}" target="_blank" rel="noopener" title="Open the pull request" onclick="" ontouchend="${tap}" style="${style}">${name} #${address.split("/").pop()}</a>`;
 
 for (const tag of ["</head>", "<body>"]) if (!html.includes(tag)) throw new Error(`dist/index.html has no ${tag}.`);
 // Functions, because $ has a meaning in the text of a replacement.
