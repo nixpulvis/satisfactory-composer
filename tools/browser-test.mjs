@@ -338,7 +338,7 @@ const builtPlan = {
     { id: "two", name: "Two", node: [660, 300], drawn: true, standby: true },
   ],
 };
-/** A mine feeds a smelter that needs 30/min and a container. */
+/** A mine feeds a smelter that needs 30/min and a container. A Dimensional Depot and a Space Elevator are not connected. */
 const fullPlan = {
   composer: 1,
   drawn: true,
@@ -346,6 +346,8 @@ const fullPlan = {
     { id: "mine", source: mineKey(Item.of("Desc_OreIron")), x: 0, y: 0, z: 0, turn: 0, node: [0, 0] },
     { id: "smelter", source: "machine:Recipe_IngotIron", x: 60, y: 0, z: 0, turn: 0, node: [330, 0], goal: { item: "Desc_IronIngot", rate: 30 } },
     { id: "store", source: STORAGE, x: 60, y: 0, z: 60, turn: 0, node: [330, 230] },
+    { id: "depot", source: DEPOT, x: 0, y: 0, z: 120, turn: 0, node: [0, 460] },
+    { id: "tower", source: elevatorKey(1), x: 120, y: 0, z: 60, turn: 0, node: [660, 0] },
   ],
   links: ["smelter", "store"].map((to) => ({ id: to, from: "mine", fromPort: "", to, toPort: "", item: "Desc_OreIron" })),
 };
@@ -2155,27 +2157,24 @@ await Promise.all([
     const smelter = page.locator(".card .name", { hasText: "Smelter" }),
       comes = async () => (await page.locator(".card", { has: page.locator(".name", { hasText: "Store" }) }).locator(".end.in small").innerText()).replace(/\s+/g, " ").trim(); // prettier-ignore
     await page.waitForSelector(".card .end.in small");
-    // At least leaves open how much comes in, thus the card says that too, also if it is just the rate.
-    check(`rate: the card says how much comes in: ${await comes()}`, (await comes()) === "1 of ≥ 1/min");
+    // The rate is at least, thus the container takes all that the smelters make, with a lock and without one.
+    check(`rate: the card says how much comes in: ${await comes()}`, (await comes()) === "60 of ≥ 1/min");
     await smelter.click({ button: "right" });
-    check("rate: the details say who needs it", (await page.locator("#details").innerText()).includes("Store asks for 1/min of Iron Ingot at its Input."));
-    await smelter.click();
     await page.keyboard.press("l");
     await page.waitForSelector("#locked");
-    // The rate is at least, thus the container takes all that the locked smelters make.
-    check(
-      "rate: a locked one fills the container",
-      (
-        await page
-          .locator(".card", { has: page.locator(".name", { hasText: "Smelter" }) })
-          .locator(".foot")
-          .innerText()
-      ).includes("100%") && !(await page.locator("#unused").count()),
-    );
-    check(`rate: and the card says how much: ${await comes()}`, (await comes()) === "60 of ≥ 1/min");
+    check(`rate: a lock changes nothing: ${await comes()}`, (await comes()) === "60 of ≥ 1/min" && !(await page.locator("#unused").count()));
     await page.keyboard.press("l");
-    check("rate: and it unlocks", !(await page.locator("#locked").count()) && (await page.locator("#unused").count()) === 1);
+    check(`rate: and it unlocks: ${await comes()}`, !(await page.locator("#locked").count()) && (await comes()) === "60 of ≥ 1/min");
   }),
+  visit(
+    "rate, exactly",
+    "",
+    { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(ratePlan).replace('">"', '"="'))}` },
+    async (page) => {
+      await page.locator(".card .name", { hasText: "Smelter" }).click({ button: "right" });
+      check("rate: the details say who needs it", (await page.locator("#details").innerText()).includes("Store asks for 1/min of Iron Ingot at its Input."));
+    },
+  ),
   // The details of each node open, whatever is locked or on standby. A number that one of them can't show would stop the page.
   visit("every", "", { width: 1500, height: 1100, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(everyPlan))}` }, async (page) => {
     const names = () => page.locator(".card .name").allInnerTexts(),
@@ -2294,6 +2293,15 @@ await Promise.all([
     await page.reload();
     await page.waitForSelector(".card");
     check(`full: it stays with the plan: ${await now()}`, (await now()) === "Full, 1 × at 25%");
+    for (const [name, text] of [
+      ["Dimensional Depot", "Full"],
+      ["Space Elevator", "Phase 1: Full"],
+    ]) {
+      check(`full: ${name}: ${await foot(name)}`, (await foot(name)) === text);
+      await card(name).locator(".name").click({ button: "right" });
+      await page.locator("#full[aria-pressed=true]").click();
+      check(`full: ${name}, and not full: ${await foot(name)}`, !(await foot(name)).includes("Full"));
+    }
   }),
   visit("evenly", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(evenPlan))}` }, async (page) => {
     const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
@@ -2372,7 +2380,7 @@ await Promise.all([
     await placed(page);
     await open("Copper Ore Mine");
     check("signs: an empty field has the one that its number would have", (await shown("goal")) === "=" && (await shown("limit")) === "=");
-    check("signs: a clock speed is at most", (await sign("clock").inputValue()) === "<" && (await foot("Storage Container")).startsWith("Nothing"));
+    check("signs: a clock speed is at most", (await sign("clock").inputValue()) === "<" && (await foot("Storage Container")) === "90/min");
     await sign("clock").selectOption("=");
     check(
       `signs: a mine in full fills the container: ${await foot("Storage Container")}`,

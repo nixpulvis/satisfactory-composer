@@ -168,7 +168,7 @@ for (const [sign, m, wanted] of [
     maker = "machine:Recipe_SpaceElevatorPart_1";
   sources.set(key, elevatorSource(key)).set(maker, machineSource(maker));
   const time = (sign, m) => run({ m: [maker, m], e: [key, { minutes: 50, ...signs({ minutes: sign }) }] }, [`m e ${PLATING}`]).to("e");
-  same("50 parts in 50 minutes", ["<", "=", ">"].map((s) => time(s, {})), [1, 1, 1]); // prettier-ignore
+  same("50 parts in 50 minutes", ["<", "=", ">"].map((s) => time(s, {})), [2, 1, 1]); // prettier-ignore
   same("50 parts in 50 minutes, and more is left over", ["<", "=", ">"].map((s) => time(s, all)), [4, 1, 1]); // prettier-ignore
 }
 // The rates of an outpost.

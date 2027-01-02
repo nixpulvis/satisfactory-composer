@@ -4,6 +4,7 @@ import { Item, ItemMap } from "satisfactory-engine/factory";
 import { lock, lockable } from "../src/lock.ts";
 import { machineSource } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";
+import { elevatorKey, elevatorSource } from "../src/elevator.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { connect, giveWork, work } from "../src/plan.ts";
 import { junctionSource } from "../src/junctions.ts";
@@ -111,12 +112,42 @@ gives(
   { m: 1 },
   /Storage Container takes too much, so Smelter: Iron Ingot does not get its 90\/min\. Use a Smart Splitter with Overflow/,
 );
+// A Dimensional Depot takes what it uploads, here 15/min for all its items, and the machines before it make that too. It is not in the way of more.
+gives("a depot alone", plan({ m: [MINE], d: [DEPOT] }, ["m d"]), { d: 15 }, { m: 0.125 });
+gives("a depot beside a smelter", beside({}, ingots(30), {}, DEPOT), { s: 30, c: 15 }, { m: 0.375 });
+gives("a full depot", beside({}, ingots(30), FULL, DEPOT), { s: 30, c: 0 }, { m: 0.25 });
+gives("a full depot with a rate", beside({}, ingots(30), { ...FULL, asks: new ItemMap([[ORE, 5]]) }, DEPOT), { s: 30, c: 0 }, { m: 0.25 });
+gives("a depot with a rate", beside({}, ingots(30), { asks: new ItemMap([[ORE, 5]]) }, DEPOT), { s: 30, c: 5 });
+gives("a depot with a rate of at least", beside({}, ingots(30), { asks: new ItemMap([[ORE, 5]]), signs: { [`asks ${ORE}`]: ">" } }, DEPOT), { s: 30, c: 15 });
+gives("a faster upload", { ...beside({}, ingots(30), {}, DEPOT), upload: 60 }, { s: 30, c: 60 }, { m: 0.75 });
+gives("a depot and a container", plan({ m: [MINE], s: [SMELTER, ingots(30)], c: [STORAGE], d: [DEPOT] }, ["m s", "m c", "m d"]), { s: 30, c: 75, d: 15 }, { m: 1 });
+gives("a depot behind a container", between({}, { d: [DEPOT] }, ["c d"]), { c: 120, s: 30, d: 15 }, { m: 1 });
+gives("a depot behind a full container", between(FULL, { d: [DEPOT] }, ["c d"]), { c: 45, s: 30, d: 15 }, { m: 0.375 });
+gives("a depot at a splitter", parted(30, {}, DEPOT), { s: 30, c: 15 }, { m: 0.375 });
+gives("a full depot at a splitter", parted(30, FULL, DEPOT), { s: 30, c: 0 }, { m: 0.25 });
+gives("two depots", plan({ m: [MINE], s: [SMELTER, ingots(30)], c: [DEPOT], d: [DEPOT] }, ["m s", "m c", "m d"]), { s: 30, c: 15, d: 15 }, { m: 0.5 });
+gives("one depot for two items", plan({ m: [MINE], s: [SMELTER, {}], p: [PLATES, { output: { item: PLATE, rate: 20 } }], k: [SINK], d: [DEPOT] }, ["m s", "s p", "p k", "m d", "s d"]), { p: 30, s: 37.5, d: 15 }, {}, /Give each item a depot of its own/); // prettier-ignore
+// A Space Elevator takes all parts of its phase that come, until it is full. Phase 1 needs 50 Smart Plating, and one Assembler makes 2/min.
+{
+  const PLATING = Item.of("Desc_SpaceElevatorPart_1"),
+    ASSEMBLER = "machine:Recipe_SpaceElevatorPart_1",
+    TOWER = elevatorKey(1);
+  sources.set(ASSEMBLER, machineSource(ASSEMBLER)).set(TOWER, elevatorSource(TOWER));
+  MAKES[ASSEMBLER] = PLATING;
+  const tower = (e, c = { asks: new ItemMap([[PLATING, 0.5]]) }) => plan({ a: [ASSEMBLER], e: [TOWER, e], c: [STORAGE, c] }, ["a e", "a c"]);
+  gives("a Space Elevator", tower({}), { e: 1.5, c: 0.5 }, { a: 1 });
+  gives("a full Space Elevator", tower(FULL), { e: 0, c: 0.5 }, { a: 0.25 });
+  gives("a full Space Elevator with a time", tower({ ...FULL, minutes: 50 }), { e: 0, c: 0.5 }, { a: 0.25 });
+  gives("a Space Elevator with a time", tower({ minutes: 50 }), { e: 1, c: 0.5 }, { a: 0.75 });
+  gives("a Space Elevator with a time of at most", tower({ minutes: 50, signs: { minutes: "<" } }), { e: 1.5, c: 0.5 }, { a: 1 });
+  gives("only a full Space Elevator", plan({ a: [ASSEMBLER], e: [TOWER, FULL] }, ["a e"]), { e: 0 }, { a: 0 });
+}
 {
   // It stays with the plan, and a container that is not full says nothing. Only containers can be full.
   const p = readPlan(JSON.stringify({ composer: 1, ...beside({}, {}, FULL) }));
   check(p.places[2].full === true, "a saved plan keeps what is full");
   check(!("full" in readPlan(JSON.stringify({ composer: 1, ...beside({}, {}, { full: "yes" }) })).places[2]), "anything else is not full");
-  check([STORAGE, INDUSTRIAL, DEPOT, SINK, SPLITTER, SMELTER].map((source) => canBeFull({ source })).join() === "true,true,false,false,false,false", "what can be full");
+  check([STORAGE, INDUSTRIAL, DEPOT, SINK, SPLITTER, SMELTER].map((source) => canBeFull({ source })).join() === "true,true,true,false,false,false", "what can be full");
 }
 
 // Random trees of splitters behind smelters without a count. What has a rate gets it, and a container at a splitter gets as much as the largest belt

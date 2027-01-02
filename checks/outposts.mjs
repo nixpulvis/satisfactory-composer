@@ -622,11 +622,14 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
     [INGOT, 20],
     [ROD, 45],
   ]);
+  depot.full = true;
   const r = look("two rates of one storage", 20, 45, 0);
   check(
     near(r.runs[smelter.id] * sources.get(smelter.source).piece.net.get(INGOT), 65) && r.runs[box.id] === 1 && !r.problems.some((q) => !q.tight),
     "the machines make more or less than what is asked for",
   );
+  delete depot.full;
+  look("and a depot that fills", 20, 45, 240);
   depot.asks = new ItemMap([[INGOT, 10]]);
   look("two storages", 20, 45, 10);
   delete depot.asks;

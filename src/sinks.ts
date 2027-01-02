@@ -188,8 +188,9 @@ function holds(plan: Pick<Plan, "outposts">, outpost: string, level: Place["in"]
 export const canStandBy = ({ source }: Pick<Place, "source">) => !takesParts(source) || isElevator(source);
 /** If a place is on standby, by itself or with an outpost around it. */
 export const isOnStandby = (plan: Pick<Plan, "outposts">, p: Place) => (canStandBy(p) && !!p.standby) || !!plan.outposts?.some((o) => o.standby && holds(plan, o.id, p.in));
-/** If the person said that a container is full. Then it takes in only what goes on from it. */
-export const canBeFull = ({ source }: Pick<Place, "source">) => isStorage(source) && source !== DEPOT && !isElevator(source);
+/** What stores items can be full: a container, a depot and a Space Elevator. */
+export const canBeFull = ({ source }: Pick<Place, "source">) => isStorage(source);
+/** If the person said that it is full. Then it takes in only what goes on from it. */
 export const isFull = (p: Pick<Place, "source" | "full">) => canBeFull(p) && !!p.full;
 /** If an item of a place waits at the inputs of outposts, where nothing is connected to it yet, and all of them are on standby. */
 export const waitsOnStandby = (plan: Pick<Plan, "outposts">, p: Place, item: Item) => {

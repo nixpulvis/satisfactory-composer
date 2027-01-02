@@ -782,7 +782,7 @@ const sunk = (id: string, item?: Item) => plan.links.reduce((sum, l) => sum + (l
   /** What a Space Elevator gets of each item of its phase in a minute. */
   partsAt = (p: Place) => new ItemMap(needsOf(p.source).map(([item]) => [item, sunk(p.id, item)])),
   /** How long the phase of a Space Elevator takes, or why that is not known. */
-  phaseNow = (p: Place) => (isOnStandby(plan, p) ? "Standby" : phaseText(p.source, partsAt(p))),
+  phaseNow = (p: Place) => (isOnStandby(plan, p) ? "Standby" : isFull(p) ? "Full" : phaseText(p.source, partsAt(p))),
   pointsAt = (id: string) => sunkAt(plan, id).reduce((sum, item) => sum + sunk(id, item) * item.sinkPoints, 0),
   sinkText = (id: string) => {
     if (isJunction(byId(id).source)) return sunk(id) > 0.001 ? `${numberFormat(sunk(id))}/min` : "Empty";
@@ -4282,7 +4282,7 @@ function standbyButton(all: (Place | Outpost)[]): Node[] {
     ),
   ];
 }
-/** Says that all of these containers are full, or that they fill if all of them are full. Nothing if there is no container. */
+/** Says that all of these are full, or that they fill if all of them are full. Only what stores items has this: a container, a depot and a Space Elevator. */
 function fullButton(all: (Place | Outpost)[]): Node[] {
   const some = all.filter((q): q is Place => "source" in q && canBeFull(q)),
     on = some.every(isFull);
@@ -4298,7 +4298,7 @@ function fullButton(all: (Place | Outpost)[]): Node[] {
             else p.full = true;
           }
         }),
-      { id: "full", ariaPressed: String(on), title: "When it is full, it takes in only what goes out again. Until then it fills, and the machines before it work in full." },
+      { id: "full", ariaPressed: String(on), title: "When it is full, it takes in only what goes out again, such as to a machine. Until then it takes all that it can." },
     ),
   ];
 }
@@ -5248,11 +5248,11 @@ function placeDetails(p: Place): Node[] {
       ...(fills.length ? [`fills with ${fills.join(" and ")}`] : []),
     ],
     // A place after it fills a container or a sink as fast as it can, and that needs its parts.
-    built = plan.places.find((q) => q !== p && (result.asBuilt.includes(q.id) || result.inFull.includes(q.id)) && comesAfter(running(), p.id, q.id)),
+    built = plan.places.find((q) => q !== p && (result.asBuilt.includes(q.id) || q.id in result.more) && comesAfter(running(), p.id, q.id)),
     // A sink or a storage without a number of its own gets what the input rate of its outpost asks for. That rate is the number of the person.
     rated = why && !why.asks && !why.points && !why.minutes ? (plan.outposts ?? []).find((o) => broughtIn(plan, why, o.id).size) : undefined,
     because = built
-      ? [", because ", button(sourceOf(built).name, () => goTo(built.id)), built.lock ? " is locked." : " fills a container."]
+      ? [", because ", button(sourceOf(built).name, () => goTo(built.id)), built.lock ? " is locked." : " fills what is after it."]
       : rated && asks.length
         ? [", because ", button(rated.name, () => goTo(rated.id)), ` asks for ${asks.join(" and ")} at its Input.`]
         : why
@@ -5273,7 +5273,7 @@ function placeDetails(p: Place): Node[] {
             ]
           : ["."],
     slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,
-    asBuilt = result.asBuilt.includes(p.id) || result.inFull.includes(p.id),
+    asBuilt = result.asBuilt.includes(p.id) || result.more[p.id],
     // It makes less than the output that is set, and that is no error, because the others do not need more.
     less = !!goal && !standby && !short && !low && !badOutput && outputRun(p, s) !== undefined && !makesAll(p),
     full = p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995;
