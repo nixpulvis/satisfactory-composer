@@ -104,7 +104,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/missing.ts`                                      | What stands for a blueprint that a plan has only by its name                                                        |
 | `src/main.ts`                                         | The page and the 3D view                                                                                            |
 | `src/example`                                         | The example blueprints                                                                                              |
-| `checks`, `tools/check.mjs`, `tools/browser-test.mjs` | The tests. `tools/groups.mjs` has the groups of the browser tests                                                   |
+| `checks`, `tools/check.mjs`, `tools/browser-test.mjs` | The tests. `tools/groups.mjs` has the groups of the browser tests, and `tools/touches.mjs` logs the touches around a failure (until [this issue](https://github.com/nixpulvis/satisfactory-composer/issues/163) is solved) |
 | `benchmarks`, `tools/benchmark.mjs`                   | Large factories, and how long the graph takes with them                                                             |
 
 ## The library
