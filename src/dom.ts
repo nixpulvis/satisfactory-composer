@@ -7,12 +7,14 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<
   e.append(...children);
   return e;
 }
-/** A button with smaller ones in it, for the ways to do the same thing. A press on its own name does the usual one, if there is one. */
-export function splitButton(title: string, usual: (() => void) | null, parts: { name: string; label?: string; run(): void }[]) {
-  const button = (name: string, onclick: (() => void) | null, ariaLabel: string | null = null) => el("button", { type: "button", onclick, ariaLabel }, name),
-    main = button(title, usual),
-    all = parts.map((p) => button(p.name, p.run, p.label));
-  return { whole: el("div", { className: "split", role: "group", ariaLabel: title }, main, ...all), main, parts: all };
+/**
+ * Small buttons beside their name, for the ways to do the same thing. The name is a button too if it does something by itself. Otherwise it is only a text,
+ * and the person has to choose.
+ */
+export function splitButton(name: HTMLButtonElement | string, parts: { name: string; label?: string; run(): void }[]) {
+  const main = typeof name === "string" ? el("span", {}, name) : name,
+    all = parts.map((p) => el("button", { type: "button", onclick: p.run, ariaLabel: p.label ?? null }, p.name));
+  return { whole: el("div", { className: "split", role: "group", ariaLabel: main.textContent }, main, ...all), parts: all };
 }
 /** A small panel above its button. It shows while the mouse is on one of the two. After a press, it stays until a press beside it, a second one or Esc. */
 export function hoverPanel(button: HTMLButtonElement, panel: HTMLElement) {

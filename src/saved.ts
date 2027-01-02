@@ -1,6 +1,6 @@
 // A plan as text: in the browser, for Undo, on the clipboard, and on its way to the worker. There, each item is its key. Here they become objects again.
 // It does not look if the values are good: mend.ts does that for what comes from outside.
-import { Item, ItemMap } from "satisfactory-engine/factory";
+import { Item, ItemMap, Unlocks } from "satisfactory-engine/factory";
 import type { Clip } from "./outposts.ts";
 import type { Joint, Outpost, Place, Plan } from "./plan.ts";
 import { ruleOf } from "./sinks.ts";
@@ -34,6 +34,7 @@ export const planFrom = <T extends Plan | Clip>(data: T): T => ({
   ...data,
   places: data.places.map(placeFrom),
   links: data.links.map(jointFrom),
+  ...("unlocked" in data && data.unlocked && { unlocked: Unlocks.from([...data.unlocked].map(String)) }),
   ...(data.outposts && { outposts: data.outposts.map(outpostFrom) }),
 });
 /** The plan in a text of this page. */

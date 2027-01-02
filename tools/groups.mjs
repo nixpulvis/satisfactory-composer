@@ -35,6 +35,7 @@ const GROUPS = {
     "smart",
     "priority",
     "max belt",
+    "unlocks",
     "slow",
     "shared",
     "row",

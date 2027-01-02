@@ -105,7 +105,8 @@ select {
   display: flex;
   border-inline-end: 1px solid #34363f;
 }
-.files-of-plan .icon {
+.files-of-plan .icon,
+#info {
   justify-content: center;
   width: 40px;
   min-height: 40px;
@@ -113,6 +114,7 @@ select {
   border-color: transparent;
   border-radius: 0;
 }
+#info:focus-visible,
 .files-of-plan :focus-visible,
 .files-of-plan input:focus-visible + span {
   outline-offset: -3px;
@@ -233,7 +235,46 @@ select {
   margin-top: 8px;
 }
 .empty h1 {
-  font-size: clamp(28px, 4vw, 38px);
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  font-size: clamp(20px, 6.8vw, 38px);
+}
+.empty h1 img {
+  width: 1.3em;
+  height: 1.3em;
+}
+.empty dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px 14px;
+  margin: 10px 0 0;
+  font-size: 15px;
+  text-align: start;
+}
+.empty dt {
+  font-weight: 600;
+}
+.empty dd {
+  margin: 0;
+  color: var(--soft);
+}
+#new .split {
+  --size: 44px;
+  flex: none;
+  color: var(--dk);
+  background: var(--or);
+}
+#new .split > * {
+  padding-inline: 14px;
+}
+#new .split > button {
+  font-size: inherit;
+  color: inherit;
+  background: #0000001f;
+}
+#new .split > button:hover {
+  border-color: var(--dk);
 }
 .primary {
   background: var(--or);
@@ -412,7 +453,7 @@ button.icon {
   border-radius: 8px;
   box-shadow: 0 0 0 2px var(--tone, #4a78a8);
 }
-/* The name of an outpost is a field, with a pencil after it. */
+/* The name of an outpost or the plan is a field, with a pencil after it. */
 .details h2 input.kind {
   field-sizing: content;
   width: auto;
@@ -496,11 +537,10 @@ button.icon {
   display: none;
 }
 #reflow .split {
+  --size: 34px;
   flex: none;
-  padding-inline: 3px;
 }
 #reflow .split button {
-  min-height: 30px;
   font-size: 14px;
 }
 #reflow .split button + button {
@@ -621,7 +661,7 @@ button.icon {
   border-color: var(--or);
 }
 /* On a phone, the words need the room at their sides. */
-@container (max-width: 430px) {
+@container (max-width: 480px) {
   #reflow .split button {
     padding-inline: 6px;
   }
@@ -1287,6 +1327,12 @@ p > .set {
   gap: 8px;
   align-items: center;
 }
+.sure h3 {
+  margin: 16px 0 0;
+}
+.sure a {
+  color: var(--or);
+}
 .sure .check {
   margin-top: 14px;
 }
@@ -1404,7 +1450,7 @@ p > .set {
   border-radius: 8px;
   background: var(--deep);
 }
-.halves button {
+.halves > button {
   flex: 1;
   justify-content: center;
   min-height: 36px;
@@ -1418,29 +1464,34 @@ p > .set {
 .split {
   flex: 2.4;
   display: flex;
-  align-items: center;
   gap: 2px;
-  padding-inline-end: 3px;
+  min-height: var(--size, 36px);
+  /* The same space on all sides of the small buttons, which are as tall as the rest. */
+  padding: 3px;
   border-radius: 6px;
 }
-.split button {
+.split > * {
   flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
+  min-height: 0;
   padding: 0 8px;
+  font-weight: 600;
+  line-height: normal;
   border-color: transparent;
 }
-.split button + button {
-  min-height: 30px;
+.split > * + button {
   padding: 0 9px;
   font-size: 14px;
   color: var(--soft);
   background: #0003;
   border-radius: 0 5px 5px 0;
 }
-.split button:nth-child(2) {
+.split > button:nth-child(2) {
   border-radius: 5px 0 0 5px;
 }
-.split button + [aria-pressed="true"] {
+.split > * + [aria-pressed="true"] {
   color: var(--dk);
   background: var(--or);
 }
@@ -1469,6 +1520,26 @@ p > .set {
   flex: none;
   padding-top: 6px;
   border-top: 1px solid var(--line);
+}
+/* What the list leaves out, with the way there */
+.chooser .under {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--soft);
+}
+.chooser .under button {
+  min-height: 0;
+  padding: 4px;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 /* The cards to connect to. They stay in view, and leave most of the room to the tabs. */
 .tabbed .choices.above {
@@ -1974,6 +2045,31 @@ kbd {
   font-weight: 600;
   cursor: pointer;
 }
+.fold summary small {
+  margin-inline-start: 8px;
+  font-weight: 400;
+}
+.unlocked {
+  display: flex;
+  margin-top: 8px;
+  gap: 8px;
+  align-items: center;
+}
+.unlocked span {
+  flex: 1;
+}
+#unlocks .check {
+  min-height: 32px;
+}
+.unlock-group {
+  margin-top: 10px;
+}
+.unlock-group > .check:first-child {
+  font-weight: 600;
+}
+.unlock-group > :not(:first-child) {
+  margin-inline-start: 28px;
+}
 .load {
   display: flex;
   align-items: center;
@@ -2122,12 +2218,13 @@ kbd {
     font-size: 16px;
   }
   .choices button,
-  .halves button,
+  .chooser .under button,
+  .halves > button,
   .load span {
     min-height: 44px;
   }
-  .split button + button {
-    min-height: 38px;
+  .split {
+    --size: 44px;
   }
   .chooser.tabbed {
     container-type: size;
@@ -2165,7 +2262,8 @@ kbd {
 }
 /* With its keyboard open, it has space for the results only. */
 @container (max-height: 220px) {
-  .chooser .halves {
+  .chooser .halves,
+  .chooser .under {
     display: none;
   }
 }

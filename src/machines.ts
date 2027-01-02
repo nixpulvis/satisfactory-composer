@@ -79,10 +79,10 @@ const automatic = (() => {
 })();
 /**
  * The machine that a person expects for an item: the one whose recipe has its name, or the only one. If there are more, it is the only one that needs nothing
- * found by hand, or the person has to choose. An alternate recipe counts only if no other one is for the item, such as for Dissolved Silica.
+ * found by hand, or the person has to choose. canUse says which ones are unlocked. An alternate recipe counts only if no other one is for the item, such as for Dissolved Silica.
  */
-export function usualMachine(item: Item): Machine | undefined {
-  const all = machinesFor(item, true).filter((m) => m.rates.out[0]?.[0] === item && !recipeName(m).startsWith("Unpackage")),
+export function usualMachine(item: Item, canUse: (m: Machine) => boolean = () => true): Machine | undefined {
+  const all = machinesFor(item, true).filter((m) => m.rates.out[0]?.[0] === item && !recipeName(m).startsWith("Unpackage") && canUse(m)),
     base = all.filter((m) => !isAlternate(m)),
     list = base.length ? base : all,
     only = (l: Machine[]) => (l.length === 1 ? l[0] : undefined);

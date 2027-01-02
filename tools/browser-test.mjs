@@ -213,7 +213,7 @@ const rowsWith = async (page, hasText) => {
   /** The rows of all tabs of the open list. */
   allRows = async (page, what = "button") => {
     const all = await page.locator(`.chooser:not(.tabbed) .choices ${what}, .choices.above ${what}`).allInnerTexts();
-    for (const tab of await page.locator(".chooser .halves > button:enabled, .chooser .split button + button:enabled").all()) {
+    for (const tab of await page.locator(".chooser .halves > button:enabled, .chooser .split > * + button:enabled").all()) {
       await tab.click();
       all.push(...(await page.locator(`.choices:not(.above) ${what}`).allInnerTexts()));
     }
@@ -226,7 +226,7 @@ const toolsOf = (page) => {
     total = async () => {
       await shut();
       await page.click("#way [aria-current]");
-      await page.evaluate(() => document.querySelectorAll("#total details").forEach((d) => (d.open = true)));
+      await page.evaluate(() => document.querySelectorAll("#total details:not(#unlocks *)").forEach((d) => (d.open = true)));
       const plan = await text("#total");
       await half(page, "Build");
       const t = plan + "\n" + (await text("#total"));
@@ -1104,7 +1104,8 @@ await Promise.all([
     await page.evaluate(() => dispatchEvent(new PointerEvent("pointerup", { button: 2, pointerId: 1, isPrimary: true })));
     check("inputs: a right click takes it away", !(await saved()).places.some((p) => p.brings) && !/Rotor/.test(await original.innerText()));
     // In an outpost with nothing in it.
-    await add("Outpost");
+    await page.click("#add");
+    await page.locator(".under button", { hasText: "New outpost" }).click();
     await shut();
     await spaced(page);
     const empty = page.locator(".card.outpost", { hasText: "Empty" });
@@ -3451,6 +3452,18 @@ await Promise.all([
       check("tabs: Enter ends the rename", !(await page.locator(".tab input").count()));
       await page.click("#way [aria-current]");
       check("tabs: the details have the name of the plan", (await titleOf(page)) === "Motors");
+      const typed = async (name, key) => {
+        await page.click("#plan-title");
+        await page.keyboard.type(name);
+        await page.keyboard.press(key);
+      };
+      await typed("Nothing", "Escape");
+      check("tabs: Esc in the title keeps the old name", (await titleOf(page)) === "Motors" && (await names()) === "Plan 1,Motors");
+      await typed("Engines", "Enter");
+      await page.locator(".tab", { hasText: "Engines" }).waitFor();
+      check("tabs: the title of the details renames the plan", (await titleOf(page)) === "Engines" && (await names()) === "Plan 1,Engines");
+      await typed("Motors", "Enter");
+      await page.locator(".tab", { hasText: "Motors" }).waitFor();
       await page.click("#close");
       await page.reload();
       await cards(9);
@@ -4818,6 +4831,92 @@ await Promise.all([
     await placed(page);
     check("max belt: the fastest one is as before", !("belt" in (await saved())) && (await build()) === before);
   }),
+  visit("unlocks", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, shut, card, text } = toolsOf(page),
+      rows = () => page.locator(".choices b").allInnerTexts(),
+      counted = () => text("#unlocks .unlocked span"),
+      open = async (title) => page.locator("#unlocks summary", { hasText: title }).click();
+    // New starts an empty plan, with all unlocked or only Tier 0.
+    const isNew = () => page.locator("#empty").isVisible();
+    check(
+      "unlocks: a button to start a plan",
+      (await text("#new .split")).split(/\s+/).join() === "New,Start,Unlocked" && (await page.locator("#new .split button").count()) === 2 && (await isNew()),
+    );
+    await page.click("#new-start");
+    check("unlocks: Start locks all but Tier 0, and shows the unlocks", !(await isNew()) && (await saved()).unlocked.length === 6 && (await page.locator("#unlocks").isVisible()));
+    check("unlocks: its details open at the top", (await page.locator("#details").evaluate((d) => d.scrollTop)) === 0);
+    await page.click("#undo");
+    check("unlocks: Undo goes back to the start", await isNew());
+    await page.click("#new-unlocked");
+    await page.reload();
+    await page.waitForSelector("#way:visible");
+    check("unlocks: a plan that is still empty stays after a reload", !(await isNew()));
+    await page.click("#add");
+    const all = await rows();
+    await page.keyboard.press("Escape");
+    await page.click("#way [aria-current]");
+    const [, n, of] = /^(\d+) of (\d+) unlocked$/.exec(await counted()) ?? [];
+    check("unlocks: at first, all is unlocked", +n > 150 && n === of && !("unlocked" in (await saved())) && (await page.isDisabled("#unlock-all")), await counted());
+    await page.click("#info");
+    check("unlocks: the app info has the version of the game", /game version \d+(\.\d+)+, checked on \w+ \d+, \d{4}\.$/.test(await text("#game-version")));
+    await page.locator("dialog button").click();
+    check("unlocks: and closes again", !(await page.locator("dialog[open]").count()));
+    await page.click("#unlock-none");
+    check("unlocks: one press locks all but Tier 0", (await counted()).startsWith("6 of") && (await saved()).unlocked.length === 6 && (await page.isDisabled("#unlock-none")));
+    await page.click("#add");
+    const early = await rows();
+    await page.locator(".chooser .under button", { hasText: "Unlocks" }).click();
+    check("unlocks: a line below Add goes to the unlocks", !(await page.locator(".chooser").count()) && (await page.locator("#unlocks").isVisible()));
+    await page.click("#add");
+    await page.keyboard.type("Plastic");
+    check("unlocks: a search shows that line too", /Nothing found\.[^]*What is locked/.test(await text(".chooser")));
+    check("unlocks: then Add still has Tier 0", early.includes("Iron Plate") && !early.includes("Reinforced Iron Plate") && early.length < 40, early);
+    await page.keyboard.press("Escape");
+    // The first tiers bring iron, but no oil.
+    await open("Milestones");
+    for (const tier of [1, 2]) await page.check(`[id="unlock-milestone Tier ${tier}"]`);
+    check("unlocks: a tier is a part of the milestones", await page.locator("#unlock-milestone").evaluate((b) => b.indeterminate && !b.checked));
+    await page.click("#add");
+    await page.keyboard.type("Iron P");
+    const some = await rows();
+    check("unlocks: Add has what those bring", some.includes("Iron Plate") && !some.some((t) => /Coated|Steel Cast/.test(t)) && all.length > some.length, some);
+    await page.keyboard.press("Escape");
+    await add("Iron Plate");
+    const choices = await page.locator("#recipe option").allInnerTexts();
+    check("unlocks: the recipes of a machine", choices.includes("Iron Rod") && !choices.some((t) => t.startsWith("Alternate") || t === "Steel Beam"), choices);
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
+    await page.click("#way [aria-current]");
+    check("unlocks: a reload keeps them", /^12 of/.test(await counted()), await counted());
+    check("unlocks: Max belt has only those", (await page.locator("#max-belt option").count()) === 2 && (await page.inputValue("#max-belt")) === "2");
+    await open("Milestones");
+    check(
+      "unlocks: nobody can lock Tier 0",
+      await page.evaluate(() => ["Tier 0 - HUB Upgrade 4", "milestone Tier 0"].every((id) => ((b) => b.checked && b.disabled)(document.getElementById(`unlock-${id}`)))),
+    );
+    // One of a later phase brings those of the phases before it.
+    await page.locator(`[id="unlock-Tier 5 - Oil Processing"]`).check();
+    const isOn = (id) => page.locator(`[id="unlock-${id}"]`).isChecked();
+    check("unlocks: a milestone unlocks the phases before it", (await isOn("Phase 1")) && (await isOn("Phase 2")) && !(await isOn("Phase 3")) && !(await isOn("Phase 4")));
+    // What is there already stays, and one press unlocks it.
+    await shut();
+    await add("Reinforced Iron Plate");
+    await shut();
+    await page.click("#way [aria-current]");
+    await page.click("#unlock-none");
+    await shut();
+    await card("Reinforced Iron Plate").locator(".name").click({ button: "right" });
+    const warning = page.locator("#chosen .warn", { hasText: "is locked" });
+    check("unlocks: what is there says what it needs", /It needs Part Assembly \(Tier 2\)\./.test(await warning.innerText()), await warning.innerText());
+    await warning.getByRole("button", { name: "Unlock", exact: true }).click();
+    check("unlocks: a press unlocks it", (await warning.count()) === 0 && (await saved()).unlocked.includes("Tier 2 - Part Assembly"));
+    await page.click("#undo");
+    check("unlocks: Undo takes it back", (await saved()).unlocked.length === 6);
+    await shut();
+    await page.click("#way [aria-current]");
+    await page.click("#unlock-all");
+    check("unlocks: one press unlocks all again", !("unlocked" in (await saved())) && (await page.inputValue("#max-belt")) === "6");
+  }),
   visit("storage", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card, shut } = toolsOf(page);
     await add("Iron Ingot Smelter");
@@ -5881,7 +5980,8 @@ await Promise.all([
     check("machines: Escape closes the list after a press on a heading", !(await page.locator(".chooser").count()));
     await page.dblclick("#add");
     check("machines: a double-click leaves it open", (await page.locator(".chooser").count()) === 1);
-    check("machines: an outpost can be added from each tab", (await choice(/^Outpost/).count()) === 1);
+    check("machines: outposts are not between the machines", !(await choice(/^Outpost/).count()));
+    check("machines: a new one has a button below the list", (await page.locator(".under button").allInnerTexts()).join() === "New outpost");
     await page.fill(".chooser [type=search]", "iron plate");
     // The arrow keys bring no choice below a heading.
     const seen = () =>

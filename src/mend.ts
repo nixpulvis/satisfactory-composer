@@ -6,6 +6,7 @@ import { DEPOT, STACK, STORAGE, UPLOADS, passesOn, sunkAt } from "./sinks.ts";
 import { HUES, SPREAD } from "./outposts.ts";
 import { canLock } from "./lock.ts";
 import { isSign } from "./signs.ts";
+import { readUnlocked } from "./unlocks.ts";
 import { CARD, MOST_COUNT, newId, type Belt, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
 
 /** Farther than this from the middle, nothing can be. The map of the game is about 7,500 m wide. */
@@ -174,5 +175,7 @@ export function readPlan(text: string): Plan & Parts {
     ...(isNumber(data.spread) && { spread: data.spread }),
     ...(UPLOADS.includes(data.upload as number) && { upload: data.upload as number }),
     ...(ConveyorBelt.speeds[(data.belt as number) - 1] && { belt: data.belt as number }),
+    ...(data.started === true && { started: true }),
+    ...(Array.isArray(data.unlocked) && { unlocked: readUnlocked(data.unlocked as string[]) }),
   };
 }
