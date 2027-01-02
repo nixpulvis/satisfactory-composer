@@ -3337,11 +3337,11 @@ await Promise.all([
           for (const [name, text] of files) dataTransfer.items.add(new File([text], name));
           document.body.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
         }, files);
-      await drop(["Dropped.sfplan", first], ["Broken.sfplan", "{}"]);
+      await drop(["Dropped.sfcpl", first], ["Broken.sfcpl", "{}"]);
       await page.waitForSelector("#error:visible");
       check(
         `tabs: a dropped plan opens, and a broken one does not: ${await names()}`,
-        (await names()) === "Plan 1,Motors,From a file,Dropped" && /^Broken\.sfplan is not a plan/.test(await page.textContent("#error")),
+        (await names()) === "Plan 1,Motors,From a file,Dropped" && /^Broken\.sfcpl is not a plan/.test(await page.textContent("#error")),
       );
       await closePlan(page, ".tab:last-of-type .close");
 
@@ -3498,9 +3498,9 @@ await Promise.all([
       const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("#open + span")]);
       check(`top bar ${width}: Open asks for a file`, !chooser.isMultiple());
       const [download] = await Promise.all([page.waitForEvent("download"), page.click("#save")]);
-      check(`top bar ${width}: Save gives a file with the name of the plan`, download.suggestedFilename() === "Plan 1.sfplan");
+      check(`top bar ${width}: Save gives a file with the name of the plan`, download.suggestedFilename() === "Plan 1.sfcpl");
       const [byKey] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("ControlOrMeta+s")]);
-      check(`top bar ${width}: Ctrl+S saves too`, byKey.suggestedFilename() === "Plan 1.sfplan");
+      check(`top bar ${width}: Ctrl+S saves too`, byKey.suggestedFilename() === "Plan 1.sfcpl");
       await page.click("#share");
       check(`top bar ${width}: Share opens the link`, await page.locator("#share-link").isVisible());
     }),

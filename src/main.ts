@@ -5848,8 +5848,8 @@ $<HTMLInputElement>("fixed").onchange = (e) =>
     else delete o.fixed;
   });
 /** The end of the name of a saved plan. Before there was one of its own, it was .json, and those files still open. */
-const EXTENSION = ".sfplan",
-  PLAN_FILE = /\.(sfplan|json)$/i;
+const EXTENSION = ".sfcpl",
+  PLAN_FILE = /\.(sfcpl|json)$/i;
 function savePlan(withFiles = true) {
   // With the type of JSON, some browsers put .json after the name.
   const text = new Blob([shared().write({ files: withFiles })], { type: "application/octet-stream" }),
