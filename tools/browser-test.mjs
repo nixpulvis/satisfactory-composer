@@ -2101,7 +2101,9 @@ await Promise.all([
       pull = async (up) => {
         const q = await grip.boundingBox(),
           y = q.y + q.height / 2;
-        await Promise.all([touch("touchStart", y), ...[1, 2, 3, 4].map((k) => touch("touchMove", y - (up * k) / 4))]);
+        // One after the other and without a rest at the end, as a quick finger. The taps after it must still work.
+        await touch("touchStart", y);
+        for (const k of [1, 2, 3, 4]) await touch("touchMove", y - (up * k) / 4);
         await touch("touchEnd");
         await drawn(page, 200);
         return tall();
@@ -4150,13 +4152,15 @@ await Promise.all([
         drag = async (along) => {
           await touch("touchStart", at(0, x - 30, y));
           for (let i = 1; i <= 3; i++) await touch("touchMove", at(0, x - 30 + 10 * i, y));
-          await page.waitForTimeout(50);
+          // The browser answers before the page gets the move, and a busy computer can need long for that.
+          await drawn(page, 50);
           const panned = await look();
           await touch("touchStart", ...two(0, along));
           for (let i = 1; i <= 10; i++) {
             await touch("touchMove", ...two(i / 10, along));
             await page.waitForTimeout(16);
           }
+          await drawn(page, 50);
           return panned;
         },
         /** How far the corners of the box are from the two fingers. */
