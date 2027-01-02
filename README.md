@@ -67,7 +67,7 @@ On GitHub the tests run on several computers at the same time: one for the check
 
 `npm run build` puts the app in `dist`. It is a folder of static files that works on any host. Each push to `master` that passes the tests goes to GitHub Pages: https://nixpulvis.com/satisfactory-composer/
 
-Each open pull request from a branch of this repository has a live preview at `/pr-preview/pr-<number>/` there. A comment on the pull request has the link. Each preview keeps its own plans and settings in the browser, apart from the live app and from other previews. To test with a plan of the live app, save it there and open the file in the preview. A preview goes away when the pull request closes.
+Each open pull request from a branch of this repository has a live preview at `/pr-preview/pr-<number>/` there. A comment on the pull request has the link. The name of the branch is at the top of the page. Each preview keeps its own plans and settings in the browser, apart from the live app and from other previews. To test with a plan of the live app, save it there and open the file in the preview. A preview goes away when the pull request closes.
 
 | Place                                                 | What it has                                                                                                         |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -106,6 +106,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/example`                                         | The example blueprints                                                                                              |
 | `checks`, `tools/check.mjs`, `tools/browser-test.mjs` | The tests. `tools/groups.mjs` has the groups of the browser tests                                                   |
 | `benchmarks`, `tools/benchmark.mjs`                   | Large factories, and how long the graph takes with them                                                             |
+| `tools/name-preview.mjs`                              | Writes the name of the branch on the preview of a pull request                                                      |
 
 ## The library
 
