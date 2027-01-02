@@ -68,6 +68,8 @@ On GitHub the tests run on several computers at the same time: one for the check
 
 `npm run benchmark -- --against origin/master` measures how long the graph takes with large factories, here and in another commit, and fails if something is clearly slower here. No test does this by itself, because it takes some minutes. To start it on GitHub: Actions > Benchmark > Run workflow, and choose the branch there. The factories are in `benchmarks`, and `tools/benchmark.mjs` says what each one is.
 
+`npm run screenshots -- --against origin/master` shows if the page looks the same here as in another commit. It does the same steps in both, in several sizes of the window, and compares the screenshots pixel by pixel. What differs goes to the folder `screenshots`: before, after, and the difference in red. With a word at the end, only the stories with this word in their name run. On GitHub, each pull request has this comparison with `master`. It does not fail there if something looks different, because a new feature changes the page on purpose. The steps are in `tools/screenshot-steps.mjs`. They find each thing by the name that a person sees, because ids and classes can change. `npm run screenshots -- --unseen` lists the style rules that no screenshot shows, and saves all screenshots.
+
 `npm run build` puts the app in `dist`. It is a folder of static files that works on any host. Each push to `master` that passes the tests goes to GitHub Pages: https://nixpulvis.com/satisfactory-composer/
 
 Each open pull request from a branch of this repository has a live preview at `/pr-preview/pr-<number>/` there. A comment on the pull request has the link. The name of the branch is at the top of the page, with a link to the pull request. Each preview keeps its own plans and settings in the browser, apart from the live app and from other previews. To test with a plan of the live app, save it there and open the file in the preview. A preview goes away when the pull request closes.
@@ -109,6 +111,8 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/example`                                         | The example blueprints                                                                                              |
 | `checks`, `tools/check.mjs`, `tools/browser-test.mjs` | The tests. `tools/groups.mjs` has the groups of the browser tests, and `tools/touches.mjs` logs the touches around a failure (until [this issue](https://github.com/nixpulvis/satisfactory-composer/issues/163) is solved) |
 | `benchmarks`, `tools/benchmark.mjs`                   | Large factories, and how long the graph takes with them                                                             |
+| `tools/screenshots.mjs`, `tools/screenshot-steps.mjs` | Screenshots of two versions of the page, and where they differ. `tools/style-rules.mjs` finds the style rules on them |
+| `tools/other-commit.mjs`                              | Another commit in a folder of its own, for the two above                                                            |
 | `tools/name-preview.mjs`                              | Writes the name of the branch on the preview of a pull request                                                      |
 
 ## The library

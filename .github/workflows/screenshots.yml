@@ -1,0 +1,39 @@
+# If the page looks different with a pull request. This never fails because of that: a new feature changes the page on purpose.
+# The summary of the run lists what changed, and has a file with the screenshots before and after.
+name: Screenshots
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push stops the run of the one before it.
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # This is the pull request merged with master, and the commit before it is that master.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # It ends with 1 if something looks different, and with 2 if a step does not work.
+      - run: node tools/screenshots.mjs --against HEAD^1 || [ $? -eq 1 ]
+      - uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: ignore
