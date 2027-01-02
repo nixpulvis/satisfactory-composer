@@ -5425,6 +5425,10 @@ await Promise.all([
     );
     await page.click("#add");
     check("machines: a second press on the button closes it", !(await page.locator(".chooser").count()));
+    await page.click("#add");
+    await page.locator(".choices h3").first().click();
+    await page.keyboard.press("Escape");
+    check("machines: Escape closes the list after a press on a heading", !(await page.locator(".chooser").count()));
     await page.dblclick("#add");
     check("machines: a double-click leaves it open", (await page.locator(".chooser").count()) === 1);
     check("machines: an outpost can be added from each tab", (await choice(/^Outpost/).count()) === 1);
