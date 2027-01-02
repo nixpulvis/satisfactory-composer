@@ -1,6 +1,7 @@
 // A loop that feeds itself, such as canisters that come back to where they are filled: once it has some, it needs no more, and what makes more of them
 // waits. What comes before that must then go somewhere else.
 import { Item } from "satisfactory-engine/factory";
+import { settle } from "../src/built.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { lock } from "../src/lock.ts";
 import { machineSource } from "../src/machines.ts";
@@ -115,4 +116,8 @@ const part = run(
   ["empty fill", "canisters fill"],
 );
 same("a part of the plastic", [round(part.r.runs.plastic * 20), round(part.r.runs.canisters * 30), texts(part.r)], [5, PART, []]);
+// A connection with an item that its end does not take carries nothing.
+const AT = { from: "a", to: "b", item: PLASTIC },
+  odd = settle([{ id: "a", net: new Map([[PLASTIC, 10]]), most: 1 }, { id: "b", net: new Map([[RESIN, -10]]), most: 1 }], [{ id: "odd", ...AT }], []); // prettier-ignore
+same("an item that nobody takes", odd.flows.odd, 0);
 finish("A loop of canisters runs by itself, and a sink takes the plastic that it does not need");
