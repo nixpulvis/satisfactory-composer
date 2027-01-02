@@ -400,9 +400,10 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       /** If the connection can go to this input or output of a card. */
       takesAt = (id: string, h: HTMLElement) =>
         takes(end, card(id)) && (h.dataset.out === "1") !== end.out && (fits(end, { item: itemOf(h) }) || (!h.dataset.item && (!!end.item || any(end, card(id))))),
-      /** What is connected to this sink or this container already. */
+      /** What is connected to this sink or this container already. An output or an input with a port of its own can still move, or go away. */
       has = (id: string, h: HTMLElement) =>
         !end.item &&
+        !end.port &&
         links.some(
           (l) =>
             l[end.out ? "to" : "from"] === id &&
@@ -422,10 +423,14 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       lit = (goal?: HTMLElement) => {
         const c = goal?.closest<HTMLElement>(".card");
         if (!goal || !c) return [];
-        if (goal !== c) return [c, goal];
         const rows = [...c.querySelectorAll<HTMLElement>(".end")].filter((h) => !h.dataset.port && takesAt(c.dataset.id!, h) && !has(c.dataset.id!, h)),
-          same = rows.filter((h) => h.dataset.item);
-        return [c, ...(same.length ? same : rows).filter((_, i, all) => all.length === 1)];
+          all = rows.find((h) => !h.dataset.item),
+          same = rows.find((h) => end.item && h.dataset.item),
+          // An output for any item brings all that comes, thus it goes to the input for any item. Of a Smart Splitter, it does so on each row.
+          general = !end.item && end.out ? all : undefined;
+        if (goal !== c) return [c, (end.port && general) || goal];
+        const one = same ?? general ?? (rows.length === 1 ? rows[0] : undefined);
+        return one ? [c, one] : [c];
       };
     follow(
       e,

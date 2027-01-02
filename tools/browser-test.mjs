@@ -4137,7 +4137,25 @@ await Promise.all([
       await page.mouse.up();
       await placed(page);
     };
-    await drag(out(1).locator(".dot"), card("AWESOME Sink").locator(".name"));
+    // Another output goes there already. All of the card still takes this one.
+    const ends = card("AWESOME Sink").locator(".end.in"),
+      [there, free] = [await out(1).locator(".dot").boundingBox(), await ends.count()];
+    await page.mouse.move(there.x + 9, there.y + 9);
+    await page.mouse.down();
+    const dark = [],
+      lit = new Set();
+    for (const part of [card("AWESOME Sink").locator(".name"), ...(await ends.all()), card("AWESOME Sink").locator(".foot b")]) {
+      const q = await part.boundingBox();
+      await page.mouse.move(q.x + q.width / 2, q.y + q.height / 2, { steps: 4 });
+      if (!(await page.locator(".card.over", { hasText: "AWESOME Sink" }).count())) dark.push(await part.innerText());
+      for (const name of await page.locator(".end.over span").allInnerTexts()) lit.add(name);
+    }
+    await page.mouse.move(there.x + 9, there.y + 9);
+    await page.mouse.up();
+    check(`smart: the whole sink lights up for another output: ${free} inputs, dark: ${dark}`, free > 1 && !dark.length);
+    check(`smart: and always its input for any item, because all items come: ${[...lit]}`, [...lit].join() === "Any item");
+    // The row of one item takes all items too.
+    await drag(out(1).locator(".dot"), ends.first());
     // It is a belt, and thus needs no setting.
     check("smart: any item goes to a sink without a question", !(await page.locator(".chooser").isVisible()) && (await state()).rules.center === "any");
     await smart.locator(".name").click({ button: "right" });
