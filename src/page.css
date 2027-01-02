@@ -3,10 +3,12 @@
   display: none !important;
 }
 /* Fingers never zoom the page: the views have their own zoom. The zoom of a browser on a computer still works.
-   In Safari only `none` stops a double tap, so only the parts that scroll have more. A new one must be in this list too.
-   The tabs scroll by a script, see tabs.ts.
-   They stop it with an empty onclick: Safari does not zoom where a press can do something, if touch-action is not the default.
-   The views have an empty onclick too, because Safari sometimes zoomed on a card with only `none`. */
+   Safari on an iPhone needs two things for this, and no single setting does it. It ignores user-scalable and maximum-scale.
+   1. touch-action on every element, because each part that scrolls starts again with the default. Only `none` stops the usual double tap,
+      so only the parts that scroll have more. A new one must be in the list here. The tabs scroll by a script, see tabs.ts.
+   2. An onclick on each child of the body, also an empty one. Without it, Safari zooms if the second tap does nothing, whatever touch-action says.
+      <main> has it for all that is in it. What a script adds beside <main>, such as a dialog, needs its own. tools/browser.mjs looks at this.
+   Chromium does not do what Safari does here, so try a change of this on an iPhone. */
 * {
   touch-action: none;
 }
@@ -15,10 +17,10 @@
   touch-action: pan-x pan-y;
 }
 /* A press on the part itself does nothing, so it does not light up. */
-:is(.plans, .panes, .details, .choices, .sure, [popover]) {
+:is(.stage, .chooser, .sure) {
   -webkit-tap-highlight-color: transparent;
 }
-:is(.plans, .panes, .details, .choices, .sure, [popover]) :is(button, summary, label, input, select, a) {
+:is(.stage, .chooser, .sure) :is(button, summary, label, input, select, a) {
   -webkit-tap-highlight-color: initial;
 }
 /* The views are always dark, and so is all that lies on them. */
