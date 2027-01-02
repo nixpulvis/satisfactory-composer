@@ -19,6 +19,7 @@ const ROOT = path.resolve(import.meta.dirname, ".."),
   files = folder(path.join(ROOT, "dist")),
   fixture = (f) => path.join(ROOT, "test/fixtures", f),
   /** What failed, and when. */
+  // TODO: keep only the texts again, and take the time out with tools/touches.mjs, once https://github.com/nixpulvis/satisfactory-composer/issues/163 is solved.
   problems = [];
 const check = (what, ok) => {
   console.log(ok ? "ok:" : "PROBLEM:", what);
@@ -71,6 +72,7 @@ const visitNow = async (what, address, options, f) => {
     check(`${what}: the page loads: ${String(e).split("\n")[0]}`, false);
     return;
   }
+  // TODO: take this out with tools/touches.mjs, once https://github.com/nixpulvis/satisfactory-composer/issues/163 is solved.
   const before = problems.length;
   try {
     await f(s.page);
@@ -79,6 +81,7 @@ const visitNow = async (what, address, options, f) => {
     // What Playwright waited for.
     console.log(String(e));
   }
+  // TODO: take this out with tools/touches.mjs, once https://github.com/nixpulvis/satisfactory-composer/issues/163 is solved.
   // Visits run at the same time, and the texts of most of them start with their name.
   const failed = problems.slice(before).filter((p) => p.what.startsWith(what.split(" ")[0]) || p.what.startsWith(what.split(" ").at(-1)));
   if (s.touches && failed.length) console.log((await s.touches(failed)).join("\n"));

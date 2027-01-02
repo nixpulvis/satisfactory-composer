@@ -1,5 +1,15 @@
-// Writes down the touches that a test sends, and those that the page gets. Sometimes one gets lost on GitHub, and nobody knows why yet. This changes nothing
-// for the page and repeats nothing: if a check fails, its log then shows where the touch was last seen.
+// Writes down the touches that a test sends, and those that the page gets. This changes nothing for the page and repeats nothing: if a check fails, its log
+// then shows where a touch was last seen.
+//
+// TODO: take this file out, with all that has a TODO for the same issue, once we know why a dragged card sometimes stops 5 px short on GitHub:
+//   https://github.com/nixpulvis/satisfactory-composer/issues/163
+// It was seen in these pull requests:
+//   https://github.com/nixpulvis/satisfactory-composer/pull/127
+//   https://github.com/nixpulvis/satisfactory-composer/pull/141
+// This one fixed the other failures of the finger tests, a lost tap and a test that looked too early:
+//   https://github.com/nixpulvis/satisfactory-composer/pull/158
+// And this one added the log:
+//   https://github.com/nixpulvis/satisfactory-composer/pull/159
 
 /** The time that the log goes back before a check that failed, in milliseconds. */
 const BEFORE = 15000,
