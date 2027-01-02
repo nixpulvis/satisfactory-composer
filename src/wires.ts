@@ -120,7 +120,10 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
     const same = lines.filter(({ run: o }) => o.out === r.out || o.into === r.into);
     let path: Vec2[] = [],
       least = Infinity;
-    for (const y of [y0, y1, ...boxes.flatMap((c) => [CLEAR, LEAST].flatMap((d) => [c.y - d, c.y + c.h + d]))])
+    for (const y of [y0, y1, ...boxes.flatMap((c) => [CLEAR, LEAST].flatMap((d) => [c.y - d, c.y + c.h + d]))]) {
+      // No way at this height can be shorter than this, so most heights need no more work.
+      const shortest = Math.abs(x1 - x0) + Math.abs(y - y0) + Math.abs(y1 - y) + (x1 < x0 ? 1 : 0.01) * Math.abs(y - home) + (y !== y0 ? TURN : 0) + (y !== y1 ? TURN : 0);
+      if (shortest >= least + 1e-6) continue;
       for (let a of beside(x0 + STUB, y0, y, 1))
         for (let b of beside(x1 - STUB, y, y1, -1)) {
           // Between two cards that almost touch, there is only one place.
@@ -140,6 +143,7 @@ export function wiresOf(runs: Run[], boxes: Box[]): Map<string, Vec2[]> {
           for (const { run: o, path: q } of same) price += BOX * boxOf(p, q, o.out === r.out ? r.from : r.to);
           if (price < least) [path, least] = [p, price];
         }
+    }
     lines.push({ run: r, path });
   }
   lines.sort((a, b) => runs.indexOf(a.run) - runs.indexOf(b.run));
