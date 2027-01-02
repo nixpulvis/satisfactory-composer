@@ -217,6 +217,7 @@ import {
   putCards,
   toFree,
   useBeside,
+  useUp,
   work,
   inSpots,
   withoutSpots,
@@ -5665,6 +5666,7 @@ function buildChain(p: Place) {
       delete plan.drawn;
     }
     fill(plan, sources, p, standardFor(p));
+    useUp(plan, sources, old, standardFor(p), sink);
     useBeside(plan, sources, old, sink);
     giveWork(plan, sources);
     leaveIdle(plan, sources, old);

@@ -5,7 +5,7 @@ import { junctionSource } from "../src/junctions.ts";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { readPlan } from "../src/mend.ts";
-import { connect, giveWork, fill, isBesideStorage, leaveIdle, setPhase, useBeside, work } from "../src/plan.ts";
+import { connect, giveWork, fill, isBesideStorage, leaveIdle, setPhase, useBeside, useUp, work } from "../src/plan.ts";
 import { MERGER, SINK, STORAGE, sinkSource, sinksIt, storageSource } from "../src/sinks.ts";
 import { check, finish, looks, tidy } from "./looks.mjs";
 
@@ -140,12 +140,12 @@ for (const [i, key] of PHASES.entries()) {
     e = place("e", elevatorKey(i + 1)),
     plan = { places: [e], links: [] };
   fill(plan, all, e, choose);
+  useUp(plan, all, new Set(["e"]), choose, () => all.get(SINK));
   useBeside(plan, all, new Set(["e"]), () => all.get(SINK));
   giveWork(plan, all);
   leaveIdle(plan, all, new Set(["e"]));
   giveWork(plan, all);
-  // Water that is left over can stop a part, and the page says so. This is about what the machines are there for.
-  const r = work(plan, all, { stops: false }),
+  const r = work(plan, all),
     come = rates(plan, r);
   check(needs.every(([item]) => come.get(item) > 0), `all for Phase ${i + 1}: ${JSON.stringify(come)}`); // prettier-ignore
   // The page never chooses how to make Ficsite Ingots.

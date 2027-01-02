@@ -29,6 +29,8 @@ export interface Belt {
   overflow?: boolean;
   /** Its input at a Priority Merger. The one with the higher number gives all that it can first. */
   priority?: number;
+  /** It brings back around a loop what its maker has beside its product. That is no reason to make more, or a loop would run only for itself. */
+  back?: boolean;
   /** Where the person set how much of an item comes from where: which of these it is part of, and how much of the item that brings, 1 for all. */
   mix?: { id: string; share: number };
   /** What it gets before the belts beside it share the rest, because something with a number of its own needs it. */
@@ -143,7 +145,10 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[], start = Infi
       return asked.map((rate, i) => ((o.belts[i] ?? o.rest[i - o.belts.length]).isBeside ? largest : rate));
     },
     /** What those after it take, as a part of what it can do. */
-    room = (q: (typeof parts)[number]) => (q.outputs.length ? (q.size ?? Number)(Math.max(q.least ?? 0, ...q.outputs.map((o) => sum(askedOf(o)) / o.rate))) : Infinity),
+    room = (q: (typeof parts)[number]) =>
+      q.outputs.length
+        ? (q.size ?? Number)(Math.max(q.least ?? 0, ...q.outputs.map((o) => sum(askedOf(o).filter((_, i) => !(q.outputs.length > 1 && o.belts[i]?.back))) / o.rate)))
+        : Infinity,
     /** How many copies the belts of one part of an input are enough for. */
     bringsFor = (i: (typeof parts)[number]["inputs"][number], g: (typeof i.groups)[number]) =>
       i.open || !(g.share > 0) ? Infinity : sum(g.belts.map((l) => offers.get(l.id)!)) / (i.need * g.share),
@@ -170,7 +175,9 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[], start = Infi
     sendOut = () => {
       for (const q of parts)
         for (const o of q.outputs) {
-          const rate = o.rate * can.get(q.id)!,
+          // What its maker has beside its product is only as much as that product needs.
+          const only = q.outputs.length > 1 && o.belts.length > 0 && o.belts.every((l) => l.back),
+            rate = o.rate * (only ? Math.min(can.get(q.id)!, room(q)) : can.get(q.id)!),
             asked = askedOf(o),
             first = [...o.belts, ...o.rest].map((l) => l.first ?? 0),
             got = parted(rate, asked, o.turns, first);

@@ -587,8 +587,8 @@ function workAsNeeded(whole: Plan, all: Sources, stops: boolean): Result {
   // What nothing takes stops its machine, and then what that one takes stays too, and so on. What the page shows is what then still flows, with the
   // machines as they are without that, so that each output is as much as comes in after it.
   for (let turn = 0, stays = stops ? stuckIn(r) : undefined; stays?.size && turn < 20 + 2 * real.places.length; turn++, stays = stuckIn(r)) {
-    // An end without a number does not grow because another one stops.
-    for (const p of turn ? [] : real.places) if (p.output?.most) enough.set(p.id, Math.min(enough.get(p.id) ?? Infinity, r.runs[p.id] ?? 0));
+    // The machines are there as they are without that, thus no other one makes more because one stops, and an end without a number does not grow.
+    for (const p of turn ? [] : real.places) if (p.output?.most || (r.runs[p.id] ?? 0) > 1e-6) enough.set(p.id, Math.min(enough.get(p.id) ?? Infinity, r.runs[p.id] ?? 0));
     for (const [id, { item, part }] of stays) {
       const runs = [...(did.get(id) ?? [r.runs[id]]), Math.max(0, r.runs[id] - part)];
       did.set(id, runs);
@@ -1110,7 +1110,7 @@ function solved(
           const id = part.map((q) => q.id).join(" ");
           // Where no merger of the person is, the page puts in a Priority Merger for what comes back around a loop. Otherwise a loop that feeds itself
           // gets less with each turn, until nothing goes around.
-          belts.set(id, { id, from, to, item, overflow, priority: passes ? levelAt(placeOf(step.to)!, step.toPort) : +early.has(l.id) });
+          belts.set(id, { id, from, to, item, overflow, priority: passes ? levelAt(placeOf(step.to)!, step.toPort) : +early.has(l.id), back: early.has(l.id) });
           over.set(l.id, [...(over.get(l.id) ?? []), id]);
           startOf.set(id, part[0]);
         } else {
@@ -1418,9 +1418,11 @@ function solved(
         };
       },
       before = { runs: s.runs, flows: s.flows, needs: s.needs, spare: s.spare, reached: { ...s.reached } };
+    /** If something is left over that stops its machine. An end does not grow when that would be the price. */
+    const isLeft = (spare: typeof s.spare) => places.some((p) => cantStop(p)?.some((i) => spare[p.id].get(i)! > 0.01 && plan.links.some((l) => l.from === p.id && l.item === i)));
     let shares = canShare ? shareWith(ends) : undefined;
     // Where the solver can't bring an end to its part, the belts see something that the plan does not have. Then the ends stay as the plan has them.
-    if (shares && !shares.fine) {
+    if (shares && (!shares.fine || (!isLeft(before.spare) && isLeft(s.spare)))) {
       Object.assign(s, before);
       shares = undefined;
     }
@@ -2131,6 +2133,8 @@ export function connect(plan: Plan, sources: Sources, from: Place, to: Place, it
   sortSmart(plan, sources);
 }
 
+/** All that a blueprint makes and does not use itself. */
+const itemsMade = ({ piece: { net } }: Source) => [...net.keys()].filter((i) => net.get(i)! > 0);
 /** What a blueprint is for: the first product of one of its machines that it does not use itself. If there is none, it is the power. */
 export function mainItem({ piece: { machines, net, production } }: Source): Item | undefined {
   return machines.map((g) => purposeOf(g.machine)).find((i) => i && net.get(i)! > 0) ?? (production > 0 ? Item.power : [...net.keys()].find((i) => net.get(i)! > 0));
@@ -2354,10 +2358,13 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
       // connection for what comes back follows below. Without another source, the page says how much is missing.
       const makers = plan.places.filter((q) => q.id !== p.id && !isOnStandby(plan, q) && (sources.get(q.source)?.piece.net.get(item) ?? 0) > 0),
         gives = makers[0] && mainItem(sources.get(makers[0].source)!) !== item;
-      let from = makers.find((q) => !comesAfter(plan, p.id, q.id)) ?? (gives ? undefined : makers[0]);
+      // One that is for the item comes before one that has it beside its product, because that can be too little.
+      const before = makers.filter((q) => !comesAfter(plan, p.id, q.id));
+      let from = before.find((q) => mainItem(sources.get(q.source)!) === item) ?? before[0];
       if (!from) {
         const s = choose(item);
-        if (s && (!gives || mainItem(s) === item)) {
+        // A loop that makes the item only from itself, such as a Packager and one that unpacks that, can't begin. So it gets a source from outside.
+        if (s && (gives ? mainItem(s) === item : !makers.some((q) => q.source === s.key))) {
           from = { id: newId(plan.places), source: s.key, at: p.at, turns: p.turns, ...(p.in && { in: p.in }) };
           plan.places.push(from);
         } else from = makers[0];
@@ -2395,6 +2402,102 @@ export function leaveIdle(plan: Plan, sources: Sources, old: Set<string>) {
 /** The machines that a person builds in the factory. The ones at the nodes and the sinks do not count. */
 const built = (plan: Plan, sources: Sources, { load }: Pick<Result, "load">) =>
   plan.places.reduce((sum, p) => sum + (mineOf(p.source) || isSink(sources.get(p.source)) ? 0 : (load[p.id]?.machines ?? 0)), 0);
+/** Send what is left over of an item to a sink: one that has room, or a new one. */
+function sinkFrom(plan: Plan, sources: Sources, flows: Record<string, number>, from: Place, item: Item, rate: number, sink: () => Source) {
+  let to = sinkWithRoom(plan, sources, flows, from.in, rate);
+  if (!to) {
+    to = { id: newId(plan.places), source: sink().key, at: [from.at[0], 0, from.at[2]], turns: 0, ...(from.in && { in: from.in }) };
+    plan.places.push(to);
+  }
+  sendOverflow(plan, sources, from, to, [item]);
+}
+/** A plan that can change without the one that it comes from. */
+const copyOf = (plan: Plan): Plan => ({ ...plan, places: plan.places.map((q) => ({ ...q })), links: plan.links.map((l) => ({ ...l })) });
+/** Take over the places and the connections of a copy. The page still has the old places in its hands, thus they stay the same objects. */
+function takeOver(plan: Plan, next: Plan) {
+  plan.places = next.places.map((q) => {
+    const was = plan.places.find((o) => o.id === q.id);
+    if (!was) return q;
+    for (const key of Object.keys(was) as (keyof Place)[]) if (!(key in q)) delete was[key];
+    return Object.assign(was, q);
+  });
+  plan.links = next.links;
+}
+/**
+ * Give what fill brought a place for all that it makes, because a machine stops when something that it makes has nowhere to go. There are three ways:
+ * what is left over goes to other machines that need it, or the other product of that machine gets a source of its own, so that it makes less, or a sink
+ * takes the rest. The one with the fewest machines counts. If that is equal, it is the first of these. old has the places from before: what those have
+ * left over already stays.
+ */
+export function useUp(plan: Plan, sources: Sources, old: Set<string>, choose: (item: Item) => Source | undefined, sink: () => Source) {
+  const solved = (q: Plan) => {
+      giveWork(q, sources);
+      const r = work(q, sources, { stops: false });
+      return { r, left: r.problems.filter((o) => o.stays), bad: r.problems.filter((o) => !o.tight).length, machines: built(q, sources, r) };
+    },
+    before = copyOf(plan);
+  remove(before, before.places.filter((p) => !old.has(p.id)).map((p) => p.id)); // prettier-ignore
+  const known = new Set(solved(before).left.map((o) => `${o.place} ${o.stays!.item}`)),
+    /** The plans that can have a place for what is left over of an item at a place, in the order from above. */
+    waysFor = (at: string, item: Item, flows: Record<string, number>): Plan[] => {
+      const ways: Plan[] = [],
+        add = (f: (next: Plan, place: (id: string) => Place) => void) => {
+          const next = copyOf(plan);
+          f(next, (id) => next.places.find((p) => p.id === id)!);
+          ways.push(next);
+        },
+        // What is left over can come from a machine further up, which makes something else too.
+        from = plan.places
+          .filter((p) => !isSink(sources.get(p.source)) && (p.id === at || comesAfter(plan, p.id, at)))
+          .map((p) => ({ p, made: itemsMade(sources.get(p.source)!) })),
+        several = from.filter(({ made }) => made.length > 1);
+      for (const { p, made } of several)
+        for (const i of made) {
+          const now = plan.links.filter((l) => l.from === p.id && l.item === i && !toSink(plan, sources, l)),
+            free = now.filter((l) => !old.has(l.from) || !old.has(l.to)),
+            users = plan.places.filter((q) => q !== p && (sources.get(q.source)!.piece.net.get(i) ?? 0) < 0 && !isOnStandby(plan, q));
+          if (!now.length || i === mainItem(sources.get(p.source)!)) continue;
+          // One connection is enough if one of them needs all of it.
+          for (const q of users)
+            if (free.length && !now.some((l) => l.to === q.id))
+              add((next, place) => {
+                disconnect(next, next.links.filter((l) => free.some((o) => o.id === l.id))); // prettier-ignore
+                connect(next, sources, place(p.id), place(q.id), i);
+              });
+          const others = users.filter((q) => !now.some((l) => l.to === q.id));
+          if (others.length)
+            add((next, place) => {
+              for (const q of others) connect(next, sources, place(p.id), place(q.id), i);
+            });
+        }
+      for (const { p, made } of several)
+        for (const i of made) {
+          const users = plan.links.filter((l) => l.from === p.id && l.item === i && !toSink(plan, sources, l)).map((l) => l.to),
+            s = users.length ? choose(i) : undefined;
+          if (!s || mainItem(s) !== i || s.key === p.source) continue;
+          add((next, place) => {
+            const { at: spot, turns, in: level } = place(users[0]);
+            let q = next.places.find((o) => o.source === s.key && !isOnStandby(next, o) && users.every((id) => o.id !== id && !comesAfter(next, id, o.id)));
+            if (!q) next.places.push((q = { id: newId(next.places), source: s.key, at: spot, turns, ...(level && { in: level }) }));
+            for (const id of users) connect(next, sources, q, place(id), i);
+            fill(next, sources, q, choose);
+          });
+        }
+      if (item.sinkPoints) add((next, place) => sinkFrom(next, sources, flows, place(at), item, 0, sink));
+      return ways;
+    };
+  for (let now = solved(plan); ;) {
+    const todo = now.left.filter((o) => !known.has(`${o.place} ${o.stays!.item}`));
+    if (!todo.length) return;
+    const better = waysFor(todo[0].place!, todo[0].stays!.item, now.r.flows)
+      .map((next) => ({ next, then: solved(next) }))
+      .filter(({ then }) => then.left.length < now.left.length && then.bad < now.bad && plan.places.every((q) => !q.output || then.r.runs[q.id] > now.r.runs[q.id] - 1e-6))
+      .sort((a, b) => a.then.left.length - b.then.left.length || Math.round((a.then.machines - b.then.machines) * 1e6))[0];
+    if (!better) return;
+    takeOver(plan, better.next);
+    now = solved(plan);
+  }
+}
 /**
  * Leave out blueprints that fill brought, if what another one makes beside its product can replace them, and the factory then has fewer machines.
  * That one then makes too much of its product, which goes to a sink. old has the places from before, which all stay.
@@ -2412,7 +2515,7 @@ export function useBeside(plan: Plan, sources: Sources, old: Set<string>, sink: 
       if (!users.length || !users.every((l) => l.item === item && plan.links.some((o) => o.to === l.to && o.item === item && o.from !== p.id))) return;
       const gone = [p, ...onlyFor(plan, sources, p.id)].map((q) => q.id);
       if (gone.some((id) => old.has(id))) return;
-      const next: Plan = { ...plan, places: plan.places.map((q) => ({ ...q })), links: plan.links.map((l) => ({ ...l })) };
+      const next = copyOf(plan);
       remove(next, gone);
       const { spare, flows } = solved(next).r;
       for (const q of [...next.places])
@@ -2423,13 +2526,7 @@ export function useBeside(plan: Plan, sources: Sources, old: Set<string>, sink: 
           const from = i.sinkPoints ? q : next.places.find((o) => at.some((l) => l.to === o.id) && mainItem(sources.get(o.source)!)?.sinkPoints);
           if (!from) return;
           const what = from === q ? i : mainItem(sources.get(from.source)!)!;
-          let to = sinkWithRoom(next, sources, flows, from.in, from === q ? rate : 0);
-          if (!to) {
-            const s = sink();
-            to = { id: newId(next.places), source: s.key, at: [from.at[0], 0, from.at[2]], turns: 0, ...(from.in && { in: from.in }) };
-            next.places.push(to);
-          }
-          sendOverflow(next, sources, from, to, [what]);
+          sinkFrom(next, sources, flows, from, what, from === q ? rate : 0, sink);
         }
       return next;
     };
