@@ -4601,11 +4601,19 @@ function sinkInputs(p: Place, items: Item[]): Node[] {
         input,
         p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${numberFormat(uploadOf(plan))}/min.` : `Only ${item.rateText(now)} is possible.`,
       );
-    // Where nothing goes on, all that comes in fills it.
-    if (!isFull(p) && (p.fills?.get(item) || (passesOn(p.source) && ends.length && (p.sends?.get(item) || plan.links.some((l) => l.from === p.id && l.item === item)))))
-      addFill(fields, p, item);
   }
   return [el("h3", {}, "Inputs"), fields];
+}
+/** What stays in a container, in a section of its own, so that each input has only its rate and where it comes from, as the outputs do. */
+function fillFields(p: Place, items: Item[]): Node[] {
+  const comes = (item: Item) => plan.links.some((l) => l.to === p.id && l.item === item) || inputJoints(p, item).length > 0,
+    goes = (item: Item) => !!p.sends?.get(item) || plan.links.some((l) => l.from === p.id && l.item === item),
+    // Where nothing goes on, all that comes in fills it, and the input has that rate already.
+    some = isFull(p) ? [] : items.filter((item) => p.fills?.get(item) || (passesOn(p.source) && comes(item) && goes(item)));
+  if (!some.length) return [];
+  const fields = el("div", { className: "fields", id: "fills" });
+  for (const item of some) addFill(fields, p, item);
+  return [el("h3", {}, "Fill"), fields];
 }
 /** What comes where the person set a most or a least, if it is another number. */
 const staysNote = (item: Item, now: number, sign: Sign) =>
@@ -4626,7 +4634,7 @@ function addFill(fields: Element, p: Place, item: Item) {
       },
     });
   const sign = signOf(p, `fills ${item}`);
-  fields.append(field("Fill", signed(withUnit(input, item.unit.trim()), p, `fills ${item}`, now, put), true));
+  fields.append(field(item.name, signed(withUnit(input, item.unit.trim()), p, `fills ${item}`, now, put), true));
   if (set !== undefined && !isMet(now, set, sign) && sign !== "=" && (sign === "<" || now > set)) fields.append(staysNote(item, now, sign));
   if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && now < set * 0.9995) showError(input, `Only ${item.rateText(now)} is left after what goes on.`);
 }
@@ -4881,6 +4889,7 @@ function sinkDetails(p: Place): Node[] {
       ? [el("h3", {}, "Outputs"), el("ul", { className: "items", id: "sent" }, ...items.map((item) => itemRow(p, item, true, sentFrom(p.id, item))))]
       : []),
     ...(stores || !(items.length || p.points) ? [] : [pointsField(p)]),
+    ...fillFields(p, items),
     ...sinkInputs(p, items),
     layoutPart(p),
     placeButtons(p),

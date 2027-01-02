@@ -4361,7 +4361,7 @@ await Promise.all([
     await page.keyboard.press("Escape");
     await large.locator(".name").click({ button: "right" });
     check("storage: what goes on takes all, thus nothing fills it", /180\/min\s*0 of 20\/min fill/.test(await foot()));
-    check("storage: the field says so", /Only 0\/min is left/.test(await page.locator("#asks").innerText()));
+    check("storage: the field says so", /Only 0\/min is left/.test(await page.locator("#fills").innerText()));
     await page.keyboard.press("Escape");
     await depot.locator(".name").click({ button: "right" });
     await page.selectOption("#upload", "30");
@@ -4369,7 +4369,10 @@ await Promise.all([
     check("storage: with less that goes on, it fills", /180\/min\s*20\/min fill/.test(await foot()));
     await page.keyboard.press("Escape");
     await large.locator(".name").click({ button: "right" });
-    check("storage: then the field has no error", !(await page.locator("#asks .error").count()));
+    check("storage: then the field has no error", !(await page.locator("#fills .error").count()));
+    const headings = (await page.locator("#chosen h3").allInnerTexts()).join();
+    check(`storage: Fill is a section between Outputs and Inputs: ${headings}`, /Outputs,Fill,Inputs/i.test(headings));
+    check("storage: an input has only its rate and its source", (await page.locator("#asks input").count()) === 1 && (await page.locator("#asks .items").count()) === 1);
     for (let i = 0; i < 3; i++) await page.click("#undo");
     check("storage: without the rate again", !(await saved()).places.some((p) => p.fills));
     await page.uncheck("#industrial");
