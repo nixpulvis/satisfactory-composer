@@ -4576,6 +4576,35 @@ await Promise.all([
     await placed(page);
     check("mixed: a chosen belt loses one of its ends", both === 2 && /^Iron Ingot\s/.test(await text()) && (await saved()).places.length === 2);
   }),
+  // Two mines without a count, and a Foundry of at least one before a sink. It grows until the mines work in full.
+  visit("use up", "", { width: 1600, height: 900 }, async (page) => {
+    const { card } = toolsOf(page),
+      place = (id, source, x, z, more) => ({ id, source, at: [x, 0, z], turns: 0, ...more }),
+      link = (from, to, item) => ({ id: from + to, from, fromPort: "", to, toPort: "", item: `Desc_${item}` }),
+      places = [
+        place("coal", "mine:Desc_Coal normal MinerMk2", 0, 0),
+        place("ore", "mine:Desc_OreIron normal MinerMk2", 0, 60),
+        place("steel", "machine:Recipe_IngotSteel", 40, 0),
+        place("sink", "sink", 120, 0),
+      ],
+      links = [link("coal", "steel", "Coal"), link("ore", "steel", "OreIron"), link("steel", "sink", "SteelIngot")],
+      foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " ").trim(),
+      all = async () => (await Promise.all(["Coal Mine", "Iron Ore Mine", "Foundry"].map(foot))).join(", ");
+    await page
+      .locator("input[type=file]")
+      .first()
+      .setInputFiles({ name: "steel.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ composer: 1, manual: true, places, links })) });
+    await page.locator(".card").nth(3).waitFor({ state: "attached" });
+    check("use up: without a number, it is one copy", (await all()) === "1 × at 37.5%, 1 × at 37.5%, 1 × at 100%");
+    await card("Foundry").locator(".name").click({ button: "right" });
+    await page.fill("#limit", "1");
+    await page.press("#limit", ">");
+    await page.press("#limit", "Tab");
+    await drawn(page, 50);
+    const now = await all();
+    check(`use up: at least one takes all that the mines bring: ${now}`, now === "1 × at 100%, 1 × at 100%, 3 × of ≥ 1 at 88.9%");
+    check("use up: nothing is wrong", !(await page.locator("#chosen .warn").count()));
+  }),
   // A mine at its full clock speed brings too little for a machine and a container. Both get the same, and the page names the mine.
   visit("even parts", "", { width: 1600, height: 900 }, async (page) => {
     const { saved, card } = toolsOf(page),

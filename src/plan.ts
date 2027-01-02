@@ -392,6 +392,47 @@ function mostAtEnds(plan: Plan, sources: Sources): Map<string, number> {
   return new Map(ends.map((p) => [p.id, runs[p.id] ?? 0]));
 }
 export function work(whole: Plan, all: Sources): Result {
+  const r = workAsNeeded(whole, all),
+    limits = countsAsShown(whole, all, r);
+  if (!limits.size) return r;
+  const places = whole.places.map((p) => (limits.has(p.id) ? { ...p, limit: limits.get(p.id) } : p)),
+    grown = workAsNeeded({ ...whole, places }, all);
+  // What the belts and the pipes of a place can carry is kept at the place itself.
+  for (const [i, p] of whole.places.entries()) {
+    if (places[i] === p) continue;
+    delete p.most;
+    delete p.pipes;
+    if (places[i].most) p.most = places[i].most;
+    if (places[i].pipes) p.pipes = places[i].pipes;
+  }
+  return grown;
+}
+/**
+ * The counts that hold a machine with at least as the sign of its count or its clock speed. It takes all that the mines before it can bring, and a mine
+ * without a count is as many as the page shows. So is another line from the same mines. What is between the mines and that machine grows with it.
+ */
+function countsAsShown(plan: Plan, sources: Sources, r: Result): Map<string, number> {
+  const stopped = stoppedIn(plan),
+    isAtLeast = (p: Place) => (p.limit === undefined ? p.clock !== undefined && signOf(p, "clock") === ">" : signOf(p, "limit") === ">"),
+    growing = plan.places.filter((p) => !mineOf(p.source) && !p.lock && !stopped.has(p.id) && isAtLeast(p)),
+    isBefore = (p: Place) => growing.some((q) => q !== p && comesAfter(plan, p.id, q.id)),
+    isOpen = (p: Place) => p.limit === undefined && !p.lock && !stopped.has(p.id) && r.copies[p.id]?.copies > 0,
+    mines = growing.length ? plan.places.filter((p) => mineOf(p.source) && isOpen(p) && (!p.output || p.output.auto) && isBefore(p)) : [];
+  if (!mines.some((p) => r.copies[p.id].speed < (p.clock ?? 1) - 1e-6)) return new Map();
+  const beside = plan.places.filter(
+    (p) =>
+      !mines.includes(p) &&
+      !growing.includes(p) &&
+      isOpen(p) &&
+      sources.get(p.source)!.piece.net.size > 0 &&
+      !isBefore(p) &&
+      mines.some((m) => comesAfter(plan, m.id, p.id)) &&
+      !growing.some((q) => comesAfter(plan, q.id, p.id)),
+  );
+  return new Map([...mines, ...beside].map((p) => [p.id, r.copies[p.id].copies]));
+}
+/** The same, with as many mines as the rest needs. */
+function workAsNeeded(whole: Plan, all: Sources): Result {
   const { plan, sources } = withoutPassers(withFull(whole), all),
     stopped = stoppedIn(plan),
     enough = mostAtEnds(whole, all),
