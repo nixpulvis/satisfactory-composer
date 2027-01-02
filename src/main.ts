@@ -1048,7 +1048,7 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
       showWay();
       showDetails();
     },
-    undoes: () => showUndo(),
+    undoes: () => showActions(),
     leave() {
       const all = [JSON.stringify(plan), ...past, ...next];
       return {
@@ -1111,11 +1111,13 @@ const COPY = MAC ? "⌘C" : "Ctrl+C",
   CUT = MAC ? "⌘X" : "Ctrl+X",
   PASTE = MAC ? "⌘V" : "Ctrl+V";
 const chosenIds = () => (chosen ? [chosen] : many);
-/** The buttons beside Add: what the person can do with what they chose in the view, and Paste when there is something to paste. */
+/** All buttons beside Add, from the state of the page alone: Undo and Redo, what the person can do with what they chose in the view, and Paste. */
 function showActions() {
   // Only what is in the view: not the open outpost or blueprint, and not what went into another outpost.
   const some = chosenIds().some((id) => id !== inside && (byId(id) ?? outpostOf(plan, id))?.in === open),
     word = wires.length ? "Disconnect" : "Remove";
+  $("undo").hidden = !past.length && !tabs.canUnclose();
+  $("redo").hidden = !next.length;
   $("copy-chosen").hidden = !some;
   $("remove-chosen").hidden = !some && !wires.length;
   $("remove-chosen").lastElementChild!.textContent = word;
@@ -2609,7 +2611,6 @@ function chosenBox() {
     .filter(({ id }) => (inside ? id === part : ids.includes(id)))
     .reduce((b, q) => b.union(q.box), new THREE.Box3());
 }
-const showUndo = () => ($("undo").hidden = !past.length && !tabs.canUnclose());
 /** The way back: the plan, and each outpost or blueprint that is open, with its power. The last one is what the views show, and a press opens its details. */
 function showWay() {
   $("way").hidden = isNew();
@@ -2653,8 +2654,6 @@ function show() {
   showGraph();
   $("empty").hidden = !isNew();
   showWay();
-  showUndo();
-  $("redo").hidden = !next.length;
   showActions();
   $("reflow").hidden = !!inside || !hasOrder();
   if ($("reflow").hidden) $("reflow-settings").hidePopover();
