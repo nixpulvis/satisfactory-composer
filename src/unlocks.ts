@@ -1,8 +1,7 @@
 // What the person has unlocked in the game. The setting is for the whole plan, as Max belt is. What is locked is in no list, and what is in the plan already stays.
-import { Belt, Extractor, Lift, Machine, Pipe, Unlock, type Recipe } from "satisfactory-engine/factory";
-import { machineOf } from "./machines.ts";
-import { mineOf } from "./mines.ts";
-import { SINK, takesParts } from "./sinks.ts";
+import { Belt, Extractor, Machine, Pipe, Unlock, type Recipe } from "satisfactory-engine/factory";
+import { MACHINES, machineOf } from "./machines.ts";
+import { MINERS, mineOf } from "./mines.ts";
 import type { Plan, Source } from "./plan";
 
 /** A recipe, or the type of a building. */
@@ -20,6 +19,41 @@ const PIPES = ["Pipeline", "PipelineMK2"],
 
 /** The belt of a mark, as a part to unlock. */
 export const beltOf = (mark: number): Unlockable => `ConveyorBeltMk${mark}`;
+let shown: Unlock[] | undefined;
+/** The unlocks that change something here: a machine, a recipe, a belt or a pipe. The others bring only things that Composer does not have, such as Jump Pads. */
+export const allUnlocks = (): Unlock[] => {
+  if (!shown) {
+    const parts: Unlockable[] = [
+        ...usedTypes(),
+        ...MACHINES.flatMap(({ choices }) => choices.flatMap(ofMachine)),
+        ...Belt.speeds.slice(1).map((_, i) => beltOf(i + 2)),
+        ...PIPES.slice(1),
+      ],
+      some = new Set(parts.flatMap((p) => Unlock.waysTo(p).flat()));
+    shown = Unlock.all.filter((u) => some.has(u));
+  }
+  return shown;
+};
+let used: Set<string> | undefined;
+/** The types of the buildings that a person can add here. In a blueprint, only these count, and not its walls or its power poles. */
+const usedTypes = () =>
+  (used ??= new Set([
+    ...MACHINES.map(({ type }) => type),
+    ...MINERS,
+    "OilPump",
+    "WaterPump",
+    "FrackingSmasher",
+    "FrackingExtractor",
+    "StorageContainerMk1",
+    "StorageContainerMk2",
+    "CentralStorage",
+    "ResourceSink",
+    "SpaceElevator",
+    "ConveyorAttachmentMerger",
+    "ConveyorAttachmentMergerPriority",
+    "ConveyorAttachmentSplitter",
+    "ConveyorAttachmentSplitterSmart",
+  ]));
 function read(keys: string[]) {
   let own = known.get(keys);
   if (!own) {
@@ -31,14 +65,12 @@ function read(keys: string[]) {
   return own;
 }
 /** What is unlocked in a plan. Without a word of the person, it is all. */
-export const unlockedIn = ({ unlocked }: Setting): ReadonlySet<Unlock> => (unlocked ? read(unlocked).set : new Set(Unlock.all));
+export const unlockedIn = ({ unlocked }: Setting): ReadonlySet<Unlock> => (unlocked ? read(unlocked).set : new Set(allUnlocks()));
 /** The fastest belt and the fastest pipe that are unlocked. */
 export const fastestIn = ({ unlocked }: Setting): Fastest => (unlocked ? read(unlocked).fastest : ALL);
 /** If all of some parts are unlocked. */
 export const canUse = ({ unlocked }: Setting, ...parts: Unlockable[]) => !unlocked || parts.every((p) => Unlock.has(read(unlocked).set, p));
 
-/** What the page draws with a single sink or container. It is not a part of it. */
-const BESIDE = /^(Foundation|PowerPole|PowerLine)/;
 const partsIn = new WeakMap<Source, Unlockable[]>();
 /** What a machine needs: itself, and its recipe if it has one. */
 export const ofMachine = ({ type, recipe }: Machine): Unlockable[] => [type, ...(recipe ? [recipe] : [])];
@@ -47,19 +79,12 @@ export function toUnlock(s: Source): Unlockable[] {
   let parts = partsIn.get(s);
   if (!parts) {
     const machine = machineOf(s.key),
-      mine = mineOf(s.key),
-      isAlone = s.key === SINK || takesParts(s.key);
+      mine = mineOf(s.key);
     parts = machine
       ? ofMachine(machine)
       : mine
         ? [...new Set(s.factory.buildings.filter((b) => b instanceof Extractor).map((b) => b.type)), mine.machine]
-        : [
-            ...new Set(
-              s.factory.buildings
-                .filter((b) => !(b instanceof Belt || b instanceof Lift || b instanceof Pipe) && !(isAlone && BESIDE.test(b.type)))
-                .flatMap((b): Unlockable[] => (b instanceof Machine ? ofMachine(b) : [b.type])),
-            ),
-          ];
+        : [...new Set(s.factory.buildings.filter((b) => usedTypes().has(b.type)).flatMap((b): Unlockable[] => (b instanceof Machine ? ofMachine(b) : [b.type])))];
     partsIn.set(s, parts);
   }
   return parts;
@@ -80,9 +105,17 @@ export const unlockText = ({ kind, name, group }: Unlock) => `${name} (${kind ==
 export function setUnlocked(plan: Setting, some: Iterable<Unlock>, on: boolean) {
   const set = new Set(unlockedIn(plan));
   for (const u of some) set[on ? "add" : "delete"](u);
-  if (set.size === Unlock.all.length) delete plan.unlocked;
+  if (set.size === allUnlocks().length) delete plan.unlocked;
   // A new list each time: what the page knows about the old one stays right.
-  else plan.unlocked = Unlock.all.filter((u) => set.has(u)).map((u) => u.key);
+  else
+    plan.unlocked = allUnlocks()
+      .filter((u) => set.has(u))
+      .map((u) => u.key);
 }
 /** The list in a saved plan, if it is one. What this version does not know goes away. */
-export const readUnlocked = (data: unknown): string[] | undefined => (Array.isArray(data) ? Unlock.all.filter((u) => data.includes(u.key)).map((u) => u.key) : undefined);
+export const readUnlocked = (data: unknown): string[] | undefined =>
+  Array.isArray(data)
+    ? allUnlocks()
+        .filter((u) => data.includes(u.key))
+        .map((u) => u.key)
+    : undefined;

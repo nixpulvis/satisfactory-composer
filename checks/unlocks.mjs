@@ -11,10 +11,13 @@ import { topSpeed, work } from "../src/plan.ts";
 import { planIn } from "../src/saved.ts";
 import { DEPOT, INDUSTRIAL, SINK, sinkSource, SMART, STORAGE, storageSource } from "../src/sinks.ts";
 import { junctionSource } from "../src/junctions.ts";
-import { canUse, lockedFor, ofMachine, setUnlocked, toUnlock, unlockedIn, unlockText } from "../src/unlocks.ts";
+import { allUnlocks, canUse, lockedFor, ofMachine, setUnlocked, toUnlock, unlockedIn, unlockText } from "../src/unlocks.ts";
 import { check, finish } from "./looks.mjs";
 
-const keys = (test) => Unlock.all.filter(test).map((u) => u.key),
+const keys = (test) =>
+    allUnlocks()
+      .filter(test)
+      .map((u) => u.key),
   none = { unlocked: [] },
   all = {},
   /** All milestones up to a tier. */
@@ -44,7 +47,22 @@ for (const s of sources) {
   setUnlocked(plan, locked, true);
   check(canUse(plan, ...toUnlock(s)), `unlocks: ${s.name} needs more than ${locked.map(unlockText)}`);
 }
-check(unlockedIn(all).size === Unlock.all.length && !unlockedIn(none).size, "unlocks: all, and none");
+check(unlockedIn(all).size === allUnlocks().length && !unlockedIn(none).size, "unlocks: all, and none");
+
+// Only what changes something here is in the list.
+{
+  const has = (key) => allUnlocks().includes(Unlock.of(key));
+  for (const key of ["Tier 1 - Base Building", "Tier 2 - Jump Pads", "Tier 0 - HUB Upgrade 4", "Caterium Research - Power Switch", "Quartz Research - The Explorer"])
+    check(Unlock.of(key) && !has(key), `unlocks: ${key} changes nothing here`);
+  for (const key of [
+    "Tier 2 - Logistics Mk.2",
+    "Tier 6 - Pipeline Engineering Mk.2",
+    "Alien Technology Research - Dimensional Depot",
+    "Quartz Research - Material Resonance Screening",
+  ])
+    check(has(key), `unlocks: ${key} is missing`);
+  check(allUnlocks().filter((u) => u.kind === "alternate").length === Unlock.all.filter((u) => u.kind === "alternate").length, "unlocks: an alternate recipe is missing");
+}
 
 // Each kind of source.
 for (const [s, plan, text] of [
@@ -87,10 +105,10 @@ for (const [s, plan, text] of [
   check(problem?.place === "a" && / is locked\. It needs Oil Processing \(Tier 5\)\.$/.test(problem.text), `unlocks: a locked machine: ${problem?.text}`);
   setUnlocked(plan, problem.locked, true);
   check(!locked().length, "unlocks: a press unlocks it");
-  setUnlocked(plan, Unlock.all, true);
+  setUnlocked(plan, allUnlocks(), true);
   check(!("unlocked" in plan), "unlocks: a plan with all has no list");
   setUnlocked(plan, [Unlock.of("Tier 9 - Peak Efficiency")], false);
-  check(plan.unlocked.length === Unlock.all.length - 1 && fastest(plan).belt === 5, "unlocks: lock one of all");
+  check(plan.unlocked.length === allUnlocks().length - 1 && fastest(plan).belt === 5, "unlocks: lock one of all");
 }
 
 // A saved plan keeps it, and what nobody knows goes away.

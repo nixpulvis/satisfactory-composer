@@ -4578,7 +4578,7 @@ await Promise.all([
     const all = await rows();
     await page.locator(".choices b", { hasText: /^Unlocks$/ }).click();
     const [, n, of] = /^(\d+) of (\d+) unlocked$/.exec(await counted()) ?? [];
-    check("unlocks: at first, all is unlocked", +n > 200 && n === of && !("unlocked" in (await saved())) && (await page.isDisabled("#unlock-all")), await counted());
+    check("unlocks: at first, all is unlocked", +n > 150 && n === of && !("unlocked" in (await saved())) && (await page.isDisabled("#unlock-all")), await counted());
     check("unlocks: the version of the game", /game version \d+(\.\d+)+, checked on \w+ \d+, \d{4}\.$/.test(await text("#game-version")));
     await page.click("#unlock-none");
     check("unlocks: one press locks all", (await counted()).startsWith("0 of") && (await saved()).unlocked.length === 0 && (await page.isDisabled("#unlock-none")));
@@ -4600,7 +4600,7 @@ await Promise.all([
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
     await page.click("#way [aria-current]");
-    check("unlocks: a reload keeps them", /^[1-9]\d of/.test(await counted()), await counted());
+    check("unlocks: a reload keeps them", /^9 of/.test(await counted()), await counted());
     check("unlocks: Max belt has only those", (await page.locator("#max-belt option").count()) === 2 && (await page.inputValue("#max-belt")) === "2");
     // What is there already stays, and one press unlocks it.
     await page.click("#unlock-none");

@@ -164,7 +164,7 @@ import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { orderRows } from "./rows";
 import { beltMark, fastest, maxBelt, mostOn } from "./belts";
-import { beltOf, canUse, ofMachine, setUnlocked, toUnlock, unlockedIn } from "./unlocks";
+import { allUnlocks, beltOf, canUse, ofMachine, setUnlocked, toUnlock, unlockedIn } from "./unlocks";
 import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf } from "./stack";
 import { setApart } from "./apart";
 import { ABOVE, DECK, stretches, type Join, type ResourceLine, type Split, type Way } from "./ways";
@@ -4802,7 +4802,8 @@ const beltField = (): Node =>
       ...Belt.speeds.flatMap((rate, i) => {
         const mark = i + 1,
           isMax = mark === maxBelt(plan);
-        return isMax || canUse(plan, beltOf(mark)) ? [el("option", { value: String(mark), selected: isMax }, `Mk.${mark} (${numberFormat(rate)}/min)`)] : [];
+        // The first belt is always there.
+        return isMax || mark === 1 || canUse(plan, beltOf(mark)) ? [el("option", { value: String(mark), selected: isMax }, `Mk.${mark} (${numberFormat(rate)}/min)`)] : [];
       }),
     ),
     true,
@@ -5933,7 +5934,7 @@ function unlockList(): Node {
       { kind: "mam", title: "MAM" },
       { kind: "alternate", title: "Alternate recipes" },
     ],
-    all = (on: boolean) => () => change(() => setUnlocked(plan, Unlock.all, on)),
+    all = (on: boolean) => () => change(() => setUnlocked(plan, allUnlocks(), on)),
     /** The phases open the tiers, thus they are in the headings. */
     groupText = ({ kind, group, phase }: Unlock) => (kind === "alternate" ? kindOf(group).name : phase ? `${group} (after Phase ${phase})` : group),
     isGiven = (u: Unlock) => u.kind === "alternate" && !set.has(u) && Unlock.waysTo(u.recipes[0]).some((way) => way.every((o) => set.has(o)));
@@ -5944,12 +5945,12 @@ function unlockList(): Node {
     el(
       "div",
       { className: "unlocked" },
-      el("span", {}, `${set.size} of ${Unlock.all.length} unlocked`),
-      button("All", all(true), { id: "unlock-all", disabled: set.size === Unlock.all.length }),
+      el("span", {}, `${set.size} of ${allUnlocks().length} unlocked`),
+      button("All", all(true), { id: "unlock-all", disabled: set.size === allUnlocks().length }),
       button("None", all(false), { id: "unlock-none", disabled: !set.size }),
     ),
     ...kinds.map(({ kind, title }) => {
-      const some = Unlock.all.filter((u) => u.kind === kind),
+      const some = allUnlocks().filter((u) => u.kind === kind),
         groups = [...new Set(some.map(groupText))].map((name) => ({ name, list: some.filter((u) => groupText(u) === name) }));
       return foldWith(
         title,
