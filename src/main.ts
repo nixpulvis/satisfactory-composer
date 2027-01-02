@@ -1129,7 +1129,7 @@ function showActions() {
   }
 }
 /** What the person copies or cuts, in a few words. */
-const copiedName = () => (chosen ? chosenText() : `${many.length} nodes`);
+const copiedName = () => (chosen ? chosenText() : `${many.length} items`);
 /** word is what the page says that it did. */
 function copyChosen(word = "Copied") {
   const ids = chosenIds();

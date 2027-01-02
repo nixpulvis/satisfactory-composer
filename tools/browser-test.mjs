@@ -563,7 +563,7 @@ await Promise.all([
     await press("Coal Mine");
     await page.locator(".card .name", { hasText: "Steel Ingot Foundry" }).click({ modifiers: ["Shift"] });
     await page.click("#copy");
-    check("paste: the button adds nothing, and the page says how many it copied", (await count()) === 11 && (await text("#hint")) === "Copied 2 nodes");
+    check("paste: the button adds nothing, and the page says how many it copied", (await count()) === 11 && (await text("#hint")) === "Copied 2 items");
     await page.click("#new-plan");
     await page.waitForFunction(() => !document.querySelector(".card"));
     await page.keyboard.press("ControlOrMeta+v");
