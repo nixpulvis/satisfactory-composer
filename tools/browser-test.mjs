@@ -3849,8 +3849,8 @@ await Promise.all([
     await openDetails(page);
     await pinch(await middle("#details"));
     check(`fingers: a pinch on the details does not zoom the page: ${await scale()}`, (await scale()) === 1);
-    // Chromium can't show what Safari does: there each part that scrolls starts again with the default, and only "none" stops a double tap,
-    // or a press that can do something.
+    // Chromium can't show what Safari does: there each part that scrolls starts again with the default.
+    // tools/browser.mjs looks at the other half of this, the onclick.
     const wrong = () =>
       page.evaluate(() =>
         [...document.querySelectorAll("body *")]
@@ -3859,7 +3859,7 @@ await Promise.all([
               touch = getComputedStyle(e).touchAction;
             let part = e;
             while (part && !scrolls(part)) part = part.parentElement;
-            return part && part.id !== "plans" ? touch !== "pan-x pan-y" || !part.onclick : touch !== "none";
+            return part && part.id !== "plans" ? touch !== "pan-x pan-y" : touch !== "none";
           })
           .map((e) => e.id || e.className || e.tagName),
       );
