@@ -58,10 +58,9 @@ export function openChooser(title: string, x: number, y: number, all: (searching
   const back = document.activeElement as HTMLElement | null,
     // Safari offers the contacts of the person in a field with the word "name" in its texts or its id, whatever autocomplete says.
     input = el("input", { type: "search", placeholder: "Machine, blueprint or item", ariaLabel: "Find a machine or a blueprint", autocomplete: "off" }),
-    // Without an onclick, a double tap zooms the page on an iPhone. See touch-action in page.css.
-    list = el("div", { className: "choices", onclick: () => {} }),
-    above = el("div", { className: "choices above", onclick: () => {} }),
-    rest = el("div", { className: "choices rest", onclick: () => {} }),
+    list = el("div", { className: "choices" }),
+    above = el("div", { className: "choices above" }),
+    rest = el("div", { className: "choices rest" }),
     head = tabs?.head?.element,
     foot = tabs?.button,
     home = head?.parentElement,
@@ -106,7 +105,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     box = el(
       "div",
       // A press on a heading or between the choices leaves the focus in the list, so that the keys still work there.
-      { className: "chooser" + (tabs ? " tabbed" : "") + (foot ? " joined" : ""), role: "dialog", ariaLabel: title, tabIndex: -1 },
+      { className: "chooser" + (tabs ? " tabbed" : "") + (foot ? " joined" : ""), role: "dialog", onclick: () => {}, ariaLabel: title, tabIndex: -1 },
       el("h2", {}, title),
       el("button", { type: "button", className: "icon shut", ariaLabel: "Close", onclick: () => close() }, cross()),
       input,
