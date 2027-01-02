@@ -26,8 +26,10 @@ export interface Answer extends Ways {
 }
 
 /** The key of the answer for a plan. edition is another number after a blueprint got another content. */
-export function keyOf(plan: Plan, { copies, flows }: Result, edition: number): string {
+export function keyOf(plan: Plan, result: Result, edition: number): string {
   const { places, links, outposts, manual, reflow } = plan,
+    { copies } = result,
+    { flows } = result.sized ?? result,
     // The steps of the slider only matter for a new order.
     joints = new Set(places.filter((p) => picksSides(p.source)).map((p) => p.id)),
     step = (level?: string) => (isPlaced(plan) ? undefined : spreadOf(plan, level));
@@ -52,7 +54,8 @@ export function keyOf(plan: Plan, { copies, flows }: Result, edition: number): s
 export function askOf(real: Plan, known: Sources, result: Result, edition: number): Ask {
   // A depot on its container is not a thing of its own there.
   const { plan, sources } = asOne(real, known),
-    { copies, flows } = result,
+    { copies } = result,
+    { flows } = result.sized ?? result,
     used = new Set(plan.places.map((p) => p.source));
   return {
     key: keyOf(real, result, edition),

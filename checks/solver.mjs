@@ -96,7 +96,7 @@ function needsMore({ plan, sources }, r, end, places) {
   const { output } = end,
     at = (by) => {
       end.output = { item: output.item, rate: output.rate * r.runs[end.id] * by };
-      return work(plan, sources).runs;
+      return work(plan, sources, { stops: false }).runs;
     },
     [usual, more] = [at(1), at(1.05)];
   end.output = output;
@@ -110,6 +110,7 @@ const rule = (ok, name, f) => {
   if (!ok && (seen[name] = (seen[name] ?? 0) + 1) <= +(process.env.SHOW ?? 2)) check(false, `${name}: ${f()}`);
 };
 const COUNT = +(process.env.COUNT ?? 1200);
+let stopped = 0;
 for (let k = 0; k < COUNT; k++) {
   const f = factory(),
     set = limits(f),
@@ -117,7 +118,7 @@ for (let k = 0; k < COUNT; k++) {
   giveWork(plan, sources);
   let r;
   try {
-    r = work(plan, sources);
+    r = work(plan, sources, { stops: false });
   } catch (e) {
     rule(false, "it stops with an error", () => `${k} ${e.message}`);
     continue;
@@ -170,7 +171,7 @@ for (let k = 0; k < COUNT; k++) {
     const [p] = set,
       { clock } = p;
     delete p.clock;
-    const usual = work(plan, sources).runs[p.id];
+    const usual = work(plan, sources, { stops: false }).runs[p.id];
     p.clock = clock;
     if (usual > 1e-6)
       rule(r.runs[p.id] <= Math.max(clock, 1.5 * usual) * 1.001 && r.runs[p.id] >= usual * 0.499, "a clock speed changes the size too much", () => `${usual} ${say()}`);
@@ -181,7 +182,7 @@ for (let k = 0; k < COUNT; k++) {
     const old = set.map((p) => ({ ...p }));
     for (const p of set) for (const k of ["limit", "clock", "output"]) delete p[k];
     giveWork(plan, sources);
-    const free = work(plan, sources);
+    const free = work(plan, sources, { stops: false });
     rule(
       apart.every((p) => Math.abs(free.runs[p.id] - r.runs[p.id]) < 1e-3 * (1 + r.runs[p.id])),
       "a number changes another factory",
@@ -189,8 +190,23 @@ for (let k = 0; k < COUNT; k++) {
     );
     set.forEach((p, i) => (delete p.output, Object.assign(p, old[i])));
   }
+  // Machines stop because of what nothing takes. Then each connected output is as much as what comes in after it, and the sizes stay.
+  if (r.problems.some((q) => q.stays)) {
+    stopped++;
+    const now = work(plan, sources);
+    for (const p of plan.places) {
+      if (r.runs[p.id] > 1e-3) rule(now.copies[p.id].copies === r.copies[p.id].copies, "a machine goes away because it stops", () => `${p.id} ${say()}`);
+      for (const [item, rate] of of(p).piece.net) {
+        const out = plan.links.filter((l) => l.from === p.id && l.item === item),
+          made = rate * now.runs[p.id],
+          taken = out.reduce((sum, l) => sum + (now.flows[l.id] ?? 0), 0);
+        if (rate > 0 && out.length && item !== p.output?.item)
+          rule(Math.abs(made - taken) < 0.02 + 1e-3 * made, "an output is more than what comes in", () => `${p.id} ${item}: ${made} and ${taken} ${say()} NOW ${tell(f, now)}`);
+      }
+    }
+  }
   // The order of the places and the lines decides only which of two equal sources does the work.
-  const other = work({ ...plan, places: [...plan.places].reverse(), links: [...plan.links].reverse() }, sources),
+  const other = work({ ...plan, places: [...plan.places].reverse(), links: [...plan.links].reverse() }, sources, { stops: false }),
     same = (some) => {
       const [a, b] = [r, other].map(({ runs }) => some.reduce((sum, p) => sum + runs[p.id], 0));
       return Math.abs(a - b) < 1e-3 * (1 + a);

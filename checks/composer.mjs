@@ -372,7 +372,8 @@ for (const { id, name } of EXAMPLES) {
       for (const way of ["belt", undefined]) {
         const plan = make(order, joints);
         for (const l of plan.links) l.way = way;
-        const r = work(plan, all),
+        // The silica that is left over stops them. This is about how they share the water before that.
+        const r = work(plan, all, { stops: false }),
           runs = (k) => r.runs[k] * Math.abs(all.get(k).piece.net.get(Item.of("Desc_Water"))),
           from = (k) => r.flows[plan.links.find((l) => l.from === k && l.item === Item.of("Desc_Water")).id];
         check(runs(alumina) > 1, `water, ${name}: nothing runs`);
@@ -380,7 +381,7 @@ for (const { id, name } of EXAMPLES) {
         check(near(from(pump), runs(alumina) - runs(scrap)), `water, ${name}: the pump brings ${from(pump)}, and not ${runs(alumina) - runs(scrap)}`);
         check(!r.needs[alumina].size, `water, ${name}: something is missing`);
         tidy(plan, all, r);
-        looks(plan, all, work(plan, all), `water, ${name}`);
+        looks(plan, all, work(plan, all, { stops: false }), `water, ${name}`);
         const { joins } = waysOf(plan, all, r);
         check(joins.length && joins.every((j) => j.pipe && j.first.length && j.rest.length), `water, ${name}: no priority for what comes back`);
         layout(plan, all, r, undefined);
@@ -453,7 +454,7 @@ for (const { id, name } of EXAMPLES) {
       at("casing").output = { item: Item.of("Desc_AluminumCasing"), rate: 60 };
     }
     giveWork(plan, withSink);
-    const r = work(plan, withSink),
+    const r = work(plan, withSink, { stops: false }),
       sunk = r.flows[plan.links.find((q) => q.to === "sink").id];
     check(near(r.runs.casing, 1) && near(r.runs.solution, 2.25), `sink: scrap in a sink changes the casings: ${JSON.stringify(r.runs)}`);
     check(near(sunk, count ? 225 : 270), `sink: ${sunk} scrap goes to the sink`);
@@ -1064,7 +1065,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
       connect(p, from, a, b, Item.of(`Desc_${item}`));
     recycled.output = { item: Item.of("Desc_Plastic"), rate: 1000 };
     giveWork(p, from);
-    const r = work(p, from),
+    const r = work(p, from, { stops: false }),
       made = r.runs[recycled.id] * from.get(recycled.source).piece.net.get(Item.of("Desc_Plastic"));
     check(near(made, 1000) && r.grown[computer.id] === recycled.id && p.links.length === 11, `output: beside another source, it makes ${made} of 1000: ${JSON.stringify(r.runs)}`);
   }

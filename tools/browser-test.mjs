@@ -5585,7 +5585,7 @@ await Promise.all([
     await page.press("#limit", "Tab");
     await placed(page);
     await card("Iron Ingot Smelter").locator(".name").click({ button: "right" });
-    await page.locator("#chosen button", { hasText: "Sink the other 60/min" }).click();
+    await page.locator("#chosen button", { hasText: "Sink the rest (60/min)" }).click();
     const sink = page.locator(".card.sink", { hasText: "AWESOME Sink" });
     check("sinks: a button sinks what is left over", /Iron Ingot\s+60\/min\s+Any item\s+120 points\/min/.test(await sink.innerText()));
     const overflow = (await saved()).places.filter((p) => p.source === "smart splitter").map((p) => Object.values(p.rules).filter((rule) => rule === "overflow").length);
