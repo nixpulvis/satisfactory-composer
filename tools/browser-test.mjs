@@ -1775,7 +1775,7 @@ await Promise.all([
     const wireColors = () =>
         page.evaluate(() => {
           const on = new Set([...document.querySelectorAll(".card.on")].map((c) => c.dataset.id)),
-            colors = { both: "rgb(250, 149, 73)", out: "rgb(242, 72, 75)", in: "rgb(79, 214, 90)", none: "rgb(141, 145, 158)" },
+            colors = { both: "rgb(250, 149, 73)", out: "rgb(250, 149, 73)", in: "rgb(111, 177, 255)", none: "rgb(141, 145, 158)" },
             all = [...document.querySelectorAll(".wires .hit")].map((hit) => {
               const [from, to] = hit.dataset.wire.split(" "),
                 want = on.has(from) && on.has(to) ? "both" : on.has(from) ? "out" : on.has(to) ? "in" : "none";
@@ -1784,7 +1784,33 @@ await Promise.all([
           return { wrong: all.filter((w) => !w.right).length, kinds: ["in", "out", "none", "both"].map((k) => all.filter((w) => w.want === k).length) };
         }),
       one = await wireColors();
-    check(`choose: its inputs are green, its outputs red, the others gray: ${JSON.stringify(one)}`, !one.wrong && one.kinds.slice(0, 3).every((n) => n) && !one.kinds[3]);
+    check(`choose: its inputs are blue, its outputs orange, the others gray: ${JSON.stringify(one)}`, !one.wrong && one.kinds.slice(0, 3).every((n) => n) && !one.kinds[3]);
+    // The pointer on an input or an output shows all its connections, and only those.
+    const white = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll(".wires .hit")]
+          .filter((h) => getComputedStyle(h.previousElementSibling).stroke === "rgb(255, 255, 255)")
+          .map((h) => h.dataset.wire)
+          .sort()
+          .join(),
+      );
+    for (const side of ["in", "out"]) {
+      // The one with the most connections.
+      const { item, id, want } = await page.evaluate((side) => {
+          const wires = [...document.querySelectorAll(".wires .hit")].map((h) => h.dataset.wire),
+            of = (e) => {
+              const id = e.closest(".card").dataset.id,
+                item = e.dataset.item;
+              return { id, item, want: wires.filter((w) => w.split(" ")[side === "in" ? 1 : 0] === id && w.split(" ")[2] === item).sort() };
+            };
+          return [...document.querySelectorAll(`.end.${side}.joined`)].map(of).sort((a, b) => b.want.length - a.want.length)[0];
+        }, side),
+        end = page.locator(`.card[data-id="${id}"] .end.${side}[data-item="${item}"]`);
+      await end.locator(".dot").hover();
+      check(`choose: the pointer on an ${side}put highlights its connections: ${want}`, want.length > (side === "out") && (await white()) === want.join());
+      await page.mouse.move(5, 5);
+      check(`choose: and not after it left the ${side}put`, !(await white()));
+    }
     const at = await more.boundingBox(),
       panes = await page.locator(".panes").boundingBox();
     check("choose: the button is in the top right corner", panes.x + panes.width - at.x - at.width < 12 && at.y - panes.y < 12);
