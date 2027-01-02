@@ -2186,6 +2186,21 @@ await Promise.all([
         `actions ${width}: the open outpost is not there to remove`,
         (await showsDetails(page)) && (await page.locator("#copy-chosen, #remove-chosen").evaluateAll((l) => l.every((b) => b.hidden))),
       );
+      if (width < 1280) return;
+      // The button pastes what was copied last, as Ctrl+V does, also if that was in another window.
+      const other = await page.context().newPage();
+      await other.goto(page.url());
+      await placed(other);
+      await other.evaluate(() => void (document.execCommand = () => false));
+      await other.locator(".card .name", { hasText: "Iron Ore Mine" }).click();
+      await other.click("#copy-chosen");
+      await other.close();
+      await page.locator("#way button").first().click();
+      const mines = page.locator(".card .name", { hasText: "Iron Ore Mine" }),
+        had = await mines.count();
+      await page.click("#paste");
+      await page.waitForFunction((n) => [...document.querySelectorAll(".card .name")].filter((e) => e.textContent.includes("Iron Ore Mine")).length > n, had);
+      check(`actions ${width}: Paste brings the copy of another window`, (await mines.count()) === had + 1);
     }),
   ),
   visit("taller details", "", { width: 382, height: 579, isMobile: true, hasTouch: true }, async (page) => {

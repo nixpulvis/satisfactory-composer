@@ -1096,8 +1096,13 @@ interface Copied extends Clip {
   from: string;
 }
 const levelNow = () => `${tabs.id()} ${open ?? ""}`;
-/** The last copy of this page, for screens without keys. */
+/** The last copy, for the Paste button. A copy in one window goes to the others too, as with the keys. A preview of a pull request has its own. */
 let copied: string | undefined;
+const copies = new BroadcastChannel(`copies ${location.pathname}`);
+copies.onmessage = ({ data }: MessageEvent<string>) => {
+  copied = data;
+  showActions();
+};
 const COPY = MAC ? "⌘C" : "Ctrl+C",
   CUT = MAC ? "⌘X" : "Ctrl+X",
   PASTE = MAC ? "⌘V" : "Ctrl+V";
@@ -1132,6 +1137,7 @@ function copyChosen(word = "Copied") {
   const clip = copyOf(plan, ids),
     text: Copied = { composer: 1, from: levelNow(), ...clip, files: filesFor(clip.places) };
   copied = JSON.stringify(text);
+  copies.postMessage(copied);
   showActions();
   say(`${word} ${copiedName()}`, 2000);
   return copied;
