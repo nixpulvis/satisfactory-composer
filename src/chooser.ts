@@ -103,7 +103,6 @@ export function openChooser(title: string, x: number, y: number, all: (searching
       };
     }),
     box = el(
-      // Without an onclick, a double tap zooms the page on an iPhone. See touch-action in page.css.
       "div",
       { className: "chooser" + (tabs ? " tabbed" : "") + (foot ? " joined" : ""), onclick: () => {}, role: "dialog", ariaLabel: title },
       el("h2", {}, title),

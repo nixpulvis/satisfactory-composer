@@ -15,7 +15,6 @@ A general tool that replaces Satisfactory Modeler: people compose factories from
 - Use the words of the game in texts and code, such as Input, Output, Efficiency, Clock speed, Consumption and Production. If you don't know the word, look it up.
 - Fluids go at the bottom. Belts come from above, with lifts at the machine. Pipes turn with pipeline junctions, always at 90°.
 - Belts part only on level ground, and two lifts never share a column. Nothing that the page draws stands in something else: `checks/composer.mjs` looks at this with `clashes` from the library.
-- A double tap must not zoom the page on an iPhone. All that the page shows goes in `<main>`. What a script adds to the body beside it, such as a dialog, needs an `onclick`, also an empty one. A new part that scrolls goes in the list at the top of `src/page.css`, which says why.
 - Code that draws or solves belongs in the library, satisfactory-engine, because the guide and the viewer use it too. Here is only what is for this app.
 - No AI attribution in commits, pull requests or issues.
 

@@ -21,8 +21,7 @@ export const launch = () =>
   chromium.launch({ args: process.platform === "darwin" ? ["--use-angle=metal"] : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 
 /**
- * Safari on an iPhone zooms the page on a double tap where no press does anything. See touch-action in src/page.css.
- * Chromium does not show that, so this makes an error for each child of the body without an onclick, whenever it comes. It runs in the page.
+ * Chromium does not zoom on a double tap as Safari does, so this makes an error for each child of the body without an onclick. It runs in the page.
  */
 const noZoom = () =>
   addEventListener("DOMContentLoaded", () => {

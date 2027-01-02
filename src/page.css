@@ -3,12 +3,8 @@
   display: none !important;
 }
 /* Fingers never zoom the page: the views have their own zoom. The zoom of a browser on a computer still works.
-   Safari on an iPhone needs two things for this, and no single setting does it. It ignores user-scalable and maximum-scale.
-   1. touch-action on every element, because each part that scrolls starts again with the default. Only `none` stops the usual double tap,
-      so only the parts that scroll have more. A new one must be in the list here. The tabs scroll by a script, see tabs.ts.
-   2. An onclick on each child of the body, also an empty one. Without it, Safari zooms if the second tap does nothing, whatever touch-action says.
-      <main> has it for all that is in it. What a script adds beside <main>, such as a dialog, needs its own. tools/browser.mjs looks at this.
-   Chromium does not do what Safari does here, so try a change of this on an iPhone. */
+   Only the parts that scroll have more than `none`, and a new one must be in this list. The tabs scroll by a script, see tabs.ts.
+   Safari also zooms on a double tap that does nothing, so <main> and what stands beside it have an onclick. */
 * {
   touch-action: none;
 }
