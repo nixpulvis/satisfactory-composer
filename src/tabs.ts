@@ -463,6 +463,14 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
     /** The plan that shows. */
     id: () => now?.id,
     name: () => now?.name ?? "",
+    /** Give a plan another name, as in its tab. */
+    rename(id: string | undefined, name: string) {
+      const t = tabs.find((t) => t.id === id);
+      if (!t) return;
+      t.name = name;
+      saveList();
+      if (t === now) page.named();
+    },
     canUnclose: () => !!gone,
     unclose,
     /** The person changed the plan, thus Undo is for that now. */

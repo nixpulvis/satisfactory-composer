@@ -50,6 +50,8 @@ export interface Tabs {
   head?: { part: string; element: HTMLElement };
   /** The list stands on this button, as one shape with it. A second press on it closes the list. */
   button?: HTMLElement;
+  /** In a line below the list, each with a button that closes the list and does something else. They are no choices, thus the search and the arrow keys leave them out. */
+  notes?: { text?: string; button: string; run(): void }[];
 }
 
 let shut: (() => void) | undefined;
@@ -68,6 +70,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     rest = el("div", { className: "choices rest" }),
     head = tabs?.head?.element,
     foot = tabs?.button,
+    notes = tabs?.notes ?? [],
     home = head?.parentElement,
     known = (tabs?.list ?? []).flatMap((t) => t.parts.map((p) => p.part)),
     go = (part: string) => {
@@ -83,12 +86,11 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     halves = (tabs?.list ?? []).map(({ title, parts }) => {
       let last = parts[0].part;
       const ways = parts.length > 1 ? parts : [],
+        main = el("button", { type: "button", onclick: () => go(full(last) ? last : parts.find((p) => full(p.part))!.part) }, title),
         split = splitButton(
-          title,
-          () => go(full(last) ? last : parts.find((p) => full(p.part))!.part),
+          main,
           ways.map(({ part, name }) => ({ name, run: () => go(part) })),
         ),
-        { main } = split,
         some = ways.map(({ part }, i) => ({ part, b: split.parts[i] })),
         whole = some.length ? split.whole : main;
       return {
@@ -117,6 +119,15 @@ export function openChooser(title: string, x: number, y: number, all: (searching
       ...(tabs ? [above, el("div", { className: "halves", role: "group", ariaLabel: "What to add" }, ...halves.map((h) => h.whole)), ...(head ? [head] : [])] : []),
       list,
       ...(tabs ? [rest] : []),
+      ...(notes.length
+        ? [
+            el(
+              "div",
+              { className: "under" },
+              ...notes.map(({ text, button, run }) => el("p", {}, ...(text ? [text, " "] : []), el("button", { type: "button", onclick: () => (close(), run()) }, button))),
+            ),
+          ]
+        : []),
     ),
     close = () => {
       if (!shut) return;
@@ -174,7 +185,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
           return [heading, ...show(g, i, shown)];
         }),
       );
-      if (!shown.length && !onTop.length) list.append(el("p", { className: "soft" }, text ? "Nothing with this name." : "Nothing here fits."));
+      if (!shown.length && !onTop.length) list.append(el("p", { className: "soft" }, "Nothing found."));
       if (!tabs) return;
       above.replaceChildren(...onTop.flatMap(show));
       above.hidden = !onTop.length;

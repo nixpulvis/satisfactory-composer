@@ -1,7 +1,7 @@
 // What a container, a depot, a sink or a Space Elevator takes in is at most what the belt into it carries. In the game that belt is then full, and the
 // machines before it make less. Each input has one belt, thus this is for each input, and the items that come on one belt share it.
 import { ItemMap, type Item } from "satisfactory-engine/factory";
-import { isEnough, maxBelt, mostOn } from "./belts.ts";
+import { isEnough, fastest, mostOn } from "./belts.ts";
 import type { Place, Plan, Result, Sources } from "./plan.ts";
 import { isLess, setSign, signOf } from "./signs.ts";
 import { asksOf, fillsOf, isSink, shareOf } from "./sinks.ts";
@@ -29,7 +29,7 @@ const wantedAt = (plan: Plan, p: Place, item: Item) => asksOf(plan, p)?.get(item
 
 /** The inputs that get more than one belt carries. Not those where the person wants more than that: then the page says that no belt is fast enough. */
 function tooMuch(plan: Plan, sources: Sources, r: Result): FullBelt[] {
-  const max = maxBelt(plan),
+  const max = fastest(plan),
     most = mostOn(false, max);
   return plan.places
     .filter((p) => isSink(sources.get(p.source)))
@@ -49,7 +49,7 @@ function tooMuch(plan: Plan, sources: Sources, r: Result): FullBelt[] {
 /** The same belt, where the items that could be more get what the others there do not use. */
 function shared(plan: Plan, r: Result, belt: FullBelt): FullBelt {
   const rates = comesIn(plan, r, belt.place, belt.port),
-    left = mostOn(false, maxBelt(plan)) - sum(rates.values()),
+    left = mostOn(false, fastest(plan)) - sum(rates.values()),
     held = [...rates].filter(([item, rate]) => !isLess(rate, belt.most.get(item)!));
   if (!(left > 1e-3) || !held.length || held.length === rates.size) return belt;
   return { ...belt, most: new ItemMap([...belt.most].map(([item, most]) => [item, held.some(([i]) => i === item) ? most + left / held.length : most])) };
@@ -91,7 +91,7 @@ export function solveWithBelts(plan: Plan, sources: Sources, solve: Solver): Res
     turn(next);
   }
   // Where less comes now, because another belt is full before it, the belt is not what holds it back.
-  const isFull = (b: FullBelt) => !isLess(sum(comesIn(plan, r, b.place, b.port).values()), mostOn(false, maxBelt(plan))),
+  const isFull = (b: FullBelt) => !isLess(sum(comesIn(plan, r, b.place, b.port).values()), mostOn(false, fastest(plan))),
     full = belts.filter(isFull);
   if (full.length < belts.length) {
     const before = { belts, r };

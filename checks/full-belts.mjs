@@ -125,7 +125,7 @@ for (let n = 0; n < COUNT; n++) {
     p = plan(places, links, { belt, upload: 240 }),
     r = work(p, sources),
     usual = work({ ...p, belt: undefined }, sources),
-    most = mostOn(false, belt),
+    most = mostOn(false, { belt, pipe: 2 }),
     ends = p.places.filter((q) => !sources.get(q.source).piece.net.size),
     comes = (id) => p.links.reduce((sum, l) => sum + (l.to === id ? (r.flows[l.id] ?? 0) : 0), 0),
     over = ends.find((q) => comes(q.id) > most + 0.01),

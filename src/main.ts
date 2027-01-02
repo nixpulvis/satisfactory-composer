@@ -21,6 +21,9 @@ import {
   ItemMap,
   Item,
   Phase,
+  GAME_DATA,
+  Unlock,
+  type UnlockKind,
 } from "satisfactory-engine/factory";
 import { MATERIALS, Model, beltParts, cssColor, box, Viewer, frame, merge, pathLength, repeat, groupAt, type PortLine, type Vec3 } from "satisfactory-engine/model";
 import { pieceOf, type Port } from "./piece.ts";
@@ -161,7 +164,8 @@ import { rulesText, sortersOf, type Sorter } from "./mixed";
 import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { orderRows } from "./rows";
-import { beltMark, maxBelt, mostOn } from "./belts";
+import { beltMark, fastest, maxBelt, mostOn } from "./belts";
+import { BELTS, allUnlocks, canUse, isAlways, isLater, setUnlocked, toUnlock, unlockedIn } from "./unlocks";
 import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf } from "./stack";
 import { setApart } from "./apart";
 import { ABOVE, DECK, stretches, type Join, type ResourceLine, type Split, type Way } from "./ways";
@@ -555,6 +559,7 @@ const mineOffer = (made: Item): Offer => {
       facts: () => sourceFacts(source()),
       makes: [made],
       needs: [],
+      parts: [mineOf(mineKey(made))!.machine],
       source,
       forItem: (item, out) => (!out && item === made ? mineOffer(made) : undefined),
     };
@@ -568,6 +573,7 @@ const mineOffer = (made: Item): Offer => {
     facts: () => machineFacts(m),
     makes: m.rates.out.map(([i]) => i),
     needs: m.rates.in.map(([i]) => i),
+    parts: [m],
     source: () => machine(machineKey(m))!,
     forItem(item, out) {
       if (!m.rates[out ? "in" : "out"].some(([i]) => i === item)) return;
@@ -641,12 +647,15 @@ const mineOffer = (made: Item): Offer => {
     source: () => s,
     forItem: (item, out) => blueprintFor(s, ownOffer, item, out),
   });
-/** All that a person can add, for all lists. Without a search, the example only has its best blueprints, and those with alternate recipes only if alternates is set. */
-const allOffers = (search: boolean, alternates = search): Offer[] => [
+/** If a person has unlocked what an offer needs. */
+const isUnlocked = (o: Offer) => !plan.unlocked || canUse(plan, ...(o.parts ?? toUnlock(o.source())));
+/** All that a person can add, for all lists, without what is locked. Without a search, the example only has its best blueprints, and those with alternate recipes only if alternates is set. */
+const allOffers = (search: boolean, alternates = search): Offer[] => everyOffer(search, alternates).filter(isUnlocked);
+const everyOffer = (search: boolean, alternates: boolean): Offer[] => [
   ...RAW.map(mineOffer),
   // Add has a heading for each machine.
   ...MACHINES.flatMap(({ type, name, choices }) => choices.map((m) => ({ ...machineOffer(m), title: name, building: type }))),
-  sinkOffer(`Up to ${numberFormat(mostOn(false, maxBelt(plan)))}/min leftover parts`, "points for coupons"),
+  sinkOffer(`Up to ${numberFormat(mostOn(false, fastest(plan)))}/min leftover parts`, "points for coupons"),
   ...[STORAGE, DEPOT].map((key) => storageOffer(key)),
   ...[MERGER, PRIORITY, SPLITTER, SMART].map(junctionOffer),
   elevatorOffer(),
@@ -988,6 +997,8 @@ async function fromFile(text: string, stale = () => false) {
       ...(data.fixed && { fixed: true }),
       ...(data.upload && { upload: data.upload }),
       ...(data.belt && { belt: data.belt }),
+      ...(data.unlocked && { unlocked: data.unlocked }),
+      ...(data.started && { started: true }),
       drawn: data.drawn || places.some((p) => p.node),
       outposts: data.outposts,
     };
@@ -1014,6 +1025,8 @@ interface Visit {
   look: () => void;
 }
 const isEmpty = () => !plan.places.length && !plan.outposts?.length,
+  /** If the page to start a plan shows. */
+  isNew = () => isEmpty() && !plan.started,
   tabs = createTabs<Visit>($("plans"), KEY, {
     text: () => shared().write(),
     empty: () => isEmpty(),
@@ -1570,6 +1583,7 @@ const addTabs = (): Tabs => ({
   ],
   open: addTab,
   opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
+  notes: plan.unlocked ? [{ text: "What is locked is not in this list.", button: "Unlocks", run: showUnlocks }] : [],
 });
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
@@ -1726,35 +1740,26 @@ const copiedText = (text: string) => {
 function askAny(at: [number, number], node?: [number, number], button?: HTMLElement) {
   // Nobody can add something to a blueprint.
   if (inside) enter(open);
+  const tabs = addTabs(),
+    corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)],
+    newOutpost = () =>
+      change(() => {
+        pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
+        if (node) drawn();
+      });
   openChooser(
     "Add to the plan",
     ...at,
     (searching) => {
-      const corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)];
       return [
         ...(copied ? [{ part: "Copied", title: "", choices: [{ name: "Paste", facts: () => ({ needs: copiedText(copied!) }), run: () => void pasteText(copied!, node) }] }] : []),
         ...groupsOf(allOffers(searching), (o) => place(o.source(), corner(65))),
-        {
-          part: "Outposts",
-          title: "",
-          choices: [
-            {
-              name: "Outpost",
-              facts: () => ({ needs: "A group with a name, for a part of the plan" }),
-              run() {
-                change(() => {
-                  pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
-                  if (node) drawn();
-                });
-              },
-            },
-          ],
-        },
       ];
     },
     undefined,
     {
-      ...addTabs(),
+      ...tabs,
+      notes: [...tabs.notes!, { button: "New outpost", run: newOutpost }],
       head: { part: BLUEPRINTS, element: $("load") },
       button,
     },
@@ -1769,9 +1774,13 @@ function removePlace(id: string, feeders: boolean) {
 /** All blueprints that the plan can add for an item. */
 function candidates(item: Item): Source[] {
   // On a normal node. The details can change that.
-  const ground = RAW.includes(item) ? [mine(mineKey(item))!] : [];
-  const own = makersOf(item, ownSources());
-  const examples = (example?.EXAMPLES ?? []).filter((g) => g.full).map((g) => ({ g, s: fromExample(g.id)! }));
+  const isOpen = (s: Source) => canUse(plan, ...toUnlock(s));
+  const ground = RAW.includes(item) ? [mine(mineKey(item))!].filter(isOpen) : [];
+  const own = makersOf(item, ownSources()).filter(isOpen);
+  const examples = (example?.EXAMPLES ?? [])
+    .filter((g) => g.full)
+    .map((g) => ({ g, s: fromExample(g.id)! }))
+    .filter(({ s }) => isOpen(s));
   return [
     ...own,
     ...ground,
@@ -1791,15 +1800,16 @@ const standardBlueprint = (item: Item) => {
   return s && example?.EXAMPLES.find((g) => "example:" + g.id === s.key)?.alt ? undefined : s;
 };
 const standardMachine = (item: Item) => {
-  const usual = usualMachine(item);
-  return RAW.includes(item) ? mine(mineKey(item)) : usual && machine(machineKey(usual));
+  const usual = usualMachine(item, (m) => canUse(plan, m));
+  if (!RAW.includes(item)) return usual && machine(machineKey(usual));
+  return canUse(plan, mineOf(mineKey(item))!.machine) ? mine(mineKey(item)) : undefined;
 };
 /** What to add for all that a place needs: machines for a machine and a Space Elevator, and blueprints for a blueprint. */
 const standardFor = (p: Place) => (machineOf(p.source) || isElevator(p.source) ? standardMachine : standardBlueprint);
 
 // ---- The 3D view ----
 /** The mark of a belt or a pipe for a rate, with the fastest belt of the plan. */
-const markOn = (rate: number, pipe: boolean) => beltMark(rate, pipe, maxBelt(plan));
+const markOn = (rate: number, pipe: boolean) => beltMark(rate, pipe, fastest(plan));
 /** What to build, by its name: how many of each building, and how many metres of each belt and each pipe, such as "Belt Mk.2". */
 type Parts = Map<string, number>;
 const lineKey = (pipe: boolean, mark: number) => `${pipe ? "Pipe" : "Belt"} Mk.${mark}`,
@@ -1918,9 +1928,9 @@ function shapesOf(p: Place, s: Source) {
     return () => shape;
   }
   const machine = !!machineOf(s.key),
-    inner = machine ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed, maxBelt(plan));
+    inner = machine ? undefined : innerMarks(s, (port) => itemAt(plan, p, s, port), speed, fastest(plan));
   return (i: number) => {
-    if (inner) return shapeOf(p, s, new Map([...inner, ...marksIn(s, stack, i, (port) => rate.get(port)!, maxBelt(plan))]));
+    if (inner) return shapeOf(p, s, new Map([...inner, ...marksIn(s, stack, i, (port) => rate.get(port)!, fastest(plan))]));
     const column = i % stack.columns,
       marks = Object.fromEntries(s.piece.ports.map((q) => [q.id, markOn(rate.get(q)! * stack.carries(q, i), q.pipe)]));
     return machineShapeOf(p, s, marks, !column, column === stack.columns - 1 || i === n - 1);
@@ -2568,7 +2578,7 @@ function chosenBox() {
 const showUndo = () => ($("undo").hidden = !past.length && !tabs.canUnclose());
 /** The way back: the plan, and each outpost or blueprint that is open, with its power. The last one is what the views show, and a press opens its details. */
 function showWay() {
-  $("way").hidden = isEmpty();
+  $("way").hidden = isNew();
   const n = result.problems.length,
     steps: { id?: string; name: string; className?: string }[] = [
       { name: tabs.name() },
@@ -2607,7 +2617,7 @@ function showNumbers() {
 }
 function show() {
   showGraph();
-  $("empty").hidden = !isEmpty();
+  $("empty").hidden = !isNew();
   showWay();
   showUndo();
   $("redo").hidden = !next.length;
@@ -2627,6 +2637,7 @@ function show() {
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $<HTMLInputElement>("fixed").checked = $<HTMLInputElement>("spread").disabled = reflowButton.parts[0].disabled = isFixed(plan, open);
   $("arrange").hidden = cards.length < 2;
+  $("fit").hidden = isEmpty();
   showDetails();
   graph.follow();
   showModel();
@@ -2645,7 +2656,9 @@ function renewAround(slider: HTMLInputElement, old: Element, parts: Node[]) {
   else slider.ariaValueText = (parts[at] as HTMLInputElement).ariaValueText;
 }
 /** What the open details are about. */
-let about = "";
+let about = "",
+  /** If the plan was empty when the details showed last. */
+  wasEmpty = true;
 /** What the person chose, in a few words. */
 function chosenText() {
   if (chosen) return outpostOf(plan, chosen)?.name ?? sourceOf(byId(chosen)).name;
@@ -2663,7 +2676,9 @@ function showDetails() {
     parts = details(),
     empty = isEmpty();
   // One takes the place of the other: the numbers do not come back when the person closes the details.
-  if (empty || parts.length) summary = false;
+  // A plan that gets empty closes them too. In an empty one, a person can still open them for the settings.
+  if ((empty && !wasEmpty) || parts.length) summary = false;
+  wasEmpty = empty;
   if (sliding?.isConnected) renewAround(sliding, $("chosen"), parts);
   else $("chosen").replaceChildren(...parts);
   $("total").replaceChildren(...(summary ? total() : []));
@@ -3838,11 +3853,13 @@ const resourceLineParts = (s: ResourceLine): [Child, string][] => [
 /** What the person opened. It stays open for the next blueprint too. */
 const unfolded = new Set<string>();
 /** Details that show only when a person wants them. */
-function fold(title: string, ...parts: Node[]) {
+const fold = (title: string, ...parts: Node[]) => foldWith(title, [title], ...parts);
+/** The same with more in its heading, such as a number that changes. The title is its name. */
+function foldWith(title: string, heading: Child[], ...parts: Node[]) {
   const e = el(
     "details",
     { className: "fold", open: unfolded.has(title), ontoggle: () => void (e.open ? unfolded.add(title) : unfolded.delete(title)) },
-    el("summary", {}, title),
+    el("summary", {}, ...heading),
     ...parts,
   );
   return e;
@@ -3882,8 +3899,13 @@ function keyed(text: string, key: string, onclick: () => void, props: Record<str
 /** The names of the keys that are not a letter. */
 const KEYS: Record<string, string> = { Del: "Delete Backspace", "⌘C": "Meta+C", "Ctrl+C": "Control+C", "⌘X": "Meta+X", "Ctrl+X": "Control+X" };
 const warnings = (l: Result["problems"]) =>
-  l.map(({ place, text, sink: item, rate, tight, first, greedy, apart }) => {
+  l.map(({ place, text, sink: item, rate, tight, first, greedy, apart, locked }) => {
     const w = el("p", { className: "warn" }, text);
+    if (locked)
+      w.append(
+        " ",
+        button("Unlock", () => change(() => setUnlocked(plan, locked, true))),
+      );
     if (place && item)
       w.append(
         " ",
@@ -3926,7 +3948,7 @@ function mineFields(p: Place, m: Mine): Node[] {
     out.push(
       field(
         "From",
-        pickOne("from", [["node", kindOf(mineOf(mineKey(m.item))!.machine).name], ["well", "Resource Well"]], m.nodes ? "well" : "node", (v) => (v === "well" ? wellKey(m.item) : mineKey(m.item))), // prettier-ignore
+        pickOne("from", [["node", kindOf(mineOf(mineKey(m.item))!.machine).name], ["well", "Resource Well"]].filter(([v]) => (v === "well") === !!m.nodes || canUse(plan, mineOf(v === "well" ? wellKey(m.item) : mineKey(m.item))!.machine)) as [string, string][], m.nodes ? "well" : "node", (v) => (v === "well" ? wellKey(m.item) : mineKey(m.item))), // prettier-ignore
       ),
     );
   if (m.nodes)
@@ -3966,14 +3988,15 @@ function mineFields(p: Place, m: Mine): Node[] {
     out.push(
       field(
         "Miner",
-        pickOne("miner", MINERS.map((q) => [q, `Mk.${q.at(-1)}`]), m.machine, (v) => mineKey(m.item, m.purity, v)), // prettier-ignore
+        pickOne("miner", MINERS.filter((q) => q === m.machine || canUse(plan, q)).map((q) => [q, `Mk.${q.at(-1)}`]), m.machine, (v) => mineKey(m.item, m.purity, v)), // prettier-ignore
       ),
     );
   return out;
 }
 /** The recipe of a machine. The connections stay for the items that the new recipe has too. */
 function recipeField(p: Place, now: Machine) {
-  const { choices } = MACHINES.find((m) => m.type === now.type)!,
+  // What is locked is not a choice, but the recipe that the machine has stays.
+  const choices = MACHINES.find((m) => m.type === now.type)!.choices.filter((m) => m === now || canUse(plan, m)),
     select = el(
       "select",
       {
@@ -4222,7 +4245,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
 function sharedClock(places: Place[]): Node[] {
   const some = places.filter((p) => !p.lock && [...tradeIn(sourceOf(p).piece).values()].some((v) => v > 0));
   if (!some.length) return [];
-  const top = Math.min(...some.map((p) => topSpeed(sourceOf(p), maxBelt(plan)))),
+  const top = Math.min(...some.map((p) => topSpeed(sourceOf(p), fastest(plan)))),
     same = <T>(f: (p: Place) => T) => (some.every((p) => f(p) === f(some[0])) ? f(some[0]) : undefined),
     now = same((p) => p.clock),
     speed = same((p) => percent(result.copies[p.id].speed));
@@ -4370,32 +4393,36 @@ function rateFields(o: Outpost, out: boolean): Node[] {
   );
   return [el("h3", {}, out ? "Outputs" : "Inputs"), ...(list.length ? [fields] : []), ...rows];
 }
-function outpostDetails(o: Outpost): Node[] {
-  // The title is the field for the name. Its own texts and id leave out the word "name", see chooser.ts.
+/** A title that is the field for the name. Its own texts and id leave out the word "name", see chooser.ts. tone is the color of the line around it. */
+function titleField(id: string, ariaLabel: string, now: string, tone: string, put: (name: string) => void): Node {
   const name = el("input", {
-    id: "outpost-title",
+    id,
     className: "kind",
-    value: o.name,
-    ariaLabel: "Title of the outpost",
+    value: now,
+    maxLength: 60,
+    ariaLabel,
     autocomplete: "off",
     onchange() {
       const text = name.value.trim();
       // As with the numbers, the next field gets the focus first.
-      if (text && text !== o.name) setTimeout(() => change(() => (o.name = text)));
-      else name.value = o.name;
+      if (text && text !== now) setTimeout(() => put(text));
+      else name.value = now;
     },
     onkeydown(e: KeyboardEvent) {
       if (e.key !== "Enter" && e.key !== "Escape") return;
       // Esc keeps the old name, as in the tabs, and the details stay open.
       e.stopPropagation();
-      if (e.key === "Escape") name.value = o.name;
+      if (e.key === "Escape") name.value = now;
       name.blur();
     },
   });
-  name.style.setProperty("--tone", colorOf(plan, o.id));
+  name.style.setProperty("--tone", tone);
+  return el("h2", { title: "Rename" }, name);
+}
+function outpostDetails(o: Outpost): Node[] {
   const places = placesIn(plan, o.id);
   return [
-    el("h2", { title: "Rename" }, name),
+    titleField("outpost-title", "Title of the outpost", o.name, colorOf(plan, o.id), (name) => change(() => (o.name = name))),
     places.length ? sizeText(places) : el("p", { className: "soft" }, "It is empty. Drag cards onto it, or open it and add some."),
     ...standbyNote(o),
     ...tabbed(
@@ -4797,11 +4824,16 @@ const beltField = (): Node =>
         onchange: (e: Event) =>
           change(() => {
             const mark = +(e.target as HTMLSelectElement).value;
-            if (mark === Belt.speeds.length) delete plan.belt;
+            if (mark === maxBelt({ unlocked: plan.unlocked })) delete plan.belt;
             else plan.belt = mark;
           }),
       },
-      ...Belt.speeds.map((rate, i) => el("option", { value: String(i + 1), selected: i + 1 === maxBelt(plan) }, `Mk.${i + 1} (${numberFormat(rate)}/min)`)),
+      ...Belt.speeds.flatMap((rate, i) => {
+        const mark = i + 1,
+          isMax = mark === maxBelt(plan);
+        // The first belt is always there.
+        return isMax || mark === 1 || canUse(plan, BELTS[i]) ? [el("option", { value: String(mark), selected: isMax }, `Mk.${mark} (${numberFormat(rate)}/min)`)] : [];
+      }),
     ),
     true,
   );
@@ -4942,8 +4974,8 @@ function sinkInputs(p: Place, items: Item[]): Node[] {
   }
   // More would come, but the belt can't bring it. That is no fault, as in the game: what comes before it makes less.
   if (result.fullBelts.some((b) => b.place === p.id)) {
-    const max = maxBelt(plan);
-    fields.append(el("p", { className: "note all", id: "full-belt" }, `The belt is full. Mk.${max} carries only ${numberFormat(mostOn(false, max))}/min.`));
+    const max = fastest(plan);
+    fields.append(el("p", { className: "note all", id: "full-belt" }, `The belt is full. Mk.${max.belt} carries only ${numberFormat(mostOn(false, max))}/min.`));
   }
   return [el("h3", {}, "Inputs"), fields];
 }
@@ -5059,7 +5091,8 @@ function phaseList(places: Place[]): Node[] {
   ];
 }
 /** If a container is the larger one, which has two inputs and two outputs. */
-function industrialBox(p: Place): Node {
+function industrialBox(p: Place): Node[] {
+  if (p.source !== INDUSTRIAL && !canUse(plan, ...toUnlock(storage(INDUSTRIAL)))) return [];
   const box = el("input", {
     type: "checkbox",
     id: "industrial",
@@ -5075,7 +5108,7 @@ function industrialBox(p: Place): Node {
         mendLinks(plan, sources);
       }),
   });
-  return el("label", { className: "check", title: `${INDUSTRIAL_NAME}: two inputs and two outputs` }, box, "Industrial");
+  return [el("label", { className: "check", title: `${INDUSTRIAL_NAME}: two inputs and two outputs` }, box, "Industrial")];
 }
 /** What an opening of the open card sends or gets, while nothing comes yet. */
 const allAt = (port: string, links: Plan["links"], out = true) =>
@@ -5229,7 +5262,7 @@ function sinkDetails(p: Place): Node[] {
     ...(items.length ? [] : [el("p", { className: "soft" }, "Drag an output here. It takes what the other connections leave over, or a rate that you set.")]),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(p.source === DEPOT ? [depotSpeed()] : []),
-    ...(passesOn(p.source) ? [industrialBox(p)] : []),
+    ...(passesOn(p.source) ? industrialBox(p) : []),
     ...(stores || !(items.length || p.points) ? [] : [pointsField(p)]),
     ...sinkInputs(p, items),
     ...fillFields(p, items),
@@ -5420,7 +5453,7 @@ function changesOf(p: Place, s: Source, copies: number): { marks: string[]; list
       return ` (${isNew ? "after " : ""}${word}${start}${n > 1 ? `–${start + n - 1}` : ""})`;
     },
     list = lanesIn(s).flatMap((lane) => {
-      const { parts, isNew } = changesFor(s, lane, columns, rateAt(plan, p, s, lane.port, result) / copies, maxBelt(plan));
+      const { parts, isNew } = changesFor(s, lane, columns, rateAt(plan, p, s, lane.port, result) / copies, fastest(plan));
       let start = 1;
       const texts = parts.map((q) => {
         // Each of them stays on one line.
@@ -5555,7 +5588,7 @@ function placeDetails(p: Place): Node[] {
         (v) => (p.limit = v),
       ),
     ),
-    top = topSpeed(s, maxBelt(plan)),
+    top = topSpeed(s, fastest(plan)),
     clock = field(
       "Clock",
       signed(
@@ -5927,6 +5960,74 @@ function goneLists(places: Place[]): Node[] {
     ...(mined.size ? [el("h3", {}, "Resources"), ul(rates(new ItemMap(mined)))] : []),
   ];
 }
+/** A box for some unlocks: it is checked if all of them are unlocked, and half if only some are. by says why a person can't change it. */
+function unlockBox(id: string, name: string, all: Unlock[], by?: string): Node {
+  const set = unlockedIn(plan),
+    // What is always unlocked does not count for its group.
+    some = all.filter((u) => !isAlways(u)),
+    given = some.length ? by : "It is always unlocked",
+    n = some.filter((u) => set.has(u)).length,
+    box = el("input", {
+      type: "checkbox",
+      id: `unlock-${id}`,
+      checked: !!given || n === some.length,
+      indeterminate: n > 0 && n < some.length,
+      disabled: !!given,
+      onchange: () => change(() => setUnlocked(plan, some, box.checked)),
+    });
+  return el("label", { className: "check", title: given ?? (some.length && some.every(isLater) ? "Composer does not use it yet" : "") }, box, el("span", {}, name));
+}
+/** What the person has unlocked in the game: the milestones, the research in the MAM and the alternate recipes. */
+function unlockList(): Node {
+  const set = unlockedIn(plan),
+    kinds: { kind: UnlockKind; title: string }[] = [
+      { kind: "milestone", title: "Milestones" },
+      { kind: "research", title: "MAM" },
+      { kind: "alternate", title: "Alternate recipes" },
+    ],
+    all = (on: boolean) => () => change(() => setUnlocked(plan, allUnlocks(), on)),
+    /** Some unlocks in groups, in their order. */
+    grouped = (some: Unlock[], text: (u: Unlock) => string) => [...new Set(some.map(text))].map((name) => ({ name, list: some.filter((u) => text(u) === name) })),
+    groupBox = (id: string, name: string, list: Unlock[], ...parts: Node[]) =>
+      el("div", { className: "unlock-group", role: "group", ariaLabel: name }, unlockBox(id, name, list), ...parts),
+    groupsIn = (some: Unlock[]) =>
+      grouped(some, (u) => u.group).map(({ name, list }) => groupBox(`${list[0].kind} ${list[0].group}`, name, list, ...list.map((u) => unlockBox(u.key, u.name, [u], given(u))))),
+    given = (u: Unlock) => {
+      if (u.kind === "alternate" && !set.has(u) && Unlock.waysTo(u.recipes[0]).some((way) => way.every((o) => set.has(o)))) return "Research in the MAM gives it too";
+    };
+  return el(
+    "div",
+    { id: "unlocks" },
+    el("h3", {}, "Unlocks"),
+    el(
+      "div",
+      { className: "unlocked" },
+      el("span", {}, `${set.size} of ${allUnlocks().length} unlocked`),
+      button("All", all(true), { id: "unlock-all", disabled: set.size === allUnlocks().length }),
+      button("None", all(false), { id: "unlock-none", disabled: [...set].every(isAlways) }),
+    ),
+    ...kinds.map(({ kind, title }) => {
+      const some = allUnlocks().filter((u) => u.kind === kind);
+      return foldWith(
+        title,
+        [title, el("small", {}, `${some.filter((u) => set.has(u)).length} of ${some.length}`)],
+        unlockBox(kind, `All ${kind === "research" ? "research" : title.toLowerCase()}`, some),
+        // The phases open the tiers.
+        ...(kind === "milestone" ? grouped(some, (u) => `Phase ${u.phase!.number}`).map(({ name, list }) => groupBox(name, name, list, ...groupsIn(list))) : groupsIn(some)),
+      );
+    }),
+  );
+}
+/** Open the details of the whole plan, at the top. */
+function showPlan() {
+  enter(undefined);
+  showNumbers();
+}
+/** Open the details of the plan at its unlocks. */
+function showUnlocks() {
+  showPlan();
+  document.getElementById("unlocks")?.scrollIntoView();
+}
 function total(): Node[] {
   const n = result.problems.length;
   const problems = warnings(result.problems).map((w, i) => {
@@ -5938,8 +6039,10 @@ function total(): Node[] {
       );
     return w;
   });
+  const id = tabs.id();
   return [
-    el("h2", {}, tabs.name()),
+    // A plan has no color of its own.
+    titleField("plan-title", "Title of the plan", tabs.name(), "transparent", (name) => tabs.rename(id, name)),
     sizeText(plan.places),
     ...tabbed(
       [
@@ -5950,6 +6053,7 @@ function total(): Node[] {
         ...constraints(plan.places, plan.outposts ?? []),
         ...goneLists(plan.places),
         el("div", { id: "layout" }, el("h3", {}, "Layout"), el("div", { className: "fields" }, beltField())),
+        unlockList(),
       ],
       [
         ...buildFor(plan.places),
@@ -5971,7 +6075,24 @@ for (const id of ["file", "folder"])
     addFiles(fromInput(input.files!));
     input.value = "";
   };
-$("first").onclick = addFromList;
+/** Start an empty plan, with all unlocked or nothing. */
+const startPlan = (unlocked: boolean) => {
+  change(() => {
+    plan.started = true;
+    setUnlocked(plan, allUnlocks(), unlocked);
+  });
+  // The person can now set what else is unlocked.
+  if (!unlocked) showPlan();
+};
+const newButton = splitButton("New", [
+  { name: "Start", label: "New plan with only Tier 0 unlocked", run: () => startPlan(false) },
+  { name: "Unlocked", label: "New plan with all unlocked", run: () => startPlan(true) },
+]);
+newButton.parts[0].id = "new-start";
+newButton.parts[0].title = "For a new game: only Tier 0 is unlocked";
+newButton.parts[1].id = "new-unlocked";
+newButton.parts[1].title = "All milestones, research and alternate recipes are unlocked";
+$("new").prepend(newButton.whole);
 $("add").onclick = (e) => {
   if (!$("add").ariaExpanded) addFromList();
   // The second press of a double-click does not close the list again.
@@ -6022,13 +6143,12 @@ const reflowNow = (what: Reflow) => {
   whenPlaced(resetView);
 };
 // Its name opens the settings, and the parts do it.
-const reflowButton = splitButton("Reflow", null, [
+const reflowName = el("button", { type: "button", id: "reflow-name", ariaLabel: "Reflow settings" }, "Reflow");
+const reflowButton = splitButton(reflowName, [
   { name: "Here", label: "Reflow here", run: () => reflowNow("level") },
   { name: "+ Nested", label: "Reflow here and in nested outposts", run: () => reflowNow("all") },
 ]);
-reflowButton.main.id = "reflow-name";
-reflowButton.main.ariaLabel = "Reflow settings";
-hoverPanel(reflowButton.main, $("reflow-settings"));
+hoverPanel(reflowName, $("reflow-settings"));
 reflowButton.parts[0].id = "reflow-here";
 reflowButton.parts[1].id = "reflow-nested";
 $("reflow").append(reflowButton.whole);
@@ -6066,6 +6186,28 @@ $("save").title += ` (${MAC ? "⌘S" : "Ctrl+S"})`;
 if (!matchMedia("(pointer: coarse)").matches) $<HTMLInputElement>("open").accept = `${EXTENSION},.json`;
 /** Longer links do not fit in a message of some chats, and link shorteners refuse them. */
 const LONG = 2000;
+const DAY = new Intl.DateTimeFormat("en", { dateStyle: "long", timeZone: "UTC" }),
+  SOURCE = "https://github.com/nixpulvis/satisfactory-composer";
+/** What the app is, and what its data is from. */
+$("info").onclick = () => {
+  const link = (text: string, href: string) => el("a", { href, target: "_blank", rel: "noopener" }, text);
+  openDialog(
+    "Satisfactory Composer",
+    el("p", {}, "Plan factories with your own blueprints. Your plans and files stay in this browser."),
+    el("h3", {}, "Game version"),
+    el("p", { id: "game-version" }, `Recipes and unlocks are those of game version ${GAME_DATA.version}, checked on ${DAY.format(new Date(GAME_DATA.checked))}.`),
+    el("h3", {}, "More"),
+    el(
+      "ul",
+      {},
+      el("li", {}, link("How it works", `${SOURCE}#readme`)),
+      el("li", {}, link("Report a problem", `${SOURCE}/issues`)),
+      el("li", {}, link("Licenses", "./licenses.txt")),
+    ),
+    el("p", { className: "soft" }, "Satisfactory and its icons belong to Coffee Stain Studios, who did not make this app."),
+    el("div", { className: "row" }, el("button", { className: "primary", autofocus: true }, "Close")),
+  );
+};
 $("share").onclick = () =>
   // Before that, the blueprints of a new plan have no places.
   whenPlaced(() => {
