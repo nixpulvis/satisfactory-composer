@@ -5979,10 +5979,14 @@ function unlockList(): Node {
     ),
   );
 }
-/** Open the details of the plan at its unlocks. */
-function showUnlocks() {
+/** Open the details of the whole plan, at the top. */
+function showPlan() {
   enter(undefined);
   showNumbers();
+}
+/** Open the details of the plan at its unlocks. */
+function showUnlocks() {
+  showPlan();
   document.getElementById("unlocks")?.scrollIntoView();
 }
 function total(): Node[] {
@@ -6036,8 +6040,8 @@ const startPlan = (unlocked: boolean) => {
     plan.started = true;
     setUnlocked(plan, allUnlocks(), unlocked);
   });
-  // With nothing unlocked, there is nothing to add yet.
-  if (!unlocked) showUnlocks();
+  // The person can now set what else is unlocked.
+  if (!unlocked) showPlan();
 };
 const newButton = splitButton("New", [
   { name: "Start", label: "New plan with only Tier 0 unlocked", run: () => startPlan(false) },

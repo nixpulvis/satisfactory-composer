@@ -4581,6 +4581,7 @@ await Promise.all([
     );
     await page.click("#new-start");
     check("unlocks: Start locks all but Tier 0, and shows the unlocks", !(await isNew()) && (await saved()).unlocked.length === 0 && (await page.locator("#unlocks").isVisible()));
+    check("unlocks: its details open at the top", (await page.locator("#details").evaluate((d) => d.scrollTop)) === 0);
     await page.click("#undo");
     check("unlocks: Undo goes back to the start", await isNew());
     await page.click("#new-unlocked");
