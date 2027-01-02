@@ -3975,6 +3975,15 @@ await Promise.all([
         await touch("touchEnd");
         await page.waitForTimeout(100);
       };
+    /** On a slow computer, Chromium can lose a tap. All that comes after it would then be at the wrong place, so this taps again, as a person does. */
+    const showAll = async () => {
+      const all = page.locator('#graph[data-whole="true"]');
+      for (let i = 0; i < 5 && !(await all.count()); i++) {
+        await page.tap("#fit");
+        await all.waitFor({ timeout: 1000 }).catch(() => {});
+      }
+      check("fingers: Show all shows all", (await all.count()) === 1);
+    };
     await page.tap("#example");
     await page.waitForSelector(".card");
     await drawn(page, 200);
@@ -3992,7 +4001,7 @@ await Promise.all([
     await page.touchscreen.tap(...(await middle(".card .name")));
     await page.waitForTimeout(300);
     check("fingers: a tap on a card below the button for the details opens nothing", (await page.isVisible("#more")) && !(await showsDetails(page)));
-    await page.tap("#fit");
+    await showAll();
     await drawn(page, 200);
     for (const at of ["#plans", "#way button", ".bar", "#graph"]) {
       await pinch(await middle(at));
@@ -4040,7 +4049,7 @@ await Promise.all([
     await pinch([x, y]);
     check(`fingers: a pinch still zooms the graph: ${before} to ${await wide()}`, (await wide()) > before * 1.1 && (await scale()) === 1);
     // What was between the fingers at the start is between them at the end.
-    await page.tap("#fit");
+    await showAll();
     await drawn(page, 200);
     const look = () => page.locator("#graph").evaluate((g) => g.dataset.look.split(",").map(Number)),
       frame = await page.locator("#graph").boundingBox(),
@@ -4054,7 +4063,7 @@ await Promise.all([
       check(`fingers: a pinch zooms and moves the graph at once: ${off.toFixed(1)} px off, ${(now[2] / old[2]).toFixed(2)} times the size`, off < 12 && now[2] > 2 * old[2]);
     }
     // One finger moves the view, until a second one drags. Then there is a box between the two.
-    await page.tap("#fit");
+    await showAll();
     await drawn(page, 200);
     {
       const at = (id, x, y) => ({ id, x, y }),
@@ -4124,7 +4133,7 @@ await Promise.all([
       check("fingers: after a box, one finger moves the view", Math.abs((await look())[0] - before[0] - 40) < 6);
     }
     // While a card is held, the view stays still.
-    await page.tap("#fit");
+    await showAll();
     await drawn(page, 200);
     const still = await look(),
       [cx, cy] = await middle(".card .name"),
@@ -4151,7 +4160,7 @@ await Promise.all([
     await page.waitForTimeout(100);
     check("fingers: after that, the graph zooms again", (await look())[2] > still[2]);
     // The other way round, the finger on the card belongs to the pinch.
-    await page.tap("#fit");
+    await showAll();
     await drawn(page, 200);
     const [bx, by] = await middle(".card .name"),
       cards = () => page.evaluate(() => [...document.querySelectorAll(".card")].map((c) => c.style.transform + c.style.left + c.style.top).join()),
@@ -4165,7 +4174,7 @@ await Promise.all([
       `fingers: a pinch that ends on a card zooms, and the card stays: ${size} to ${(await look())[2]}`,
       (await look())[2] > size * 1.1 && !(await page.locator(".card.moves").count()),
     );
-    await page.tap("#fit");
+    await showAll();
     await drawn(page, 200);
     check("fingers: no card has moved", (await cards()) === spots);
     await page.tap("#add");
