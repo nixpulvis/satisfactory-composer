@@ -1,0 +1,38 @@
+# How long the graph takes with large factories, compared with another commit on the same computer. It never runs by itself. To start it:
+# Actions > Benchmark > Run workflow, and choose the branch to measure there.
+name: Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      against:
+        description: The branch or commit to compare with
+        default: master
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # All branches and commits, for the one to compare with.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Measure
+        env:
+          AGAINST: ${{ inputs.against }}
+        run: |
+          # A branch is only there as the one of origin.
+          git rev-parse --verify --quiet "origin/$AGAINST" > /dev/null && AGAINST="origin/$AGAINST"
+          npm run benchmark -- --against "$AGAINST"

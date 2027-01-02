@@ -61,6 +61,8 @@ npm test        # the checks, a build, and the tests in a browser
 
 On GitHub the tests run on several computers at the same time: one for the checks, and one for each group of browser tests in `tools/groups.mjs`. A new browser test belongs to the group of its subject there. To run one group: `npm run build && node tools/browser-test.mjs --group storage`.
 
+`npm run benchmark -- --against origin/master` measures how long the graph takes with large factories, here and in another commit, and fails if something is clearly slower here. No test does this by itself, because it takes some minutes. To start it on GitHub: Actions > Benchmark > Run workflow, and choose the branch there. The factories are in `benchmarks`, and `tools/benchmark.mjs` says what each one is.
+
 `npm run build` puts the app in `dist`. It is a folder of static files that works on any host. Each push to `master` that passes the tests goes to GitHub Pages: https://nixpulvis.com/satisfactory-composer/
 
 Each open pull request from a branch of this repository has a live preview at `/pr-preview/pr-<number>/` there. A comment on the pull request has the link. Each preview keeps its own plans and settings in the browser, apart from the live app and from other previews. To test with a plan of the live app, save it there and open the file in the preview. A preview goes away when the pull request closes.
@@ -100,6 +102,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/main.ts`                                         | The page and the 3D view                                                                                            |
 | `src/example`                                         | The example blueprints                                                                                              |
 | `checks`, `tools/check.mjs`, `tools/browser-test.mjs` | The tests. `tools/groups.mjs` has the groups of the browser tests                                                   |
+| `benchmarks`, `tools/benchmark.mjs`                   | Large factories, and how long the graph takes with them                                                             |
 
 ## The library
 
