@@ -46,7 +46,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Copy, cut and paste with the usual keys, also from one plan to another. A copy keeps the connections between the blueprints that you chose together.
 - Open a blueprint, as you open an outpost, to see its machines, what each one needs and makes, and one copy of it in 3D.
 - Keep several plans in tabs. Click the name of the open tab to rename it. Drag a tab to move it; if there are more tabs than fit, a finger holds it for a moment first. Composer asks before a plan closes, unless it is empty, and Undo brings back one that you just closed.
-- Open, save and share a plan with the buttons at the top left. Ctrl+S (⌘S on a Mac) saves it too. A saved plan is a file on your computer that ends in `.composer`. Drop it on the page to open it. Older files that end in `.json` still open.
+- Open, save and share a plan with the buttons at the top left. Ctrl+S (⌘S on a Mac) saves it too. A saved plan is a file on your computer that ends in `.sfplan`. Drop it on the page to open it. Older files that end in `.json` still open.
 - Share a plan with a link that has the whole plan in it. No server keeps it. Your own blueprint files can go along, or only their names. Then the link is short, and the other person adds the files. Each file goes to the blueprint with its name.
 
 ## Work on it
