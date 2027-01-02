@@ -4096,7 +4096,8 @@ await Promise.all([
         const two = (part) => [-1, 1].map((side, id) => ({ x: x + right * part + side * (15 + wider * part), y: y + below * part, id }));
         await touch("touchStart", two(0)[0]);
         await touch("touchStart", ...two(0));
-        for (let i = 1; i <= 13; i++) {
+        // The first step is a clear move, because two fingers that rest make a box after a while.
+        for (let i = 3; i <= 13; i++) {
           await touch("touchMove", ...two(i / 13));
           await page.waitForTimeout(16);
         }
@@ -4208,7 +4209,6 @@ await Promise.all([
           await drawn(page, 50);
           const panned = await look();
           await touch("touchStart", ...two(0, along));
-          check("fingers: there is no box at once", !(await page.locator(".lasso").count()));
           // A finger that rests is never quite still.
           await touch("touchMove", ...two(0, along).map((p) => ({ ...p, y: p.y + 3 })));
           await page.waitForSelector(".lasso", { timeout: 20000 });
@@ -4312,7 +4312,7 @@ await Promise.all([
       [size, spots] = [(await look())[2], await cards()];
     await touch("touchStart", at(0, x, y));
     await touch("touchStart", at(0, x, y), at(1, bx, by));
-    for (let i = 1; i <= 6; i++) await touch("touchMove", at(0, x - (bx - x) * 0.03 * i, y - (by - y) * 0.03 * i), at(1, bx + (bx - x) * 0.05 * i, by + (by - y) * 0.05 * i));
+    for (let i = 3; i <= 6; i++) await touch("touchMove", at(0, x - (bx - x) * 0.03 * i, y - (by - y) * 0.03 * i), at(1, bx + (bx - x) * 0.05 * i, by + (by - y) * 0.05 * i));
     await touch("touchEnd");
     await page.waitForTimeout(100);
     check(

@@ -796,7 +796,10 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       two?.area?.remove();
       const both: typeof two = (two = { from: [...down.values()] });
       setTimeout(() => {
-        if (two !== both || both.does || down.size < 2) return;
+        if (two !== both || down.size < 2) return;
+        // The last moves can still wait for their frame, and they can make it a pinch.
+        twoFingers();
+        if (both.does) return;
         both.does = "box";
         both.area = area();
         twoFingers();
