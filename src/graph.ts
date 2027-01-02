@@ -716,7 +716,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   /** A second finger that comes down within this time, in milliseconds, makes a pinch also of a card that the first one has moved a little. */
   const TOGETHER = 250,
     /** Two fingers that stay still for this time, in milliseconds, start a box. */
-    HOLD = 800,
+    HOLD = 667,
     /** A finger that rests is never quite still. From this many pixels on it moves. */
     STILL = 10;
   /** The first finger on the graph, also on a card: where it is, and how to stop what it does there. */
