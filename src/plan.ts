@@ -216,6 +216,8 @@ export interface Plan {
   asked?: boolean;
   /** The mark of the fastest belt that the person has unlocked, from 1. Without it, that is the fastest one of the game. */
   belt?: number;
+  /** The person started it with New. Then it shows as a plan while it is still empty, and not as the page to start one. */
+  started?: boolean;
   /** What the person has unlocked in the game: the keys of the library's Unlock. Without it, that is all. */
   unlocked?: string[];
 }

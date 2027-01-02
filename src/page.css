@@ -233,6 +233,21 @@ select {
 .empty h1 {
   font-size: clamp(28px, 4vw, 38px);
 }
+#new .split {
+  flex: none;
+  padding-inline: 3px;
+  background: var(--or);
+}
+#new .split button {
+  color: var(--dk);
+  padding-inline: 12px;
+}
+#new .split button + button {
+  background: #0000001f;
+}
+#new .split button:hover {
+  border-color: var(--dk);
+}
 .primary {
   background: var(--or);
   border-color: var(--or);

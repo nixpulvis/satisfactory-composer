@@ -993,6 +993,7 @@ async function fromFile(text: string) {
       ...(data.upload && { upload: data.upload }),
       ...(data.belt && { belt: data.belt }),
       ...(data.unlocked && { unlocked: data.unlocked }),
+      ...(data.started && { started: true }),
       drawn: data.drawn || places.some((p) => p.node),
       outposts: data.outposts,
     };
@@ -1017,6 +1018,8 @@ interface Visit {
   look: () => void;
 }
 const isEmpty = () => !plan.places.length && !plan.outposts?.length,
+  /** If the page to start a plan shows. */
+  isNew = () => isEmpty() && !plan.started,
   tabs = createTabs<Visit>($("plans"), KEY, {
     text: () => shared().write(),
     empty: () => isEmpty(),
@@ -1750,16 +1753,14 @@ function askAny(at: [number, number], node?: [number, number], button?: HTMLElem
     },
   );
 }
-/** The way to the unlocks from Add: if something is locked and thus not in the list, and in a new plan. */
+/** The way to the unlocks from Add, if something is locked and thus not in the list. */
 const unlockGroup = (): Group[] =>
-  plan.unlocked || isEmpty()
+  plan.unlocked
     ? [
         {
           part: "Unlocks",
           title: "",
-          choices: [
-            { name: "Unlocks", facts: () => ({ needs: plan.unlocked ? "What is locked is not in this list" : "Set what you have unlocked in the game" }), run: showUnlocks },
-          ],
+          choices: [{ name: "Unlocks", facts: () => ({ needs: "What is locked is not in this list" }), run: showUnlocks }],
         },
       ]
     : [];
@@ -2571,7 +2572,7 @@ function chosenBox() {
 const showUndo = () => ($("undo").hidden = !past.length && !tabs.canUnclose());
 /** The way back: the plan, and each outpost or blueprint that is open, with its power. The last one is what the views show, and a press opens its details. */
 function showWay() {
-  $("way").hidden = isEmpty();
+  $("way").hidden = isNew();
   const n = result.problems.length,
     steps: { id?: string; name: string; className?: string }[] = [
       { name: tabs.name() },
@@ -2610,7 +2611,7 @@ function showNumbers() {
 }
 function show() {
   showGraph();
-  $("empty").hidden = !isEmpty();
+  $("empty").hidden = !isNew();
   showWay();
   showUndo();
   $("redo").hidden = !next.length;
@@ -2629,6 +2630,7 @@ function show() {
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $<HTMLInputElement>("fixed").checked = $<HTMLInputElement>("spread").disabled = reflowButton.parts[0].disabled = isFixed(plan, open);
   $("tidy").hidden = cards.length < 2;
+  $("fit").hidden = isEmpty();
   showDetails();
   graph.follow();
   showModel();
@@ -6028,7 +6030,26 @@ for (const id of ["file", "folder"])
     addFiles(fromInput(input.files!));
     input.value = "";
   };
-$("first").onclick = addFromList;
+/** Start an empty plan, with all unlocked or nothing. */
+const startPlan = (unlocked: boolean) => {
+  change(() => {
+    plan.started = true;
+    setUnlocked(plan, allUnlocks(), unlocked);
+  });
+  // With nothing unlocked, there is nothing to add yet.
+  if (!unlocked) showUnlocks();
+};
+const newButton = splitButton("New", () => startPlan(true), [
+  { name: "Start", label: "New plan with nothing unlocked", run: () => startPlan(false) },
+  { name: "Unlocked", label: "New plan with all unlocked", run: () => startPlan(true) },
+]);
+newButton.main.id = "new-usual";
+newButton.main.title = "An empty plan with all unlocked";
+newButton.parts[0].id = "new-start";
+newButton.parts[0].title = "For a new game: nothing is unlocked";
+newButton.parts[1].id = "new-unlocked";
+newButton.parts[1].title = "All milestones, research and alternate recipes are unlocked";
+$("new").prepend(newButton.whole);
 $("add").onclick = (e) => {
   if (!$("add").ariaExpanded) addFromList();
   // The second press of a double-click does not close the list again.

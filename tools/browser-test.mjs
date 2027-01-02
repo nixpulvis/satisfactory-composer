@@ -4573,10 +4573,21 @@ await Promise.all([
       rows = () => page.locator(".choices b").allInnerTexts(),
       counted = () => text("#unlocks .unlocked span"),
       open = async (title) => page.locator("#unlocks summary", { hasText: title }).click();
-    // A new plan has them in Add, because it has no other details yet.
+    // New starts an empty plan, with all unlocked or nothing.
+    const isNew = () => page.locator("#empty").isVisible();
+    check("unlocks: a button to start a plan", (await text("#new .split")).split(/\s+/).join() === "New,Start,Unlocked" && (await isNew()));
+    await page.click("#new-start");
+    check("unlocks: Start locks all, and shows the unlocks", !(await isNew()) && (await saved()).unlocked.length === 0 && (await page.locator("#unlocks").isVisible()));
+    await page.click("#undo");
+    check("unlocks: Undo goes back to the start", await isNew());
+    await page.click("#new-usual");
+    await page.reload();
+    await page.waitForSelector("#way:visible");
+    check("unlocks: a plan that is still empty stays after a reload", !(await isNew()));
     await page.click("#add");
     const all = await rows();
-    await page.locator(".choices b", { hasText: /^Unlocks$/ }).click();
+    await page.keyboard.press("Escape");
+    await page.click("#way [aria-current]");
     const [, n, of] = /^(\d+) of (\d+) unlocked$/.exec(await counted()) ?? [];
     check("unlocks: at first, all is unlocked", +n > 150 && n === of && !("unlocked" in (await saved())) && (await page.isDisabled("#unlock-all")), await counted());
     check("unlocks: the version of the game", /game version \d+(\.\d+)+, checked on \w+ \d+, \d{4}\.$/.test(await text("#game-version")));
