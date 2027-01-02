@@ -7,7 +7,7 @@ export const MACHINERY = "Machines",
   ALTERNATES = "Machines, with alternate recipes",
   LOGISTICS = "Logistics",
   BLUEPRINTS = "Blueprints",
-  /** Those of the person, to copy. They are in no list for an item. */
+  /** Those of the person, to copy. */
   OUTPOSTS = "Outposts";
 const EXAMPLE = "Example: the blueprint guide",
   /** All lists have this order, and these headings. The part is the tab in Add. */

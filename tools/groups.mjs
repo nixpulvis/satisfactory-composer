@@ -4,7 +4,7 @@
  */
 const GROUPS = {
   /** Outposts, with their inputs and outputs. */
-  outposts: ["outposts", "your outposts", "empty outpost", "outputs", "inputs", "more inputs", "inside", "waiting", "rate", "rate, exactly"],
+  outposts: ["outposts", "your outposts", "pull an outpost", "empty outpost", "outputs", "inputs", "more inputs", "inside", "waiting", "rate", "rate, exactly"],
   /** The numbers that a person sets, and the details that show them. */
   numbers: ["machine inputs", "details", "details open at the top", "sections", "every", "impossible", "signs", "lock", "built", "standby", "mix", "sloops"],
   /** Containers, depots, sinks and the Space Elevator. */

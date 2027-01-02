@@ -1031,6 +1031,94 @@ await Promise.all([
     await page.fill(".chooser [type=search]", `${name} / ${inner}`);
     check("your outposts: a search for a path", (await lines()).join() === `${name} / ${inner}`);
   }),
+  visit("pull an outpost", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, shut, saved, pull } = toolsOf(page),
+      outposts = page.locator(".card.outpost"),
+      names = () => page.locator(".choices:not(.above) b").allInnerTexts(),
+      // What the connections between the copy and the rest carry.
+      joints = (plan, id) => {
+        const inside = (p) => plan.places.find((q) => q.id === p).in === id;
+        return plan.links.filter((l) => inside(l.from) !== inside(l.to)).map((l) => `${inside(l.to) ? "to" : "from"} ${l.item}`);
+      },
+      // The place of the graph that is free of cards, below the middle.
+      away = async (from) => {
+        const q = await page.locator("#graph").boundingBox();
+        await pull(from, q.x + q.width / 2, q.y + q.height - 60);
+      },
+      apart = () =>
+        page.evaluate(() => {
+          const all = [...document.querySelectorAll(".card")].map((c) => c.getBoundingClientRect());
+          return all.every((a, n) => all.slice(n + 1).every((b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+        }),
+      tab = () => page.locator(".halves button", { hasText: "Outposts" });
+    await page.click("#example");
+    await placed(page);
+    const first = await saved(),
+      { name } = first.outposts[0],
+      ore = page.locator(".card", { hasText: "Iron Ore Mine" }).first().locator(".end.out .dot");
+    for (const [what, from, way, item] of [
+      ["Iron Ore", () => ore, "to", "Desc_OreIron"],
+      ["Steel Pipe", () => page.locator(".card", { hasText: "Stator Assembler" }).locator(".end.in", { hasText: "Steel Pipe" }).locator(".dot"), "from", "Desc_SteelPipe"],
+    ]) {
+      const before = await saved();
+      await away(from());
+      await tab().click();
+      check(`pull an outpost: the list for ${what} has it, and no new one: ${await names()}`, (await names()).length === before.outposts.length && (await names())[0] === name);
+      await page.locator(".choices:not(.above) button", { hasText: name }).first().click();
+      await page.waitForFunction((n) => document.querySelectorAll(".card.outpost").length === n, before.outposts.length + 1);
+      const now = await saved(),
+        copy = now.outposts.find((o) => !before.outposts.some((q) => q.id === o.id)),
+        joined = joints(now, copy.id);
+      check(`pull an outpost: the copy is connected for ${what}, and for nothing else: ${joined}`, joined.length > 0 && joined.every((j) => j === `${way} ${item}`));
+      check(`pull an outpost: no cards cover each other with ${what}`, await apart());
+      await page.keyboard.press("ControlOrMeta+z");
+      check(
+        `pull an outpost: one step back takes it away with ${what}`,
+        JSON.stringify((await saved()).outposts) === JSON.stringify(before.outposts) && (await saved()).links.length === before.links.length,
+      );
+    }
+    // Nothing of these has wire.
+    await away(page.locator(".card", { hasText: "Wire Constructor" }).locator(".end.out .dot"));
+    check("pull an outpost: no tab without one that fits", await tab().isDisabled());
+    await page.keyboard.press("Escape");
+    // An empty container takes what the outpost makes.
+    await page.click("#add");
+    await page.fill(".chooser [type=search]", "AWESOME Sink");
+    await page.locator(".choices button", { hasText: "AWESOME Sink" }).first().click();
+    await away(page.locator(".card", { hasText: "AWESOME Sink" }).locator(".end.in .dot").first());
+    await tab().click();
+    await page.locator(".choices:not(.above) button", { hasText: name }).first().click();
+    await page.waitForFunction(() => document.querySelectorAll(".card.outpost").length === 2);
+    const now = await saved(),
+      joined = joints(now, now.outposts.at(-1).id);
+    check(`pull an outpost: a sink gets its main product: ${joined}`, joined.length > 0 && joined.every((j) => j === "from Desc_SteelPipe"));
+    // In 3D, in an open outpost of another plan.
+    await page.click("#new-plan");
+    await page.waitForSelector("#empty:visible");
+    await add("New outpost");
+    await shut();
+    await outposts.getByRole("button", { name: "Open" }).click();
+    await add("Iron Ore Mine");
+    await shut();
+    await page.click("#views [value=model]");
+    await placed(page);
+    await page.locator("[data-a=reset]").dispatchEvent("click");
+    const view = await page.locator("#view canvas").boundingBox(),
+      ball = await ballOf(page, ORANGE);
+    await pull({ boundingBox: async () => ({ ...ball, width: 0, height: 0 }) }, view.x + 30, view.y + view.height - 100);
+    await tab().click();
+    await page.locator(".choices:not(.above) button", { hasText: name }).first().click();
+    const last = await page.waitForFunction(() => {
+      const plan = Object.entries(localStorage).flatMap(([k, v]) => (/ plan \w+$/.test(k) ? [JSON.parse(v)] : []))[0];
+      return plan?.outposts.length === 2 && plan;
+    });
+    const own = await last.jsonValue(),
+      nested = own.outposts.find((o) => o.in);
+    check(
+      `pull an outpost: in 3D, it goes in the outpost of the mine: ${joints(own, nested?.id)}`,
+      nested?.name === name && nested.in === own.outposts.find((o) => !o.in).id && joints(own, nested.id).join() === "to Desc_OreIron",
+    );
+  }),
   visit("outputs", "", { width: 1600, height: 900 }, async (page) => {
     const { saved, card, drop, pull } = toolsOf(page);
     await page.click("#example");
