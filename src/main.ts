@@ -28,7 +28,7 @@ import {
 import { MATERIALS, Model, beltParts, cssColor, box, Viewer, frame, merge, pathLength, repeat, groupAt, type PortLine, type Vec3 } from "satisfactory-engine/model";
 import { pieceOf, type Port } from "./piece.ts";
 import { createBackground } from "./background";
-import { closeChooser, openChooser, type Choice, type Facts, type Group, type Tabs } from "./chooser";
+import { closeChooser, openChooser, type Choice, type Facts, type Tabs } from "./chooser";
 import { $, el, follow, hoverPanel, isRight, MAC, openDialog, padlock, pullLine, selectFields, splitButton, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
@@ -1583,6 +1583,7 @@ const addTabs = (): Tabs => ({
   ],
   open: addTab,
   opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
+  note: plan.unlocked && { text: "What is locked is not in this list.", button: "Unlocks", run: showUnlocks },
 });
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
@@ -1746,9 +1747,9 @@ function askAny(at: [number, number], node?: [number, number], button?: HTMLElem
       const corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)];
       return [
         ...(copied ? [{ part: "Copied", title: "", choices: [{ name: "Paste", facts: () => ({ needs: copiedText(copied!) }), run: () => void pasteText(copied!, node) }] }] : []),
-        ...groupsOf(allOffers(searching), (o) => place(o.source(), corner(65))),
         {
-          part: "Outposts",
+          // Like a blueprint, it is one card with others in it.
+          part: BLUEPRINTS,
           title: "",
           choices: [
             {
@@ -1763,7 +1764,7 @@ function askAny(at: [number, number], node?: [number, number], button?: HTMLElem
             },
           ],
         },
-        ...unlockGroup(),
+        ...groupsOf(allOffers(searching), (o) => place(o.source(), corner(65))),
       ];
     },
     undefined,
@@ -1774,17 +1775,6 @@ function askAny(at: [number, number], node?: [number, number], button?: HTMLElem
     },
   );
 }
-/** The way to the unlocks from Add, if something is locked and thus not in the list. */
-const unlockGroup = (): Group[] =>
-  plan.unlocked
-    ? [
-        {
-          part: "Unlocks",
-          title: "",
-          choices: [{ name: "Unlocks", facts: () => ({ needs: "What is locked is not in this list" }), run: showUnlocks }],
-        },
-      ]
-    : [];
 function addFromList() {
   askAny([0, 0], undefined, $("add"));
 }

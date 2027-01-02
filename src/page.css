@@ -1511,6 +1511,23 @@ p > .set {
   padding-top: 6px;
   border-top: 1px solid var(--line);
 }
+/* What the list leaves out, with the way there */
+.chooser .under {
+  flex: none;
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--soft);
+}
+.chooser .under button {
+  min-height: 0;
+  padding: 4px;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 /* The cards to connect to. They stay in view, and leave most of the room to the tabs. */
 .tabbed .choices.above {
   flex: none;
@@ -2188,6 +2205,7 @@ kbd {
     font-size: 16px;
   }
   .choices button,
+  .chooser .under button,
   .halves > button,
   .load span {
     min-height: 44px;

@@ -4818,7 +4818,12 @@ await Promise.all([
     check("unlocks: one press locks all but Tier 0", (await counted()).startsWith("6 of") && (await saved()).unlocked.length === 0 && (await page.isDisabled("#unlock-none")));
     await page.click("#add");
     const early = await rows();
-    check("unlocks: then Add still has Tier 0", early.includes("Iron Plate") && early.includes("Unlocks") && !early.includes("Reinforced Iron Plate") && early.length < 40, early);
+    await page.click(".chooser .under button");
+    check("unlocks: a line below Add goes to the unlocks", !(await page.locator(".chooser").count()) && (await page.locator("#unlocks").isVisible()));
+    await page.click("#add");
+    await page.keyboard.type("Plastic");
+    check("unlocks: a search shows that line too", /Nothing found\.[^]*What is locked/.test(await text(".chooser")));
+    check("unlocks: then Add still has Tier 0", early.includes("Iron Plate") && !early.includes("Reinforced Iron Plate") && early.length < 40, early);
     await page.keyboard.press("Escape");
     // The first tiers bring iron, but no oil.
     await open("Milestones");

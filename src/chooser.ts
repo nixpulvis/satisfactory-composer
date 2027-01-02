@@ -50,6 +50,8 @@ export interface Tabs {
   head?: { part: string; element: HTMLElement };
   /** The list stands on this button, as one shape with it. A second press on it closes the list. */
   button?: HTMLElement;
+  /** A line below the list, with a button that closes the list and goes somewhere else. It is no choice, thus the search and the arrow keys leave it out. */
+  note?: { text: string; button: string; run(): void };
 }
 
 let shut: (() => void) | undefined;
@@ -68,6 +70,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     rest = el("div", { className: "choices rest" }),
     head = tabs?.head?.element,
     foot = tabs?.button,
+    note = tabs?.note,
     home = head?.parentElement,
     known = (tabs?.list ?? []).flatMap((t) => t.parts.map((p) => p.part)),
     go = (part: string) => {
@@ -116,6 +119,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
       ...(tabs ? [above, el("div", { className: "halves", role: "group", ariaLabel: "What to add" }, ...halves.map((h) => h.whole)), ...(head ? [head] : [])] : []),
       list,
       ...(tabs ? [rest] : []),
+      ...(note ? [el("p", { className: "under" }, note.text, " ", el("button", { type: "button", onclick: () => (close(), note.run()) }, note.button))] : []),
     ),
     close = () => {
       if (!shut) return;
