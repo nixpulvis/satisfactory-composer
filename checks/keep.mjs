@@ -5,7 +5,7 @@ import { pieceOf } from "../src/piece.ts";
 import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { addOutpost, keepPlaces, outpostOf, outpostsIn, placesIn } from "../src/outposts.ts";
-import { fill, giveWork, makeRoom, makersOf, snap, spacesOf, work } from "../src/plan.ts";
+import { fill, giveWork, inSpots, makeRoom, makersOf, snap, spacesOf, withoutSpots, work } from "../src/plan.ts";
 import { reflow } from "../src/reflow.ts";
 import { filled } from "../src/stack.ts";
 import { check, finish } from "./looks.mjs";
@@ -92,7 +92,10 @@ for (let n = 0; n < COUNT; n++) {
       meant = pairs(plan, r.copies),
       name = `factory ${n}, + Nested in ${level ?? "the plan"} with Reflow off in ${still.map((id) => id ?? "the plan")}`;
     (outpostOf(plan, level) ?? plan).reflow = "all";
+    const rates = withoutSpots(plan);
     run();
+    check(withoutSpots(plan) === rates, `${name}: a new order changed more than the places`);
+    check(JSON.stringify(inSpots(plan, all, r)) === JSON.stringify(work(plan, all)), `${name}: the result for the new places is another one`);
     check(spots(others) === was[0], `${name}: something outside moved`);
     check(look() === was[1], `${name}: something moved where Reflow is off`);
     if (still.length === here.length) check(spots(plan.places) === was[2], `${name}: it is off everywhere, and something moved`);

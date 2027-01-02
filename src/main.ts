@@ -212,6 +212,8 @@ import {
   toFree,
   useBeside,
   work,
+  inSpots,
+  withoutSpots,
   type Outpost,
   type Place,
   type Plan,
@@ -689,8 +691,7 @@ function change(f: () => void, undo = true) {
   result = work(plan, sources);
   if (plan === old && plan.manual && sizes && result.problems.some((q) => q.tight)) {
     // A blueprint that needs more copies takes more space. The others make room, and only what the person put in the same space stays there.
-    makeRoom(plan, sources, result.copies, sizes);
-    result = work(plan, sources);
+    move(() => makeRoom(plan, sources, result.copies, sizes));
   }
   for (const o of [undefined, ...(plan.outposts ?? [])]) {
     const cards = cardsAt(plan, o?.id);
@@ -745,18 +746,25 @@ const later: (() => void)[] = [],
     },
     () => ($("working").hidden = false),
   );
+/** Move things in the plan, and get its result. To work out all rates again takes long, and most of the time only the places are new. */
+function move(f: () => void) {
+  const before = withoutSpots(plan);
+  f();
+  result = withoutSpots(plan) === before ? inSpots(plan, sources, result) : work(plan, sources);
+}
 /** Put everything where the layout has it. */
 function use(answer: Answer) {
-  for (const { id, ...spot } of answer.spots) Object.assign(byId(id), structuredClone(spot));
-  for (const { id, ...side } of answer.sides)
-    Object.assign(
-      plan.links.find((l) => l.id === id)!,
-      side,
-    );
-  putOnTop(plan);
+  move(() => {
+    for (const { id, ...spot } of answer.spots) Object.assign(byId(id), structuredClone(spot));
+    for (const { id, ...side } of answer.sides)
+      Object.assign(
+        plan.links.find((l) => l.id === id)!,
+        side,
+      );
+    putOnTop(plan);
+  });
   ({ strands, ways, resourceLines, joins, splits } = answer);
   sorters = sortersOf(answer);
-  result = work(plan, sources);
   if (isPlaced(plan)) return;
   // From now on, all stay where they are, and the belts for that are known.
   keepPlaces(plan);
@@ -2333,23 +2341,25 @@ $("view").classList.add("bare");
 $("controls").addEventListener("click", () => ($("controls").querySelector("[data-a=labels]")!.ariaPressed = String(!$("view").classList.contains("bare"))));
 
 /** See all of it again. Only the page does this, with a hidden button, because that is how the viewer takes it. */
-const resetView = () => $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
+const resetView = () => {
+  resets = true;
+  if (!isStale()) useReset();
+};
+/** The camera starts again when the 3D view shows the model of now. */
+let resets = false;
+function useReset() {
+  if (resets) $("controls").querySelector<HTMLButtonElement>("[data-a=reset]")!.click();
+  resets = false;
+}
 /** What the 3D view shows now. */
 let shown = "",
   /** The plan that it is from. */
   shownTab: string | undefined,
   /** Shows the sign after a moment. For a short wait, it would only be a flash. */
   sign = 0;
-/** Make the 3D model again, if something in it changed. While its layout is not there, the old model stays, with a sign that the page works on it. */
-function showModel() {
-  $("model").ariaBusy = String(!!waiting);
-  // The old model can stay, but not the one of another plan.
-  $("view").style.visibility = waiting && shownTab !== tabs.id() ? "hidden" : "";
-  if (waiting) return void (sign ||= window.setTimeout(() => ($("working").hidden = false), 200));
-  clearTimeout(sign);
-  sign = 0;
-  $("working").hidden = true;
-  const now = JSON.stringify([
+/** What the 3D view has to show now. */
+const modelNow = () =>
+  JSON.stringify([
     plan.places.map((p) => ({ ...p, node: 0, limit: 0, output: 0 })),
     plan.links,
     plan.outposts?.map((o) => ({ ...o, node: 0 })),
@@ -2357,9 +2367,44 @@ function showModel() {
     result.flows,
     [open, inside, part, chosen, many, wires, joining?.place, joining?.port.id, edition],
   ]);
-  if (now === shown && shownTab === tabs.id()) return;
-  shown = now;
+/** The model is not the one of now: its layout or its turn has not come yet, or nobody sees it. */
+const isStale = () => !!waiting || shownTab !== tabs.id() || shown !== modelNow();
+/** The model that the page makes after the next picture. */
+let coming = 0;
+/**
+ * Make the 3D model again, if something in it changed and a person can see it. The graph and the details do not wait for that: the page shows them
+ * first. While the layout is not there, the old model stays, with a sign that the page works on it.
+ */
+function showModel() {
+  const isSeen = $("stage").dataset.views !== "graph",
+    stale = isStale(),
+    comes = isSeen && stale && !waiting;
+  $("model").ariaBusy = String(!!waiting);
+  // The layout is there, and only the model is not. The tests wait for this too.
+  $("model").toggleAttribute("data-coming", comes);
+  // The old model can stay, but not the one of another plan.
+  $("view").style.visibility = stale && shownTab !== tabs.id() ? "hidden" : "";
+  if (!comes) {
+    cancelAnimationFrame(coming);
+    coming = 0;
+  } else if (!coming) {
+    const own = (coming = requestAnimationFrame(() => setTimeout(() => own === coming && drawModel())));
+  }
+  if (waiting) return void (sign ||= window.setTimeout(() => ($("working").hidden = false), 200));
+  clearTimeout(sign);
+  sign = 0;
+  $("working").hidden = true;
+  if (!stale) useReset();
+}
+/** Make the model that comes, at once. What a person does in the 3D view needs the model of now. */
+function drawModel() {
+  if (!coming) return;
+  cancelAnimationFrame(coming);
+  coming = 0;
+  shown = modelNow();
   shownTab = tabs.id();
+  $("model").removeAttribute("data-coming");
+  $("view").style.visibility = "";
   const name = inside ? sourceOf(byId(inside)).name : (outpostOf(plan, open)?.name ?? tabs.name()),
     piece = inside && sourceOf(byId(inside)).piece,
     { min, max } = piece ? new THREE.Box3(new THREE.Vector3(...piece.space.min), new THREE.Vector3(...piece.space.max)) : all();
@@ -2377,6 +2422,7 @@ function showModel() {
       focus: chosenBox,
     },
   );
+  useReset();
 }
 /** The space that the chosen things take in the 3D view. */
 function chosenBox() {
@@ -2426,7 +2472,6 @@ function showNumbers() {
   show();
 }
 function show() {
-  showModel();
   showGraph();
   $("empty").hidden = !isEmpty();
   showWay();
@@ -2449,6 +2494,7 @@ function show() {
   $("tidy").hidden = cards.length < 2;
   showDetails();
   graph.follow();
+  showModel();
 }
 /** The slider that the person drags. The page draws all around it again, but the slider itself has to stay, or the drag ends. */
 let sliding: HTMLInputElement | undefined;
@@ -3004,6 +3050,8 @@ $("views").onclick = (e) => {
   }
   keepSetting(VIEWS, b.value);
   views(b.value);
+  // While only the graph shows, nothing makes the model.
+  showModel();
 };
 {
   // The window decides, until the person presses one.
@@ -3149,6 +3197,7 @@ $("view").addEventListener("pointerdown", (e) => {
     () => {},
     (_, moved, stopped) => {
       if (moved || stopped || waiting || inside) return;
+      drawModel();
       const { here } = allBelow(viewer.ray(e.clientX, e.clientY)),
         one = here.find((q) => isPressed(q) || ("id" in q && many.includes(q.id))) ?? here[0];
       if (!one) return;
@@ -3161,6 +3210,7 @@ $("view").addEventListener("pointerdown", (e) => {
 function press(e: PointerEvent, ray: THREE.Ray): boolean {
   // The old model can still turn, but what it shows is not the plan.
   if (waiting) return false;
+  drawModel();
   if (inside) {
     const far = (b: THREE.Box3) => ray.intersectBox(b, new THREE.Vector3())?.distanceTo(ray.origin) ?? Infinity,
       [near] = partBoxes.filter(({ box }) => far(box) < Infinity).sort((a, b) => far(a.box) - far(b.box));
@@ -3285,6 +3335,7 @@ function stopJoining() {
 function dropPort(id: string, port: Port, q: PointerEvent) {
   const box = $("view").getBoundingClientRect();
   if (q.clientX < box.left || q.clientX > box.right || q.clientY < box.top || q.clientY > box.bottom) return stopJoining();
+  drawModel();
   const ray = viewer.ray(q.clientX, q.clientY),
     it = below(ray),
     p = byId(id),
