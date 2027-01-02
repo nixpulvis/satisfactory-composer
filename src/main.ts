@@ -179,7 +179,10 @@ import {
   itemsFrom,
   comesAfter,
   limitText,
+  outputFrom,
   outputRun,
+  rateSet,
+  keepRate,
   rateOf,
   connect,
   fill,
@@ -2798,7 +2801,11 @@ function showGraph() {
     /** What a limit is too low for. */
     heldText = (id: string, output: boolean) =>
       result.short
-        .flatMap((q) => q.by.filter((b) => b.id === id && (b.rate !== undefined) === output).map((b) => `${sourceOf(byId(q.id)).name} needs ${numberFormat(b.rate ?? b.copies)}.`))
+        .flatMap((q) =>
+          q.by
+            .filter((b) => b.id === id && (b.rate !== undefined) === output)
+            .map((b) => `${sourceOf(byId(q.id)).name} needs ${numberFormat(b.rate === undefined ? b.copies : rateSet(byId(id), sourceOf(byId(id)), b.rate)!.rate)}.`),
+        )
         .join(" ");
   cards = cardsAt(plan, open).map((c): Card => {
     const at = { id: c.id, x: c.node![0], y: c.node![1] };
@@ -2906,6 +2913,21 @@ function showGraph() {
         accepts: (item) => sinksIt(s, item),
         ...(passesOn(c.source) && { gives: (item) => !item.isFluid && (c.source !== SMART || !!outputFor(c, item)) }),
       };
+    /** The output or the input whose rate the person set. If it is less than that, the card shows both numbers. */
+    const withSet = (o: Side): Side => {
+      const all = outputRun(c, s),
+        own = all && !standby ? rateSet(c, s) : undefined;
+      if (!all || !own || o.item !== own.item) return o;
+      const run = result.runs[c.id] ?? 0,
+        mark = markFor(c, "output"),
+        full = showsOne(isMet(run, all, usualOr(c, "output")), mark);
+      return {
+        ...o,
+        held: heldText(c.id, true) || unmetAt(c.id, "output"),
+        set: full || mark + own.item.rateText(own.rate),
+        rate: full ? mark + o.rate : numberFormat(run * Math.abs(rateOf(s, own.item))),
+      };
+    };
     return {
       ...at,
       kind: machineOf(c.source) || mineOf(c.source) ? "machine" : "blueprint",
@@ -2926,21 +2948,8 @@ function showGraph() {
       },
       held: standby ? undefined : heldText(c.id, false),
       warn: problems([c.id]),
-      inputs: net(false),
-      outputs: net(true).map((o) => {
-        const all = outputRun(c, s);
-        if (!all || standby || o.item !== c.output!.item) return o;
-        // The output is the most that it makes, thus the card shows both numbers if it makes less.
-        const run = result.runs[c.id] ?? 0,
-          mark = markFor(c, "output"),
-          full = showsOne(isMet(run, all, usualOr(c, "output")), mark);
-        return {
-          ...o,
-          held: heldText(c.id, true) || unmetAt(c.id, "output"),
-          set: full || mark + o.item.rateText(c.output!.rate),
-          rate: full ? mark + o.rate : numberFormat(run * rateOf(s, o.item)),
-        };
-      }),
+      inputs: net(false).map(withSet),
+      outputs: net(true).map(withSet),
     };
   });
   // Inside an outpost: what comes from the rest of the factory, and what goes there.
@@ -3729,10 +3738,11 @@ function recipeField(p: Place, now: Machine) {
         onchange: () =>
           change(() => {
             const s = machine(select.value)!,
+              was = rateSet(p, sourceOf(p)),
               has = (id: string) => s.piece.ports.some((q) => q.id === id);
             p.source = s.key;
             plan.links = plan.links.filter((l) => (l.from !== p.id || has(l.fromPort)) && (l.to !== p.id || has(l.toPort)));
-            if (p.output && !(rateOf(s, p.output.item) > 0)) delete p.output;
+            keepRate(p, s, was);
           }),
       },
       ...choices.map((m) => el("option", { value: machineKey(m), selected: m === now }, recipeName(m))),
@@ -3750,15 +3760,21 @@ function fuelField(p: Place, fuels: Item[]) {
           change(() => {
             const to = withFuel(s, Item.of(select.value));
             if (!to) return;
+            const was = rateSet(p, s);
             p.source = to.key;
             plan.links = plan.links.filter((l) => (l.from !== p.id || to.piece.net.get(l.item)! > 0) && (l.to !== p.id || to.piece.net.get(l.item)! < 0));
-            if (p.output && !(rateOf(to, p.output.item) > 0)) delete p.output;
+            keepRate(p, to, was);
           }),
       },
       ...fuels.map((i) => el("option", { value: i.key, selected: i === (fuelIn(p.source) ?? fuels[0]) }, i.name)),
     );
   return field("Fuel", select, true);
 }
+/** The rate of an output or an input that the person set. */
+const setText = (p: Place) => {
+  const { item, rate } = rateSet(p, sourceOf(p))!;
+  return item.rateText(rate);
+};
 /** If a place makes all of the output that the person set. */
 const makesAll = (p: Place) => (result.runs[p.id] ?? 0) > (outputRun(p, sourceOf(p)) ?? Infinity) * 0.9995;
 /** The part of a set output that a place could make, but nothing takes it. A sink can take it. */
@@ -3893,12 +3909,13 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
     // Of what is locked, only the numbers of the person are constraints.
     const p = ownOf(built),
       held = short.some((q) => q.id === p.id || q.by.some((b) => b.id === p.id)) || !!heldTime(p) || result.unmet.some((q) => q.id === p.id),
-      goal = p.output && !p.output.auto ? p.output : undefined,
-      several = [...tradeIn(sourceOf(p).piece).values()].filter((v) => v > 0).length > 1,
+      goal = p.output && !p.output.auto ? rateSet(p, sourceOf(p)) : undefined,
+      // One output needs no name. An input does, or it looks like the output.
+      named = !!p.output?.input || [...tradeIn(sourceOf(p).piece).values()].filter((v) => v > 0).length > 1,
       rates = ratesAt(p),
-      rows = [...(goal && several ? [{ label: goal.item.name, text: withMark(p, "output", goal.item.rateText(goal.rate)), held }] : []), ...rates, ...sharesAt(p)];
+      rows = [...(goal && named ? [{ label: goal.item.name, text: withMark(p, "output", goal.item.rateText(goal.rate)), held }] : []), ...rates, ...sharesAt(p)];
     const texts = [
-      ...(goal && !several ? [withMark(p, "output", goal.item.rateText(goal.rate))] : []),
+      ...(goal && !named ? [withMark(p, "output", goal.item.rateText(goal.rate))] : []),
       ...(p.limit !== undefined ? [withMark(p, "limit", `${numberFormat(p.limit)} ${copyWord(p, p.limit)}`)] : []),
       ...(p.clock !== undefined ? [withMark(p, "clock", percent(p.clock))] : []),
       ...(rates.length
@@ -5177,11 +5194,13 @@ function placeDetails(p: Place): Node[] {
 
   // What it is, what it must make, and how many there can be.
   const item = p.output?.item ?? made[0],
+    // The item whose rate is set. It can be an input, which sets the same number at the recipe's rate.
+    own = (p.output && rateSet(p, s)!.item) ?? item,
     kind = [...(single ? [recipeField(p, single)] : []), ...(fuels.length > 1 ? [fuelField(p, fuels)] : []), ...(m ? mineFields(p, m) : [])];
   // Without a number of the person, the field shows what it makes for the others.
   const feeds = feedsOthers(plan, sources, p.id),
     rateNow = (i: Item) => Math.abs(rateOf(s, i)) * (result.runs[p.id] ?? 0),
-    amount = rateNow(item),
+    amount = rateNow(own),
     leave = `Leave it empty to make as much as ${feeds ? "the others need" : "possible"}`,
     // What an empty field means.
     // If a clock speed sets the size, the green numbers in the graph say enough.
@@ -5200,30 +5219,31 @@ function placeDetails(p: Place): Node[] {
     set = p.output && !p.output.auto,
     /** The sign that a number for this item has, or would have. */
     signAs = (i: Item) => {
-      const q = { ...p, output: { item: i, rate: 1 } };
-      return set && i !== item ? usualSign(plan, sources, { ...q, signs: undefined }, "output") : usualOr(q, "output");
+      const q = { ...p, output: made.includes(i) ? { item: i, rate: 1 } : outputFrom(s, i, 1) };
+      return set && i !== own ? usualSign(plan, sources, { ...q, signs: undefined }, "output") : usualOr(q, "output");
     },
-    // One number sets them all, because a machine makes its items together.
-    outputs = made.map((i, k) =>
+    outputAt = (i: Item, rate: number) => (made.includes(i) ? { item: i, rate } : outputFrom(s, i, rate)),
+    // One number sets them all, because a recipe ties them together.
+    rateField = (i: Item, id: string, makes: boolean) =>
       field(
         i.name,
         withSign(
           withUnit(
             numberInput(
-              k ? `goal-${i}` : "goal",
-              i !== item || p.output?.most ? undefined : p.output?.rate,
+              id,
+              i !== own || p.output?.most ? undefined : rateSet(p, s)?.rate,
               (v) => {
                 // An empty field of another item changes nothing.
-                if (!v && i !== item) return;
-                if (i !== item) setSign(p, "output");
+                if (!v && i !== own) return;
+                if (i !== own) setSign(p, "output");
                 // At the end of a line, no other blueprint says how much is needed (giveWork takes this away in the middle of one).
-                p.output = v ? { item: i, rate: v } : { item: i, rate: rateOf(s, i), auto: true, most: true };
+                p.output = v ? outputAt(i, v) : { item, rate: rateOf(s, item), auto: true, most: true };
               },
               {
                 check: (v) => (v > 0 || Number.isNaN(v) ? undefined : `This must be more than 0. ${leave}.`),
                 props: {
                   placeholder: numberFormat(rateNow(i)),
-                  title: `How much it makes in all. ${leave}.`,
+                  title: `How much it ${makes ? "makes" : "takes"} in all. ${leave}.`,
                 },
               },
             ),
@@ -5232,12 +5252,16 @@ function placeDetails(p: Place): Node[] {
           [p],
           "output",
           signAs(i),
-          taking(rateNow(i), (v) => (p.output = { item: i, rate: v })),
+          taking(rateNow(i), (v) => {
+            p.output = outputAt(i, v);
+          }),
         ),
         true,
       ),
-    ),
-    goal = outputs[made.indexOf(item)],
+    outputs = made.map((i, k) => rateField(i, k ? `goal-${i}` : "goal", true)),
+    // What makes nothing has no output that its inputs could set.
+    inputs = made.length ? needed.map((i) => rateField(i, `need-${i}`, false)) : [],
+    goal = [...outputs, ...inputs][[...made, ...needed].indexOf(own)],
     limit = field(
       "Count",
       signed(
@@ -5295,6 +5319,23 @@ function placeDetails(p: Place): Node[] {
         ];
       }),
     ),
+    taken = el(
+      "div",
+      { className: "fields", id: "takes" },
+      ...inputs.flatMap((e, k) => {
+        const i = needed[k],
+          { ends, connect } = itemEnds(p, i, false);
+        return [
+          e,
+          endsBelow(
+            ends.map((q) => ({ show: q.show, rate: i.rateText(q.rate) })),
+            ...(ends.length ? [] : [connect]),
+            ...firstNote(p, i),
+            ...mixFields(p, i),
+          ),
+        ];
+      }),
+    ),
     settings: Node[] = kind.length ? [el("fieldset", { className: "fields", disabled: !!p.lock }, ...kind)] : [],
     /** The texts about them stand in the same grid, thus they all have its gaps. */
     amounts = el("div", { className: "fields" }, limit, ...(made.length ? [clock] : [])),
@@ -5304,18 +5345,19 @@ function placeDetails(p: Place): Node[] {
     held = holds.filter((b) => b.rate === undefined),
     low = holds.filter((b) => b.rate !== undefined).sort((a, b) => b.rate! - a.rate!)[0];
   // One output has the note at its field. It is about all of them if there are more.
-  if (note && !low) (made.length > 1 ? making.lastElementChild! : (goal ?? making.lastElementChild))?.after(el("p", { id: "goal-note", className: "note all" }, note));
+  if (note && !low)
+    (made.length > 1 || own !== item ? making.lastElementChild! : (goal ?? making.lastElementChild))?.after(el("p", { id: "goal-note", className: "note all" }, note));
   if (goal && low)
     showError(
       goal.querySelector("input")!,
       button(sourceOf(byId(low.end)).name, () => goTo(low.end)),
-      ` needs ${item.rateText(low.rate!)} here.`,
+      ` needs ${own.rateText(rateSet(p, s, low.rate)!.rate)} here.`,
     );
   if (goal && short) {
     const others = short.by.filter((b) => b.id !== p.id);
     showError(
       goal.querySelector("input")!,
-      `Only ${p.output!.item.rateText(short.can)} is possible.`,
+      `Only ${own.rateText(rateSet(p, s, short.can)!.rate)} is possible.`,
       ...short.gates.flatMap((g) => [
         " ",
         button(outpostOf(plan, g.outpost)!.name, () => goTo(g.outpost)),
@@ -5324,7 +5366,7 @@ function placeDetails(p: Place): Node[] {
       ...others.flatMap(({ id, rate }) => [
         " ",
         button(sourceOf(byId(id)).name, () => goTo(id)),
-        isOnStandby(plan, byId(id)) ? " is on standby." : ` is limited to ${limitText(byId(id), rate !== undefined)}.`,
+        isOnStandby(plan, byId(id)) ? " is on standby." : ` is limited to ${limitText(byId(id), rate === undefined ? undefined : sourceOf(byId(id)))}.`,
       ]),
     );
   }
@@ -5335,7 +5377,7 @@ function placeDetails(p: Place): Node[] {
     showError(
       limit.querySelector("input")!,
       ...(most.end === p.id
-        ? [`${p.output!.item.rateText(p.output!.rate)} needs ${most.copies} ${copyWord(p, most.copies)}.`]
+        ? [`${own.rateText(rateSet(p, s)!.rate)} needs ${most.copies} ${copyWord(p, most.copies)}.`]
         : [button(sourceOf(byId(most.end)).name, () => goTo(most.end)), ` needs ${most.copies} ${copyWord(p, most.copies)} here.`]),
       ...(made.length && most.speed <= top && !p.lock ? [" ", button(`Overclock to ${percent(faster)}`, () => change(() => (p.clock = faster)), { id: "overclock" })] : []),
     );
@@ -5379,7 +5421,7 @@ function placeDetails(p: Place): Node[] {
               ", because ",
               button(sourceOf(why).name, () => goTo(why.id)),
               makesAll(why)
-                ? ` has an output of ${why.output!.item.rateText(why.output!.rate)}.`
+                ? ` has an ${why.output!.input ? "input" : "output"} of ${setText(why)}.`
                 : byClock
                   ? ` at ${percent(why.clock!)} sets the size of the plan. `
                   : asked.length
@@ -5404,8 +5446,8 @@ function placeDetails(p: Place): Node[] {
         "p",
         { className: "note all", id: "less" },
         ...(full
-          ? [`Only ${item.rateText(amount)} is possible with ${limitText(p)}.`]
-          : [`Only ${item.rateText(amount)} is ${stop ? "possible. " : "needed"}`, ...(stop ? stopText : slow ? ["."] : because)]),
+          ? [`Only ${own.rateText(amount)} is possible with ${limitText(p)}.`]
+          : [`Only ${own.rateText(amount)} is ${stop ? "possible. " : "needed"}`, ...(stop ? stopText : slow ? ["."] : because)]),
       ),
     );
   if (slow) {
@@ -5415,13 +5457,7 @@ function placeDetails(p: Place): Node[] {
         { className: "note all", id: "unused" },
         // What fills a container does that as fast as it can, as in the game, and so does all that is locked. That has room, thus only its inputs hold it back.
         asBuilt || stop ? `Only ${percent(speed)} is possible. ${stop ? "" : "Not enough comes in."}` : `Only ${percent(speed)} is needed`,
-        ...(stop
-          ? [button(sourceOf(stop).name, () => goTo(stop.id)), ` is limited to ${limitText(stop)}.`]
-          : asBuilt
-            ? []
-            : makesAll(p)
-              ? [` for ${item.rateText(p.output!.rate)}.`]
-              : because),
+        ...(stop ? [button(sourceOf(stop).name, () => goTo(stop.id)), ` is limited to ${limitText(stop)}.`] : asBuilt ? [] : makesAll(p) ? [` for ${setText(p)}.`] : because),
         ...(byClock && !stop && !p.lock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)
           ? [
               button(`Use ${percent(p.clock!)} here instead`, () => change(() => (p.limit = copies)), {
@@ -5434,7 +5470,8 @@ function placeDetails(p: Place): Node[] {
     );
   }
   // At least is not enough for the others.
-  if (goal && !badOutput && ownSign(p, "output") === ">" && amount > p.output!.rate * 1.0005) goal.after(el("p", { className: "note all" }, `${item.rateText(amount)} is needed.`));
+  if (goal && !badOutput && ownSign(p, "output") === ">" && amount > rateSet(p, s)!.rate * 1.0005)
+    goal.after(el("p", { className: "note all" }, `${own.rateText(amount)} is needed.`));
   if (p.clock !== undefined && signOf(p, "clock") === ">" && speed > p.clock * 1.0005) amounts.append(el("p", { className: "note all" }, `${percent(speed)} is needed.`));
   if (p.limit !== undefined && ownSign(p, "limit") && copies !== p.limit && !standby)
     amounts.append(el("p", { className: "note all" }, `${copies < p.limit ? "Only " : ""}${numberFormat(copies)} ${copyWord(p, copies)} ${copies === 1 ? "is" : "are"} needed.`));
@@ -5443,7 +5480,7 @@ function placeDetails(p: Place): Node[] {
   const parts: Node[] = [
     ...settings,
     amounts,
-    ...(needed.length ? [el("h3", {}, "Inputs"), el("ul", { className: "items" }, ...needed.map((i) => itemRow(p, i, false, rateNow(i))))] : []),
+    ...(!needed.length ? [] : [el("h3", {}, "Inputs"), made.length ? taken : el("ul", { className: "items" }, ...needed.map((i) => itemRow(p, i, false, rateNow(i))))]),
     ...addAll(p, needed),
     ...(made.length ? [el("h3", {}, "Outputs"), making] : []),
   ];

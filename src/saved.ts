@@ -19,7 +19,7 @@ const /** Older plans have another key for the power. */
 export const jointFrom: (data: Joint) => Joint = withItem;
 export const placeFrom = (data: Place): Place =>
   withValues(data, {
-    output: withItem,
+    output: (v) => withValues(withItem(v), { input: itemOf }),
     rules: (v) => Object.fromEntries(Object.entries(v).map(([side, rule]) => [side, typeof rule === "string" ? ruleOf(rule) : rule])),
     asks: mapOf,
     fills: mapOf,

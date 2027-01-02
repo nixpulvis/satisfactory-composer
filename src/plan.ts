@@ -96,8 +96,9 @@ export interface Place {
    * The most that it makes in all, with what goes to the others. The end of a line makes all of it. auto is an output of the page itself, for a blueprint that feeds nothing. It goes away when the person connects it.
    * most is an end without a number: it makes as much as the limits permit, or what a clock speed needs, or one copy if there is neither. All outputs of the page have it, but
    * plans from before can have a number.
+   * input is there if the person set the rate of that input. rate is then the output that it gives, because the recipe ties the two together.
    */
-  output?: OutputRate & { auto?: boolean };
+  output?: OutputRate & { auto?: boolean; input?: Item };
   /** How many copies there were when the person marked it as built. */
   built?: number;
   /** The corner of its card in the graph. */
@@ -297,14 +298,43 @@ export const copyWord = ({ source }: Pick<Place, "source">, n: number) => {
     one = mine ? (mine.nodes ? "well" : mine.item.key === "Desc_Water" ? "pump" : "node") : machineOf(source) ? "machine" : "";
   return one ? one + (n === 1 ? "" : "s") : n === 1 ? "copy" : "copies";
 };
-export const limitText = (p: Place, output = false) =>
-  output
-    ? `${numberFormat(p.output!.rate)}${p.output!.item.unit} of ${p.output!.item.name}`
+/** With its source, it is about the rate that the person set, and not about the count. */
+export const limitText = (p: Place, s?: Source) =>
+  s
+    ? rateSet(p, s)!.item.rateText(rateSet(p, s)!.rate) + ` of ${rateSet(p, s)!.item.name}`
     : `${numberFormat(p.limit!)} ${copyWord(p, p.limit!)}` + (p.clock === undefined ? "" : ` at ${numberFormat(p.clock * 100)}%`);
 /** How much of a place makes the output that the person set. */
 export const outputRun = ({ output }: Place, s: Source) => (output && !output.most && rateOf(s, output.item) > 0 ? output.rate / rateOf(s, output.item) : undefined);
 /** What one copy makes of an item in a minute, or its power in MW. Below 0 is what it needs. */
 export const rateOf = ({ piece }: Source, item: Item): number => tradeIn(piece).get(item) ?? 0;
+
+/** What one of a set output is at the item that the person set: the output itself, or the input that they set in its place. */
+function perOutput({ output }: Place, s: Source): { item: Item; factor: number } {
+  const { item, input } = output!,
+    made = rateOf(s, item),
+    need = input ? -rateOf(s, input) : 0;
+  return input && need > 0 && made > 0 ? { item: input, factor: need / made } : { item, factor: 1 };
+}
+/** The rate that the person set: of an output, or of an input. Other rates of its output are the same number there with of. */
+export function rateSet(p: Place, s: Source, of = p.output?.rate): OutputRate | undefined {
+  if (!p.output) return;
+  const { item, factor } = perOutput(p, s);
+  // Without the small errors of the math, the number is the one that the person typed.
+  return { item, rate: factor === 1 ? of! : +(of! * factor).toPrecision(10) };
+}
+/** The output that a place has if the person sets the rate of one of its inputs. */
+export function outputFrom(s: Source, input: Item, rate: number): Place["output"] {
+  const main = mainItem(s),
+    item = main && rateOf(s, main) > 0 ? main : [...tradeIn(s.piece)].find(([, v]) => v > 0)?.[0];
+  return item && rateOf(s, input) < 0 ? { item, rate: (rate * rateOf(s, item)) / -rateOf(s, input), input } : undefined;
+}
+/** Keep the number that the person set after another recipe or fuel, if that has the item too. was is what the number was before. */
+export function keepRate(p: Place, s: Source, was: OutputRate | undefined) {
+  if (!p.output || !was) return;
+  const output = p.output.input ? outputFrom(s, was.item, was.rate) : rateOf(s, p.output.item) > 0 ? p.output : undefined;
+  if (output) p.output = output;
+  else delete p.output;
+}
 
 /** For the solver, power is an item as each other. */
 const pieceIn = ({ piece }: Source): Piece => (piece.production > 0 ? { ...piece, net: tradeIn(piece) } : piece);
@@ -1361,7 +1391,7 @@ function solved(
         why: rest
           ? `${numberFormat(rest)}${wait.item.unit} of ${wait.item.name} has nowhere to go.`
           : run > output(p) * 0.9995
-            ? `Its output is ${numberFormat(p.output!.rate)}${p.output!.item.unit}.`
+            ? `Its ${p.output!.input ? "input" : "output"} is ${numberFormat(rateSet(p, of(p.id))!.rate)}${rateSet(p, of(p.id))!.item.unit}.`
             : [...of(p.id).piece.net.values()].some((v) => v < 0)
               ? "Not enough comes in."
               : "Not all of it can go out.",
@@ -1405,7 +1435,7 @@ function solved(
             ? `${of(q.id).name} is on standby`
             : `${of(q.id).name} is limited to ${limitText(
                 plan.places.find((o) => o.id === q.id)!,
-                q.rate !== undefined,
+                q.rate === undefined ? undefined : of(q.id),
               )}`,
       ),
       ...gates.map((g) => `${outpostName(g)} ${g.out ? "sends out" : "takes in"} only ${numberFormat(g.rate)}${g.item.unit} of ${g.item.name}`),
@@ -1466,12 +1496,14 @@ function solved(
     // An end that is locked makes what it can, and less is no fault.
     if (p.output && !(p.lock && p.output.auto) && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.output.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
       const it = short.find((q) => q.id === p.id),
+        set = rateSet(p, of(p.id))!,
+        now = rateSet(p, of(p.id), s.reached[p.id] * p.output.rate)!,
         why = orShared(it ? reasons(it, p) : [], p.id),
         loop = why.length ? undefined : stoppedBy(p);
       problems.push({
         place: p.id,
         text:
-          `${name} makes only ${numberFormat(s.reached[p.id] * p.output.rate)} of ${p.output.item === Item.power ? `${numberFormat(p.output.rate)} MW` : `${numberFormat(p.output.rate)} ${p.output.item.name}/min`}` +
+          `${name} ${p.output.input ? "takes" : "makes"} only ${numberFormat(now.rate)} of ${set.item === Item.power ? `${numberFormat(set.rate)} MW` : `${numberFormat(set.rate)} ${set.item.name}/min`}` +
           (why.length ? `, because ${why.join(" and ")}.` : loop ? `, because ${loop.place === p ? "it" : of(loop.place.id).name} ${inLoop(loop)}` : "."),
         short: why.length > 0,
       });
@@ -1593,8 +1625,10 @@ function solved(
       }
       continue;
     }
-    if (s.runs[p.id] < low * 0.9995)
-      miss(p.id, "output", `Only ${numberFormat(s.runs[p.id] * rateOf(of(p.id), p.output!.item))}${p.output!.item.unit} is possible.`, of(p.id).name);
+    if (s.runs[p.id] < low * 0.9995) {
+      const now = rateSet(p, of(p.id), s.runs[p.id] * rateOf(of(p.id), p.output!.item))!;
+      miss(p.id, "output", `Only ${now.item.rateText(now.rate)} is possible.`, of(p.id).name);
+    }
     for (const q of left.slice(0, 1)) miss(p.id, "output", nowhere(q), of(p.id).name);
   }
   for (const g of gates) {

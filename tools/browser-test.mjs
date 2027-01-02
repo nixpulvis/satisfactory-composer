@@ -5092,6 +5092,58 @@ await Promise.all([
     await page.waitForFunction(() => document.querySelectorAll("#makes input")[1].value === "");
     check("sections: the last number counts", (await fields.nth(0).inputValue()) === "480" && (await fields.nth(1).getAttribute("placeholder")) !== "100");
   }),
+  visit("machine inputs", "", { width: 1600, height: 1000 }, async (page) => {
+    const INGOT = "#need-Desc_IronIngot",
+      output = async () => (await page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]))).places[0].output,
+      shown = (q) => page.getAttribute(q, "placeholder"),
+      value = (q) => page.inputValue(q),
+      card = async () => (await page.locator(".card").first().innerText()).replace(/\s+/g, " "),
+      set = async (q, v) => {
+        await page.fill(q, v);
+        await page.press(q, "Tab");
+        await placed(page);
+      };
+    await page.click("#add");
+    await page.fill(".chooser [type=search]", "iron plate");
+    await page
+      .locator(".choices button:visible", { hasText: /^Iron Plate/ })
+      .first()
+      .click();
+    await placed(page);
+    await openDetails(page);
+    check("machine inputs: an empty field shows what comes in", (await value(INGOT)) === "" && (await shown(INGOT)) === "30");
+    await set(INGOT, "100");
+    check("machine inputs: the output follows", (await value(INGOT)) === "100" && (await value("#goal")) === "" && (await shown("#goal")) === "66.7");
+    check(`machine inputs: so does the count: ${await sizeOf(page)}`, /^4 at/.test(await sizeOf(page)));
+    check(
+      "machine inputs: on the card, the input is the set number",
+      (await page.locator(".card .end.in .set").innerText()) === "100/min" && !(await page.locator(".card .end.out .set").count()),
+    );
+    await page.locator("#way [aria-current]").click();
+    check("machine inputs: Constraints has it with its name", /Iron Ingot\s+= 100\/min/.test(await page.locator("#constraints").innerText()));
+    await page.reload();
+    await placed(page);
+    await page.locator(".card .name").click({ button: "right" });
+    check("machine inputs: a reload keeps it", (await value(INGOT)) === "100" && (await output()).input === "Desc_IronIngot");
+    await set("#limit", "2");
+    check(
+      "machine inputs: a count that is too low says so at the input",
+      /Only 60\/min is possible/.test(await page.locator("#takes .error").innerText()) && /60 of 100\/min/.test(await card()),
+    );
+    await page.click("#undo");
+    await placed(page);
+    // Iron Rod takes the same ingots, and makes one rod of each.
+    await page.selectOption("#recipe", "machine:Recipe_IronRod");
+    await placed(page);
+    check(`machine inputs: another recipe keeps it: ${await shown("#goal")}`, (await value(INGOT)) === "100" && (await shown("#goal")) === "100");
+    await page.click("#undo");
+    await placed(page);
+    await set("#goal", "40");
+    check("machine inputs: the last number counts", (await value(INGOT)) === "" && (await shown(INGOT)) === "60" && !(await output()).input);
+    await set(INGOT, "30");
+    await set(INGOT, "");
+    check("machine inputs: empty again, nothing is set", (await output()).auto && (await shown("#goal")) === "20" && (await value("#goal")) === "");
+  }),
   visit("power", "", { width: 1600, height: 900 }, async (page) => {
     const saved = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"])),
       card = (name) => page.locator(".card", { hasText: name }),
@@ -5116,7 +5168,10 @@ await Promise.all([
     await page.press("#goal", "Tab");
     // The page changes the plan a moment after the field loses the focus.
     await page.waitForFunction(() => document.getElementById("limit").placeholder !== "1");
-    check(`power: as many as the output needs: ${await sizeOf(page)}`, (await sizeOf(page)) === "20 at 100%" && /300\/min/.test(await chosen()));
+    check(
+      `power: as many as the output needs: ${await sizeOf(page)}`,
+      (await sizeOf(page)) === "20 at 100%" && (await page.getAttribute("#need-Desc_Coal", "placeholder")) === "300",
+    );
     check("power: the output is in MW", /MW/.test(await text(page.locator("label:has(#goal)"))));
     await page.getByRole("button", { name: "Add automatically" }).click();
     await placed(page);
@@ -5287,7 +5342,7 @@ await Promise.all([
     await page.fill("#goal", "90");
     await page.press("#goal", "Tab");
     await placed(page);
-    check("machines: as many as the rate needs", (await sizeOf(page)) === "5 at 90%" && /Iron Ingot\s[^/]*\s135\/min/.test(await chosen()));
+    check("machines: as many as the rate needs", (await sizeOf(page)) === "5 at 90%" && (await page.getAttribute("#need-Desc_IronIngot", "placeholder")) === "135");
     // The list of an input has the order of Add: machines, alternate recipes, blueprints.
     await card("Constructor: Iron Plate").locator(".end.in .dot").click();
     // A container, a merger or a splitter can bring it too. In Add, a search for the ingot does not find that.
