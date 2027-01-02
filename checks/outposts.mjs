@@ -494,12 +494,12 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   p.places = p.places.filter((q) => q.id !== "sink");
   look("a storage inside", 45, 45, 90);
   goalOf().output.rate = 30;
-  look("a storage inside, and too little for the rate", 0, 30, 30);
+  look("a storage inside, and too little for the rate", 15, 15, 30);
   goalOf().output.rate = 90;
   p.places.push(sink, { ...plates, output: { item: Item.of("Desc_IronPlate"), rate: 20 } });
   connect(p, more, goalOf(), sink, INGOT);
   connect(p, more, goalOf(), plates, INGOT);
-  look("a storage inside, a sink and a machine outside", 60, 30, 90);
+  look("a storage inside, a sink and a machine outside", 45, 45, 90);
   Object.assign(p, before);
   const [twin] = paste(p, copyOf(p, [b.id]), undefined, newId);
   check(twin.rates.out.get(INGOT) === 45, "a copy loses its rates");
@@ -634,7 +634,7 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   look("two storages", 20, 45, 10);
   delete depot.asks;
   smelter.output = { item: INGOT, rate: 100 };
-  look("the rest of a set output", 20, 45, 35);
+  look("the rest of a set output, which two of them share", 20, 40, 40);
   delete smelter.output;
   smelter.limit = 0.5;
   const few = work(p, sources);

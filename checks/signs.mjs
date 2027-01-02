@@ -8,6 +8,7 @@ import { gatesIn, timesThrough } from "../src/gates.ts";
 import { machineSource } from "../src/machines.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { connect, giveWork, work } from "../src/plan.ts";
+import { outpostFrom, placeFrom } from "../src/saved.ts";
 import { signOf } from "../src/signs.ts";
 import { DEPOT, MERGER, SINK, SPLITTER, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { junctionSource } from "../src/junctions.ts";
@@ -92,12 +93,16 @@ for (const [what, m, on, standby] of [
   same(`${what}, with the smelter on standby`, both(b), standby);
   check(!a.unmet && !b.unmet, `${what}: ${a.unmet}${b.unmet}`);
 }
-// At least is less than what is needed.
-same("at least 60 where 90 is needed", both(mine(output(60, ">"), { limit: 3, output: { item: INGOT, rate: 90 } })), [90, 30]);
-same("at most 60 where 90 is needed", both(mine(output(60, "<"), { limit: 3, output: { item: INGOT, rate: 90 } })), [60, 0]);
-same("at least 25%, and the nodes go as fast as they must", mine({ limit: 1, clock: 0.25, ...signs({ clock: ">" }) }, { output: { item: INGOT, rate: 240 } }).at("m"), "1 at 200%");
+// At least is less than what is needed. The container gets as much as the smelters, and the nodes are whole.
+same("at least 60 where 90 is needed", both(mine(output(60, ">"), { limit: 3, output: { item: INGOT, rate: 90 } })), [90, 150]);
+same("at most 60 where 90 is needed", both(mine(output(60, "<"), { limit: 3, output: { item: INGOT, rate: 90 } })), [30, 30]);
+same(
+  "at least 25%, and the nodes go as fast as they must",
+  mine({ limit: 1, clock: 0.25, ...signs({ clock: ">" }) }, { output: { item: INGOT, rate: 240 } }, { full: true }).at("m"),
+  "1 at 200%",
+);
 // The end of a line without a number grows until a set number is in use, as it always did. Then nothing is left over.
-same("an end takes what the clock speed makes", both(mine({ limit: 1, clock: 1, ...signs({ clock: "=" }) }, {})), [120, 0]);
+same("an end and a container share what the clock speed makes", both(mine({ limit: 1, clock: 1, ...signs({ clock: "=" }) }, {})), [60, 60]);
 same("an end takes what the output is at least", both(mine(output(60, ">"), {})), [60, 60]);
 same("an end does not make a node faster", mine({ limit: 1, clock: 0.5, ...signs({ clock: ">" }) }, {}).at("m"), "1 at 50%");
 
@@ -111,17 +116,17 @@ same("at most 4 nodes before a container that fills", count(4, "<", 60, {}), "1 
 same("at least 4 nodes before a container that fills", count(4, ">", 60, {}), "4 at 100%");
 same("at least 1 node", count(1, ">", 240), "2 at 100%");
 same("at most 1 node", mine({ limit: 1, clock: 1, ...signs({ limit: "<" }) }, { output: { item: INGOT, rate: 240 } }).at("m"), "1 at 100%");
-same("as many nodes at exactly 50% as needed", mine({ clock: 0.5, ...signs({ clock: "=" }) }, { output: { item: INGOT, rate: 130 } }).at("m"), "3 at 50%");
+same("as many nodes at exactly 50% as needed", mine({ clock: 0.5, ...signs({ clock: "=" }) }, { output: { item: INGOT, rate: 130 } }, { full: true }).at("m"), "3 at 50%");
 
 // What a container does with what is left over.
 const FULL = { limit: 1, clock: 1, ...signs({ clock: "=" }) },
   asks = (rate, sign) => ({ asks: new ItemMap([[ORE, rate]]), ...signs({ [`asks ${ORE}`]: sign }) });
 for (const [sign, some, all] of [
-  ["<", 0, 15],
+  ["<", 15, 15],
   ["=", 15, 15],
   [">", 90, 90],
 ]) {
-  same(`a container with ${sign} 15, and nothing left over`, both(mine({ limit: 1 }, undefined, asks(15, sign))), [30, some]);
+  same(`a container with ${sign} 15 beside a smelter`, both(mine({ limit: 1 }, undefined, asks(15, sign))), [30, some]);
   const f = mine(FULL, undefined, asks(15, sign));
   same(`a container with ${sign} 15, and 90 left over`, both(f), [30, all]);
   same(`a container with ${sign} 15 says what has no place`, f.waits, sign === ">" ? "" : `m 37.5%: 75/min of Copper Ore has nowhere to go.`);
@@ -161,7 +166,7 @@ for (const [sign, m, wanted] of [
 {
   const sink = (sign, m) => run({ m: [SMELTER, m], k: [SINK, { points: 60, ...signs({ points: sign }) }], w: [WIRES, { limit: 1 }] }, [`m k ${INGOT}`, `m w ${INGOT}`]).to("k"),
     all = { limit: 2, clock: 1, ...signs({ clock: "=" }) };
-  same("60 points from ingots of 6", ["<", "=", ">"].map((s) => sink(s, {})), [0, 10, 10]); // prettier-ignore
+  same("60 points from ingots of 6", ["<", "=", ">"].map((s) => sink(s, {})), [10, 10, 15]); // prettier-ignore
   same("60 points, and more is left over", ["<", "=", ">"].map((s) => sink(s, all)), [10, 10, 45]); // prettier-ignore
   const PLATING = Item.of("Desc_SpaceElevatorPart_1"),
     key = elevatorKey(1),
@@ -190,7 +195,7 @@ for (const [sign, m, wanted] of [
   };
   same("at most 50 goes out", [go("<", 1), go("<", 4)], [[15, 0], [50, 0]]); // prettier-ignore
   same("exactly 50 goes out", [go("=", 1), go("=", 4)], [[15, 35], [50, 0]]); // prettier-ignore
-  same("at least 50 goes out", [go(">", 1), go(">", 4)], [[15, 45], [60, 0]]); // prettier-ignore
+  same("at least 50 goes out", [go(">", 1), go(">", 4)], [[15, 45], [60, 60]]); // prettier-ignore
   const all = (sign) => run({ m: [MINE], c: [STORAGE, { in: "o" }] }, [`m c ${ORE}`], site("in", ORE, 50, sign)).to("c");
   same("what comes in where only a container is", [undefined, "<", "=", ">"].map(all), [50, 50, 50, 120]); // prettier-ignore
 }
@@ -378,8 +383,11 @@ if (process.env.SHOW) for (const [f, [first]] of wrong) console.log(f, JSON.stri
 check(!bad, `${bad} of ${COUNT} random factories: ${[...wrong].map(([f, l]) => `${f} (${l.length})`).join(", ")}`);
 finish("Each number is the most, the least or exactly what the person wants");
 if (process.env.CASE) {
-  const made = JSON.parse(process.env.CASE),
-    { plan, r } = run(...made);
+  const [places, links, more] = JSON.parse(process.env.CASE),
+    { plan, r } = run(Object.fromEntries(Object.entries(places).map(([id, [source, q]]) => [id, [source, placeFrom(q)]])), links, {
+      ...more,
+      ...(more.outposts && { outposts: more.outposts.map(outpostFrom) }),
+    });
   if (process.env.LOCK) {
     for (const p of lockable(plan, sources, r, plan.places)) lock(plan, sources, r, p);
     giveWork(plan, sources);

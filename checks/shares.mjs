@@ -93,7 +93,7 @@ const near = (a, b) => Math.abs(a - b) < 0.01 + 1e-4 * Math.abs(b),
   same("with room for 5/min, the rods get 15/min", gets(line(atMost(1), false, { asks: new ItemMap([[ROD, 5]]) })), [25, 15]);
   same("nothing takes the rods", gets(line(atMost(1), true, { full: true })), [40, 0]);
   same("and on standby it holds nothing back", gets(line(atMost(1), true)), [20, 20]);
-  same("the screws make 80/min", [line(atMost(10)).to("k")], [13.333 + 80]);
+  same("half of the rods become 40/min of screws", [line(atMost(10)).to("k")], [13.333 + 40]);
   // A number of its own comes first, and the other end gets what is left.
   const first = run({ m: [MINE], a: [SMELTER, { limit: 2, clock: 2 / 3 }], c: [PLATES, { output: { item: Item.of("Desc_IronPlate"), rate: 20 } }], r: [RODS], k: [STORAGE] }, [
     "m a",
