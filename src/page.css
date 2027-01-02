@@ -1992,6 +1992,18 @@ kbd {
   .chooser.tabbed {
     container-type: size;
   }
+  /* Open details get the space of the two bars. The top one keeps its width, so that its tabs stay where the person slid them. */
+  .stage:has(> .details:not([hidden])) {
+    > .head {
+      visibility: hidden;
+      height: 0;
+      border: 0;
+      overflow: hidden;
+    }
+    > .bar {
+      display: none;
+    }
+  }
 }
 /* A narrow phone */
 @container (max-width: 345px) {

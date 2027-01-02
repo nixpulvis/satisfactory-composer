@@ -2080,8 +2080,12 @@ await Promise.all([
     await openDetails();
     const usual = await tall(),
       clock = await page.locator("#clock").boundingBox(),
-      bar = await page.locator(".bar").boundingBox();
-    check(`taller details: Count and Clock show at the usual size: ${clock.y + clock.height} ${bar.y}`, clock.y + clock.height <= bar.y);
+      bars = async () => [await page.locator(".head").isVisible(), await page.locator(".bar").isVisible()].join();
+    check(`taller details: Count and Clock show at the usual size: ${clock.y + clock.height}`, clock.y + clock.height <= 579);
+    check("taller details: the details take the space of the bars", (await bars()) === "false,false" && Math.abs((await views()) + 14 + usual - 579) < 2);
+    await page.locator("#close").tap();
+    check("taller details: the bars come back", (await bars()) === "true,true");
+    await openDetails();
     const pulled = await pull(60);
     check(`taller details: the handle follows the finger: ${usual} ${pulled}`, Math.abs(pulled - usual - 60) < 3 && (await fits(page)));
     await page.reload();

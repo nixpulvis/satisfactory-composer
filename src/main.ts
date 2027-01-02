@@ -3195,7 +3195,7 @@ $("views").onclick = (e) => {
 // On a phone, the handle above the details makes them taller, and the views smaller. How tall they are is a setting of the app.
 {
   const TALL = KEY + " details",
-    USUAL = 0.45,
+    USUAL = 0.6,
     LEAST = 96,
     grip = $("grip"),
     box = $("details"),
