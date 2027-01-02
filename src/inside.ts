@@ -89,6 +89,7 @@ function look({ factory }: Source): Inside {
       unmet: [],
       asBuilt: [],
       more: {},
+      fullBelts: [],
       full: {},
       most: {},
       grown: {},

@@ -5108,6 +5108,58 @@ await Promise.all([
     await drawn(page, 50);
     check("even parts: one step back", (await saved()).places.length === 6 && /20\/min/.test(await box.innerText()));
   }),
+  // A container takes in what its belt carries. What the screws then don't take goes to the other container.
+  visit("full belt", "", { width: 1600, height: 900 }, async (page) => {
+    const { saved, card } = toolsOf(page),
+      place = (id, source, x, z, more) => ({ id, source, at: [x, 0, z], turns: 0, ...more }),
+      link = (from, to, item) => ({ id: from + to, from, fromPort: "", to, toPort: "", item: `Desc_${item}` }),
+      places = [
+        place("mine", "mine:Desc_OreIron normal MinerMk1", 0, 0, { limit: 3 }),
+        place("ingots", "machine:Recipe_IngotIron", 40, 0),
+        place("plates", "machine:Recipe_IronPlate", 80, 0),
+        place("rods", "machine:Recipe_IronRod", 80, 80),
+        place("screws", "machine:Recipe_Screw", 120, 120),
+        place("box1", "storage", 160, 0),
+        place("box2", "storage", 160, 60),
+        place("box3", "storage", 160, 120),
+      ],
+      links = [
+        link("mine", "ingots", "OreIron"),
+        link("ingots", "plates", "IronIngot"),
+        link("ingots", "rods", "IronIngot"),
+        link("rods", "screws", "IronRod"),
+        link("plates", "box1", "IronPlate"),
+        link("rods", "box2", "IronRod"),
+        link("screws", "box3", "IronScrew"),
+      ];
+    await page
+      .locator("input[type=file]")
+      .first()
+      .setInputFiles({ name: "belt.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ composer: 1, belt: 2, places, links })) });
+    await page.locator(".card").nth(7).waitFor({ state: "attached" });
+    await drawn(page, 50);
+    const boxes = card("Storage Container"),
+      rates = async () => (await boxes.allInnerTexts()).map((t) => t.trim().split("\n").at(-1)).sort().join(); // prettier-ignore
+    check("full belt: each container gets what its belt carries", (await rates()) === "120/min,60/min,60/min");
+    check("full belt: nothing is wrong", !(await page.locator(".card .wrong, .card .alert").count()));
+    await card("Constructor: Screw").locator(".name").click({ button: "right" });
+    await page.locator("#clock").fill("110");
+    await page.locator("#clock").press("Enter");
+    await page.locator("#unused").waitFor();
+    const why = await page.locator("#unused").innerText();
+    check(`full belt: the machines before it say why they make less: ${why}`, /because the belt into the Storage Container is full/.test(why));
+    await page.click("#undo");
+    await boxes.filter({ hasText: "Screw" }).locator(".name").click({ button: "right" });
+    const note = page.locator("#full-belt");
+    check("full belt: the details say so", /The belt is full\. Mk\.2 carries only 120\/min\./.test(await note.innerText()));
+    await note.locator("button").click();
+    await drawn(page, 50);
+    check("full belt: one press puts a container beside it", (await saved()).places.length === 9 && (await rates()) === "45/min,60/min,90/min,90/min");
+    check("full belt: no belt is full then", !(await note.count()) && !(await page.locator(".card .wrong, .card .alert").count()));
+    await page.click("#undo");
+    await drawn(page, 50);
+    check("full belt: one step back", (await saved()).places.length === 8);
+  }),
   visit("full storage", "", { width: 1600, height: 900 }, async (page) => {
     const { saved, card } = toolsOf(page),
       place = (id, source, x, z, more) => ({ id, source, at: [x, 0, z], turns: 0, ...more }),
