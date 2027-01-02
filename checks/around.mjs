@@ -16,9 +16,6 @@ const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, {
 /** The numbers of this check are for a Miner Mk.2. */
 const mine = (item) => mineKey(item, "normal", "MinerMk2");
 for (const i of RAW) all.set(mine(i), mineSource(mine(i)));
-// A Miner Mk.1 needs more nodes, thus the outposts have other sizes.
-const SLOW = "MinerMk1";
-for (const i of RAW) all.set(mineKey(i, "normal", SLOW), mineSource(mineKey(i, "normal", SLOW)));
 let lines = 0,
   belts = 0,
   slowest = 0;
@@ -121,6 +118,9 @@ for (const [kind, groups] of Object.entries({ motor, nested }))
         lay(f, `${kind} with ${rate}/min, ${middle.name} in the middle`);
       });
     }
+// A Miner Mk.1 needs more nodes, thus the outposts have other sizes.
+const SLOW = "MinerMk1";
+for (const i of RAW) all.set(mineKey(i, "normal", SLOW), mineSource(mineKey(i, "normal", SLOW)));
 // The tightest step: the edge of an outpost leaves room for a deck to what is next to it.
 for (const [kind, groups] of Object.entries({ motor, nested }))
   for (const [miner, rates] of Object.entries({ [SLOW]: [20, 30, 40, 70], MinerMk2: [15, 30, 80] }))
