@@ -98,6 +98,7 @@ import {
 import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
 import { tradeIn } from "./power";
+import { addCosts, costsOfFactory, costsOfLine, costsOfTube, costsOfType, noCosts, type Costs } from "./cost";
 import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, groupsOf, offersFor, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, machineOf, machineOrder, machineShape, machineSource, purposeOf, recipeName, shortName, usualMachine } from "./machines";
 import {
@@ -1780,8 +1781,9 @@ const lineKey = (pipe: boolean, mark: number) => `${pipe ? "Pipe" : "Belt"} Mk.$
 const shapes = new Map<string, THREE.Object3D>(),
   /** The belts in each shape, for the items on them. */
   belts = new Map<string, Vec3[][]>(),
-  /** The parts of a shape. */
-  partsOf = new Map<string, Parts>();
+  /** The parts of a shape, and what they cost. */
+  partsOf = new Map<string, Parts>(),
+  costs = new Map<string, Costs>();
 /** The models of a blueprint, with each set of marks, are made again when its file changes. */
 const forgetShapes = (source: string) => [...shapes.keys()].filter((k) => k === source || k.startsWith(source + " ")).forEach((k) => shapes.delete(k));
 /** The model of a blueprint, for all copies with the same belts. */
@@ -1814,6 +1816,7 @@ function shapeAs(key: string, make: () => Factory) {
       else if (kindOf(b.type).shape.is !== "wire") addBuilding(own, b.type);
     }
     partsOf.set(key, own);
+    costs.set(key, costsOfFactory(factory));
     // The items of all copies are one part, thus they are not in the shape of one.
     m.items.forEach((i) => i.o.removeFromParent());
     belts.set(
@@ -1823,7 +1826,7 @@ function shapeAs(key: string, make: () => Factory) {
     g = m.root;
     shapes.set(key, g);
   }
-  return { g, belts: belts.get(key)!, parts: partsOf.get(key)! };
+  return { g, belts: belts.get(key)!, parts: partsOf.get(key)!, cost: costs.get(key)! };
 }
 /** The model of each copy of a place. Its belts are as fast as its place in the row needs. */
 function shapesOf(p: Place, s: Source) {
@@ -1890,12 +1893,23 @@ interface PartList {
   all: Parts;
   inside: Parts;
   added: Parts;
+  cost: Record<"all" | "inside" | "added", Costs>;
 }
 /** The parts of some places, and of the connections and the resource lines between them. */
 function partsFor(places: Place[], own: Strand[] = []): PartList {
   const inside: Parts = new Map(),
     added: Parts = new Map(),
-    split = (pipe: boolean, type: string, n = 1) => addBuilding(added, pipe ? "PipelineJunction_Cross" : type, n);
+    cost = { all: noCosts(), inside: noCosts(), added: noCosts() },
+    /** What a person builds beside the blueprints. */
+    build = (type: string, n = 1) => {
+      addBuilding(added, type, n);
+      addCosts(cost.added, costsOfType(type), n);
+    },
+    lay = (pipe: boolean, mark: number, path: Vec3[]) => {
+      addPart(added, lineKey(pipe, mark), pathLength(path));
+      addCosts(cost.added, costsOfLine(pipe, mark, path));
+    },
+    split = (pipe: boolean, type: string, n = 1) => build(pipe ? "PipelineJunction_Cross" : type, n);
   for (const { p, s } of bodies(places)) {
     const { copies } = result.copies[p.id];
     if (!copies) continue;
@@ -1905,35 +1919,42 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
       { w, l } = sizeOf(s),
       tiles = (m: number) => Math.ceil(m / 8 - 1e-6);
     // A single machine is in no blueprint.
-    for (let i = 0; i < copies; i++) for (const [key, n] of shapeAt(i).parts) addPart(isSingle(p) ? added : inside, key, n);
-    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) addPart(added, lineKey(port.pipe, markOn((rate(port) / copies) * behind, port.pipe)), pathLength(path));
+    for (let i = 0; i < copies; i++) {
+      const shape = shapeAt(i);
+      for (const [key, n] of shape.parts) addPart(isSingle(p) ? added : inside, key, n);
+      addCosts(isSingle(p) ? cost.added : cost.inside, shape.cost);
+    }
+    for (const { port, path, copies: behind } of stack.joins(lanesIn(s))) lay(port.pipe, markOn((rate(port) / copies) * behind, port.pipe), path);
     for (const { port, parts, joints, holes } of stack.feeds) {
-      for (const { path, share } of parts) addPart(added, lineKey(port.pipe, markOn(rate(port) * share, port.pipe)), pathLength(path));
+      for (const { path, share } of parts) lay(port.pipe, markOn(rate(port) * share, port.pipe), path);
       if (joints.length) split(port.pipe, port.out ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter", joints.length);
-      if (holes.length) addBuilding(added, "FoundationPassthrough_Pipe", holes.length);
+      if (holes.length) build("FoundationPassthrough_Pipe", holes.length);
     }
     // The floor of a blueprint without one, and the part in front of its rows, where the lines between the rows are.
     const front = new Set(stack.feeds.filter((f) => f.line).map((f) => f.port.at[2] > (s.piece.space.min[2] + s.piece.space.max[2]) / 2)).size,
       floor = tiles(w * stack.columns) * (front + (s.piece.floorBelow ? tiles(l * stack.rows) : 0)) * stack.floors;
-    if (floor) addBuilding(added, "Foundation_8x1_01", floor);
+    if (floor) build("Foundation_8x1_01", floor);
   }
   const ids = new Set(own.map((l) => l.id)),
     ours = (links: string[]) => links.some((id) => ids.has(id));
-  for (const { path, pipe, rate } of linesBetween(own)) addPart(added, lineKey(pipe, markOn(rate, pipe)), pathLength(path));
+  for (const { path, pipe, rate } of linesBetween(own)) lay(pipe, markOn(rate, pipe), path);
   /** If a Smart Splitter is there, in place of a splitter. */
   const sorted = (at: Vec3) => sorters.some((q) => sameSpot(q.at, at));
   for (const q of splits) if (ours(q.links) && !sorted(q.at)) split(q.item.isFluid, q.merges ? "ConveyorAttachmentMerger" : "ConveyorAttachmentSplitter");
   for (const q of joins) if (ours([...q.first, ...q.rest])) split(q.pipe, "ConveyorAttachmentMergerPriority");
-  for (const q of sorters) if (ours(q.branches.flatMap((b) => b.links))) addBuilding(added, SORTER_TYPE[q.type]);
+  for (const q of sorters) if (ours(q.branches.flatMap((b) => b.links))) build(SORTER_TYPE[q.type]);
   for (const s of resourceLines) {
     if (!ours(s.links)) continue;
-    addBuilding(added, "Foundation_8x1_01", foundationsOf(s));
+    build("Foundation_8x1_01", foundationsOf(s));
     addPart(added, "Hypertube", s.length);
-    addBuilding(added, "PowerPoleMk1", pointsAlong(s.path, POLE).length);
+    addCosts(cost.added, costsOfTube(s.length));
+    build("PowerPoleMk1", pointsAlong(s.path, POLE).length);
   }
   const all = new Map(inside);
   for (const [key, n] of added) addPart(all, key, n);
-  return { all, inside, added };
+  addCosts(cost.all, cost.inside);
+  addCosts(cost.all, cost.added);
+  return { all, inside, added, cost };
 }
 /** A part of a belt or a pipe between the places. */
 interface Stretch {
@@ -1989,15 +2010,25 @@ function partRows(id: string, parts: Parts, hidden = false): Node {
       : el("p", { className: "soft" }, "None."),
   );
 }
-/** Which buildings the list has. The choice stays for the next blueprint too. */
+/** The items that some buildings cost, with the most of one first. */
+function costRows({ items, unknown }: Costs): Node[] {
+  const rows = [...items].filter(([, n]) => n > 0.5).sort(([a, n], [b, m]) => m - n || a.name.localeCompare(b.name));
+  if (!rows.length && !unknown.size) return [];
+  return [
+    el("h3", {}, "Cost"),
+    el("div", { id: "cost", className: "lines" }, ul(rows.map(([item, n]) => [item.name, numberFormat(Math.round(n))]))),
+    ...(unknown.size ? [el("p", { className: "soft", id: "no-cost" }, `Without ${[...unknown].sort().join(", ")}, because the page does not know that cost.`)] : []),
+  ];
+}
+/** Which buildings the list has, and the cost. The choice stays for the next blueprint too. */
 const GROUPS = ["All", "Blueprints", "Other"] as const;
 let group: (typeof GROUPS)[number] = "All";
 /** All buildings, those in the blueprints, and the others. Without a blueprint, a person builds all of them by hand. */
 function partLists(places: Place[], own?: Strand[]): Node[] {
-  const { all, inside, added } = partsFor(places, own);
+  const { all, inside, added, cost } = partsFor(places, own);
   if (!all.size) return [];
   const title = el("h3", {}, "Buildings");
-  if (!places.some((p) => !isSingle(p) && result.copies[p.id].copies)) return [title, partRows("all-buildings", all)];
+  if (!places.some((p) => !isSingle(p) && result.copies[p.id].copies)) return [title, partRows("all-buildings", all), ...costRows(cost.all)];
   return [
     title,
     el(
@@ -2008,6 +2039,7 @@ function partLists(places: Place[], own?: Strand[]): Node[] {
     partRows("all-buildings", all, group !== "All"),
     partRows("in-blueprints", inside, group !== "Blueprints"),
     partRows("other-buildings", added, group !== "Other"),
+    ...costRows(cost[group === "Blueprints" ? "inside" : group === "Other" ? "added" : "all"]),
   ];
 }
 const GROUND = new THREE.LineBasicMaterial({ color: 0x3a3c45 }),

@@ -21,6 +21,20 @@ export const launch = () =>
   chromium.launch({ args: process.platform === "darwin" ? ["--use-angle=metal"] : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 
 /**
+ * Chromium does not zoom on a double tap as Safari does, so this makes an error for each child of the body without an onclick. It runs in the page.
+ */
+const noZoom = () =>
+  addEventListener("DOMContentLoaded", () => {
+    const look = () => {
+      for (const e of document.body.children)
+        if (!e.onclick && e.tagName !== "SCRIPT" && getComputedStyle(e).pointerEvents !== "none")
+          throw new Error(`A double tap on <${e.tagName.toLowerCase()} class="${e.getAttribute("class") ?? ""}"> zooms the page on an iPhone. Give it an onclick, see page.css.`);
+    };
+    new MutationObserver(look).observe(document.body, { childList: true });
+    look();
+  });
+
+/**
  * files: a function from an address to the path of a file, or nothing. All other requests fail, and their addresses go in the list `blocked`.
  * late: how many milliseconds each script after the first one waits, as on a slow computer. Then this does not wait for the page to be ready.
  * timeout: how many milliseconds the page and each step on it can take, from the first load on.
@@ -32,6 +46,7 @@ export async function open(browser, files, { address = "http://site.test/", widt
     errors = [],
     blocked = [];
   let scripts = 0;
+  await page.addInitScript(noZoom);
   if (before) await page.addInitScript(before);
   // A test can open more windows of the same browser.
   ctx.on("weberror", (e) => errors.push(String(e.error()?.stack || e.error())));
