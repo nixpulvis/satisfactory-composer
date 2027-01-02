@@ -13,7 +13,9 @@ import { DECK } from "../src/ways.ts";
 import { check, finish, looks } from "./looks.mjs";
 
 const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]));
-for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
+/** The numbers of this check are for a Miner Mk.2. */
+const mine = (item) => mineKey(item, "normal", "MinerMk2");
+for (const i of RAW) all.set(mine(i), mineSource(mine(i)));
 let lines = 0,
   belts = 0,
   slowest = 0;
@@ -23,7 +25,7 @@ function factory(item, rate, groups) {
   const end = { id: "end", source: makersOf(item, all.values())[0].key, at: [0, 0, 0], turns: 0, output: { item, rate } },
     plan = { places: [end], links: [], outposts: [] },
     made = new Map();
-  fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mineKey(i)) : makersOf(i, all.values())[0]));
+  fill(plan, all, end, (i) => (RAW.includes(i) ? all.get(mine(i)) : makersOf(i, all.values())[0]));
   giveWork(plan, all);
   for (const [name, items] of Object.entries(groups)) {
     const o = addOutpost(plan, made.get(name.split("/").slice(0, -1).join("/"))?.id);

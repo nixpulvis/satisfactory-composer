@@ -262,7 +262,7 @@ const signsPlan = {
   composer: 1,
   drawn: true,
   places: [
-    { id: "mine", source: mineKey(Item.of("Desc_OreCopper")), at: [0, 0, 0], turns: 0, node: [0, 0], limit: 1, clock: 1 },
+    { id: "mine", source: mineKey(Item.of("Desc_OreCopper"), "normal", "MinerMk2"), at: [0, 0, 0], turns: 0, node: [0, 0], limit: 1, clock: 1 },
     { id: "smelter", source: "machine:Recipe_IngotCopper", at: [60, 0, 0], turns: 0, node: [330, 0], limit: 1 },
     { id: "container", source: STORAGE, at: [60, 0, 60], turns: 0, node: [330, 230] },
   ],
@@ -308,11 +308,11 @@ const everyPlan = (() => {
       { id: "later", name: "Later", node: [990, 920], standby: true },
     ],
     places: [
-      place("copper", mineKey(COPPER_ORE), 0, 0),
+      place("copper", mineKey(COPPER_ORE, "normal", "MinerMk2"), 0, 0),
       place("ingots", "machine:Recipe_IngotCopper", 1, 0, { in: "works" }),
       place("box", STORAGE, 2, 0, { fills: { [COPPER]: 15 }, asks: { [COPPER]: 45 } }),
       place("sink", SINK, 3, 0, { points: 180 }),
-      place("iron", mineKey(IRON_ORE), 0, 2),
+      place("iron", mineKey(IRON_ORE, "normal", "MinerMk2"), 0, 2),
       place("smelter", "machine:Recipe_IngotIron", 1, 2, { goal: { item: IRON, rate: 120 }, limit: 4, clock: 2.5 }),
       place("plates", "machine:Recipe_IronPlate", 2, 2, { clock: 1, signs: { clock: "=" } }),
       place("rods", "machine:Recipe_IronRod", 2, 3, { limit: 2, signs: { limit: "<" } }),
@@ -342,7 +342,7 @@ const builtPlan = {
   composer: 1,
   drawn: true,
   places: [
-    { id: "mine", source: mineKey(Item.of("Desc_OreIron")), x: 0, y: 0, z: 0, turn: 0, node: [0, 0], clock: 1 },
+    { id: "mine", source: mineKey(Item.of("Desc_OreIron"), "normal", "MinerMk2"), x: 0, y: 0, z: 0, turn: 0, node: [0, 0], clock: 1 },
     { id: "smelter", source: "machine:Recipe_IngotIron", x: 60, y: 0, z: 0, turn: 0, node: [330, 0] },
     { id: "plates", source: "machine:Recipe_IronPlate", x: 120, y: 0, z: 0, turn: 0, node: [0, 0], in: "one", goal: { item: "Desc_IronPlate", rate: 50 } },
     { id: "store", source: STORAGE, x: 120, y: 0, z: 60, turn: 0, node: [0, 0], in: "two" },
@@ -361,7 +361,7 @@ const fullPlan = {
   composer: 1,
   drawn: true,
   places: [
-    { id: "mine", source: mineKey(Item.of("Desc_OreIron")), x: 0, y: 0, z: 0, turn: 0, node: [0, 0] },
+    { id: "mine", source: mineKey(Item.of("Desc_OreIron"), "normal", "MinerMk2"), x: 0, y: 0, z: 0, turn: 0, node: [0, 0] },
     { id: "smelter", source: "machine:Recipe_IngotIron", x: 60, y: 0, z: 0, turn: 0, node: [330, 0], goal: { item: "Desc_IronIngot", rate: 30 } },
     { id: "store", source: STORAGE, x: 60, y: 0, z: 60, turn: 0, node: [330, 230] },
     { id: "depot", source: DEPOT, x: 0, y: 0, z: 120, turn: 0, node: [0, 460] },
@@ -426,7 +426,7 @@ await Promise.all([
     for (let i = 0; i < 50 && (await far()) >= d; i++) await page.waitForTimeout(100);
     check("app: the wheel zooms", (await far()) < d);
     await page.locator("[data-a=reset]").dispatchEvent("click");
-    check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /^Plan 1\s+401\.7 MW$/.test(await text("#way")));
+    check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /^Plan 1\s+382\.7 MW$/.test(await text("#way")));
     const sum = await total();
     // The details take a part of the page, and the views get the rest.
     await press("Motor Assembler");
@@ -1190,9 +1190,9 @@ await Promise.all([
     check("mines: the example has three", (await page.locator(".name", { hasText: / Mine$/ }).count()) === 3 && !(await sums()).match(/^Inputs$/m));
     check("resource lines: join the mines", (await lines()) === 4 && /Resource lines[^]*Coal Mine to Steel Ingot Foundry\s+\d+ m/.test(await total()));
     await card("Iron Ore Mine").locator(".name").click({ button: "right" });
-    check("mines: count their nodes", (await sizeOf(page)) === "3 at 87.5%");
+    check("mines: count their nodes", (await sizeOf(page)) === "6 at 87.5%");
     await page.selectOption("#node", "pure");
-    check("mines: a pure node makes the double", (await sizeOf(page)) === "2 at 65.6%" && (await lines()) === 4);
+    check("mines: a pure node makes the double", (await sizeOf(page)) === "3 at 87.5%" && (await lines()) === 4);
     await page.locator('.hit[data-wire$="Desc_Coal"]').dispatchEvent("pointerdown", { button: 0 });
     await more();
     check("resource lines: say what to build", /Foundations\s+\d+/.test(await text("#chosen")));
@@ -1204,7 +1204,7 @@ await Promise.all([
     await shut();
     await page.click("#way [aria-current]");
     await page.click("#add-mines");
-    check("mines: a button adds them for the raw items", (await saved()).places[1].source === "mine:Desc_OreIron normal MinerMk2" && (await saved()).links.length === 1);
+    check("mines: a button adds them for the raw items", (await saved()).places[1].source === "mine:Desc_OreIron normal MinerMk1" && (await saved()).links.length === 1);
   }),
   visit("wells", "", { width: 1600, height: 900 }, async (page) => {
     // A resource well has a number of sub-nodes, and oil can come from one too.
@@ -1720,7 +1720,7 @@ await Promise.all([
       (await page.locator(".to-build .steps").count()) === (await page.locator(".to-build li").count()) && /0 of 1/.test(await page.locator(".to-build").first().innerText()),
     );
     const whole = await list("#other-buildings");
-    check(`details: the factory has all that is added: ${JSON.stringify(whole)}`, whole["Miner Mk.2"] && whole.Hypertube && (await page.locator("#to-change li").count()) > 0);
+    check(`details: the factory has all that is added: ${JSON.stringify(whole)}`, whole["Miner Mk.1"] && whole.Hypertube && (await page.locator("#to-change li").count()) > 0);
     const slotted = await list("#in-machines");
     check(`details: the factory counts its Power Shards: ${JSON.stringify(slotted)}`, slotted["Power Shards"] === "6" && !slotted.Somersloops);
     // Single machines are in no blueprint, thus there is one list.
@@ -3502,7 +3502,8 @@ await Promise.all([
         },
         // An odd number of pixels has its middle between two of them.
         good = (m) => m.graph < 1 && !m.zoom && m.model < 0.02,
-        same = (m) => m.graph < 0.01 && !m.zoom && m.model < 0.001 && !m.size,
+        // The camera comes back with a rounding error, which shows at some edges of the model.
+        same = (m) => m.graph < 0.01 && !m.zoom && m.model < 0.002 && !m.size,
         inSight = async (q) => {
           const [g, c] = [await page.locator("#graph").boundingBox(), await page.locator(q).boundingBox()];
           return c.x >= g.x && c.x + c.width <= g.x + g.width && c.y >= g.y && c.y + c.height <= g.y + g.height;
@@ -4004,14 +4005,14 @@ await Promise.all([
     await card("Iron Ore Mine").locator(".end.out .dot").click();
     await (await rowsWith(page, /^Conveyor Merger/)).click();
     await placed(page);
-    check("junctions: a merger shows what comes in", /Iron Ore\s+120\/min\s+Any item\s+Iron Ore\s+120\/min/.test(await merger.innerText()));
+    check("junctions: a merger shows what comes in", /Iron Ore\s+60\/min\s+Any item\s+Iron Ore\s+60\/min/.test(await merger.innerText()));
     // Another miner, with another setting, on the same belt.
     await merger.locator(".end.in .dot").first().click();
     await (await rowsWith(page, /^Iron Ore Mine/)).click();
     await page.fill("#limit", "2");
     await page.press("#limit", "Tab");
     await placed(page);
-    check("junctions: it adds the two", /360\/min/.test(await merger.innerText()));
+    check("junctions: it adds the two", /180\/min/.test(await merger.innerText()));
     // Their belts have openings of their own.
     const { links } = await saved();
     check("junctions: each belt has its opening", links.length === 2 && links[0].toPort !== links[1].toPort);
@@ -4023,7 +4024,7 @@ await Promise.all([
     await (await rowsWith(page, /^Conveyor Splitter/)).click();
     await placed(page);
     const splitter = page.locator(".card", { hasText: "Conveyor Splitter" });
-    check("junctions: a splitter goes on", /360\/min/.test(await splitter.innerText()));
+    check("junctions: a splitter goes on", /180\/min/.test(await splitter.innerText()));
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 4);
     check("junctions: a reload keeps them", (await saved()).places.filter((p) => ["merger", "splitter"].includes(p.source)).length === 2);
@@ -4268,7 +4269,7 @@ await Promise.all([
     check("empty: its line goes away with it", (await saved()).belts.length === 1);
     check(
       "empty: the output is for any item again",
-      /Any item\s+Right$/.test((await smart.innerText()).split("240/min")[0].trim()) && !(await saved()).places.find((p) => p.source === "smart splitter").rules.right,
+      /Any item\s+Right$/.test((await smart.innerText()).split("120/min")[0].trim()) && !(await saved()).places.find((p) => p.source === "smart splitter").rules.right,
     );
     // A pull from one empty card to another one connects them, and a right click on the line takes that away.
     await page.reload();
@@ -5178,7 +5179,7 @@ await Promise.all([
     check(`machines: a row has the rates and the power: ${await row(/^Iron Plate/)}`, (await row(/^Iron Plate/)) === "Iron Plate 4 MW 30/min Iron Ingot → 20/min Iron Plate");
     check(
       `machines: a miner says what it stands for: ${await row(/^Iron Ore Mine/)}`,
-      (await row(/^Iron Ore Mine/)) === "Iron Ore Mine 15 MW Miner Mk.2, normal node → 120/min Iron Ore",
+      (await row(/^Iron Ore Mine/)) === "Iron Ore Mine 5 MW Miner Mk.1, normal node → 60/min Iron Ore",
     );
     check("machines: each mine is there once", (await choice(/^Iron Ore Mine/).count()) === 1);
     check("machines: alternate recipes are not between the others", !(await choice(/Alternate|^Stitched Iron Plate/).count()));

@@ -17,7 +17,7 @@ import { check, finish } from "./looks.mjs";
 const ORE = Item.of("Desc_OreCopper"),
   INGOT = Item.of("Desc_CopperIngot"),
   WIRE = Item.of("Desc_Wire"),
-  MINE = mineKey(ORE),
+  MINE = mineKey(ORE, "normal", "MinerMk2"),
   SMELTER = "machine:Recipe_IngotCopper",
   WIRES = "machine:Recipe_Wire",
   sources = new Map([
