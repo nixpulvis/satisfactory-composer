@@ -4349,7 +4349,7 @@ function itemEnds(p: Place, i: Item, out: boolean) {
       !outer &&
       i.sinkPoints &&
       (links.length || i !== mainItem(sourceOf(p))) &&
-      button(`Sink the ${links.length ? `other ${numberFormat(left)}${i.unit}` : "rest"}`, () => sinkRest(p, i, left), { className: "quiet" });
+      button(`Sink the rest${links.length ? ` (${numberFormat(left)}${i.unit})` : ""}`, () => sinkRest(p, i, left), { className: "quiet" });
   return { ends, connect, rest: rest ? [rest] : [] };
 }
 /** Which of several connections goes in first, where the page joins them with a Priority Merger or a priority junction. */
@@ -5274,7 +5274,10 @@ function placeDetails(p: Place): Node[] {
         : !p.output
           ? (["limit", "clock"] as const).some((key) => p[key] !== undefined && (ownSign(p, key) ?? "<") !== "<")
             ? ""
-            : "As much as the others need."
+            : // What it makes more than that is in the warning above.
+              made.some((i) => (result.spare[p.id]?.get(i) ?? 0) > 0.01)
+              ? ""
+              : "As much as the others need."
           : !p.output.most || (result.grown[p.id] ?? p.id) !== p.id
             ? ""
             : p.id in result.most

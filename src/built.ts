@@ -93,8 +93,10 @@ export function share(rate: number, wants: number[], turns?: number[]): number[]
 /**
  * What all do when each output shares its items evenly between its belts, and each maker does as much as its inputs, its own size and those
  * after it permit. A maker with several items to make does as much as the one that is asked for the most, and the rest of the others is left over.
+ * At first each belt is asked for all that it can bring, because the belts of the game are empty then, and nothing holds back a loop that feeds
+ * itself, such as one of canisters. With start at 0, such a loop never begins.
  */
-export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
+export function settle(makers: Maker[], belts: Belt[], all: Rest[], start = Infinity): Settled {
   const ids = new Set(makers.map((q) => q.id)),
     known = belts.filter((l) => ids.has(l.from) && ids.has(l.to)),
     into = new Map<string, Belt[]>(),
@@ -126,7 +128,7 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
       }),
     })),
     /** What each belt is asked to carry, and what each maker can do with its inputs. */
-    wants = new Map(known.map((l) => [l.id, 0])),
+    wants = new Map(known.map((l) => [l.id, start])),
     can = new Map(makers.map((q) => [q.id, q.most])),
     flows = new Map<string, number>(),
     offers = new Map<string, number>(),

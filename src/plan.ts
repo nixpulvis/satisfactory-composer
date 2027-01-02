@@ -916,10 +916,16 @@ function solved(
         return isWhole || (made.some(takesSome) && (!tight.length || (tight.length === 1 && takesSome(tight[0])))) ? [[p.id, isWhole] as const] : [];
       }),
     ),
+    /** What takes an item that others make beside their product, with these others: they stop when it takes no more. */
+    outlets = new Map<string, string[]>(),
     /** How much there is of one of these, if the others need this much. */
     sizeFor = (p: Place, asked: number) => {
-      // All of a set output goes on where a container takes the rest, and so does what a rate of an outpost asks for.
-      const own = (p.output && ownSign(p, "output") !== "<") || gates.some((g) => real.links.some((l) => l.from === p.id && l.item === g.item && timesThrough(real, g, l) > 0)),
+      // All of a set output goes on where a container takes the rest, and so does what a rate of an outpost asks for, and what is made from something
+      // that must not stay, such as the Polymer Resin of Fuel.
+      const own =
+          outlets.has(p.id) ||
+          (p.output && ownSign(p, "output") !== "<") ||
+          gates.some((g) => real.links.some((l) => l.from === p.id && l.item === g.item && timesThrough(real, g, l) > 0)),
         need = Math.max(asked, own ? s.runs[p.id] : 0),
         usual = Math.min(p.clock ?? 1, clock(p)),
         sign = signOf(p, "limit"),
@@ -931,6 +937,10 @@ function solved(
     isBuilt =
       feeders.size > 0 ||
       places.some((p) => !off.has(p.id) && !of(p.id).missing && (p.lock || takersOf(p).some((own) => own.some((l) => isBeside(own, l) && (hasRoom(l) || uploadsOn(l) > 0)))));
+  for (const p of places) {
+    const items = off.has(p.id) || of(p.id).missing ? [] : (cantStop(p) ?? []);
+    for (const l of plan.links) if (l.from === p.id && items.includes(l.item)) outlets.set(l.to, [...new Set([...(outlets.get(l.to) ?? []), p.id])]);
+  }
   // What is locked is built, and parts can be short there. Then the belts share as in the game: each machine at an output gets the same, until it has
   // enough, and a container or a sink gets what is left. What is not locked is planned: it takes part as a machine that wants its planned size.
   // Ends without a number share in the same way what the others leave of what the machines before them can make: each belt gets the same, and
@@ -1001,7 +1011,9 @@ function solved(
           if (passes) passers.get(to)!.open = [item];
         } else if (passes || made.has(to)) {
           const id = part.map((q) => q.id).join(" ");
-          belts.set(id, { id, from, to, item, overflow, priority: passes ? levelAt(placeOf(step.to)!, step.toPort) : 0 });
+          // Where no merger of the person is, the page puts in a Priority Merger for what comes back around a loop. Otherwise a loop that feeds itself
+          // gets less with each turn, until nothing goes around.
+          belts.set(id, { id, from, to, item, overflow, priority: passes ? levelAt(placeOf(step.to)!, step.toPort) : +early.has(l.id) });
           over.set(l.id, [...(over.get(l.id) ?? []), id]);
           startOf.set(id, part[0]);
         } else {
@@ -1146,7 +1158,7 @@ function solved(
         if (passers.size || leavesFor(ends).some((r) => r.evenly && r.takes > r.asked))
           return real.links.every((l) => known.has(l.id) || ![l.from, l.to].some((id) => isJunction(placeOf(id)?.source)));
         const planned = endsAt(open, (id) => s.runs[id]),
-          { runs, steady } = settle([...planned, ...passers.values()], [...belts.values()], needed(ends));
+          { runs, steady } = settle([...planned, ...passers.values()], [...belts.values()], needed(ends), 0);
         return steady && planned.every((q) => !ends.has(q.id) || !(runs[q.id] < s.runs[q.id] * (1 - 1e-6) - 1e-6));
       },
       canShare = ends.size > 0 && (ends.size > 1 || feeders.size > 0) && fits() && isShared(open, needed(ends));
@@ -1613,6 +1625,19 @@ function solved(
       problems.push({
         place: p.id,
         text: `${name} needs ${numberFormat(all)}${i.unit} of ${i.name}, but only ${numberFormat(all - rate)}${i.unit} comes back to it. Connect another source for the other ${numberFormat(rate)}${i.unit}.`,
+      });
+    }
+    // What it makes from something that must not stay can have no place to go either. Then that stays too, and stops what it comes from.
+    for (const i of made.length === 1 && !least[p.id] ? made : []) {
+      const before = (outlets.get(p.id) ?? []).filter((id) => s.runs[id] > 1e-6);
+      if (!before.length || i === p.output?.item || !(left.get(i)! > 0.01) || leaves(p, i) || !plan.links.some((l) => l.from === p.id && l.item === i)) continue;
+      const first = waits.has(`${p.id} ${i}`) ? "give it a higher priority in the Priority Merger, or " : "";
+      problems.push({
+        place: p.id,
+        text:
+          `${name} has ${numberFormat(left.get(i)!)}${i.unit} of ${i.name} left over. When that ${i.isFluid ? "pipe" : "belt"} is full, it stops, and then ` +
+          `${listed(before.map((id) => of(id).name))} too, so ${first}${i.sinkPoints ? "sink the rest." : `use the rest. ${whyNotSunk(i)}`}`,
+        ...(i.sinkPoints && { sink: i }),
       });
     }
     // A machine with two products stops when one of them has no place to go.
