@@ -359,6 +359,10 @@ select {
   padding: 8px 10px;
   border-top: 1px solid #34363f;
 }
+/* No button gets smaller when another one shows. */
+.bar > * {
+  flex: none;
+}
 button.icon {
   justify-content: center;
   width: 44px;
@@ -2183,9 +2187,13 @@ kbd {
   .details .halves:not(.small) button {
     min-height: 36px;
   }
-  button.tool {
-    width: 44px;
+  /* Add, four of these and the views fit in 360 px. They have no border, thus they need no gap. */
+  .bar > button.icon {
+    width: 40px;
     padding: 0;
+  }
+  .bar > .icon + .icon {
+    margin-inline-start: -6px;
   }
   /* Paste has the place of Copy when nothing is chosen. */
   #views [value="both"],

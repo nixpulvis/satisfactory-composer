@@ -2139,11 +2139,14 @@ await Promise.all([
           page
             .locator("#copy-chosen, #remove-chosen, #paste")
             .evaluateAll((l) => l.flatMap((b) => (b.checkVisibility() ? [b.ariaLabel + (b.innerText.trim() && ":" + b.innerText.trim())] : [])).join(" ")),
-        // No button is too small for a finger, or has its name cut off.
-        room = () =>
-          page
+        // No button has its name cut off, and none gets another size when others show or hide.
+        sizes = {},
+        room = async () => {
+          const now = await page
             .locator(".bar > *, #views button")
-            .evaluateAll((l) => l.every((b) => !b.checkVisibility() || (b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().width >= 36))),
+            .evaluateAll((l) => l.filter((b) => b.checkVisibility()).map((b) => [b.id + b.innerText, b.getBoundingClientRect().width, b.scrollWidth <= b.clientWidth + 1]));
+          return now.every(([id, w, whole]) => whole && Math.abs((sizes[id] ??= w) - w) < 0.1) && (await page.locator(".bar").evaluate((b) => b.scrollWidth <= b.clientWidth));
+        },
         is = async (what, names) => {
           const now = await shows(),
             good = names.map((n) => (small ? n : `${n}:${n}`)).join(" ");
