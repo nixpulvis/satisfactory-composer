@@ -1812,6 +1812,27 @@ await Promise.all([
           .sort()
           .join(),
       );
+    /** What is wrong with the highlight of these connections: their rates show and no others, and so do the squares at both ends. */
+    const wrong = (want) =>
+      page.evaluate((want) => {
+        const seen = (s, f) =>
+            [...document.querySelectorAll(s)]
+              .filter(f)
+              .map((e) => e.dataset.wire ?? `${e.dataset.out} ${e.closest(".card").dataset.id} ${e.dataset.item}`)
+              .sort()
+              .join(),
+          texts = [...document.querySelectorAll(".flow")].map((e) => e.dataset.wire),
+          ends = want.map((w) => w.split(" ")).flatMap(([from, to, item]) => [`1 ${from} ${item}`, `0 ${to} ${item}`]);
+        return [
+          seen(".flow", (e) => getComputedStyle(e).visibility === "visible") !==
+            texts
+              .filter((w) => !want.length || want.includes(w))
+              .sort()
+              .join() && "rates",
+          seen(".end", (e) => e.querySelector("i") && getComputedStyle(e.querySelector("i")).borderColor === "rgb(255, 255, 255)") !== [...new Set(ends)].sort().join() && "ends",
+        ].filter(Boolean);
+      }, want);
+    check("choose: there are rates to hide", (await page.locator(".flow").count()) > 1);
     for (const side of ["in", "out"]) {
       // The one with the most connections.
       const { item, id, want } = await page.evaluate((side) => {
@@ -1826,9 +1847,27 @@ await Promise.all([
         end = page.locator(`.card[data-id="${id}"] .end.${side}[data-item="${item}"]`);
       await end.locator(".dot").hover();
       check(`choose: the pointer on an ${side}put highlights its connections: ${want}`, want.length > (side === "out") && (await white()) === want.join());
+      check(`choose: with both ends, and only their rates: ${await wrong(want)}`, !(await wrong(want)).length);
       await page.mouse.move(5, 5);
-      check(`choose: and not after it left the ${side}put`, !(await white()));
+      check(`choose: and not after it left the ${side}put`, !(await white()) && !(await wrong([])).length);
     }
+    // The same for one connection, also after the click that chooses it, which draws the graph again.
+    const wireAt = await page.evaluate(() => {
+      const hits = [...document.querySelectorAll(".wires .hit")];
+      for (const h of hits)
+        for (let i = 1; i < 20; i++) {
+          const p = h.getPointAtLength((h.getTotalLength() * i) / 20).matrixTransform(h.getScreenCTM());
+          if (document.elementFromPoint(p.x, p.y) === h) return { id: h.dataset.wire, x: p.x, y: p.y };
+        }
+    });
+    await page.mouse.move(wireAt.x, wireAt.y);
+    check(`choose: the pointer on a connection highlights it: ${wireAt.id}`, (await white()) === wireAt.id && !(await wrong([wireAt.id])).length);
+    await page.mouse.click(wireAt.x, wireAt.y);
+    await page.waitForTimeout(300);
+    check("choose: a click on it keeps that", (await white()) === wireAt.id && !(await wrong([wireAt.id])).length);
+    await page.mouse.move(5, 5);
+    await click("Rotor Assembler");
+    await page.mouse.move(5, 5);
     const at = await more.boundingBox(),
       panes = await page.locator(".panes").boundingBox();
     check("choose: the button is in the top right corner", panes.x + panes.width - at.x - at.width < 12 && at.y - panes.y < 12);

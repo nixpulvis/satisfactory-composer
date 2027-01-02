@@ -307,11 +307,20 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   }
   /** Where a connection starts, or where it ends. */
   const endOf = (l: Wire, out: boolean): End => (out ? { id: l.from, item: l.item, out, port: l.port } : { id: l.to, item: l.item, out, port: l.toPort });
-  /** Highlight all connections of an input or an output while the pointer is on it. */
-  function near(end: End, on: boolean) {
-    const its = new Set(links.filter((l) => endOf(l, end.out).id === end.id && rowOf(endOf(l, end.out)) === rowOf(end)).map((l) => l.id));
-    for (const hit of wires.querySelectorAll<SVGElement>(".hit")) hit.previousElementSibling!.classList.toggle("near", on && its.has(hit.dataset.wire!));
+  /** All connections of an input or an output. */
+  const wiresAt = (end: End) => links.filter((l) => endOf(l, end.out).id === end.id && rowOf(endOf(l, end.out)) === rowOf(end));
+  /** Highlight these connections, with their rates and the inputs and outputs at both ends, and no others. */
+  function highlight(its: Wire[]) {
+    const ids = new Set(its.map((l) => l.id)),
+      ends = new Set(its.flatMap((l) => [true, false].map((out) => nodes.get(endOf(l, out).id)!.querySelectorAll(out ? ".end.out" : ".end.in")[rowOf(endOf(l, out))])));
+    for (const e of layer.querySelectorAll<HTMLElement | SVGElement>(".wire, .flow")) e.classList.toggle("near", ids.has(e.dataset.wire!));
+    for (const e of layer.querySelectorAll(".end")) e.classList.toggle("near", ends.has(e));
   }
+  /** Highlight them while the pointer is on this. */
+  const highlightAt = (e: HTMLElement | SVGElement, its: () => Wire[]) => {
+    e.onpointerenter = () => highlight(its());
+    e.onpointerleave = () => highlight([]);
+  };
   let chosenWires: string[] = [];
   let paths = new Map<string, [number, number][]>(),
     /** What the paths are for. */
@@ -343,17 +352,20 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     // Those with a mark come last, thus no other line hides them.
     for (const l of links.toSorted((a, b) => Number(!!marks.get(a.id)) - Number(!!marks.get(b.id)))) {
       const d = bent(paths.get(l.id)!),
-        hit = svg("path", { d, class: "hit" });
+        hit = svg("path", { d, class: "hit" }),
+        line = svg("path", { d, class: ["wire", marks.get(l.id), l.idle ? "idle" : ""].join(" ") });
+      highlightAt(hit, () => [l]);
       hit.onpointerdown = (e) => {
         if (isRight(e)) return rightClick(e, () => act.cut(l.id));
         if (e.button) return;
         e.stopPropagation();
         act.chooseWire(l.id);
       };
-      hit.dataset.wire = l.id;
-      wires.append(svg("path", { d, class: ["wire", marks.get(l.id), l.idle ? "idle" : ""].join(" ") }), hit);
+      hit.dataset.wire = line.dataset.wire = l.id;
+      wires.append(line, hit);
       if (l.text) {
         const t = el("span", { className: "flow" }, l.text);
+        t.dataset.wire = l.id;
         const [x, y] = labels.get(l.id)!;
         t.style.cssText = `left:${x}px;top:${y}px`;
         layer.append(t);
@@ -578,8 +590,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         if (s.port) b.dataset.port = s.port;
         b.dataset.out = out ? "1" : "0";
         dot.onpointerdown = (p) => pull(p, e);
-        dot.onpointerenter = () => near(e, true);
-        dot.onpointerleave = () => near(e, false);
+        highlightAt(dot, () => wiresAt(e));
         return b;
       },
       n = el(
