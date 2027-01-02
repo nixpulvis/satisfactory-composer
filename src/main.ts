@@ -42,6 +42,7 @@ import {
   tidyInputs,
   SPREAD,
   addOutpost,
+  bundleFlow,
   bundlesAt,
   colorOf,
   copyOf,
@@ -1237,9 +1238,8 @@ interface Drop {
   /** The opening in the 3D view where the connection started. */
   port?: Port;
 }
-/** How much a connection of the graph carries: what is left of an item also goes to the output of the outpost that the person sent it to. */
-const flowOf = (b: Bundle) =>
-  b.links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0) + [...new Set([...b.sends, ...b.brings])].reduce((sum, p) => sum + (result.spare[p.id]?.get(b.item) ?? 0), 0);
+/** How much a connection of the graph carries. */
+const flowOf = (b: Bundle) => bundleFlow(b, result);
 /** The blueprints that an end in the graph means. For the output of an outpost, it is what takes the item outside, and that can be nothing. */
 function meant({ id, item, out }: ItemEnd): Place[] {
   if (id !== GATE.in && id !== GATE.out) return endsFor(plan, sources, result, id, item, out);

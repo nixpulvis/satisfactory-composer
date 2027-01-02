@@ -1154,6 +1154,8 @@ await Promise.all([
     await undo();
     await drop(dot(plates, "in", "Iron Ingot"), gate);
     check(`more inputs: a machine gets its item from there: ${await gets()}`, (await gets()) === `any 1,${INGOT}` && /Iron Ingot/.test(await gate.innerText()));
+    const [needed, comes] = await Promise.all([plates, gate].map(async (c) => /Iron Ingot\s+([\d.]+\/min)/.exec(await c.innerText())?.[1]));
+    check(`more inputs: the Input has the rate of the machine: ${comes} and ${needed}`, parseFloat(needed) > 0 && comes === needed);
     await plates.locator(".name").click({ button: "right" });
     check("more inputs: the details say so", /Input of Outpost 1/.test(await page.locator("#chosen").innerText()));
     await shut();
