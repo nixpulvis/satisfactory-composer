@@ -3,9 +3,8 @@
   display: none !important;
 }
 /* Fingers never zoom the page: the views have their own zoom. The zoom of a browser on a computer still works.
-   In Safari only `none` stops a double tap, so only the parts that scroll have more. A new one must be in this list too.
-   The tabs scroll by a script, see tabs.ts.
-   They stop it with an empty onclick: Safari does not zoom where a press can do something, if touch-action is not the default. */
+   Only the parts that scroll have more than `none`, and a new one must be in this list. The tabs scroll by a script, see tabs.ts.
+   Safari also zooms on a double tap that does nothing, so <main> and what stands beside it have an onclick. */
 * {
   touch-action: none;
 }
@@ -14,10 +13,10 @@
   touch-action: pan-x pan-y;
 }
 /* A press on the part itself does nothing, so it does not light up. */
-:is(.plans, .details, .choices, .sure, .tools, [popover]) {
+:is(.stage, .chooser, .sure) {
   -webkit-tap-highlight-color: transparent;
 }
-:is(.plans, .details, .choices, .sure, .tools, [popover]) :is(button, summary, label, input, select, a) {
+:is(.stage, .chooser, .sure) :is(button, summary, label, input, select, a) {
   -webkit-tap-highlight-color: initial;
 }
 /* The views are always dark, and so is all that lies on them. */
