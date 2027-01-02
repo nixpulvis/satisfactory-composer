@@ -215,9 +215,16 @@ export function openChooser(title: string, x: number, y: number, all: (searching
       box.style.left = (base?.left ?? Math.max(8, Math.min(innerWidth - width - 8, x))) + "px";
       // It covers the line at the top of its button.
       box.style.top = (base ? base.top + 1 - height : Math.max(8, Math.min(innerHeight - height - 8, y - 20))) + "px";
-      if (!seen) return;
-      box.style.setProperty("--room", seen.height + "px");
-      box.style.setProperty("--under", Math.max(0, innerHeight - seen.offsetTop - seen.height) + "px");
+      if (seen) {
+        box.style.setProperty("--room", seen.height + "px");
+        box.style.setProperty("--under", Math.max(0, innerHeight - seen.offsetTop - seen.height) + "px");
+      }
+      // Each list starts on a whole pixel. Else its choices show in a part of a pixel above the heading that stays in view.
+      for (const one of box.querySelectorAll<HTMLElement>(".choices")) {
+        one.style.marginTop = "";
+        const { top } = one.getBoundingClientRect();
+        one.style.marginTop = parseFloat(getComputedStyle(one).marginTop) + Math.ceil(top) - top + "px";
+      }
     };
   let open = tabs?.open,
     /** If a part has choices now. */

@@ -1396,8 +1396,7 @@ p > .set {
 .choices h3 {
   position: sticky;
   z-index: 1;
-  /* The list can start between two pixels. The heading stands a bit above its edge, so that no choice shows there. */
-  top: -1px;
+  top: 0;
   margin: 0;
   background: inherit;
 }
@@ -1424,7 +1423,7 @@ p > .set {
   background: color-mix(in srgb, currentColor 14%, transparent);
 }
 .choices .part ~ h3:not(.part) {
-  top: 35px;
+  top: 36px;
 }
 .choices .part ~ .part {
   margin-top: 14px;

@@ -6099,9 +6099,9 @@ await Promise.all([
       .evaluate((list) => {
         const h = [...list.querySelectorAll("h3")].find((e) => e.textContent === "Assembler");
         list.scrollTop = h.offsetTop + 600;
-        return h.getBoundingClientRect().top - list.getBoundingClientRect().top;
+        return [h, list].map((e) => e.getBoundingClientRect().top);
       });
-    check(`machines: the name of the machine stays in view, and nothing shows above it: ${top}`, top <= -0.5 && top > -2);
+    check(`machines: the name of the machine stays in view, on a whole pixel, so that nothing shows above it: ${top}`, top[0] === top[1] && Number.isInteger(top[1]));
     await tab("Blueprints").click();
     const [files, first] = [await page.locator("#load").boundingBox(), await choice(/^Iron Plate Constructor x4/).boundingBox()];
     check(
