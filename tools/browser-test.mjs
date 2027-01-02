@@ -1763,7 +1763,7 @@ await Promise.all([
             cross = document.querySelector("#close").getBoundingClientRect();
           words.selectNodeContents(h);
           const title = h.getBoundingClientRect();
-          return { at: [title.top, cross.top].join(), free: words.getBoundingClientRect().right < cross.left && cross.bottom < title.bottom, high: title.height > 80 };
+          return { at: [title.top, cross.top].join(), free: words.getBoundingClientRect().right < cross.left && cross.bottom < title.bottom, high: title.height > 60 };
         }),
       first = await top();
     const scrolled = await page.evaluate(() => (document.querySelector("#details").scrollTop = 150) && document.querySelector("#details").scrollTop);
@@ -2100,8 +2100,18 @@ await Promise.all([
     check(`taller details: a tap gives the largest size: ${await tall()}`, Math.abs((await tall()) - most) < 3);
     await grip.press("ArrowDown");
     check(`taller details: the arrow keys work too: ${await tall()}`, (await tall()) < most - 20);
-    const least = await pull(-450);
-    check(`taller details: they keep some space: ${least}`, Math.abs(least - 96) < 3);
+    /** What shows of the details that are open. */
+    const smallest = async (what) => {
+      const seen = await page.evaluate(() => {
+        const q = [...document.querySelectorAll("#details :is(h2, h2 + p, .halves)")].map((e) => e.getBoundingClientRect());
+        return { words: q[1].bottom <= innerHeight, tabs: q[2].top < innerHeight };
+      });
+      check(`taller details: the smallest size has the title and the line below it, without the tabs: ${what} ${JSON.stringify(seen)}`, seen.words && !seen.tabs);
+    };
+    await pull(-450);
+    await smallest("a blueprint");
+    await page.locator("#way [aria-current]").tap();
+    await smallest("the plan");
   }),
   // A press before the page has loaded all of its parts still opens the example.
   visit("a slow start", "", { width: 1400, height: 900, late: 1500 }, async (page) => {

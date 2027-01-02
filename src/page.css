@@ -1888,7 +1888,7 @@ kbd {
   }
   .details {
     width: auto;
-    max-height: calc(var(--tall) * 100dvh);
+    max-height: max(var(--least, 0px), calc(var(--tall) * 100dvh));
     scroll-padding-top: 44px;
     border: 0;
   }

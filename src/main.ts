@@ -2624,6 +2624,14 @@ function showDetails() {
   const now = $("details").hidden ? "" : JSON.stringify([tabs.id(), summary, chosen, many, wires]);
   if (now && now !== about) $("details").scrollTop = 0;
   about = now;
+  $("stage").style.setProperty("--least", `${leastDetails()}px`);
+}
+
+/** The height of the title and the line below it. On a phone, the details are never smaller, and then the tabs do not show. */
+function leastDetails() {
+  const title = $("details").querySelector("h2"),
+    line = title?.nextElementSibling;
+  return (title?.offsetHeight ?? 0) + (line instanceof HTMLParagraphElement ? line.offsetHeight : 0) + 4;
 }
 
 selectFields();
@@ -3205,11 +3213,16 @@ $("views").onclick = (e) => {
   let tall = USUAL,
     from: { y: number; height: number; tall: number; moved: boolean } | undefined;
   const set = (to: number) => {
-      tall = Math.max(0.1, Math.min(0.9, to));
+      tall = Math.max(0, Math.min(0.9, to));
       $("stage").style.setProperty("--tall", String(tall));
       grip.ariaValueNow = String(Math.round(tall * 100));
     },
-    setHeight = (height: number) => set(Math.max(LEAST, Math.min(most(), height)) / innerHeight),
+    setHeight = (height: number) => {
+      const least = leastDetails();
+      set(Math.max(least, Math.min(most(), height)) / innerHeight);
+      // The smallest size has the title and the line below it, whatever was in sight before.
+      if (height <= least) box.scrollTop = 0;
+    },
     keep = () => keepSetting(TALL, String(tall)),
     /** The largest size, or from there the usual one. */
     toggle = () => {
