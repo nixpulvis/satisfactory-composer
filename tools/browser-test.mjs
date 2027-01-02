@@ -4458,7 +4458,7 @@ await Promise.all([
     await page.click("#add");
     await page.fill(".chooser [type=search]", "Alumina Solution");
     await page.waitForTimeout(100);
-    await page.locator('.choices [data-part="Blueprints"] ~ button').first().click();
+    await page.locator('.choices [data-part="Blueprints"] ~ section button').first().click();
     await openDetails(page);
     // Two copies need more water than one Mk.1 pipe brings, and each of them alone does not.
     await page.fill("#limit", "2");
@@ -4485,7 +4485,7 @@ await Promise.all([
     }
     await page.fill(".chooser [type=search]", "Alumina Solution");
     await page.waitForTimeout(100);
-    await page.locator('.choices button:not([data-part="Blueprints"] ~ *)', { hasText: "Alumina Solution" }).first().click();
+    await page.locator('.choices button:not([data-part="Blueprints"] ~ section *)', { hasText: "Alumina Solution" }).first().click();
     await placed(page);
     const ends = await page.locator(".card .end").evaluateAll((l) =>
       l.map((e) => {
@@ -4528,7 +4528,7 @@ await Promise.all([
     await page.fill(".chooser [type=search]", "Aluminum Ingot");
     await page.waitForTimeout(100);
     // The machines come before the heading of the blueprints.
-    await page.locator('.choices button:not([data-part="Blueprints"] ~ *)', { hasText: "Aluminum Ingot" }).first().click();
+    await page.locator('.choices button:not([data-part="Blueprints"] ~ section *)', { hasText: "Aluminum Ingot" }).first().click();
     await openDetails(page);
     await page.locator("#chosen .primary", { hasText: "Add automatically" }).click();
     await placed(page);
@@ -4543,7 +4543,7 @@ await Promise.all([
     await page.click("#add");
     await page.fill(".chooser [type=search]", "Aluminum Ingot");
     await page.waitForTimeout(100);
-    await page.locator('.choices [data-part="Blueprints"] ~ button').first().click();
+    await page.locator('.choices [data-part="Blueprints"] ~ section button').first().click();
     await openDetails(page);
     await page.locator("#chosen .primary", { hasText: "Add automatically" }).click();
     await page.waitForTimeout(200);
