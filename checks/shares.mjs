@@ -1,6 +1,6 @@
 // Ends without a number share what the machines before them make as a splitter does: each belt gets the same, and what one can't take goes to the
 // others. What has a number of its own gets its part first. The answers here are worked out without the page.
-import { Item } from "satisfactory-engine/factory";
+import { Item, ItemMap } from "satisfactory-engine/factory";
 import { lock } from "../src/lock.ts";
 import { machineSource } from "../src/machines.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
@@ -68,9 +68,10 @@ const near = (a, b) => Math.abs(a - b) < 0.01 + 1e-4 * Math.abs(b),
     check(now.length === wanted.length && now.every((v, i) => near(v, wanted[i])), `${what}: ${now.map((v) => +v.toFixed(2))}, not ${wanted.map((v) => +v.toFixed(2))}`);
 
 // The plan of the person who asked for this: two smelters make 40/min. Plates and rods each get 20/min, with the screws behind the rods, without
-// them, and with them on standby. A count behind the rods that takes less leaves the rest to the plates.
+// them, and with them on standby. The container takes all rods that the screws leave. If it is full, a count behind the rods that takes less
+// leaves the rest to the plates.
 {
-  const line = (screws, standby) =>
+  const line = (screws, standby, q = {}) =>
       run(
         {
           m: [MINE],
@@ -79,14 +80,18 @@ const near = (a, b) => Math.abs(a - b) < 0.01 + 1e-4 * Math.abs(b),
           r: [RODS],
           ...(screws && { w: [SCREWS, { ...screws, ...(standby && { standby: true }) }] }),
           k: [STORAGE],
+          q: [STORAGE, q],
         },
-        ["m a", "a c", "a r", ...(screws ? ["r w", "w k"] : []), "r k", "c k"],
+        ["m a", "a c", "a r", ...(screws ? ["r w", "w k"] : []), "r q", "c k"],
       ),
     gets = (f) => [f.to("c"), f.to("r")];
   same("with the screws", gets(line(atMost(10))), [20, 20]);
   same("without the screws", gets(line()), [20, 20]);
   same("with the screws on standby", gets(line(atMost(10), true)), [20, 20]);
-  same("one Screw constructor takes 10/min, and the plates get the rest", gets(line(atMost(1))), [30, 10]);
+  same("one Screw constructor takes 10/min, and the container the other rods", gets(line(atMost(1))), [20, 20]);
+  same("one Screw constructor takes 10/min, and the plates get the rest", gets(line(atMost(1), false, { full: true })), [30, 10]);
+  same("with room for 5/min, the rods get 15/min", gets(line(atMost(1), false, { asks: new ItemMap([[ROD, 5]]) })), [25, 15]);
+  same("nothing takes the rods", gets(line(atMost(1), true, { full: true })), [40, 0]);
   same("and on standby it holds nothing back", gets(line(atMost(1), true)), [20, 20]);
   same("the screws make 80/min", [line(atMost(10)).to("k")], [13.333 + 80]);
   // A number of its own comes first, and the other end gets what is left.

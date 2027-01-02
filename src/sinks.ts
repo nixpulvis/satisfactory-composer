@@ -188,6 +188,9 @@ function holds(plan: Pick<Plan, "outposts">, outpost: string, level: Place["in"]
 export const canStandBy = ({ source }: Pick<Place, "source">) => !takesParts(source) || isElevator(source);
 /** If a place is on standby, by itself or with an outpost around it. */
 export const isOnStandby = (plan: Pick<Plan, "outposts">, p: Place) => (canStandBy(p) && !!p.standby) || !!plan.outposts?.some((o) => o.standby && holds(plan, o.id, p.in));
+/** If the person said that a container is full. Then it takes in only what goes on from it. */
+export const canBeFull = ({ source }: Pick<Place, "source">) => isStorage(source) && source !== DEPOT && !isElevator(source);
+export const isFull = (p: Pick<Place, "source" | "full">) => canBeFull(p) && !!p.full;
 /** If an item of a place waits at the inputs of outposts, where nothing is connected to it yet, and all of them are on standby. */
 export const waitsOnStandby = (plan: Pick<Plan, "outposts">, p: Place, item: Item) => {
   const ids = p.brings?.get(item) ?? [];
@@ -297,7 +300,8 @@ function askSign(p: Place, item: Item): Sign {
 export const takesMore = (plan: Plan, p: Place, item: Item) => askSign(p, item) === ">" && !!asksOf(plan, p)?.get(item);
 /** What a container keeps of each item to fill up. At most is no reason to bring anything. */
 export function fillsOf(p: Place): ItemMap | undefined {
-  const some = [...(p.fills ?? [])].filter(([i]) => signOf(p, `fills ${i}`) !== "<");
+  // What is full keeps nothing more.
+  const some = isFull(p) ? [] : [...(p.fills ?? [])].filter(([i]) => signOf(p, `fills ${i}`) !== "<");
   return some.length ? new ItemMap(some) : undefined;
 }
 /** If a sink or a storage asks for a rate of something, in any way. */

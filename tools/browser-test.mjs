@@ -338,6 +338,17 @@ const builtPlan = {
     { id: "two", name: "Two", node: [660, 300], drawn: true, standby: true },
   ],
 };
+/** A mine feeds a smelter that needs 30/min and a container. */
+const fullPlan = {
+  composer: 1,
+  drawn: true,
+  places: [
+    { id: "mine", source: mineKey(Item.of("Desc_OreIron")), x: 0, y: 0, z: 0, turn: 0, node: [0, 0] },
+    { id: "smelter", source: "machine:Recipe_IngotIron", x: 60, y: 0, z: 0, turn: 0, node: [330, 0], goal: { item: "Desc_IronIngot", rate: 30 } },
+    { id: "store", source: STORAGE, x: 60, y: 0, z: 60, turn: 0, node: [330, 230] },
+  ],
+  links: ["smelter", "store"].map((to) => ({ id: to, from: "mine", fromPort: "", to, toPort: "", item: "Desc_OreIron" })),
+};
 /** Two smelters make 60/min of ingots. The constructors for plates and those for rods could each take all of it, and each has a container. */
 const evenPlan = {
   composer: 1,
@@ -2258,9 +2269,31 @@ await Promise.all([
     check(`built: the smelters fill the container: ${full}`, full.slice(0, 2).join() === "1 × at 75% of 100%,3 × at 100%" && (await card("Two").innerText()).includes("90/min"));
     const why = await note("Mine");
     check(`built: the details of the mine say why: ${why}`, why === "Only 75% is needed, because Smelter: Iron Ingot is locked.");
-    // Without the lock, nothing is built, and a container asks for nothing.
+    // Without the lock, there are only as many as the plan needs.
     await press("Smelter", "l");
     check(`built: without the lock, the smelters are not there: ${await foot("Smelter")}`, !(await foot("Smelter")).startsWith("3 ×"));
+  }),
+  visit("full", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(fullPlan))}` }, async (page) => {
+    const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
+      foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " ").trim(),
+      now = async () => `${await foot("Storage Container")}, ${await foot("Mine")}`;
+    await page.waitForSelector(".card");
+    check(`full: a container fills, and the mine works in full: ${await now()}`, (await now()) === "90/min, 1 × at 100%");
+    await card("Mine").locator(".name").click({ button: "right" });
+    check("full: a mine can't be full", (await page.locator("#full").count()) === 0);
+    await card("Storage Container").locator(".name").click({ button: "right" });
+    check("full: the button in the details", (await page.locator("#full").getAttribute("aria-pressed")) === "false");
+    await page.locator("#full").click();
+    check(`full: it takes in nothing more: ${await now()}`, (await now()) === "Full, 1 × at 25%" && (await page.locator("#full").getAttribute("aria-pressed")) === "true");
+    await page.keyboard.press("f");
+    check(`full: the key F: ${await now()}`, (await now()) === "90/min, 1 × at 100%");
+    // For all that is chosen, and it stays with the plan.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("f");
+    await page.reload();
+    await page.waitForSelector(".card");
+    check(`full: it stays with the plan: ${await now()}`, (await now()) === "Full, 1 × at 25%");
   }),
   visit("evenly", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(evenPlan))}` }, async (page) => {
     const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),

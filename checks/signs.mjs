@@ -77,14 +77,14 @@ for (const [what, a, gets, is] of [
 }
 // The output and the clock speed of a mine that can make 120.
 for (const [what, m, on, standby] of [
-  ["a clock of at most 100%", { limit: 1, clock: 1 }, [30, 0], [0, 120]],
+  ["a clock of at most 100%", { limit: 1, clock: 1 }, [30, 90], [0, 120]],
   ["a clock of exactly 100%", { limit: 1, clock: 1, ...signs({ clock: "=" }) }, [30, 90], [0, 120]],
   ["a clock of exactly 250%", { limit: 1, clock: 2.5, ...signs({ clock: "=" }) }, [30, 270], [0, 300]],
   ["a clock of exactly 50% without a count", { clock: 0.5, ...signs({ clock: "=" }) }, [30, 30], [0, 60]],
   ["a clock of at least 50%", { limit: 1, clock: 0.5, ...signs({ clock: ">" }) }, [30, 30], [0, 60]],
-  ["an output of at least 60", output(60, ">"), [30, 30], [0, 60]],
+  ["an output of at least 60", output(60, ">"), [30, 90], [0, 120]],
   ["an output of exactly 60", output(60, "="), [30, 30], [0, 60]],
-  ["an output of at most 60", output(60, "<"), [30, 0], [0, 60]],
+  ["an output of at most 60", output(60, "<"), [30, 30], [0, 60]],
   ["an output without a sign", output(60), [30, 30], [0, 60]],
 ]) {
   const [a, b] = [mine(m), mine(m, off)];
@@ -93,19 +93,22 @@ for (const [what, m, on, standby] of [
   check(!a.unmet && !b.unmet, `${what}: ${a.unmet}${b.unmet}`);
 }
 // At least is less than what is needed.
-same("at least 60 where 90 is needed", both(mine(output(60, ">"), { limit: 3, output: { item: INGOT, rate: 90 } })), [90, 0]);
+same("at least 60 where 90 is needed", both(mine(output(60, ">"), { limit: 3, output: { item: INGOT, rate: 90 } })), [90, 30]);
 same("at most 60 where 90 is needed", both(mine(output(60, "<"), { limit: 3, output: { item: INGOT, rate: 90 } })), [60, 0]);
 same("at least 25%, and the nodes go as fast as they must", mine({ limit: 1, clock: 0.25, ...signs({ clock: ">" }) }, { output: { item: INGOT, rate: 240 } }).at("m"), "1 at 200%");
 // The end of a line without a number grows until a set number is in use, as it always did. Then nothing is left over.
 same("an end takes what the clock speed makes", both(mine({ limit: 1, clock: 1, ...signs({ clock: "=" }) }, {})), [120, 0]);
-same("an end takes what the output is at least", both(mine(output(60, ">"), {})), [60, 0]);
+same("an end takes what the output is at least", both(mine(output(60, ">"), {})), [60, 60]);
 same("an end does not make a node faster", mine({ limit: 1, clock: 0.5, ...signs({ clock: ">" }) }, {}).at("m"), "1 at 50%");
 
-// The count is how many there are, and not how much they do.
-const count = (limit, sign, rate) => mine({ limit, ...signs({ limit: sign }) }, { output: { item: INGOT, rate } }).at("m");
+// The count is how many there are, and not how much they do. Before a container that fills, all of them work in full.
+const count = (limit, sign, rate, c = { full: true }) => mine({ limit, ...signs({ limit: sign }) }, { output: { item: INGOT, rate } }, c).at("m");
 same("exactly 4 nodes", count(4, "=", 60), "4 at 12.5%");
 same("at most 4 nodes", count(4, "<", 60), "1 at 50%");
 same("at least 4 nodes", count(4, ">", 60), "4 at 12.5%");
+same("exactly 4 nodes before a container that fills", count(4, "=", 60, {}), "4 at 100%");
+same("at most 4 nodes before a container that fills", count(4, "<", 60, {}), "1 at 100%");
+same("at least 4 nodes before a container that fills", count(4, ">", 60, {}), "4 at 100%");
 same("at least 1 node", count(1, ">", 240), "2 at 100%");
 same("at most 1 node", mine({ limit: 1, clock: 1, ...signs({ limit: "<" }) }, { output: { item: INGOT, rate: 240 } }).at("m"), "1 at 100%");
 same("as many nodes at exactly 50% as needed", mine({ clock: 0.5, ...signs({ clock: "=" }) }, { output: { item: INGOT, rate: 130 } }).at("m"), "3 at 50%");
@@ -116,7 +119,7 @@ const FULL = { limit: 1, clock: 1, ...signs({ clock: "=" }) },
 for (const [sign, some, all] of [
   ["<", 0, 15],
   ["=", 15, 15],
-  [">", 15, 90],
+  [">", 90, 90],
 ]) {
   same(`a container with ${sign} 15, and nothing left over`, both(mine({ limit: 1 }, undefined, asks(15, sign))), [30, some]);
   const f = mine(FULL, undefined, asks(15, sign));
@@ -127,7 +130,7 @@ for (const [sign, some, all] of [
 for (const [sign, m, wanted] of [
   ["<", {}, [30, 30]],
   ["=", {}, [40, 30]],
-  [">", {}, [40, 30]],
+  [">", {}, [120, 30]],
   ["<", FULL, [40, 30]],
   ["=", FULL, [40, 30]],
   [">", FULL, [120, 30]],
@@ -179,7 +182,7 @@ for (const [sign, m, wanted] of [
     };
   same("at most 50 comes in", come("<", true), [30, 0, ""]);
   same("exactly 50 comes in", come("=", true), [30, 20, ""]);
-  same("at least 50 comes in", come(">", true), [30, 20, ""]);
+  same("at least 50 comes in", come(">", true), [30, 90, ""]);
   same("exactly 50 can't come in", come("=", false), [30, "o in Desc_OreCopper: Only 30/min is possible."]);
   const go = (sign, limit) => {
     const f = run({ s: [SMELTER, { in: "o" }], w: [WIRES, { limit }], c: [STORAGE] }, [`s w ${INGOT}`, `s c ${INGOT}`], site("out", INGOT, 50, sign));
@@ -187,9 +190,9 @@ for (const [sign, m, wanted] of [
   };
   same("at most 50 goes out", [go("<", 1), go("<", 4)], [[15, 0], [50, 0]]); // prettier-ignore
   same("exactly 50 goes out", [go("=", 1), go("=", 4)], [[15, 35], [50, 0]]); // prettier-ignore
-  same("at least 50 goes out", [go(">", 1), go(">", 4)], [[15, 35], [60, 0]]); // prettier-ignore
+  same("at least 50 goes out", [go(">", 1), go(">", 4)], [[15, 45], [60, 0]]); // prettier-ignore
   const all = (sign) => run({ m: [MINE], c: [STORAGE, { in: "o" }] }, [`m c ${ORE}`], site("in", ORE, 50, sign)).to("c");
-  same("what comes in where only a container is", [undefined, "<", "=", ">"].map(all), [50, 50, 50, 50]); // prettier-ignore
+  same("what comes in where only a container is", [undefined, "<", "=", ">"].map(all), [50, 50, 50, 120]); // prettier-ignore
 }
 // What can't be.
 same("a mine can't make 200", mine({ limit: 1, clock: 1, ...output(200, ">") }).unmet, "m output: Only 120/min is possible.");

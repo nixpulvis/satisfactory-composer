@@ -122,7 +122,9 @@ import {
   GENERAL,
   isGeneral,
   UPLOADS,
+  canBeFull,
   canStandBy,
+  isFull,
   isOnStandby,
   isSink,
   isStorage,
@@ -789,6 +791,7 @@ const sunk = (id: string, item?: Item) => plan.links.reduce((sum, l) => sum + (l
     if (!stores && sunk(id) <= 0.001 && plan.links.some((l) => l.to === id && result.full[l.id] > 0.001)) return "Only overflow";
     const hand = handed(id);
     if (hand > 0.001) return (sunk(id) > 0.001 ? `${numberFormat(sunk(id))}/min, ` : "") + `${numberFormat(hand)}/min by hand`;
+    if (isFull(byId(id))) return sunk(id) > 0.001 ? `Full, ${numberFormat(sunk(id))}/min` : "Full";
     return sunk(id) > 0.001 ? (stores ? `${numberFormat(sunk(id))}/min` : `${numberFormat(pointsAt(id))} points/min`) : stores ? "Nothing to store" : "Nothing to sink";
   };
 /** What a container keeps to fill it, of all items with a rate for that. */
@@ -2774,7 +2777,7 @@ function showGraph() {
         h: cardHeight(plan, sources, result, c.id),
         standby,
         count: standby ? "Standby" : sinkText(c.id),
-        fill: fillText(c),
+        fill: isFull(c) ? undefined : fillText(c),
         ...(c.points && !standby && { set: { count: true, speed: false }, held: heldPoints(c) }),
         ...(c.minutes && !standby && { set: { count: true, speed: false }, held: heldTime(c) }),
         warn: problems([c.id]),
@@ -3900,6 +3903,7 @@ function severalDetails(): Node[] {
           "div",
           { className: "actions" },
           ...standbyButton(many.map((id) => byId(id) ?? outpostOf(plan, id)!)),
+          ...fullButton(many.map((id) => byId(id) ?? outpostOf(plan, id)!)),
           ...lockButton(many.map((id) => byId(id) ?? outpostOf(plan, id)!)),
           ...copyButtons(),
           keyed("Remove", "Del", () => removeAll(many)),
@@ -4278,6 +4282,26 @@ function standbyButton(all: (Place | Outpost)[]): Node[] {
     ),
   ];
 }
+/** Says that all of these containers are full, or that they fill if all of them are full. Nothing if there is no container. */
+function fullButton(all: (Place | Outpost)[]): Node[] {
+  const some = all.filter((q): q is Place => "source" in q && canBeFull(q)),
+    on = some.every(isFull);
+  if (!some.length) return [];
+  return [
+    keyed(
+      "Full",
+      "F",
+      () =>
+        change(() => {
+          for (const p of some) {
+            if (on) delete p.full;
+            else p.full = true;
+          }
+        }),
+      { id: "full", ariaPressed: String(on), title: "When it is full, it takes in only what goes out again. Until then it fills, and the machines before it work in full." },
+    ),
+  ];
+}
 /** If something is locked, and nothing in it could be locked too. */
 const isLocked = (all: (Place | Outpost)[]) => {
   const some = lockable(plan, sources, result, all);
@@ -4322,6 +4346,7 @@ const placeButtons = (p: Place) =>
     ...(isSingle(p) || sourceOf(p).missing || p.id === inside ? [] : [keyed("Open", "O", () => enter(p.id), { title: "See the machines in it" })]),
     keyed("Rotate", "R", () => byHand(bottomOf(p), (q) => ((q.turns = (q.turns + 1) % 4), snap(q, sourceOf(q))))),
     ...standbyButton([p]),
+    ...fullButton([p]),
     ...lockButton([p]),
     ...copyButtons(),
     keyed("Remove", "Del", () => removePlace(p.id, false), { id: "remove" }),
@@ -4519,7 +4544,8 @@ function sinkInputs(p: Place, items: Item[]): Node[] {
         p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${numberFormat(uploadOf(plan))}/min.` : `Only ${item.rateText(now)} is possible.`,
       );
     // Where nothing goes on, all that comes in fills it.
-    if (p.fills?.get(item) || (passesOn(p.source) && ends.length && (p.sends?.get(item) || plan.links.some((l) => l.from === p.id && l.item === item)))) addFill(fields, p, item);
+    if (!isFull(p) && (p.fills?.get(item) || (passesOn(p.source) && ends.length && (p.sends?.get(item) || plan.links.some((l) => l.from === p.id && l.item === item)))))
+      addFill(fields, p, item);
   }
   return [el("h3", {}, "Inputs"), fields];
 }
@@ -4538,7 +4564,7 @@ function addFill(fields: Element, p: Place, item: Item) {
         !(v > 0 || Number.isNaN(v)) ? "This must be more than 0." : v > (p.asks?.get(item) ?? Infinity) ? `Only ${item.rateText(p.asks!.get(item)!)} comes in.` : undefined,
       props: {
         placeholder: numberFormat(now),
-        title: "How much stays here to fill it, on top of what goes on. The rates that you set after it come first. Leave it empty to keep only what is left over.",
+        title: "How much stays here to fill it, on top of what goes on. The rates that you set after it come first. Leave it empty to keep all that comes.",
       },
     });
   const sign = signOf(p, `fills ${item}`);
@@ -5221,12 +5247,12 @@ function placeDetails(p: Place): Node[] {
       ...(asks.length ? [`asks for ${asks.join(" and ")}`] : []),
       ...(fills.length ? [`fills with ${fills.join(" and ")}`] : []),
     ],
-    // A locked place after it fills a container or a sink as fast as it can, and that needs its parts.
-    built = plan.places.find((q) => q !== p && result.asBuilt.includes(q.id) && comesAfter(running(), p.id, q.id)),
+    // A place after it fills a container or a sink as fast as it can, and that needs its parts.
+    built = plan.places.find((q) => q !== p && (result.asBuilt.includes(q.id) || result.inFull.includes(q.id)) && comesAfter(running(), p.id, q.id)),
     // A sink or a storage without a number of its own gets what the input rate of its outpost asks for. That rate is the number of the person.
     rated = why && !why.asks && !why.points && !why.minutes ? (plan.outposts ?? []).find((o) => broughtIn(plan, why, o.id).size) : undefined,
     because = built
-      ? [", because ", button(sourceOf(built).name, () => goTo(built.id)), " is locked."]
+      ? [", because ", button(sourceOf(built).name, () => goTo(built.id)), built.lock ? " is locked." : " fills a container."]
       : rated && asks.length
         ? [", because ", button(rated.name, () => goTo(rated.id)), ` asks for ${asks.join(" and ")} at its Input.`]
         : why
@@ -5247,7 +5273,7 @@ function placeDetails(p: Place): Node[] {
             ]
           : ["."],
     slow = p.clock !== undefined && copies > 0 && speed < p.clock * 0.9995,
-    asBuilt = result.asBuilt.includes(p.id),
+    asBuilt = result.asBuilt.includes(p.id) || result.inFull.includes(p.id),
     // It makes less than the output that is set, and that is no error, because the others do not need more.
     less = !!goal && !standby && !short && !low && !badOutput && outputRun(p, s) !== undefined && !makesAll(p),
     full = p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995;
@@ -5264,7 +5290,7 @@ function placeDetails(p: Place): Node[] {
       el(
         "p",
         { className: "note all", id: "unused" },
-        // What is locked fills a container or a sink as fast as it can, as in the game. That has room, thus only its inputs hold it back.
+        // What fills a container does that as fast as it can, as in the game, and so does all that is locked. That has room, thus only its inputs hold it back.
         asBuilt ? `Only ${percent(speed)} is possible. Not enough comes in.` : `Only ${percent(speed)} is needed`,
         ...(asBuilt ? [] : makesAll(p) ? [` for ${item.rateText(p.output!.rate)}.`] : because),
         ...(byClock && !p.lock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)

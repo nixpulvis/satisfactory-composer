@@ -166,7 +166,7 @@ for (let n = 0; n < COUNT; n++) {
       delete there.standby;
       same("standby and back changes something", q);
     }
-    // One more container on the way changes nothing, if no machine makes more than the others need, for a clock speed or for a sink. That would fill it, and so would
+    // One more full container on the way changes nothing, if no machine makes more than the others need, for a clock speed or for a sink. That would fill it, and so would
     // all that a mine gives if no machine is the end of the plan.
     const isEnd = (q) => sources.get(q.source).piece.net.size && !p.links.some((l) => l.from === q.id) && r.runs[q.id];
     for (const l of !p.places.some(isEnd) || made.places.some((q) => q.source === SINK || (q.clock && signOf(q, "clock") !== "<")) ? [] : made.links) {
@@ -175,7 +175,7 @@ for (let n = 0; n < COUNT; n++) {
       // At a container without an own number, what stays could be in either of them. Before something on standby, it fills.
       if (!sources.get(b.source).piece.net.size || isOnStandby(q, b) || !r.runs[b.id]) continue;
       q.links = q.links.filter((u) => u.id !== l.id);
-      const box = { id: "box", source: STORAGE, at: [0, 0, 500], turns: 0, ...(b.in && { in: b.in }) };
+      const box = { id: "box", source: STORAGE, at: [0, 0, 500], turns: 0, full: true, ...(b.in && { in: b.in }) };
       q.places.push(box);
       connect(q, sources, a, box, l.item);
       connect(q, sources, box, b, l.item);

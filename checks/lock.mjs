@@ -174,15 +174,20 @@ for (const [name, two, is, gets] of [
   f.swap();
   same("rule 2: the clock speed that shows is built", [f.is("a"), f.to("c"), +f.at("a").clock.toFixed(4)], ["3 at 83.3%, 100%", 75, 0.8333]);
 }
-// One machine at 16.7% for a container that asks for at least 5 stays at 16.7% with the lock. With 100% set first, the lock gives the container all.
-for (const [own, is, gets] of [
-  [{}, "1 at 16.7%, 100%", 5],
-  [{ clock: 1 }, "1 at 100%, 100%", 30],
+// One machine for a container that asks for exactly 5 stays at 16.7% with the lock. At least 5 fills it, so the machine works in full with and
+// without the lock, and the lock moves nothing.
+for (const [own, sign, is, gets] of [
+  [{}, "=", "1 at 16.7%, 100%", 5],
+  [{ clock: 1 }, "=", "1 at 16.7%, 100%", 5],
+  [{}, ">", "1 at 100%, 100%", 30],
+  [{ clock: 1 }, ">", "1 at 100%, 100%", 30],
+  [{ clock: 0.5 }, ">", "1 at 50%, 100%", 15],
 ]) {
-  const f = make({ a: [SMELTER, own], c: [STORAGE, { asks: new ItemMap([[INGOT, 5]]), signs: { [`asks ${INGOT}`]: ">" } }] }, [`a c ${INGOT}`]);
-  same(`one smelter for at least 5, ${JSON.stringify(own)}`, [f.is("a"), f.to("c")], ["1 at 16.7%, 100%", 5]);
+  const f = make({ a: [SMELTER, own], c: [STORAGE, { asks: new ItemMap([[INGOT, 5]]), signs: { [`asks ${INGOT}`]: sign } }] }, [`a c ${INGOT}`]),
+    name = `one smelter for ${sign} 5, ${JSON.stringify(own)}`;
+  same(name, [f.is("a"), f.to("c")], [is, gets]);
   f.lock("a");
-  same(`rule 2: and locked, ${JSON.stringify(own)}`, [f.is("a"), f.to("c")], [is, gets]);
+  same(`rule 2: and locked, ${name}`, [f.is("a"), f.to("c")], [is, gets]);
 }
 // Rule 3. The example of the person: two locked miners with a clock speed of at most 200% give a container all that they make at 200%.
 // What takes only so much gets that, and the miners make no more, as with a full belt.

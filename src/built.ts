@@ -10,6 +10,8 @@ export interface Maker {
   net: ReadonlyMap<Item, number>;
   /** The most that it does: 1.5 is one and a half copies. Infinity if it grows with what the others ask for. */
   most: number;
+  /** How much is built for something that asks for this much, such as whole copies at full speed. Without it, that is just as much. */
+  size?: (need: number) => number;
   /** What it does in any case, if its inputs bring enough, also when nobody takes all of that. */
   least?: number;
   /** Items that also come from outside, thus too little of them does not hold it back. */
@@ -27,8 +29,12 @@ export interface Belt {
   overflow?: boolean;
   /** Its input at a Priority Merger. The one with the higher number gives all that it can first. */
   priority?: number;
+  /** Where the person set how much of an item comes from where: which of these it is part of, and how much of the item that brings, 1 for all. */
+  mix?: { id: string; share: number };
   /** What it gets before the belts beside it share the rest, because something with a number of its own needs it. */
   first?: number;
+  /** As for a rest: it leads to something that takes all that comes. */
+  isBeside?: boolean;
 }
 /** What leaves the makers at one output, such as to a container or a sink. It gets only what the makers there do not take. */
 export interface Rest {
@@ -42,12 +48,16 @@ export interface Rest {
   evenly?: boolean;
   /** What it gets before the others there share the rest. */
   first?: number;
+  /** To find out how much a maker needs: at a splitter, this gets at least as much as the largest belt beside it, because nothing there stops it. */
+  isBeside?: boolean;
 }
 export interface Settled {
   /** How much each maker does. Infinity if nothing holds it back. */
   runs: Record<string, number>;
   /** What each belt carries in a minute. */
   flows: Record<string, number>;
+  /** What each belt is asked to carry. */
+  wants: Record<string, number>;
   /** What is left at each output with a rest, after the makers took their part, and how much of it the rest takes. */
   left: (Pick<Rest, "id" | "from" | "item"> & { rate: number; kept: number })[];
   /** The belts that carry less than what is asked of them, because their item is short. */
@@ -95,11 +105,16 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
     out.set(key(l.from, l.item), [...at(out, l.from, l.item), l]);
   }
   for (const q of all) rests.set(key(q.from, q.item), [...(rests.get(key(q.from, q.item)) ?? []), q]);
+  /** The belts that bring an item, by their part of it. Without a mix, all of them together bring all of it. */
+  const groupsOf = (some: Belt[]) =>
+    some.every((l) => l.mix)
+      ? [...new Map(some.map((l) => [l.mix!.id, l.mix!.share]))].map(([id, share]) => ({ share, belts: some.filter((l) => l.mix!.id === id) }))
+      : [{ share: 1, belts: some }];
   const parts = makers.map((q) => ({
       ...q,
       // What only passes an item on takes one and gives one.
       inputs: [...(q.passes ? new ItemMap([[q.passes, -1]]) : q.net)].flatMap(([item, v]) =>
-        v < 0 && at(into, q.id, item).length ? [{ item, need: -v, belts: at(into, q.id, item), open: !!q.open?.includes(item) }] : [],
+        v < 0 && at(into, q.id, item).length ? [{ item, need: -v, groups: groupsOf(at(into, q.id, item)), open: !!q.open?.includes(item) }] : [],
       ),
       outputs: [...(q.passes ? new ItemMap([[q.passes, 1]]) : q.net)].flatMap(([item, v]) => {
         const belts = at(out, q.id, item),
@@ -117,29 +132,42 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
     kept = new Map<string, number[]>(),
     want = (l: Belt) => wants.get(l.id)!,
     sum = (rates: number[]) => rates.reduce((a, b) => a + b, 0),
+    /** What is asked of each belt and each rest of an output. */
+    askedOf = (o: { belts: Belt[]; rest: Rest[] }) => {
+      const asked = [...o.belts.map(want), ...o.rest.map((r) => r.takes)],
+        largest = Math.max(0, ...asked.filter((_, i) => (i < o.belts.length ? !o.belts[i].overflow : o.rest[i - o.belts.length].evenly)));
+      return asked.map((rate, i) => ((o.belts[i] ?? o.rest[i - o.belts.length]).isBeside ? largest : rate));
+    },
     /** What those after it take, as a part of what it can do. */
-    room = (q: (typeof parts)[number]) =>
-      q.outputs.length ? Math.max(q.least ?? 0, ...q.outputs.map((o) => sum([...o.belts.map(want), ...o.rest.map((r) => r.takes)]) / o.rate)) : Infinity,
+    room = (q: (typeof parts)[number]) => (q.outputs.length ? (q.size ?? Number)(Math.max(q.least ?? 0, ...q.outputs.map((o) => sum(askedOf(o)) / o.rate))) : Infinity),
+    /** How many copies the belts of one part of an input are enough for. */
+    bringsFor = (i: (typeof parts)[number]["inputs"][number], g: (typeof i.groups)[number]) =>
+      i.open || !(g.share > 0) ? Infinity : sum(g.belts.map((l) => offers.get(l.id)!)) / (i.need * g.share),
     /** Halfway to the new number, so that numbers that depend on each other come to rest. */
     step = (old: number, next: number) => (old === Infinity || next === Infinity ? next : (old + next) / 2),
     far = (old: number, next: number) => (old === next ? 0 : old === Infinity || next === Infinity ? Infinity : Math.abs(old - next) / Math.max(1, old, next)),
-    /** Those with a part that comes first get that, and all share the rest. If that is too much, they share what there is. */
+    /** All share the rate, and nobody gets less than its part that comes first. If that is too much, they share what there is. */
     parted = (rate: number, asked: number[], turns: number[], first: number[]) => {
       const base = first.map((f, i) => Math.min(f, asked[i]));
       if (!(sum(base) > 0)) return share(rate, asked, turns);
       if (sum(base) >= rate) return share(rate, base, turns);
-      const more = share(
-        rate - sum(base),
-        asked.map((w, i) => w - base[i]),
-        turns,
-      );
-      return base.map((b, i) => b + more[i]);
+      // Those that would get less than their part get just that, and the others share what they leave.
+      for (const held = new Set<number>(); ;) {
+        const got = share(
+            rate - sum([...held].map((i) => base[i])),
+            asked.map((w, i) => (held.has(i) ? 0 : w)),
+            turns,
+          ),
+          less = got.flatMap((v, i) => (!held.has(i) && v < base[i] * (1 - 1e-12) ? [i] : []));
+        if (!less.length) return got.map((v, i) => (held.has(i) ? base[i] : v));
+        for (const i of less) held.add(i);
+      }
     },
     sendOut = () => {
       for (const q of parts)
         for (const o of q.outputs) {
           const rate = o.rate * can.get(q.id)!,
-            asked = [...o.belts.map(want), ...o.rest.map((r) => r.takes)],
+            asked = askedOf(o),
             first = [...o.belts, ...o.rest].map((l) => l.first ?? 0),
             got = parted(rate, asked, o.turns, first);
           o.belts.forEach((l, i) => flows.set(l.id, got[i]));
@@ -164,16 +192,21 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
     let moved = 0;
     const next: [Map<string, number>, string, number][] = [];
     for (const q of parts) {
-      const comes = q.inputs.map((i) => (i.open ? Infinity : sum(i.belts.map((l) => offers.get(l.id)!)) / i.need)),
+      const comes = q.inputs.map((i) => Math.min(...i.groups.map((g) => bringsFor(i, g)))),
         after = room(q);
       next.push([can, q.id, Math.min(q.most, ...comes)]);
       q.inputs.forEach((i, n) => {
-        const all = i.need * Math.min(q.most, after, ...comes.filter((_, k) => k !== n)),
-          offered = i.belts.map((l) => offers.get(l.id)!),
-          // Several belts with the same item come in through a merger: it takes the same from each, until one has no more. A Priority Merger
-          // first takes all from the input with the highest priority.
-          taken = i.belts.length > 1 && sum(offered) > all ? share(all, offered, i.belts.map((l) => -(l.priority ?? 0))) : offered.map(() => all); // prettier-ignore
-        i.belts.forEach((l, k) => next.push([wants, l.id, taken[k]]));
+        const others = Math.min(q.most, after, ...comes.filter((_, k) => k !== n));
+        for (const g of i.groups) {
+          // With a mix, too little of one part also holds back the others.
+          const { share: part, belts } = g,
+            all = part > 0 ? i.need * part * Math.min(others, ...i.groups.filter((o) => o !== g).map((o) => bringsFor(i, o))) : 0,
+            offered = belts.map((l) => offers.get(l.id)!),
+            // Several belts with the same item come in through a merger: it takes the same from each, until one has no more. A Priority Merger
+            // first takes all from the input with the highest priority.
+            taken = belts.length > 1 && sum(offered) > all ? share(all, offered, belts.map((l) => -(l.priority ?? 0))) : offered.map(() => all); // prettier-ignore
+          belts.forEach((l, k) => next.push([wants, l.id, taken[k]]));
+        }
       });
     }
     for (const [numbers, id, value] of next) {
@@ -188,6 +221,7 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
   return {
     runs: Object.fromEntries(parts.map((q) => [q.id, Math.min(can.get(q.id)!, room(q))])),
     flows: Object.fromEntries(flows),
+    wants: Object.fromEntries(wants),
     left: parts.flatMap((q) =>
       q.outputs.flatMap((o) => {
         const got = kept.get(key(q.id, o.item))!,

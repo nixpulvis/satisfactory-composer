@@ -161,42 +161,50 @@ runs("a container before one on standby", plan({ m: [MINE], s: [STORAGE], a: [SM
   runs("a product for one on standby", p, { r: 1, f: 0 }, /of Heavy Oil Residue left over/);
 }
 {
-  // Standby acts as if the machine is not there. Two smelters make 40/min. One Screw constructor needs only 10/min of rods, thus the plates
-  // get 30/min. With the screws on standby, the rods are an end as the plates are, and all is as in the plan without the screws: 20/min each.
-  // What is locked stays as it is built: with a lock on all of them, the rods still take 10/min and the plates 30/min.
+  // Standby acts as if the machine is not there. Two smelters make 40/min. The container takes all rods that the screws leave, thus plates and rods
+  // get 20/min each, with and without the screws, also with a lock. If the rods go to a container that is full, one Screw constructor needs only
+  // 10/min of them, and the plates get 30/min. Without the screws, nothing takes the rods, and the plates get all that they can take.
   const RODS = "machine:Recipe_IronRod",
     SCREWS = "machine:Recipe_Screw";
   for (const key of [RODS, SCREWS]) sources.set(key, machineSource(key));
   Object.assign(ITEM, { [RODS]: Item.of("Desc_IronRod"), [SCREWS]: Item.of("Desc_IronScrew") });
-  const made = (screws) =>
-    plan({ m: [MINE], a: [SMELTER, { limit: 2, clock: 2 / 3 }], c: [PLATES], r: [RODS], ...(screws && { w: [SCREWS, { limit: 1 }] }), k: [STORAGE] }, [
-      "m > a",
-      "a > c",
-      "a > r",
-      ...(screws ? ["r > w", "w > k"] : []),
-      "r > k",
-      "c > k",
-    ]);
-  for (const [locked, wish] of [
-    [[], undefined],
-    [["a"], undefined],
-    [["a", "r", "c"], { a: 4 / 3, c: 1, r: 2 / 3 }],
-  ]) {
-    const p = made(true),
-      bare = made(false),
-      name = `screws on standby, with a lock on ${JSON.stringify(locked)}`,
-      before = runs(`before ${name}`, p, { a: 4 / 3, c: 1, r: 2 / 3, w: 1 });
-    for (const id of locked) lock(p, sources, before, at(p, id));
-    runs(`a lock before ${name}`, p, { a: 4 / 3, c: 1, r: 2 / 3, w: 1 });
-    at(p, "w").standby = true;
-    giveWork(p, sources);
-    if (wish) runs(name, p, { ...wish, w: 0 });
-    else {
-      for (const id of locked) lock(bare, sources, work(bare, sources), at(bare, id));
-      const { a, c, r } = work(bare, sources).runs;
-      runs(`${name}: as without the screws`, p, { a, c, r, w: 0 });
+  const made = (screws, full) =>
+    plan(
+      {
+        m: [MINE],
+        a: [SMELTER, { limit: 2, clock: 2 / 3 }],
+        c: [PLATES],
+        r: [RODS],
+        ...(screws && { w: [SCREWS, { limit: 1 }] }),
+        k: [STORAGE],
+        q: [STORAGE, { ...(full && { full }) }],
+      },
+      ["m > a", "a > c", "a > r", ...(screws ? ["r > w", "w > k"] : []), "r > q", "c > k"],
+    );
+  for (const [full, now, later] of [
+    [false, { a: 4 / 3, c: 2 / 3, r: 4 / 3 }, { a: 4 / 3, c: 2 / 3, r: 4 / 3 }],
+    [true, { a: 4 / 3, c: 1, r: 2 / 3 }, { a: 1, c: 1, r: 0 }],
+  ])
+    for (const [locked, wish] of [
+      [[], undefined],
+      [["a"], undefined],
+      [["a", "r", "c"], later],
+    ]) {
+      const p = made(true, full),
+        bare = made(false, full),
+        name = `screws on standby, ${full ? "a full container" : "a container"}, with a lock on ${JSON.stringify(locked)}`,
+        before = runs(`before ${name}`, p, { ...now, w: 1 });
+      for (const id of locked) lock(p, sources, before, at(p, id));
+      runs(`a lock before ${name}`, p, { ...now, w: 1 });
+      at(p, "w").standby = true;
+      giveWork(p, sources);
+      if (wish) runs(name, p, { ...wish, w: 0 });
+      else {
+        for (const id of locked) lock(bare, sources, work(bare, sources), at(bare, id));
+        const { a, c, r } = work(bare, sources).runs;
+        runs(`${name}: as without the screws`, p, { a, c, r, w: 0 });
+      }
     }
-  }
 }
 // An outpost has nothing to send then, and its rate is no problem.
 runs(

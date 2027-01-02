@@ -28,6 +28,7 @@ function mendPlace(p: Record<string, unknown>) {
   const good: Record<string, (v: unknown) => boolean> = {
     limit: (v) => isNumber(v, 0),
     standby: (v) => v === true,
+    full: (v) => v === true,
     clock: (v) => isNumber(v) && v > 0,
     built: (v) => isNumber(v, 0),
     output: isOutput,

@@ -55,7 +55,13 @@ carries(
   { d: 1 },
 );
 carries("only a depot", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: DEPOT } }, ["m > c", "c > d"]), [30, 30]);
-carries("a depot with a rate", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: DEPOT, asks: new ItemMap([[INGOT, 45]]) } }, ["m > c", "c > d"]), [45, 45], { m: 1.5 });
+carries("a depot with a rate", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: DEPOT, asks: new ItemMap([[INGOT, 45]]) } }, ["m > c", "c > d"]), [60, 45], { m: 2 });
+carries(
+  "a full container and a depot with a rate",
+  plan({ m: { of: INGOT }, c: { of: STORAGE, full: true }, d: { of: DEPOT, asks: new ItemMap([[INGOT, 45]]) } }, ["m > c", "c > d"]),
+  [45, 45],
+  { m: 1.5 },
+);
 carries("a depot and a sink", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: { of: DEPOT }, s: { of: SINK } }, ["m > c", "c > d", "c > s"]), [30, 30, 0], { s: 1 });
 // The rate of a container is all that comes in, also what goes on.
 carries("a container with a rate", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: new ItemMap([[INGOT, 75]]) }, u: plates(40) }, ["m > c", "c > u"]), [75, 60], { m: 2.5 });
@@ -98,7 +104,12 @@ carries("exactly enough", plan({ m: { of: INGOT }, c: { of: STORAGE, asks: new I
   );
   carries("filling beside a sink", plan({ m: { of: INGOT, output: { item: INGOT, rate: 90 } }, c: box(), u: plates(40), s: { of: SINK } }, [...lines, "c > s"]), [90, 60, 30]);
   carries("filling alone", plan({ m: { of: INGOT }, c: box() }, ["m > c"]), [15], { m: 0.5 });
-  carries("filling the second of two", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: box(), u: plates(40) }, ["m > c", "c > d", "d > u"]), [75, 75, 60]);
+  carries("filling the second of two", plan({ m: { of: INGOT }, c: { of: STORAGE }, d: box(), u: plates(40) }, ["m > c", "c > d", "d > u"]), [90, 75, 60]);
+  carries(
+    "filling the second of two, and the first is full",
+    plan({ m: { of: INGOT }, c: { of: STORAGE, full: true }, d: box(), u: plates(40) }, ["m > c", "c > d", "d > u"]),
+    [75, 75, 60],
+  );
   carries("filling, with a rate for all", plan({ m: { of: INGOT }, c: box({ asks: new ItemMap([[INGOT, 100]]) }), u: plates(40) }, lines), [100, 60]);
   r = carries("filling, with a rate that is too low", plan({ m: { of: INGOT }, c: box({ asks: new ItemMap([[INGOT, 60]]) }), u: plates(40) }, lines), [60, 60]);
   check(r.problems.filter((q) => !q.tight).length === 1 && r.problems.some((q) => q.place === "c"), `filling, with a rate that is too low: ${r.problems.map((q) => q.text)}`);
@@ -483,7 +494,7 @@ const COPPER = Item.of("Desc_CopperIngot"),
 // A full storage stops the other items on its belt, unless a sink takes the rest.
 {
   const notes = (places, lines) =>
-      work(plan({ ...{ m: { of: INGOT }, n: { of: COPPER }, c: { of: STORAGE }, ...places } }, ["m > c", `n > c of ${COPPER}`, ...lines]), sources).problems,
+      work(plan({ ...{ m: { of: INGOT }, n: { of: COPPER }, c: { of: STORAGE, full: true }, ...places } }, ["m > c", `n > c of ${COPPER}`, ...lines]), sources).problems,
     d = { of: DEPOT },
     say = (name, places, lines, want, sinks) => {
       const have = notes(places, lines);
@@ -506,7 +517,8 @@ const COPPER = Item.of("Desc_CopperIngot"),
   ]);
   // A container with a rate to fill it gets more than goes on.
   {
-    const c = { of: STORAGE, fills: new ItemMap([[INGOT, 100]]) },
+    // All copper that comes in goes on.
+    const c = { of: STORAGE, fills: new ItemMap([[INGOT, 100]]), asks: new ItemMap([[COPPER, 15]]) },
       u = plates(40),
       v = { of: WIRE, output: { item: WIRE, rate: 30 } },
       lines = ["c > u", `c > v of ${COPPER}`];
@@ -601,7 +613,7 @@ const COPPER = Item.of("Desc_CopperIngot"),
     now = readPlan(JSON.stringify(old));
   check(now.places.map((p) => p.source).join() === [INGOT, STORAGE, DEPOT].join() && now.links.length === 2 && stacked(now).size === 1, "an older plan gets a depot of its own");
 }
-// Containers between the places of a factory change nothing in it, if no machine has something left over that they can take.
+// Full containers between the places of a factory change nothing in it.
 {
   const all = new Map([[STORAGE, storageSource()]]);
   for (const item of [Item.of("Desc_ModularFrame"), Item.of("Desc_Motor"), Item.of("Desc_Computer"), Item.of("Desc_ModularFrameHeavy")]) {
@@ -618,7 +630,7 @@ const COPPER = Item.of("Desc_CopperIngot"),
     [...p.links]
       .filter((l) => sinksIt(all.get(STORAGE), l.item))
       .forEach((l, i) => {
-        const box = { id: "box" + i, source: STORAGE, at: [0, 0, 0], turns: 0 },
+        const box = { id: "box" + i, source: STORAGE, at: [0, 0, 0], turns: 0, full: true },
           [a, b] = [l.from, l.to].map((id) => p.places.find((q) => q.id === id));
         p.places.push(box);
         p.links = p.links.filter((q) => q !== l);
@@ -656,9 +668,9 @@ const COPPER = Item.of("Desc_CopperIngot"),
     check(Math.abs(r.load.g.makes - mw) < 1e-3, `${name}: ${r.load.g.makes} MW and not ${mw}`);
     return r;
   };
-  power("a power plant with a container", make(300), 300, [60, 60, 0, 180]);
+  power("a power plant with a container", make(300), 300, [120, 60, 60, 180]);
   power("a power plant and a depot", make(300, { asks: 100 }), 300, [100, 60, 40, 180]);
-  const low = power("a power plant with too little coal", make(300, { rates: { in: new ItemMap([[COAL, 30]]) } }), 150, [30, 30, 0, 90]);
+  const low = power("a power plant with too little coal", make(300, { rates: { in: new ItemMap([[COAL, 30]]) } }), 150, [120, 30, 90, 90]);
   check(
     low.problems.some((q) => /makes only 150 of 300 MW, because Power takes in only 30/.test(q.text)),
     `a power plant with too little coal: ${low.problems.map((q) => q.text)}`,

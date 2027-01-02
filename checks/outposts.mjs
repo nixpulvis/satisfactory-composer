@@ -341,10 +341,12 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
     smelter = makersOf(INGOT, all.values())[0].key,
     makes = sources.get(smelter).piece.net.get(INGOT),
     IN = "o",
+    // Only what is full takes in no more than what goes on.
+    FULL = { full: true },
     look = (what, places, links, outposts = [{ id: IN, name: "Site", rates: { in: new ItemMap([[INGOT, 15]]) } }], rate = 15) => {
       const p = {
         outposts,
-        places: Object.entries(places).map(([id, [source, level]]) => ({ id, source, at: [0, 0, 0], turns: 0, ...(level && { in: level }) })),
+        places: Object.entries(places).map(([id, [source, level, more]]) => ({ id, source, at: [0, 0, 0], turns: 0, ...(level && { in: level }), ...more })),
         links: links.map((l) => ({ id: l, from: l.split(" ")[0], fromPort: "", to: l.split(" ")[1], toPort: "", item: INGOT })),
       };
       giveWork(p, sources);
@@ -359,9 +361,9 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   look("a merger in the outpost", { a: [smelter], b: [smelter], m: [MERGER, IN], s: [SINK, IN] }, ["a m", "b m", "m s"]);
   look("a merger outside", { a: [smelter], b: [smelter], m: [MERGER], s: [SINK, IN] }, ["a m", "b m", "m s"]);
   look("a splitter", { a: [smelter], m: [SPLITTER, IN], s: [SINK, IN], t: [SINK, IN] }, ["a m", "m s", "m t"]);
-  look("a container", { a: [smelter], c: [STORAGE, IN], s: [SINK, IN] }, ["a c", "c s"]);
-  look("a container outside", { a: [smelter], c: [STORAGE], s: [SINK, IN] }, ["a c", "c s"]);
-  look("a container for a sink outside", { a: [smelter], c: [STORAGE, IN], s: [SINK] }, ["a c", "c s"]);
+  look("a container", { a: [smelter], c: [STORAGE, IN, FULL], s: [SINK, IN] }, ["a c", "c s"]);
+  look("a container outside", { a: [smelter], c: [STORAGE, undefined, FULL], s: [SINK, IN] }, ["a c", "c s"]);
+  look("a container for a sink outside", { a: [smelter], c: [STORAGE, IN, FULL], s: [SINK] }, ["a c", "c s"]);
   const nested = [
     { id: "out", name: "Outer", rates: { in: new ItemMap([[INGOT, 10]]) } },
     { id: IN, name: "Site", in: "out", rates: { in: new ItemMap([[INGOT, 15]]) } },
