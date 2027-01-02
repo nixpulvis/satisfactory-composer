@@ -2705,6 +2705,19 @@ export function layout(plan: Plan, sources: Sources, result: Result, level: Leve
     CARD.above,
   );
 }
+/** Put the cards of a level in order around some of them: the middle of those stays where it is. */
+export function layoutAround(plan: Plan, sources: Sources, result: Result, level: Level, kept: string[]) {
+  const cards = cardsAt(plan, level),
+    middle = () =>
+      [0, 1].map((i) => {
+        const at = cards.filter((c) => kept.includes(c.id)).map((c) => c.node![i]);
+        return at.length ? (Math.min(...at) + Math.max(...at)) / 2 : 0;
+      }),
+    old = middle();
+  layout(plan, sources, result, level);
+  const [x, y] = middle().map((v, i) => Math.round(old[i] - v));
+  for (const c of cards) c.node = [c.node![0] + x, c.node![1] + y];
+}
 /** Put a card at a point, or below it if another card is there. */
 export function putCard(plan: Plan, sources: Sources, result: Result, card: Place | Outpost, x: number, y: number) {
   card.node = [x, y];

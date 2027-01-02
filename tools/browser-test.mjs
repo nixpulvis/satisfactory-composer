@@ -118,7 +118,7 @@ const setSpread = async (page, v) => {
   await page.click("#reflow-name");
   await page.locator("#spread").fill(v);
   await page.keyboard.press("Escape");
-  await page.click("#arrange");
+  await page.click("#reflow-here");
 };
 /** While window.held is a list, the answers of the worker wait in it. Thus a test can look at the busy page, however fast the computer is. */
 const holdWorker = () => {
@@ -171,7 +171,7 @@ const flatExample = async (page) => {
   await placed(page);
   await page.locator(".card.outpost .name").click({ button: "right" });
   await page.getByRole("button", { name: "Take apart" }).click();
-  for (const id of ["#tidy", "#arrange"]) await page.click(id);
+  for (const id of ["#arrange", "#reflow-here"]) await page.click(id);
   await placed(page);
 };
 /** A click only chooses. A right click, or the button in the corner, opens the details. */
@@ -258,6 +258,12 @@ const toolsOf = (page) => {
       await pull(from, q.x + 60, q.y + 10);
     };
   return { text, total, shut, add, clear, press, more, saved, card, pull, sums, drop };
+};
+/** Put the cards in order, with all of them in sight for a drag. Arrange alone keeps the view if something is chosen. */
+const spaced = async (page) => {
+  await page.click("#arrange");
+  if (await page.locator("#fit").isVisible()) await page.click("#fit");
+  await drawn(page, 100);
 };
 /** Copy and paste what is chosen, without the clipboard. All pages share that one, thus only the visit "app" uses it. */
 const copyHere = (page) =>
@@ -872,10 +878,10 @@ await Promise.all([
     check("outposts: the slider of the factory keeps them as they are inside", shape(factory) === shape(before) && JSON.stringify(factory) !== JSON.stringify(before));
     const parts = async () => (await page.locator("#reflow .split").innerText()).replace(/\s+/g, " ");
     check(`outposts: Reflow has two parts: ${await parts()}`, (await parts()) === "Reflow Here + Nested");
-    await page.click("#arrange");
+    await page.click("#reflow-here");
     await placed(page);
     check("outposts: Reflow keeps them too", shape(await spots()) === shape(before));
-    await page.click("#arrange-all");
+    await page.click("#reflow-nested");
     await placed(page);
     check("outposts: Reflow all changes what is in them", shape(await spots()) !== shape(before));
     await page.click("#undo");
@@ -883,7 +889,7 @@ await Promise.all([
     check("outposts: Undo of Reflow all", JSON.stringify(await spots()) === JSON.stringify(factory));
     await works.locator(".name").dblclick();
     check(`outposts: a new one starts with the step of the factory: ${await step()}`, (await step()) === "2");
-    check(`outposts: without another one in it, Reflow has one part: ${await parts()}`, (await parts()) === "Reflow Here" && !(await page.locator("#arrange-all").isVisible()));
+    check(`outposts: without another one in it, Reflow has one part: ${await parts()}`, (await parts()) === "Reflow Here" && !(await page.locator("#reflow-nested").isVisible()));
     await slide("4");
     const wide = await spots();
     check("outposts: the slider in one moves nothing else", only(wide, factory, "o1"));
@@ -908,23 +914,23 @@ await Promise.all([
     await off();
     check(
       "outposts: Here and the slider wait while Reflow is off",
-      (await page.locator("#arrange").isDisabled()) && (await page.locator("#spread").isDisabled()) && (await saved()).outposts[0].fixed === true,
+      (await page.locator("#reflow-here").isDisabled()) && (await page.locator("#spread").isDisabled()) && (await saved()).outposts[0].fixed === true,
     );
     await page.reload();
     await page.waitForSelector(".card");
     check("outposts: a reload keeps that it is off", (await saved()).outposts[0].fixed === true);
     if ((await way.locator("button").count()) > 1) await way.locator("button").first().click();
     await works.locator(".name").waitFor();
-    check("outposts: only for that one", !(await page.locator("#arrange").isDisabled()) && !(await page.locator("#fixed").isChecked()));
+    check("outposts: only for that one", !(await page.locator("#reflow-here").isDisabled()) && !(await page.locator("#fixed").isChecked()));
     const own = shape(await spots());
-    await page.click("#arrange-all");
+    await page.click("#reflow-nested");
     await placed(page);
     check("outposts: + Nested leaves what is in it", shape(await spots()) === own);
     await works.locator(".name").dblclick();
     await off();
-    check("outposts: and on again", !(await page.locator("#arrange").isDisabled()) && !(await page.locator("#spread").isDisabled()) && !(await saved()).outposts[0].fixed);
+    check("outposts: and on again", !(await page.locator("#reflow-here").isDisabled()) && !(await page.locator("#spread").isDisabled()) && !(await saved()).outposts[0].fixed);
     await way.locator("button").first().click();
-    await page.click("#arrange-all");
+    await page.click("#reflow-nested");
     await placed(page);
     check("outposts: then + Nested changes it", shape(await spots()) !== shape(before) && (await saved()).outposts[0].spread === 4);
     await page.click('#views [value="graph"]');
@@ -1012,11 +1018,7 @@ await Promise.all([
       enter = (c) => c.getByRole("button", { name: "Open" }).click(),
       leave = () => page.locator("#way button").first().click(),
       gets = async () => (await saved()).places.map((p) => Object.keys(p.gets ?? {}).join()).filter(Boolean),
-      lines = () => page.locator("#graph .wire").count(),
-      spaced = async () => {
-        await page.click("#tidy");
-        await drawn(page, 100);
-      };
+      lines = () => page.locator("#graph .wire").count();
     // An outpost with a container and a depot.
     for (const name of ["Storage Container", "Dimensional Depot"]) {
       await add(name);
@@ -1027,7 +1029,7 @@ await Promise.all([
     await page.keyboard.press("Enter");
     await shut();
     await enter(outposts);
-    await spaced();
+    await spaced(page);
     check("inputs: an open outpost always has an input", /Drag an input here/.test(await gate.innerText()) && /Drag an output here/.test(await output.innerText()));
     await drop(dot(box, "out", "Any item"), card("Dimensional Depot"));
     await drop(dot(box, "in", "Any item"), gate);
@@ -1038,7 +1040,7 @@ await Promise.all([
     // Something outside gives it an item.
     await add("Modular Frame Assembler");
     await shut();
-    await spaced();
+    await spaced(page);
     const frames = card("Modular Frame Assembler");
     await drop(dot(frames, "out", "Modular Frame"), outposts);
     let plan = await saved();
@@ -1050,7 +1052,7 @@ await Promise.all([
     await outposts.locator(".name").click();
     await copyHere(page);
     await shut();
-    await spaced();
+    await spaced(page);
     plan = await saved();
     const [first, second] = plan.outposts,
       copy = page.locator(`.card.outpost[data-id="${second.id}"]`);
@@ -1067,7 +1069,7 @@ await Promise.all([
     await leave();
     await add("Rotor Assembler");
     await shut();
-    await spaced();
+    await spaced(page);
     await drop(dot(copy, "in", "Any item"), card("Rotor Assembler"));
     plan = await saved();
     check(`inputs: another item comes to the copy: ${plan.links.map((l) => l.item)}`, plan.links.filter((l) => l.item === "Desc_Rotor").length === 2);
@@ -1096,7 +1098,7 @@ await Promise.all([
     // In an outpost with nothing in it.
     await add("Outpost");
     await shut();
-    await spaced();
+    await spaced(page);
     const empty = page.locator(".card.outpost", { hasText: "Empty" });
     await drop(dot(plates, "out", "Rotor"), empty);
     await enter(empty);
@@ -1126,10 +1128,6 @@ await Promise.all([
         await page.locator(".choices button").first().click();
         await shut();
       },
-      spaced = async () => {
-        await page.click("#tidy");
-        await drawn(page, 100);
-      },
       group = async () => {
         await page.keyboard.press("ControlOrMeta+a");
         await page.keyboard.press("g");
@@ -1142,7 +1140,7 @@ await Promise.all([
     }
     await group();
     await enter(outposts);
-    await spaced();
+    await spaced(page);
     const plates = card("Iron Plate Constructor x4");
     // The list has the input too, for who does not drag.
     await dot(box, "in", "Any item").click();
@@ -1178,7 +1176,7 @@ await Promise.all([
     await page.selectOption("#where", "new");
     await shut();
     await enter(outposts);
-    await spaced();
+    await spaced(page);
     await drop(dot(outposts, "in", "Any item"), gate);
     const plan = await saved();
     check(
@@ -1198,7 +1196,7 @@ await Promise.all([
     // What the storage does not take.
     await add("Crude Oil Well");
     await shut();
-    await spaced();
+    await spaced(page);
     await drop(dot(card("Crude Oil Well"), "out", "Crude Oil"), dot(outposts, "in", "Any item"));
     check("more inputs: no fluid goes to a container", /takes no fluids/.test(await page.locator("#error").innerText()) && !(await saved()).links.length);
     await page.reload();
@@ -2736,7 +2734,7 @@ await Promise.all([
     await page.waitForSelector(".card");
     await placed(page);
     check(`stays: a reload moves nothing: ${await moved(more, 99)}`, !(await moved(more, 99)));
-    await page.click("#arrange");
+    await page.click("#reflow-here");
     await placed(page);
     const order = await saved();
     check(`stays: Reflow moves only the 3D view: ${await moved(more, 99)}`, (await moved(more, 99)) === "3D view");
@@ -2786,9 +2784,44 @@ await Promise.all([
     check(`stays: an older file keeps its layout: ${await moved(older, 99)}`, !(await moved(older, 99)));
     await closePlan(page);
     await placed(page);
-    await page.click("#tidy");
+    await page.keyboard.press("Escape");
+    const zoomIn = async () => {
+        await page.locator("#graph").hover();
+        await page.mouse.wheel(0, -300);
+      },
+      shows = () => page.evaluate(() => document.querySelector("[data-whole]").dataset.whole),
+      look = () => page.evaluate(() => document.querySelector("[data-look]").dataset.look),
+      chosen = page.locator(".card.on"),
+      where = async () =>
+        Object.values(await chosen.boundingBox())
+          .map(Math.round)
+          .join();
+    await zoomIn();
+    check("stays: nothing is chosen, and not all shows", !(await chosen.count()) && (await shows()) === "false");
+    await page.click("#arrange");
     await placed(page);
     check(`stays: Arrange moves only the graph: ${await moved(order, n)}`, (await moved(order, n)) === "graph");
+    check("stays: Arrange shows all if nothing is chosen", (await shows()) === "true");
+    // With a chosen card, that one stays where it is on the screen, and the others go around it.
+    const arranged = nodes(await saved(), 99),
+      last = page.locator(".card:not(.gate)").last(),
+      { x, y } = await last.locator(".name").boundingBox();
+    await page.mouse.move(x + 5, y + 5);
+    await page.mouse.down();
+    await page.mouse.move(x + 60, y + 90, { steps: 4 });
+    await page.mouse.up();
+    await last.locator(".name").click();
+    await zoomIn();
+    const [before, view] = [await where(), await look()];
+    check("stays: a card was dragged, and is chosen", (await chosen.count()) === 1 && nodes(await saved(), 99) !== arranged);
+    await page.click("#arrange");
+    await placed(page);
+    const around = (text) => {
+      const at = text.split("\n").map((t) => t.split(" ").map(Number));
+      return at.map(([a, b]) => [a - at[0][0], b - at[0][1]].join(" ")).join("\n");
+    };
+    check(`stays: Arrange keeps the chosen card in its place: ${before} ${await where()}`, (await where()) === before && (await look()) === view);
+    check("stays: the others are in order around it", around(nodes(await saved(), 99)) === around(arranged));
   }),
   visit("impossible", "", {}, async (page) => {
     const open = (name) => page.locator(".card .name", { hasText: name }).click({ button: "right" }),
@@ -2986,7 +3019,7 @@ await Promise.all([
     await page.fill("#rows", "1");
     await page.press("#rows", "Tab");
     await placed(page);
-    await page.click("#arrange");
+    await page.click("#reflow-here");
     await placed(page);
     check("reflow one: the rows of the person stay", (await saved()).places[0].stack.rows === 1 && !(await saved()).places[0].stack.auto);
   }),
@@ -3124,7 +3157,7 @@ await Promise.all([
     check("reflow settings: a change waits for no layout", (await page.locator("#model").getAttribute("aria-busy")) === "false");
     await page.keyboard.press("Escape");
     check("reflow settings: a change moves nothing", (await saved()).spread === 0 && (await places()) === still);
-    await page.click("#arrange");
+    await page.click("#reflow-here");
     await placed(page);
     check("reflow settings: Here uses them", (await places()) !== still);
     // A drag away and back is no change. The next one is still a step of its own for Undo.
@@ -3179,7 +3212,7 @@ await Promise.all([
             for (const v of list) {
               input.value = v;
               input.dispatchEvent(new Event("input"));
-              document.querySelector("#arrange").click();
+              document.querySelector("#reflow-here").click();
             }
           }, list);
       await flatExample(page);
@@ -4151,8 +4184,8 @@ await Promise.all([
     await page.click("#way [aria-current]");
     check("loop: all that it needs has the pump too", !(await page.locator("#add-mines").count()));
     await page.click("#close");
-    // The cards stay where they are when new ones come, thus only the tidy graph has few lines that cross.
-    await page.click("#tidy");
+    // The cards stay where they are when new ones come, thus only the arranged graph has few lines that cross.
+    await page.click("#arrange");
     await page.waitForTimeout(200);
     const card = (name) => page.locator(".card", { hasText: name }).first().innerText();
     check("loop: the pump brings what does not come back", /180 m³\/min/.test(await card("Water Pump")));
