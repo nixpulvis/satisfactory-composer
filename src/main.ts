@@ -3915,10 +3915,13 @@ const gateKey = (g: { item: Item; out: boolean }): Key => `${g.out ? "out" : "in
 /** The outputs, the counts, the clock speeds, the rates and the mixes that the person set, and the rates of some outposts. */
 function constraints(places: Place[], outposts: Outpost[]): Node[] {
   const { short, tight } = result,
-    ofGates = gatesIn(
+    gates = gatesIn(
       plan,
       outposts.map((o) => o.id),
-    ).map((g) => ({
+    ),
+    // The inputs of each outpost come first, as in its details.
+    ordered = [...new Set(gates.map((g) => g.outpost))].flatMap((id) => [false, true].flatMap((out) => gates.filter((g) => g.outpost === id && g.out === out))),
+    ofGates = ordered.map((g) => ({
       name: `${outpostOf(plan, g.outpost)!.name} ${g.out ? "output" : "input"}`,
       text: "",
       held: false,
@@ -4042,7 +4045,7 @@ function severalDetails(): Node[] {
     ...(places.length ? [sizeText(places)] : []),
     ...tabbed(
       [
-        ...tradeLists(tradeOf(plan, sources, result, new Set(places.map((p) => p.id))), places, sharedClock(places)),
+        ...tradeLists(tradeOf(plan, sources, result, new Set(places.map((p) => p.id))), places, { amounts: sharedClock(places) }),
         ...constraints(
           places,
           many.flatMap((id) => (outpostOf(plan, id) ? [outpostOf(plan, id)!, ...outpostsIn(plan, id)] : [])),
@@ -4160,9 +4163,9 @@ function outpostDetails(o: Outpost): Node[] {
     ...standbyNote(o),
     ...tabbed(
       [
-        ...rateFields(o, true),
-        ...storageList(places),
         ...rateFields(o, false),
+        ...storageList(places),
+        ...rateFields(o, true),
         // Its own rates are above.
         ...constraints(places, outpostsIn(plan, o.id)),
         ...goneLists(places),
@@ -4697,11 +4700,19 @@ function sinkInputs(p: Place, items: Item[]): Node[] {
         input,
         p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${numberFormat(uploadOf(plan))}/min.` : `Only ${item.rateText(now)} is possible.`,
       );
-    // Where nothing goes on, all that comes in fills it.
-    if (!isFull(p) && (p.fills?.get(item) || (passesOn(p.source) && ends.length && (p.sends?.get(item) || plan.links.some((l) => l.from === p.id && l.item === item)))))
-      addFill(fields, p, item);
   }
   return [el("h3", {}, "Inputs"), fields];
+}
+/** What stays in a container, in a section of its own, so that each input has only its rate and where it comes from, as the outputs do. */
+function fillFields(p: Place, items: Item[]): Node[] {
+  const comes = (item: Item) => plan.links.some((l) => l.to === p.id && l.item === item) || inputJoints(p, item).length > 0,
+    goes = (item: Item) => !!p.sends?.get(item) || plan.links.some((l) => l.from === p.id && l.item === item),
+    // Where nothing goes on, all that comes in fills it, and the input has that rate already.
+    some = isFull(p) ? [] : items.filter((item) => p.fills?.get(item) || (passesOn(p.source) && comes(item) && goes(item)));
+  if (!some.length) return [];
+  const fields = el("div", { className: "fields", id: "fills" });
+  for (const item of some) addFill(fields, p, item);
+  return [el("h3", {}, "Fill"), fields];
 }
 /** What comes where the person set a most or a least, if it is another number. */
 const staysNote = (item: Item, now: number, sign: Sign) =>
@@ -4722,7 +4733,7 @@ function addFill(fields: Element, p: Place, item: Item) {
       },
     });
   const sign = signOf(p, `fills ${item}`);
-  fields.append(field("Fill", signed(withUnit(input, item.unit.trim()), p, `fills ${item}`, now, put), true));
+  fields.append(field(item.name, signed(withUnit(input, item.unit.trim()), p, `fills ${item}`, now, put), true));
   if (set !== undefined && !isMet(now, set, sign) && sign !== "=" && (sign === "<" || now > set)) fields.append(staysNote(item, now, sign));
   if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && now < set * 0.9995) showError(input, `Only ${item.rateText(now)} is left after what goes on.`);
 }
@@ -4868,9 +4879,9 @@ function priorityDetails(p: Place): Node[] {
     el("h2", {}, sourceOf(p).name),
     el("p", { className: "soft" }, sinkText(p.id)),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
-    ...(items.length ? [el("h3", {}, "Outputs"), el("ul", { className: "items", id: "sent" }, ...items.map((item) => itemRow(p, item, true, sentFrom(p.id, item))))] : []),
     el("h3", {}, "Inputs"),
     el("div", { className: "fields" }, ...inputs),
+    ...(items.length ? [el("h3", {}, "Outputs"), el("ul", { className: "items", id: "sent" }, ...items.map((item) => itemRow(p, item, true, sentFrom(p.id, item))))] : []),
     layoutPart(p),
     placeButtons(p),
   ];
@@ -4909,9 +4920,9 @@ function smartDetails(p: Place): Node[] {
     el("p", { className: "soft" }, sinkText(p.id)),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(items.length ? [] : [el("p", { className: "soft" }, "Drag an output here, and then up to three inputs.")]),
+    ...(items.length ? [el("h3", {}, "Inputs"), el("ul", { className: "items", id: "got" }, ...items.map((item) => itemRow(p, item, false, sunk(p.id, item))))] : []),
     el("h3", {}, "Outputs"),
     el("div", { className: "fields" }, ...outputs),
-    ...(items.length ? [el("h3", {}, "Inputs"), el("ul", { className: "items", id: "got" }, ...items.map((item) => itemRow(p, item, false, sunk(p.id, item))))] : []),
     layoutPart(p),
     placeButtons(p),
   ];
@@ -4937,7 +4948,7 @@ function junctionDetails(p: Place): Node[] {
           : "Drag an output here, and then up to three inputs.",
     ),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
-    ...(items.length ? [...list("Outputs", "sent", true), ...list("Inputs", "got", false)] : []),
+    ...(items.length ? [...list("Inputs", "got", false), ...list("Outputs", "sent", true)] : []),
     layoutPart(p),
     placeButtons(p),
   ];
@@ -4973,11 +4984,12 @@ function sinkDetails(p: Place): Node[] {
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(p.source === DEPOT ? [depotSpeed()] : []),
     ...(passesOn(p.source) ? [industrialBox(p)] : []),
+    ...(stores || !(items.length || p.points) ? [] : [pointsField(p)]),
+    ...sinkInputs(p, items),
+    ...fillFields(p, items),
     ...(passesOn(p.source) && items.length
       ? [el("h3", {}, "Outputs"), el("ul", { className: "items", id: "sent" }, ...items.map((item) => itemRow(p, item, true, sentFrom(p.id, item))))]
       : []),
-    ...(stores || !(items.length || p.points) ? [] : [pointsField(p)]),
-    ...sinkInputs(p, items),
     layoutPart(p),
     placeButtons(p),
   ];
@@ -5330,7 +5342,6 @@ function placeDetails(p: Place): Node[] {
       }),
     ),
     settings: Node[] = kind.length ? [el("fieldset", { className: "fields", disabled: !!p.lock }, ...kind)] : [],
-    // The output comes first, and then how it is made.
     /** The texts about them stand in the same grid, thus they all have its gaps. */
     amounts = el("div", { className: "fields" }, limit, ...(made.length ? [clock] : [])),
     short = result.short.find((q) => q.id === p.id),
@@ -5477,11 +5488,11 @@ function placeDetails(p: Place): Node[] {
 
   const parts: Node[] = [
     ...settings,
-    ...(made.length ? [el("h3", {}, "Outputs"), making] : []),
     amounts,
     ...(needed.length ? [el("h3", {}, "Inputs"), el("ul", { className: "items" }, ...needed.map((i) => itemRow(p, i, false, rateNow(i))))] : []),
+    ...addAll(p, needed),
+    ...(made.length ? [el("h3", {}, "Outputs"), making] : []),
   ];
-  parts.push(...addAll(p, needed));
   parts.push(layoutPart(p, copies > 1 && canStack(s) ? stackFields(p, s, copies) : []));
   parts.push(placeButtons(p));
   if (feeders)
@@ -5581,12 +5592,12 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
       ].join(", "),
     );
   };
-function tradeLists(t: ReturnType<typeof tradeOf>, places: Place[], amounts: Node[] = []): Node[] {
+function tradeLists(t: ReturnType<typeof tradeOf>, places: Place[], { amounts = [], bring = [] }: { amounts?: Node[]; bring?: Node[] } = {}): Node[] {
   const list = (title: string, m: ReadonlyMap<Item, number>) => {
     const some = [...m].filter(([, v]) => v > 1e-6);
     return some.length ? [el("h3", {}, title), ul(rates(new ItemMap(some)))] : [];
   };
-  return [...list("Outputs", t.out), ...amounts, ...storageList(places), ...phaseList(places), ...list("Inputs", t.in)];
+  return [...amounts, ...list("Inputs", t.in), ...bring, ...storageList(places), ...phaseList(places), ...list("Outputs", t.out)];
 }
 /** What the person has to build, and how many: the blueprints, and the machines that are in none. */
 function toBuild(places: Place[]): Node[] {
@@ -5646,8 +5657,9 @@ function total(): Node[] {
     ...tabbed(
       [
         ...(n ? [fold(`${n} thing${n === 1 ? "" : "s"} to look at`, ...problems)] : []),
-        ...tradeLists(tradeOf(plan, sources, result, undefined), plan.places),
-        ...(missing().length ? [el("div", { className: "files" }, button("Add extractors for these", addMines, { id: "add-mines", className: "primary" }))] : []),
+        ...tradeLists(tradeOf(plan, sources, result, undefined), plan.places, {
+          bring: missing().length ? [el("div", { className: "files" }, button("Add extractors for these", addMines, { id: "add-mines", className: "primary" }))] : [],
+        }),
         ...constraints(plan.places, plan.outposts ?? []),
         ...goneLists(plan.places),
         el("div", { id: "layout" }, el("h3", {}, "Layout"), el("div", { className: "fields" }, beltField())),

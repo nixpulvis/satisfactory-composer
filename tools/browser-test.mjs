@@ -1624,7 +1624,7 @@ await Promise.all([
   visit("shared", "", {}, async (page) => {
     await page.click("#example");
     await page.locator(".card .name", { hasText: "Motor Assembler" }).click({ button: "right" });
-    await page.locator("#chosen input").first().fill("120");
+    await page.locator("#goal").fill("120");
     await page.keyboard.press("Enter");
     // The ingots leave on belts that part later: the list has the belt that carries them all, as in the model.
     await page.locator('.hit[data-wire$="Desc_IronIngot"]').dispatchEvent("pointerdown", { button: 0 });
@@ -2114,7 +2114,7 @@ await Promise.all([
     await put({ ...(await plan()), manual: true });
     await page.locator(".card .name", { hasText: "Motor Assembler" }).click({ button: "right" });
     const old = (await plan()).places;
-    await page.locator("#chosen input").first().fill("60");
+    await page.locator("#goal").fill("60");
     await page.keyboard.press("Enter");
     await placed(page);
     const now = await plan();
@@ -2842,7 +2842,7 @@ await Promise.all([
     check(`layout: Reflow puts nine copies in rows: ${await values()}`, (await values()).join() === "3,3,1");
     const needs = () => page.locator("#stack-needs").textContent(),
       three = await needs();
-    check("layout: the output comes first, and then the connections", (await page.locator("#goal").boundingBox()).y < (await page.locator(".items").first().boundingBox()).y);
+    check("layout: the inputs come first, and then the output", (await page.locator("#goal").boundingBox()).y > (await page.locator(".items").first().boundingBox()).y);
     check("layout: the rows are at Layout, below all rates", (await page.locator("#rows").boundingBox()).y > (await page.locator(".items").last().boundingBox()).y);
     check("layout: nothing to reset at first", !(await chosen()) && !(await page.locator("#reset-rows").count()));
     check("layout: the note does not show at first", !(await page.locator("#stack-needs").isVisible()));
@@ -4405,7 +4405,7 @@ await Promise.all([
     await page.keyboard.press("Escape");
     await large.locator(".name").click({ button: "right" });
     check("storage: what goes on takes all, thus nothing fills it", /180\/min\s*0 of 20\/min fill/.test(await foot()));
-    check("storage: the field says so", /Only 0\/min is left/.test(await page.locator("#asks").innerText()));
+    check("storage: the field says so", /Only 0\/min is left/.test(await page.locator("#fills").innerText()));
     await page.keyboard.press("Escape");
     await depot.locator(".name").click({ button: "right" });
     await page.selectOption("#upload", "30");
@@ -4413,7 +4413,10 @@ await Promise.all([
     check("storage: with less that goes on, it fills", /180\/min\s*20\/min fill/.test(await foot()));
     await page.keyboard.press("Escape");
     await large.locator(".name").click({ button: "right" });
-    check("storage: then the field has no error", !(await page.locator("#asks .error").count()));
+    check("storage: then the field has no error", !(await page.locator("#fills .error").count()));
+    const headings = (await page.locator("#chosen h3").allInnerTexts()).join();
+    check(`storage: Fill is a section between Inputs and Outputs: ${headings}`, /Inputs,Fill,Outputs/i.test(headings));
+    check("storage: an input has only its rate and its source", (await page.locator("#asks input").count()) === 1 && (await page.locator("#asks .items").count()) === 1);
     for (let i = 0; i < 3; i++) await page.click("#undo");
     check("storage: without the rate again", !(await saved()).places.some((p) => p.fills));
     await page.uncheck("#industrial");
@@ -5080,7 +5083,7 @@ await Promise.all([
         await placed(page);
       },
       // All kinds of details have their sections in this order. Those of the tab Build are not visible.
-      ORDER = ["Outputs", "Storage", "Inputs", "Constraints", "To AWESOME Sinks", "Resources", "Layout"],
+      ORDER = ["Inputs", "Storage", "Outputs", "Constraints", "To AWESOME Sinks", "Resources", "Layout"],
       look = async (what, want, where = chosen) => {
         const all = (await where.locator("h3").allInnerTexts()).filter((t) => t && ORDER.includes(t));
         check(`sections: ${what}: ${all}`, all.join() === want.join() && want.join() === ORDER.filter((t) => want.includes(t)).join());
@@ -5089,7 +5092,7 @@ await Promise.all([
       };
     await add("smelter", /^Iron Ingot/);
     await openDetails(page);
-    await look("a machine", ["Outputs", "Inputs", "Layout"]);
+    await look("a machine", ["Inputs", "Outputs", "Layout"]);
     check(
       "sections: the output has one rate",
       (await page.locator("#makes").innerText()).match(/Iron Ingot/g).length === 1 && !/\d/.test(await page.locator("#makes .items").innerText()),
@@ -5097,18 +5100,18 @@ await Promise.all([
     await page.locator("[id='connect-Desc_IronIngot']").click();
     await (await rowsWith(page, /^Storage Container/)).first().click();
     await placed(page);
-    await look("a container", ["Outputs", "Inputs", "Layout"]);
+    await look("a container", ["Inputs", "Outputs", "Layout"]);
     await page.selectOption("#where", "new");
     await placed(page);
     await page.locator(".card.outpost .name").click({ button: "right" });
-    await look("an outpost", ["Storage", "Inputs", "Layout"]);
+    await look("an outpost", ["Inputs", "Storage", "Layout"]);
     await page.click("#way [aria-current]");
-    await look("the plan", ["Storage", "Inputs", "Layout"], page.locator("#total"));
+    await look("the plan", ["Inputs", "Storage", "Layout"], page.locator("#total"));
     // Each of two outputs has its field, and one number sets both.
     await page.click("#new-plan");
     await add("alumina solution", /^Alumina Solution/);
     await openDetails(page);
-    await look("two outputs", ["Outputs", "Inputs", "Layout"]);
+    await look("two outputs", ["Inputs", "Outputs", "Layout"]);
     const fields = page.locator("#makes input");
     check("sections: a field for each output", (await fields.count()) === 2);
     const was = await fields.nth(0).getAttribute("placeholder");

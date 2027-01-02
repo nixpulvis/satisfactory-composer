@@ -8,6 +8,7 @@ A general tool that replaces Satisfactory Modeler: people compose factories from
 - Everything runs in the browser. No server, and the user's files never leave it.
 - There is no blueprint editor. Blueprints come from the game.
 - Keep the interface simple. Details show only when something is chosen or needed. Panes split the page with the views and never cover them. A press only chooses. The Details button or a right click opens the details, never a drag. A right click on a connection of the graph removes it.
+- All details have one order: what it is and how it is set, Inputs, what stays in it (Fill, Storage), Outputs, Constraints, Layout, buttons.
 - The graph works like Satisfactory Modeler, with blueprints as nodes. All connections have one style, and they should not cross or overlap.
 - Write rates as 30/min or 30 m³/min. A size says what its numbers are, such as "(width × length × height)".
 - Texts about items and buildings come from the game or the wiki. Do not write your own.
