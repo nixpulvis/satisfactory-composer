@@ -1142,6 +1142,8 @@ button.open {
 .bare-outpost {
   position: absolute;
   inset: 45% 20px auto;
+  /* Usual texts have a longest line, and then this would not be in the middle. */
+  max-width: none;
   text-align: center;
   pointer-events: none;
 }

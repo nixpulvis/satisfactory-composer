@@ -1112,6 +1112,35 @@ await Promise.all([
     plan = await saved();
     check("inputs: a new container takes it", plan.links.some((l) => l.item === "Desc_Rotor") && /Rotor/.test(await box.innerText()));
   }),
+  visit(
+    "empty outpost",
+    "",
+    {
+      before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify({ composer: 1, drawn: true, manual: true, places: [], links: [], outposts: [{ id: "o", name: "Outpost 1", node: [0, 0], drawn: true }] }))}`,
+    },
+    async (page) => {
+      const { add, shut } = toolsOf(page),
+        text = page.locator("#bare-outpost"),
+        middle = async (l) => l.boundingBox().then((b) => b.x + b.width / 2),
+        // Its angle, and the point that it looks at.
+        camera = () => page.locator("#view canvas").evaluate((c) => c.dataset.cam);
+      await page.locator(".card.outpost").getByRole("button", { name: "Open" }).click();
+      check("empty outpost: says so", (await text.innerText()) === "This outpost is empty.");
+      await page.click("#views [value=both]");
+      await page.waitForFunction(() => document.querySelector("#view canvas")?.dataset.cam?.startsWith("3.14,"));
+      const first = await camera();
+      for (const view of ["graph", "both", "model", "both"]) {
+        await page.click(`#views [value=${view}]`);
+        if (view !== "model") check(`empty outpost: the text is in the middle of ${view}`, Math.abs((await middle(text)) - (await middle(page.locator("#graph")))) < 1);
+        check(`empty outpost: the grid stays straight in ${view}`, (await camera()) === first && / 0.00,0.00,0.00$|,0.00,0.00,0.00$/.test(first));
+      }
+      // The first thing in it shows from the usual angle.
+      await add("Iron Plate Constructor x4");
+      await shut();
+      await page.waitForFunction(() => document.querySelector("#view canvas").dataset.cam.startsWith("-2.85,"));
+      check("empty outpost: not with something in it", await text.isHidden());
+    },
+  ),
   visit("more inputs", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card, shut, pull, drop } = toolsOf(page),
       INGOT = "Desc_IronIngot",

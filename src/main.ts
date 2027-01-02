@@ -2536,18 +2536,23 @@ function drawModel() {
   $("view").style.visibility = "";
   const name = inside ? sourceOf(byId(inside)).name : (outpostOf(plan, open)?.name ?? tabs.name()),
     piece = inside && sourceOf(byId(inside)).piece,
+    isBare = !inside && !bodies(placesIn(plan, open)).length,
     { min, max } = piece ? new THREE.Box3(new THREE.Vector3(...piece.space.min), new THREE.Vector3(...piece.space.max)) : all();
   viewer.show(
     { name, draw: build },
     {
-      key: `plan ${tabs.id()} ${open ?? ""} ${inside ?? ""}`,
+      // With the first thing in it, the camera starts again, at the usual angle.
+      key: `plan ${tabs.id()} ${open ?? ""} ${inside ?? ""}${isBare ? " bare" : ""}`,
       label: `3D model of ${name}${inside ? "" : `, ${countText(placesIn(plan, open))}`}`,
-      camera: {
-        azimuth: -2.85,
-        elevation: 0.8,
-        distance: Math.max(piece ? 45 : 70, Math.hypot(max.x - min.x, max.z - min.z) * 1.5),
-        target: [(min.x + max.x) / 2, 6, (min.z + max.z) / 2],
-      },
+      // From an angle, an empty grid looks skewed, and only a part of it fits. Thus it stands straight then, and all of it fits in a view of any shape.
+      camera: isBare
+        ? { azimuth: Math.PI, elevation: 0.8, distance: 245, target: [0, 0, 0] }
+        : {
+            azimuth: -2.85,
+            elevation: 0.8,
+            distance: Math.max(piece ? 45 : 70, Math.hypot(max.x - min.x, max.z - min.z) * 1.5),
+            target: [(min.x + max.x) / 2, 6, (min.z + max.z) / 2],
+          },
       focus: chosenBox,
     },
   );
@@ -3160,7 +3165,7 @@ function showGraph() {
   orderRows(cards, lines);
   graph.show(cards, lines, chosenCards(), wires);
   $("bare-outpost").hidden = !open || cards.length > 0;
-  $("bare-outpost").textContent = "This outpost is empty. Double-click to add something.";
+  $("bare-outpost").textContent = "This outpost is empty.";
 }
 for (const type of ["dblclick", "contextmenu"] as const)
   $("empty").addEventListener(type, (e) => {
