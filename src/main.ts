@@ -3742,11 +3742,14 @@ const KEYS: Record<string, string> = { Del: "Delete Backspace", "⌘C": "Meta+C"
 const warnings = (l: Result["problems"]) =>
   l.map(({ place, text, sink: item, rate, tight, first, greedy, apart }) => {
     const w = el("p", { className: "warn" }, text);
-    if (place && item)
-      w.append(
-        " ",
-        button("Sink the rest", () => sinkRest(byId(place), item, rate)),
-      );
+    if (place && item) {
+      // Where the text says it already, those words are the button.
+      const words = "sink the rest",
+        [before, after] = text.split(words),
+        sink = (name: string) => button(name, () => sinkRest(byId(place), item, rate));
+      if (after === undefined) w.append(" ", sink("Sink the rest"));
+      else w.replaceChildren(before, sink(words), after);
+    }
     if (tight)
       w.append(
         " ",
