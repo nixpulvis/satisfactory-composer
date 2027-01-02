@@ -160,6 +160,7 @@ import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { orderRows } from "./rows";
 import { beltMark, maxBelt, mostOn } from "./belts";
 import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf } from "./stack";
+import { setApart } from "./apart";
 import { ABOVE, DECK, stretches, type Join, type ResourceLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import type { Strand } from "./strands";
@@ -839,6 +840,16 @@ function sinkRest(p: Place, item: Item | Item[], rate = item instanceof Item ? (
     settle(old, p, 1);
   });
   fail(bad);
+}
+/** Give each item of a container or a depot one of its own, beside the old one and below it in the graph. */
+function splitUp(p: Place, items: Item[]) {
+  change(() => {
+    const old = idsNow(),
+      some = setApart(plan, p, items);
+    giveWork(plan, sources);
+    settle(old, p, 1);
+    for (const q of some) if (q.node) putCard(plan, sources, result, q, ...q.node);
+  });
 }
 /** Put in a Smart Splitter, so that a place gets only what the others leave. */
 function leaveRest(p: Place, to: Place, items: Item[]) {
@@ -3635,7 +3646,7 @@ function keyed(text: string, key: string, onclick: () => void, props: Record<str
 /** The names of the keys that are not a letter. */
 const KEYS: Record<string, string> = { Del: "Delete Backspace", "⌘C": "Meta+C", "Ctrl+C": "Control+C", "⌘X": "Meta+X", "Ctrl+X": "Control+X" };
 const warnings = (l: Result["problems"]) =>
-  l.map(({ place, text, sink: item, rate, tight, first, greedy }) => {
+  l.map(({ place, text, sink: item, rate, tight, first, greedy, apart }) => {
     const w = el("p", { className: "warn" }, text);
     if (place && item)
       w.append(
@@ -3651,6 +3662,11 @@ const warnings = (l: Result["problems"]) =>
       w.append(
         " ",
         button("Use a Smart Splitter with Overflow", () => leaveRest(byId(place), byId(greedy.to), greedy.items)),
+      );
+    if (place && apart)
+      w.append(
+        " ",
+        button(`Use a ${byId(place).source === DEPOT ? "depot" : "container"} for each item`, () => splitUp(byId(place), apart)),
       );
     if (place && first)
       w.append(
