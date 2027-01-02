@@ -1712,6 +1712,15 @@ await Promise.all([
       "details: shows one group of buildings",
       (await page.isVisible("#other-buildings")) && !(await page.isVisible("#all-buildings")) && !(await page.isVisible("#in-blueprints")),
     );
+    const costOf = async (name) => {
+        await page.getByRole("button", { name, exact: true }).click();
+        return list("#cost");
+      },
+      [cost, costInside, costAdded] = [await costOf("All"), await costOf("Blueprints"), await costOf("Other")];
+    check(
+      `details: the cost of all, and of each group: ${JSON.stringify([cost, costInside, costAdded])}`,
+      count(costInside, "Rotor") >= 16 && !costAdded.Rotor && Object.keys(cost).every((key) => Math.abs(count(costInside, key) + count(costAdded, key) - count(cost, key)) <= 1),
+    );
     await page.getByRole("button", { name: "All", exact: true }).click();
     await page.getByLabel("Stator Assembler x2: built").check();
     check("details: the card shows what is built", (await card("Stator Assembler").locator(".is-built").count()) === 1);
@@ -3849,8 +3858,8 @@ await Promise.all([
     await openDetails(page);
     await pinch(await middle("#details"));
     check(`fingers: a pinch on the details does not zoom the page: ${await scale()}`, (await scale()) === 1);
-    // Chromium can't show what Safari does: there each part that scrolls starts again with the default, and only "none" stops a double tap,
-    // or a press that can do something.
+    // Chromium can't show what Safari does: there each part that scrolls starts again with the default.
+    // tools/browser.mjs looks at the other half of this, the onclick.
     const wrong = () =>
       page.evaluate(() =>
         [...document.querySelectorAll("body *")]
@@ -3859,7 +3868,7 @@ await Promise.all([
               touch = getComputedStyle(e).touchAction;
             let part = e;
             while (part && !scrolls(part)) part = part.parentElement;
-            return part && part.id !== "plans" ? touch !== "pan-x pan-y" || !part.onclick : touch !== "none";
+            return part && part.id !== "plans" ? touch !== "pan-x pan-y" : touch !== "none";
           })
           .map((e) => e.id || e.className || e.tagName),
       );
