@@ -1969,10 +1969,10 @@ kbd {
 .unlock-group {
   margin-top: 10px;
 }
-.unlock-group .check:first-child {
+.unlock-group > .check:first-child {
   font-weight: 600;
 }
-.unlock-group .check:not(:first-child) {
+.unlock-group > :not(:first-child) {
   margin-inline-start: 28px;
 }
 .load {

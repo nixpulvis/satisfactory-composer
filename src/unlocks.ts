@@ -19,8 +19,33 @@ const PIPES = ["Pipeline", "PipelineMK2"],
 
 /** The belt of a mark, as a part to unlock. */
 export const beltOf = (mark: number): Unlockable => `ConveyorBeltMk${mark}`;
+/** What no plan can do without, thus nobody can lock it: the first belt, and the foundations below the machines. */
+const ALWAYS = ["Tier 0 - HUB Upgrade 4", "Tier 1 - Base Building"],
+  /** It brings the MAM. Without it, no research counts. */
+  MAM = "Tier 1 - Field Research",
+  /** Composer does not use them yet. Each of them has an issue on GitHub. */
+  LATER = [
+    "Tier 3 - Vehicular Transport",
+    "Tier 4 - Expanded Power Infrastructure",
+    "Tier 6 - Monorail Train Technology",
+    "Tier 6 - Railway Signalling",
+    "Tier 8 - Aeronautical Engineering",
+    "Alien Technology Research - Power Augmenter",
+    "Caterium Research - Geothermal Generator",
+    "Caterium Research - Power Poles Mk.2",
+    "Caterium Research - Power Poles Mk.3",
+    "Caterium Research - Power Switch",
+    "Caterium Research - Priority Power Switch",
+    "Caterium Research - Programmable Splitter",
+    "Quartz Research - Radar Technology",
+  ];
+export const isAlways = ({ key }: Unlock) => ALWAYS.includes(key);
+export const isLater = ({ key }: Unlock) => LATER.includes(key);
 let shown: Unlock[] | undefined;
-/** The unlocks that change something here: a machine, a recipe, a belt or a pipe. The others bring only things that Composer does not have, such as Jump Pads. */
+/**
+ * The unlocks that the page shows: those that change something here, such as a machine, a recipe, a belt or a pipe, those that others need, and those that
+ * Composer will use later. The others bring only things that it does not plan, such as Jump Pads.
+ */
 export const allUnlocks = (): Unlock[] => {
   if (!shown) {
     const parts: Unlockable[] = [
@@ -30,7 +55,7 @@ export const allUnlocks = (): Unlock[] => {
         ...PIPES.slice(1),
       ],
       some = new Set(parts.flatMap((p) => Unlock.waysTo(p).flat()));
-    shown = Unlock.all.filter((u) => some.has(u));
+    shown = Unlock.all.filter((u) => some.has(u) || isAlways(u) || isLater(u) || u.key === MAM);
   }
   return shown;
 };
@@ -57,7 +82,8 @@ const usedTypes = () =>
 function read(keys: string[]) {
   let own = known.get(keys);
   if (!own) {
-    const set = new Set(keys.flatMap((key) => Unlock.of(key) ?? [])),
+    const hasMam = keys.includes(MAM),
+      set = new Set([...ALWAYS, ...keys].flatMap((key) => Unlock.of(key) ?? []).filter((u) => hasMam || u.kind !== "mam")),
       // Without a belt or a pipe, the page still needs one to draw: the first one.
       last = (types: Unlockable[]) => Math.max(1, types.findLastIndex((t) => Unlock.has(set, t)) + 1);
     known.set(keys, (own = { set, fastest: { belt: last(Belt.speeds.map((_, i) => beltOf(i + 1))), pipe: last(PIPES) } }));
@@ -101,15 +127,27 @@ export function lockedFor(plan: Setting, parts: Unlockable[]): Unlock[] {
 }
 /** What an unlock is and where it comes from, such as "Oil Processing (Tier 5)". */
 export const unlockText = ({ kind, name, group }: Unlock) => `${name} (${kind === "alternate" ? "alternate recipe" : group})`;
-/** Unlock some more in a plan, or lock it. If all is unlocked, the plan needs no list. */
-export function setUnlocked(plan: Setting, some: Iterable<Unlock>, on: boolean) {
+/** The phases that are complete before a milestone. Before Tier 3, there is none. */
+export const phasesBefore = ({ phase }: Unlock) => phase ?? 0;
+/**
+ * Unlock some more in a plan, or lock it. A milestone also unlocks all milestones of the phases before it, because a player can't get it without them: the
+ * Space Elevator opens the tiers in order. Research unlocks the MAM too, and without the MAM, all research is locked. If all is unlocked, the plan needs no list.
+ */
+export function setUnlocked(plan: Setting, some: Unlock[], on: boolean) {
   const set = new Set(unlockedIn(plan));
   for (const u of some) set[on ? "add" : "delete"](u);
+  const mam = Unlock.of(MAM)!;
+  if (!on && some.includes(mam)) for (const u of allUnlocks()) if (u.kind === "mam") set.delete(u);
+  if (on) {
+    if (some.some((u) => u.kind === "mam")) set.add(mam);
+    const last = Math.max(0, ...[...some].map(phasesBefore));
+    for (const u of allUnlocks()) if (u.kind === "milestone" && phasesBefore(u) < last) set.add(u);
+  }
   if (set.size === allUnlocks().length) delete plan.unlocked;
   // A new list each time: what the page knows about the old one stays right.
   else
     plan.unlocked = allUnlocks()
-      .filter((u) => set.has(u))
+      .filter((u) => set.has(u) && !isAlways(u))
       .map((u) => u.key);
 }
 /** The list in a saved plan, if it is one. What this version does not know goes away. */

@@ -164,7 +164,7 @@ import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { orderRows } from "./rows";
 import { beltMark, fastest, maxBelt, mostOn } from "./belts";
-import { allUnlocks, beltOf, canUse, ofMachine, setUnlocked, toUnlock, unlockedIn } from "./unlocks";
+import { allUnlocks, beltOf, canUse, isAlways, isLater, ofMachine, phasesBefore, setUnlocked, toUnlock, unlockedIn } from "./unlocks";
 import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf } from "./stack";
 import { setApart } from "./apart";
 import { ABOVE, DECK, stretches, type Join, type ResourceLine, type Split, type Way } from "./ways";
@@ -5912,19 +5912,21 @@ function goneLists(places: Place[]): Node[] {
   ];
 }
 const DAY = new Intl.DateTimeFormat("en", { dateStyle: "long", timeZone: "UTC" });
-/** A box for some unlocks: it is checked if all of them are unlocked, and half if only some are. */
-function unlockBox(id: string, name: string, some: Unlock[], given = false): Node {
+/** A box for some unlocks: it is checked if all of them are unlocked, and half if only some are. given says why a person can't change it. */
+function unlockBox(id: string, name: string, all: Unlock[], given?: string): Node {
   const set = unlockedIn(plan),
+    // What is always unlocked does not count for its group.
+    some = all.filter((u) => !isAlways(u)),
     n = some.filter((u) => set.has(u)).length,
     box = el("input", {
       type: "checkbox",
       id: `unlock-${id}`,
-      checked: given || n === some.length,
+      checked: !!given || n === some.length,
       indeterminate: n > 0 && n < some.length,
-      disabled: given,
+      disabled: !!given,
       onchange: () => change(() => setUnlocked(plan, some, box.checked)),
     });
-  return el("label", { className: "check", title: given ? "Research in the MAM gives it too" : "" }, box, el("span", {}, name));
+  return el("label", { className: "check", title: given ?? (some.length && some.every(isLater) ? "Composer does not use it yet" : "") }, box, el("span", {}, name));
 }
 /** What the person has unlocked in the game: the milestones, the research in the MAM and the alternate recipes. */
 function unlockList(): Node {
@@ -5935,9 +5937,18 @@ function unlockList(): Node {
       { kind: "alternate", title: "Alternate recipes" },
     ],
     all = (on: boolean) => () => change(() => setUnlocked(plan, allUnlocks(), on)),
-    /** The phases open the tiers, thus they are in the headings. */
-    groupText = ({ kind, group, phase }: Unlock) => (kind === "alternate" ? kindOf(group).name : phase ? `${group} (after Phase ${phase})` : group),
-    isGiven = (u: Unlock) => u.kind === "alternate" && !set.has(u) && Unlock.waysTo(u.recipes[0]).some((way) => way.every((o) => set.has(o)));
+    groupText = ({ kind, group }: Unlock) => (kind === "alternate" ? kindOf(group).name : group),
+    phaseText = (u: Unlock) => (phasesBefore(u) ? `After Phase ${phasesBefore(u)}` : "Before Phase 1"),
+    /** Some unlocks in groups, in their order. */
+    grouped = (some: Unlock[], text: (u: Unlock) => string) => [...new Set(some.map(text))].map((name) => ({ name, list: some.filter((u) => text(u) === name) })),
+    groupBox = (id: string, name: string, list: Unlock[], ...parts: Node[]) =>
+      el("div", { className: "unlock-group", role: "group", ariaLabel: name }, unlockBox(id, name, list), ...parts),
+    groupsIn = (some: Unlock[]) =>
+      grouped(some, groupText).map(({ name, list }) => groupBox(`${list[0].kind} ${list[0].group}`, name, list, ...list.map((u) => unlockBox(u.key, u.name, [u], given(u))))),
+    given = (u: Unlock) => {
+      if (isAlways(u)) return "Every plan needs it, thus it is always unlocked";
+      if (u.kind === "alternate" && !set.has(u) && Unlock.waysTo(u.recipes[0]).some((way) => way.every((o) => set.has(o)))) return "Research in the MAM gives it too";
+    };
   return el(
     "div",
     { id: "unlocks" },
@@ -5947,23 +5958,16 @@ function unlockList(): Node {
       { className: "unlocked" },
       el("span", {}, `${set.size} of ${allUnlocks().length} unlocked`),
       button("All", all(true), { id: "unlock-all", disabled: set.size === allUnlocks().length }),
-      button("None", all(false), { id: "unlock-none", disabled: !set.size }),
+      button("None", all(false), { id: "unlock-none", disabled: [...set].every(isAlways) }),
     ),
     ...kinds.map(({ kind, title }) => {
-      const some = allUnlocks().filter((u) => u.kind === kind),
-        groups = [...new Set(some.map(groupText))].map((name) => ({ name, list: some.filter((u) => groupText(u) === name) }));
+      const some = allUnlocks().filter((u) => u.kind === kind);
       return foldWith(
         title,
         [title, el("small", {}, `${some.filter((u) => set.has(u)).length} of ${some.length}`)],
         unlockBox(kind, `All ${kind === "mam" ? "research" : title.toLowerCase()}`, some),
-        ...groups.map(({ name, list }) =>
-          el(
-            "div",
-            { className: "unlock-group", role: "group", ariaLabel: name },
-            unlockBox(`${kind} ${list[0].group}`, name, list),
-            ...list.map((u) => unlockBox(u.key, u.name, [u], isGiven(u))),
-          ),
-        ),
+        // The phases open the tiers.
+        ...(kind === "milestone" ? grouped(some, phaseText).map(({ name, list }) => groupBox(`phase-${phasesBefore(list[0])}`, name, list, ...groupsIn(list))) : groupsIn(some)),
       );
     }),
     el(

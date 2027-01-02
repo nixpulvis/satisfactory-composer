@@ -11,7 +11,7 @@ import { topSpeed, work } from "../src/plan.ts";
 import { planIn } from "../src/saved.ts";
 import { DEPOT, INDUSTRIAL, SINK, sinkSource, SMART, STORAGE, storageSource } from "../src/sinks.ts";
 import { junctionSource } from "../src/junctions.ts";
-import { allUnlocks, canUse, lockedFor, ofMachine, setUnlocked, toUnlock, unlockedIn, unlockText } from "../src/unlocks.ts";
+import { allUnlocks, canUse, isAlways, lockedFor, ofMachine, setUnlocked, toUnlock, unlockedIn, unlockText } from "../src/unlocks.ts";
 import { check, finish } from "./looks.mjs";
 
 const keys = (test) =>
@@ -47,14 +47,19 @@ for (const s of sources) {
   setUnlocked(plan, locked, true);
   check(canUse(plan, ...toUnlock(s)), `unlocks: ${s.name} needs more than ${locked.map(unlockText)}`);
 }
-check(unlockedIn(all).size === allUnlocks().length && !unlockedIn(none).size, "unlocks: all, and none");
+check(unlockedIn(all).size === allUnlocks().length && unlockedIn(none).size === 2, "unlocks: all, and none");
 
 // Only what changes something here is in the list.
 {
   const has = (key) => allUnlocks().includes(Unlock.of(key));
-  for (const key of ["Tier 1 - Base Building", "Tier 2 - Jump Pads", "Tier 0 - HUB Upgrade 4", "Caterium Research - Power Switch", "Quartz Research - The Explorer"])
+  for (const key of ["Tier 2 - Jump Pads", "Tier 4 - Hypertubes", "Tier 4 - FICSIT Blueprints", "Quartz Research - The Explorer"])
     check(Unlock.of(key) && !has(key), `unlocks: ${key} changes nothing here`);
   for (const key of [
+    "Tier 0 - HUB Upgrade 4",
+    "Tier 1 - Base Building",
+    "Tier 1 - Field Research",
+    "Tier 6 - Railway Signalling",
+    "Caterium Research - Power Switch",
     "Tier 2 - Logistics Mk.2",
     "Tier 6 - Pipeline Engineering Mk.2",
     "Alien Technology Research - Dimensional Depot",
@@ -76,6 +81,27 @@ for (const [s, plan, text] of [
   [of(machineKey(usualMachine(Item.of("Desc_Plastic")))), tier(4), "Oil Processing (Tier 5)"],
 ])
   check(needs(plan, s).join() === text, `unlocks: ${s.name}: ${needs(plan, s)}`);
+
+// A milestone brings all of the phases before it, but not the others of its own phase, and no research.
+{
+  const plan = { unlocked: [] },
+    got = () => plan.unlocked.join();
+  setUnlocked(plan, [Unlock.of("Tier 1 - Logistics")], true);
+  check(got() === "Tier 1 - Logistics", `unlocks: a milestone before Phase 1: ${got()}`);
+  setUnlocked(plan, [Unlock.of("Quartz Research - Silica")], true);
+  check(got() === "Tier 1 - Field Research,Tier 1 - Logistics,Quartz Research - Silica", `unlocks: research needs only the MAM: ${got()}`);
+  const silica = Unlock.of("Quartz Research - Silica");
+  setUnlocked(plan, [Unlock.of("Tier 1 - Field Research")], false);
+  check(got() === "Tier 1 - Logistics" && !unlockedIn({ unlocked: [silica.key] }).has(silica), `unlocks: no research without the MAM: ${got()}`);
+  setUnlocked(plan, [silica], true);
+  setUnlocked(plan, [Unlock.of("Tier 5 - Logistics Mk.4")], true);
+  check(
+    got() === [...tier(4).unlocked.filter((k) => allUnlocks().includes(Unlock.of(k)) && !isAlways(Unlock.of(k))), "Tier 5 - Logistics Mk.4", "Quartz Research - Silica"].join(),
+    `unlocks: the phases before: ${got()}`,
+  );
+  setUnlocked(plan, [Unlock.of("Tier 3 - Coal Power")], false);
+  check(!got().includes("Coal Power") && got().includes("Logistics Mk.4"), "unlocks: to lock one changes only that");
+}
 
 // The machine for an item is one that is unlocked.
 {
@@ -108,7 +134,7 @@ for (const [s, plan, text] of [
   setUnlocked(plan, allUnlocks(), true);
   check(!("unlocked" in plan), "unlocks: a plan with all has no list");
   setUnlocked(plan, [Unlock.of("Tier 9 - Peak Efficiency")], false);
-  check(plan.unlocked.length === allUnlocks().length - 1 && fastest(plan).belt === 5, "unlocks: lock one of all");
+  check(unlockedIn(plan).size === allUnlocks().length - 1 && fastest(plan).belt === 5, "unlocks: lock one of all");
 }
 
 // A saved plan keeps it, and what nobody knows goes away.

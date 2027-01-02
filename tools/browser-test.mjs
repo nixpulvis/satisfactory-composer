@@ -4581,7 +4581,7 @@ await Promise.all([
     check("unlocks: at first, all is unlocked", +n > 150 && n === of && !("unlocked" in (await saved())) && (await page.isDisabled("#unlock-all")), await counted());
     check("unlocks: the version of the game", /game version \d+(\.\d+)+, checked on \w+ \d+, \d{4}\.$/.test(await text("#game-version")));
     await page.click("#unlock-none");
-    check("unlocks: one press locks all", (await counted()).startsWith("0 of") && (await saved()).unlocked.length === 0 && (await page.isDisabled("#unlock-none")));
+    check("unlocks: one press locks all", (await counted()).startsWith("2 of") && (await saved()).unlocked.length === 0 && (await page.isDisabled("#unlock-none")));
     await page.click("#add");
     check("unlocks: then Add has only what needs no unlock", (await rows()).join() === "Outpost,Unlocks", await rows());
     await page.keyboard.press("Escape");
@@ -4600,8 +4600,14 @@ await Promise.all([
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
     await page.click("#way [aria-current]");
-    check("unlocks: a reload keeps them", /^9 of/.test(await counted()), await counted());
+    check("unlocks: a reload keeps them", /^12 of/.test(await counted()), await counted());
     check("unlocks: Max belt has only those", (await page.locator("#max-belt option").count()) === 2 && (await page.inputValue("#max-belt")) === "2");
+    await open("Milestones");
+    check("unlocks: nobody can lock the first belt", await page.locator(`[id="unlock-Tier 0 - HUB Upgrade 4"]`).evaluate((b) => b.checked && b.disabled));
+    // One of a later phase brings those of the phases before it.
+    await page.locator(`[id="unlock-Tier 5 - Oil Processing"]`).check();
+    const isOn = (id) => page.locator(`[id="unlock-${id}"]`).isChecked();
+    check("unlocks: a milestone unlocks the phases before it", (await isOn("phase-0")) && (await isOn("phase-1")) && !(await isOn("phase-2")) && !(await isOn("phase-3")));
     // What is there already stays, and one press unlocks it.
     await page.click("#unlock-none");
     await shut();
