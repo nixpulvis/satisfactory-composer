@@ -661,7 +661,7 @@ button.icon {
   border-color: var(--or);
 }
 /* On a phone, the words need the room at their sides. */
-@container (max-width: 430px) {
+@container (max-width: 480px) {
   #reflow .split button {
     padding-inline: 6px;
   }
@@ -1415,7 +1415,7 @@ p > .set {
   margin-inline-start: 8px;
 }
 .chooser.tabbed {
-  width: min(470px, 100vw - 16px);
+  width: min(520px, 100vw - 16px);
   height: min(560px, 100dvh - 16px);
   max-height: none;
 }
@@ -2250,17 +2250,13 @@ kbd {
     }
   }
 }
-/* All tabs on one line of a phone */
-@container (max-width: 400px) {
-  .chooser .halves button {
-    padding-inline: 4px;
-    font-size: 13px;
-  }
-}
-/* A narrow phone needs two lines. */
-@container (max-width: 345px) {
+/* On a phone, the tabs take two lines, so that their names have room. */
+@container (max-width: 480px) {
   .chooser .halves {
     flex-wrap: wrap;
+  }
+  .chooser .halves .untitled {
+    flex-basis: 100%;
   }
 }
 /* A phone on its side has little space above the results. */
