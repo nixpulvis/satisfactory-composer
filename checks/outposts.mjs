@@ -103,6 +103,10 @@ check(color(top[2]) === kept, "an outpost gets another color when one goes away"
 const fresh = addOutpost(small, undefined);
 giveHues(small);
 check(fresh.hue === 1, `a new outpost does not take the free hue, but ${fresh.hue}`);
+// Older plans have fewer colors, each on several outposts.
+fresh.hue = top[0].hue;
+giveHues(small);
+check(color(top[0]) !== color(fresh) && fresh.hue === 1, "two outposts share a color while another one is free");
 moveInto(small, [fresh.id], top[0].id);
 giveHues(small);
 check(fresh.hue === undefined && Math.abs(hueIn(color(fresh)) - hueIn(color(top[0]))) < 40, "an outpost keeps its old hue in another one");

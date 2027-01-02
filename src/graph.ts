@@ -293,10 +293,24 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   new ResizeObserver(resize).observe(box);
 
   /** The point of an input or an output on the graph. */
-  function point({ id, item, out, port }: End): [number, number] {
-    const c = card(id),
-      i = (out ? c.outputs : c.inputs).findIndex((s) => (port ? s.port === port : s.item === item));
-    return [c.x + (out ? widthOf(c) : 0), c.y + inputY(Math.max(0, i), c.head)];
+  function point(end: End): [number, number] {
+    const c = card(end.id);
+    return [c.x + (end.out ? widthOf(c) : 0), c.y + inputY(rowOf(end), c.head)];
+  }
+  /** Which one of the inputs or the outputs of its card it is. */
+  function rowOf({ id, item, out, port }: End) {
+    const c = card(id);
+    return Math.max(
+      0,
+      (out ? c.outputs : c.inputs).findIndex((s) => (port ? s.port === port : s.item === item)),
+    );
+  }
+  /** Where a connection starts, or where it ends. */
+  const endOf = (l: Wire, out: boolean): End => (out ? { id: l.from, item: l.item, out, port: l.port } : { id: l.to, item: l.item, out, port: l.toPort });
+  /** Highlight all connections of an input or an output while the pointer is on it. */
+  function near(end: End, on: boolean) {
+    const its = new Set(links.filter((l) => endOf(l, end.out).id === end.id && rowOf(endOf(l, end.out)) === rowOf(end)).map((l) => l.id));
+    for (const hit of wires.querySelectorAll<SVGElement>(".hit")) hit.previousElementSibling!.classList.toggle("near", on && its.has(hit.dataset.wire!));
   }
   let chosenWires: string[] = [];
   let paths = new Map<string, [number, number][]>(),
@@ -314,8 +328,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         id: l.id,
         out: l.from + " " + (l.port ?? l.item),
         into: l.to + " " + (l.toPort ?? l.item),
-        from: point({ id: l.from, item: l.item, out: true, port: l.port }),
-        to: point({ id: l.to, item: l.item, out: false, port: l.toPort }),
+        from: point(endOf(l, true)),
+        to: point(endOf(l, false)),
         wide: l.text ? wideOf(l.text) : undefined,
         idle: l.idle,
       })),
@@ -564,6 +578,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         if (s.port) b.dataset.port = s.port;
         b.dataset.out = out ? "1" : "0";
         dot.onpointerdown = (p) => pull(p, e);
+        dot.onpointerenter = () => near(e, true);
+        dot.onpointerleave = () => near(e, false);
         return b;
       },
       n = el(

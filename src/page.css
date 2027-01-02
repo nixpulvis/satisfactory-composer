@@ -24,6 +24,8 @@
 :root {
   color-scheme: dark;
   --bad: #ff8178;
+  /* An input in the graph. An output is orange. */
+  --in: #6fb1ff;
   /* Something that is easy to miss, but no error, such as a set number that is not used in full. */
   --notice: #f5dc55;
   /* A number that the person set. The others are worked out. */
@@ -715,20 +717,20 @@ button.icon {
 .wires .idle {
   stroke-dasharray: 5 6;
 }
-/* A drag goes past the other connections, and not to them. */
-#graph:not(.pulls) .wires .wire:has(+ .hit:hover) {
+/* A connection under the pointer, or all of the input or output under it. A drag goes past the other connections, and not to them. */
+#graph:not(.pulls) .wires .wire:is(.near, :has(+ .hit:hover)) {
   stroke: #fff;
 }
 .wires .on,
 .pull path {
   stroke: var(--or);
 }
-/* What comes into a chosen card, and what goes out of it. Not blue, because that is for blueprints, and not orange, because that is for what is chosen. */
+/* What comes into a chosen card, and what goes out of it, in the colors of the squares on the cards. */
 .wires .in {
-  stroke: #4fd65a;
+  stroke: var(--in);
 }
 .wires .out {
-  stroke: #f2484b;
+  stroke: var(--or);
 }
 .wires .hit {
   stroke: transparent;
@@ -903,7 +905,7 @@ button.dot {
   flex: none;
   width: 18px;
   height: 18px;
-  border: 3px solid #6fb1ff;
+  border: 3px solid var(--in);
   border-radius: 5px;
   background: #1b1c20;
 }
@@ -914,7 +916,7 @@ button.dot {
   border-radius: 50%;
 }
 .end.joined i {
-  background: #6fb1ff;
+  background: var(--in);
 }
 .end.out.joined i {
   background: var(--or);
