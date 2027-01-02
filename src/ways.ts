@@ -10,7 +10,7 @@ import { findWay, meets, within, type Area, type Node, type Other, type Shared, 
 import { MERGER, picksSides } from "./sinks.ts";
 import { hasRoom, oneRow, space, stackOf } from "./stack.ts";
 import { sameEnd, sameStart, strandsOf, type Strand } from "./strands.ts";
-import { goesFirst, idle, toSink, turnOf, type Joint, type Outpost, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
+import { goesFirst, idle, type Joint, type Outpost, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
 
 export interface Way {
   /** The parts of the belt that are level. */
@@ -90,13 +90,6 @@ export interface Join {
   first: string[];
   rest: string[];
 }
-/** Where a Smart Splitter sends only what is left over to a sink. */
-export interface Overflow {
-  at: Vec3;
-  item: Item;
-  /** The connection to the sink. */
-  link: string;
-}
 /** Where the belts or the pipes of one opening part or come together, with a splitter, a merger or a junction. */
 export interface Split {
   at: Vec3;
@@ -111,7 +104,6 @@ export interface Ways {
   ways: Map<string, Way>;
   resourceLines: ResourceLine[];
   joins: Join[];
-  overflows: Overflow[];
   splits: Split[];
   /** How many times a belt, a splitter or a lift has no room. */
   tight: number;
@@ -135,27 +127,6 @@ function parting(a: Vec3[], b: Vec3[]): Vec3 {
       [m, n] = [Math.hypot(...d), Math.hypot(...e)];
     return along > 0.99 * m * n ? (m < n ? p : q) : s;
   }
-}
-/** How far a point of a way is from its start, along the way. */
-function along(path: Vec3[], at: Vec3): number {
-  let sum = 0;
-  for (let i = 1; i < path.length; i++) {
-    const [p, q] = [path[i - 1], path[i]];
-    if (Math.abs(long3([p, at]) + long3([at, q]) - long3([p, q])) < 0.05) return sum + long3([p, at]);
-    sum += long3([p, q]);
-  }
-  return sum;
-}
-/** The parts of a way from there on. */
-function behind(path: Vec3[], from: number): [Vec3, Vec3][] {
-  let sum = 0;
-  return path.slice(1).flatMap((q, i): [Vec3, Vec3][] => {
-    const p = path[i],
-      size = long3([p, q]),
-      by = Math.max(0, from - sum) / size;
-    sum += size;
-    return by < 1 ? [[p.map((v, k) => v + (q[k] - v) * by) as Vec3, q]] : [];
-  });
 }
 /** How much higher the other pipes come in, and a pipe goes over something. There it is still below a belt on the second level. The lowest one goes first in the game. */
 export const ABOVE = 2.5;
@@ -424,31 +395,6 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     wide = (l: Strand) => (l.item.isFluid ? 0.65 : 1),
     /** The two connections share an opening, thus also the way in front of it. */
     joined = (l: Strand, o: Strand) => o !== l && (sameStart(l, o) || (sameEnd(l, o) && raised(l) === raised(o))),
-    /** For a sink with a storage beside it: the belts to the storage, and those to what needs the same item. */
-    rivals = new Map(
-      strands.flatMap((l): [Strand, { needs: Strand[]; stores: Strand[] }][] => {
-        const turn = (o: Strand) => turnOf(plan, sources, o),
-          own = l.item.isFluid ? [] : whole.filter((o) => (o === l || leads.get(o) === l) && turn(o) === 2),
-          [needs, stores] = [0, 1].map((n) => {
-            const all = own.flatMap((o) => whole.filter((q) => q.item === o.item && sameStart(o, q) && turn(q) === n));
-            return [...new Set(all.map((q) => leads.get(q) ?? q))].filter((q) => q !== l);
-          });
-        return needs.length && stores.length ? [[l, { needs, stores }]] : [];
-      }),
-    ),
-    before = (l: Strand) => rivals.get(l),
-    /**
-     * A sink gets only what the storage does not take. Thus its belt parts from that of the storage, and not from one that goes only to what needs
-     * the item. This is what comes behind that point.
-     */
-    keepOut = (l: Strand): Other[] => {
-      const { needs = [], stores = [] } = before(l) ?? {};
-      return needs.flatMap((u) => {
-        const path = ways.get(u.id)?.path,
-          shared = stores.flatMap((o) => (path && ways.has(o.id) ? [along(path, parting(path, ways.get(o.id)!.path))] : []));
-        return path ? behind(path, Math.max(0, ...shared)).map(([from, to]) => ({ from, to, room: 2, over: 1.6 })) : [];
-      });
-    },
     /** The part of a belt that is not in the space of its Priority Merger, where the others come in. */
     beyond = (l: Strand, from: Vec3, to: Vec3): [Vec3, Vec3][] => {
       const [, q] = fronts(l, ends(l)!),
@@ -477,7 +423,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     /** The belts that it can share its way with, because they use the same opening. */
     trunk = (l: Strand, back = false): Shared[] =>
       laid
-        .filter(({ link: o, start }) => joined(l, o) && (start || !ranked(l, o)) && !siblings(l).includes(o) && !before(l)?.needs.includes(o))
+        .filter(({ link: o, start }) => joined(l, o) && (start || !ranked(l, o)) && !siblings(l).includes(o))
         .map(({ link: o, from, to }) => ({
           from,
           to,
@@ -487,11 +433,6 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
           // Connections to one opening are on one belt as early as they can. What goes in first has a belt of its own up to there.
           free: !l.item.isFluid && l.of !== o.of && sameEnd(l, o) && early.has(l.id) === early.has(o.id),
         })),
-    /** The sink does not part from the others where the storage does, because one splitter can't say who comes first of three. */
-    nodesFor = (l: Strand) => {
-      const { needs = [], stores = [] } = before(l) ?? {};
-      return nodes.map((n) => (n.links.some((o) => needs.includes(o)) && n.links.some((o) => stores.includes(o)) ? { ...n, merges: !n.merges } : n));
-    },
     /** The end of a pipe whose junction is farther from the opening. Its own way does not go across that. */
     tail = (l: Strand): Other[] => {
       const { to } = ends(l)!,
@@ -515,8 +456,8 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
         clear: CLEAR,
         beside: split ? MORE : BESIDE,
         corner: 4,
-        others: [...others(l), ...tail(l), ...keepOut(l)],
-        nodes: nodesFor(l),
+        others: [...others(l), ...tail(l)],
+        nodes,
         shared: trunk(l, back),
       });
       lay(l, way);
@@ -783,8 +724,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     if (!resourceLine(from, to, links, near, gates[i])) low.push(...links);
   });
   // The lifts of a resource line have their place, and the belts on the ground go around them.
-  // A belt to a sink parts from the one to a storage, thus that one comes first.
-  for (const l of [...low].sort((a, b) => +!!before(a) - +!!before(b))) {
+  for (const l of low) {
     if (!ways.has(l.id)) ground(l);
     again.set(l, () => ground(l));
   }
@@ -793,7 +733,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     if (ways.has(lead.id)) ways.set(l.id, ways.get(lead.id)!);
     for (const list of [...resourceLines.map((r) => r.links), ...joins.flatMap((j) => [j.first, j.rest])]) if (list.includes(lead.id)) list.push(l.id);
   }
-  return { ways, resourceLines, joins, ...meetings(whole), strands: whole, tight };
+  return { ways, resourceLines, joins, splits: meetings(whole), strands: whole, tight };
 
   /**
    * From N lines to M rows: where a row gets its items from more than one belt or pipe, one straight line goes along all rows. Each supply parts on
@@ -875,18 +815,7 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     }
   }
   /** The splitters and mergers of all ways. */
-  function meetings(strands: Strand[]): Pick<Ways, "overflows" | "splits"> {
-    // The belts of an opening part where its Smart Splitter is.
-    const rests = strands.flatMap((l): Overflow[] => {
-        const own = ways.get(l.id)?.path,
-          others = strands.filter((o) => sameStart(l, o) && !sameEnd(l, o) && o.item === l.item && !toSink(plan, sources, o) && ways.has(o.id));
-        if (!own || !others.length || !toSink(plan, sources, l)) return [];
-        const far = (p: Vec3) => p.reduce((sum, v, k) => sum + Math.abs(v - own[0][k]), 0),
-          points = others.map((o) => parting(own, ways.get(o.id)!.path)).sort((a, b) => far(b) - far(a));
-        return [{ at: points[0], item: l.item, link: l.id }];
-      }),
-      // Several items, or several sinks, can part from the others at the same point. That is one splitter.
-      overflows = rests.filter(({ at }, i) => rests.findIndex((o) => o.at.every((v, k) => Math.abs(v - at[k]) < 0.05)) === i);
+  function meetings(strands: Strand[]): Split[] {
     const splits: Split[] = [];
     for (const merges of [false, true])
       strands.forEach((l, i) => {
@@ -896,14 +825,14 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
           if (!a || !b) continue;
           const at = merges ? parting([...a].reverse(), [...b].reverse()) : parting(a, b),
             same = (p: Vec3) => p.every((v, k) => Math.abs(v - at[k]) < 0.05);
-          // The one for priority and the one for a sink are there already.
-          if (joins.some((j) => same(j.at)) || overflows.some((q) => same(q.at))) continue;
+          // The one for priority is there already.
+          if (joins.some((j) => same(j.at))) continue;
           const known = splits.find((q) => q.merges === merges && same(q.at));
           if (known) known.links = [...new Set([...known.links, l.id, o.id])];
           else splits.push({ at, item: l.item, merges, links: [l.id, o.id] });
         }
       });
-    return { overflows, splits };
+    return splits;
   }
   /** Where a belt or a pipe goes through another one, and the two have no opening in common. */
   function crossings(): Vec3[] {
@@ -934,32 +863,11 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
       );
     });
   }
-  /** Where a sink gets an item before the storage beside it. */
-  function hasty(): Vec3[] {
-    return strands.flatMap((l) => {
-      const { needs = [], stores = [] } = before(l) ?? {},
-        path = ways.get(l.id)?.path;
-      if (!path) return [];
-      return stores.flatMap((o) =>
-        needs.flatMap((u) => {
-          const [store, need] = [ways.get(o.id)?.path, ways.get(u.id)?.path];
-          if (!store || !need) return [];
-          const at = parting(path, store),
-            [a, b, c] = [along(path, at), along(path, parting(path, need)), along(store, parting(store, need))];
-          return a > b + 0.05 || (Math.abs(a - b) <= 0.05 && c > a + 0.05) ? [] : [at];
-        }),
-      );
-    });
-  }
   /** Where something is in the way of something else. */
   function faults(): Vec3[] {
-    const { overflows, splits } = meetings(strands),
+    const splits = meetings(strands),
       item = (id: string) => strands.find((l) => l.id === id)!.item,
-      all = [
-        ...splits.map(({ at, links }) => ({ at, links })),
-        ...overflows.map(({ at, link }) => ({ at, links: [link] })),
-        ...joins.map(({ at, first, rest }) => ({ at, links: [...first, ...rest] })),
-      ],
+      all = [...splits.map(({ at, links }) => ({ at, links })), ...joins.map(({ at, first, rest }) => ({ at, links: [...first, ...rest] }))],
       lines = stretches(
         ways,
         all.map((n) => n.at),
@@ -969,7 +877,6 @@ export function waysOf(plan: Plan, sources: Sources, result: Result, tries = TRI
     return [
       ...crossings(),
       ...curls(),
-      ...hasty(),
       ...clashes({ belts: pathsOf(false), pipes: pathsOf(true), splitters: nodesOf(false), junctions: nodesOf(true) }).map((c) => c.at),
       ...splits.flatMap(({ at, links }) =>
         links.flatMap((id) =>

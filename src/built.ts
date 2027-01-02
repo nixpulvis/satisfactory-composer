@@ -33,6 +33,8 @@ export interface Belt {
   mix?: { id: string; share: number };
   /** What it gets before the belts beside it share the rest, because something with a number of its own needs it. */
   first?: number;
+  /** The most that it carries in a minute, because a rate of an outpost says so. */
+  most?: number;
   /** As for a rest: it leads to something that takes all that comes. */
   isBeside?: boolean;
 }
@@ -176,12 +178,15 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
           o.belts.forEach((l, i) =>
             offers.set(
               l.id,
-              parted(
-                rate,
-                asked.map((w, k) => (k === i ? Infinity : w)),
-                o.turns,
-                first,
-              )[i],
+              Math.min(
+                l.most ?? Infinity,
+                parted(
+                  rate,
+                  asked.map((w, k) => (k === i ? Infinity : w)),
+                  o.turns,
+                  first,
+                )[i],
+              ),
             ),
           );
         }
@@ -205,7 +210,7 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
             // Several belts with the same item come in through a merger: it takes the same from each, until one has no more. A Priority Merger
             // first takes all from the input with the highest priority.
             taken = belts.length > 1 && sum(offered) > all ? share(all, offered, belts.map((l) => -(l.priority ?? 0))) : offered.map(() => all); // prettier-ignore
-          belts.forEach((l, k) => next.push([wants, l.id, taken[k]]));
+          belts.forEach((l, k) => next.push([wants, l.id, Math.min(l.most ?? Infinity, taken[k])]));
         }
       });
     }

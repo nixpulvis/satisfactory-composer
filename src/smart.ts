@@ -3,9 +3,9 @@
 import { SmartSplitter, type Factory, Item, numberFormat } from "satisfactory-engine/factory";
 import { withChanged } from "./blocks.ts";
 import { junctionSource, setSides, takesAll, whyFull } from "./junctions.ts";
-import { inputPort, newId, takes, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
+import { connect, inputPort, newId, takes, type Joint, type Place, type Plan, type Sources } from "./plan.ts";
 import { inputFor } from "./priority.ts";
-import { GENERAL, PRIORITY, SMART, comesTo, isGeneral, isSink, picksSides, sunkAt, type Rule } from "./sinks.ts";
+import { GENERAL, PRIORITY, SMART, SPLITTER, comesTo, isGeneral, isSink, picksSides, sinksIt, sunkAt, whyNotSunk, type Rule } from "./sinks.ts";
 
 export type Output = "left" | "center" | "right";
 /** For each output, the id of an item or one of GENERAL. An output without a rule is still for any item: what is connected to it decides. */
@@ -99,6 +99,73 @@ export function sendAll(plan: Plan, sources: Sources, from: Place, to: Place, po
     return full;
   }
   sortSmart(plan, sources);
+}
+/**
+ * Send to a place only what the others leave of some items, as the game does it: with a Smart Splitter where that output is for Overflow. One that is
+ * there already does it, and a Conveyor Splitter becomes one. This gives a reason if that can't be.
+ */
+export function sendOverflow(plan: Plan, sources: Sources, from: Place, to: Place, items: Item[]): string | undefined {
+  const goes = () => plan.links.filter((l) => l.from === from.id && l.to !== to.id && items.includes(l.item)),
+    placeOf = (id: string) => plan.places.find((p) => p.id === id)!,
+    /** The output for what is left over: the one that has that rule, or a free one. */
+    sideFor = (p: Place) =>
+      (
+        OUTPUTS.find((q) => p.rules?.[q.side] === "overflow") ??
+        OUTPUTS.find((q) => !p.rules?.[q.side] && !plan.links.some((l) => l.from === p.id && l.fromPort === portOf(q.side)))
+      )?.side,
+    finish = (p: Place, side: Output) => {
+      disconnect(plan, plan.links.filter((l) => l.to === to.id && items.includes(l.item) && l.from === p.id)); // prettier-ignore
+      p.rules = { ...p.rules, [side]: "overflow" };
+      for (const item of items) {
+        const bad = connect(plan, sources, p, to, item, { from: sources.get(p.source)!.piece.ports.find((q) => q.id === portOf(side))! });
+        if (bad) return bad;
+      }
+    };
+  const s = sources.get(to.source)!,
+    no = items.find((i) => isSink(s) && !sinksIt(s, i));
+  if (no) return whyNotSunk(no, s);
+  if (!goes().length) {
+    for (const item of items) {
+      const bad = connect(plan, sources, from, to, item);
+      if (bad) return bad;
+    }
+    return;
+  }
+  if (!sources.has(SMART)) sources.set(SMART, junctionSource(SMART));
+  if (from.source === SPLITTER) {
+    const all = [...plan.links, ...(plan.belts ?? [])].filter((l) => l.from === from.id),
+      ends = [...new Set(all.map((l) => l.to))].sort((a, b) => +(a === to.id) - +(b === to.id));
+    from.source = SMART;
+    from.rules = Object.fromEntries(ends.map((id, i) => [OUTPUTS[i].side, id === to.id ? "overflow" : "any"]));
+    for (const l of all) l.fromPort = portOf(OUTPUTS[ends.indexOf(l.to)].side);
+    sortSmart(plan, sources);
+    return;
+  }
+  disconnect(plan, plan.links.filter((l) => l.from === from.id && l.to === to.id && items.includes(l.item))); // prettier-ignore
+  const next = new Set(goes().map((l) => l.to)),
+    near = from.source === SMART ? from : next.size === 1 ? placeOf([...next][0]) : undefined,
+    free = near?.source === SMART ? sideFor(near) : undefined;
+  if (near && free) return finish(near, free);
+  // One has an output for each of two items, beside that for what is left over.
+  const some = items.filter((item) => goes().some((l) => l.item === item));
+  for (let i = 0; i < some.length; i += 2) {
+    const now = some.slice(i, i + 2),
+      p: Place = { id: newId(plan.places), source: SMART, at: [...from.at], turns: 0, ...(from.in && { in: from.in }) };
+    plan.places.push(p);
+    now.forEach((item, k) => {
+      const { side } = OUTPUTS[k];
+      p.rules = { ...p.rules, [side]: item };
+      for (const l of goes().filter((q) => q.item === item)) Object.assign(l, { from: p.id, fromPort: portOf(side) });
+    });
+    for (const item of now) {
+      const bad = connect(plan, sources, from, p, item);
+      if (bad) return bad;
+    }
+    const bad = sendOverflow(plan, sources, p, to, now);
+    if (bad) return bad;
+  }
+  const others = items.filter((i) => !some.includes(i));
+  return others.length ? sendOverflow(plan, sources, from, to, others) : undefined;
 }
 /** Give an output a rule, or none. What it is connected to stays, if it takes the new item. */
 export function setRule(plan: Plan, sources: Sources, p: Place, side: Output, rule?: Rule, chosen = false) {

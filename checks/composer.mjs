@@ -13,8 +13,9 @@ import { RAW, mineKey, mineOf, mineShape, mineSource } from "../src/mines.ts";
 import { connect, fill, giveWork, layout, mainItem, makersOf, topSpeed, mendLinks, rotate, useBeside, work } from "../src/plan.ts";
 import { changesFor, innerMarks, lanesIn, marksIn, space, stackOf, turnedOf } from "../src/stack.ts";
 import { meets } from "../src/router.ts";
-import { SINK, sinkSource, sinkWithRoom, storageSource, DEPOT, INDUSTRIAL, INDUSTRIAL_STACK, STACK, STORAGE } from "../src/sinks.ts";
+import { SINK, SMART, sinkSource, sinkWithRoom, storageSource, DEPOT, INDUSTRIAL, INDUSTRIAL_STACK, STACK, STORAGE } from "../src/sinks.ts";
 import { chooseEnds, tangled, waysOf } from "../src/ways.ts";
+import { sendOverflow } from "../src/smart.ts";
 import { check, finish, looks, near, tidy } from "./looks.mjs";
 
 const GUIDE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "guide.json"), "utf8"));
@@ -488,17 +489,15 @@ for (const [rate, machines, sunk] of [
       scrap = plan.links.filter((l) => all.get(plan.places.find((p) => p.id === l.to).source).key === SINK).reduce((n, l) => n + r.flows[l.id], 0);
     check(count === machines && near(scrap, sunk) && !r.problems.length, `${name}: ${count} machines, ${scrap} scrap in a sink, ${JSON.stringify(r.problems)}`);
     check(plan.places.includes(end) && near(r.runs.end, rate / 60), `${name}: the end is not the same`);
-    // The scrap goes to the ingots first: the splitter in front of the sink is an overflow splitter.
-    const found = waysOf(plan, all, r);
-    check(
-      found.overflows.length === (sunk ? 1 : 0) && found.overflows.every((o) => o.item === Item.of("Desc_AluminumScrap")),
-      `${name}: ${found.overflows.length} overflow splitters`,
-    );
+    // The scrap goes to the ingots first: a Smart Splitter sends only what they leave to the sink.
+    const found = waysOf(plan, all, r),
+      smart = plan.places.filter((p) => p.source === SMART);
+    check(smart.length === (sunk ? 1 : 0) && smart.every((p) => Object.values(p.rules).join() === "Desc_AluminumScrap,overflow"), `${name}: ${smart.length} Smart Splitters`);
     looks(plan, all, r, name, found);
   }
 }
 
-// Each product goes to a blueprint that uses it and to a sink. The sink gets only what is left, and nothing else changes.
+// Each product goes to a blueprint that uses it and to a sink, past a Smart Splitter. The sink gets only what is left, and nothing else changes.
 {
   const all = new Map(
     EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]),
@@ -519,7 +518,7 @@ for (const [rate, machines, sunk] of [
       }
       giveWork(plan, all);
       const before = work(plan, all),
-        bad = connect(plan, all, plan.places[0], plan.places[1], item);
+        bad = sendOverflow(plan, all, plan.places[0], plan.places[1], [item]);
       check(!bad === item.sinkPoints > 0, `${s.name}: ${item.name} to a sink: ${bad}`);
       if (bad) continue;
       const r = work(plan, all),
@@ -533,9 +532,8 @@ for (const [rate, machines, sunk] of [
         `${s.name}: a full sink`,
       );
       tidy(plan, all, r);
-      const found = waysOf(plan, all, r),
-        { overflows } = found;
-      check(overflows.length === (user ? 1 : 0), `${s.name}: ${overflows.length} Smart Splitters`);
+      const found = waysOf(plan, all, r);
+      check(plan.places.filter((p) => p.source === SMART).length === (user ? 1 : 0), `${s.name}: the Smart Splitter`);
       looks(plan, all, r, `${item.name} of ${s.name} to a sink`, found);
       scenes++;
     }

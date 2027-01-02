@@ -29,13 +29,9 @@ export function finish(text) {
  * Each merger has one output and more than one input, and each splitter the other way round. What goes in first at a Priority Merger has an input of
  * its own.
  */
-export function ports({ ways, splits, joins, overflows, strands }, name) {
+export function ports({ ways, splits, joins, strands }, name) {
   const belt = (l) => !Item.of(l.item).isFluid,
-    nodes = [
-      ...splits.filter(belt).map(({ at, merges }) => ({ at, merges })),
-      ...overflows.filter(belt).map(({ at }) => ({ at, merges: false })),
-      ...joins.filter((j) => !j.pipe).map(({ at, first }) => ({ at, first, merges: true })),
-    ],
+    nodes = [...splits.filter(belt).map(({ at, merges }) => ({ at, merges })), ...joins.filter((j) => !j.pipe).map(({ at, first }) => ({ at, first, merges: true }))],
     lines = stretches(
       new Map(strands.flatMap((l) => (belt(l) && ways.has(l.id) ? [[l.id, ways.get(l.id)]] : []))),
       nodes.map((n) => n.at),
@@ -60,7 +56,7 @@ export function ports({ ways, splits, joins, overflows, strands }, name) {
 /** A belt on the ground never turns back on itself, and it goes around the blueprints. Only its two ends can be in one. found is what waysOf says, if the check knows it already. */
 export function looks(plan, sources, r, name, found = waysOf(plan, sources, r)) {
   const boxes = plan.places.map((p) => space(p, sources.get(p.source), r.copies[p.id].copies));
-  const { ways, resourceLines, splits, joins, overflows, strands } = found,
+  const { ways, resourceLines, splits, joins, strands } = found,
     // All straight parts of a belt or a pipe, with its lifts.
     partsOf = (id) => ways.get(id).path.slice(1).map((q, i) => [ways.get(id).path[i], q]), // prettier-ignore
     room = (l) => (Item.of(l.item).isFluid ? 0.65 : 1);
@@ -88,7 +84,7 @@ export function looks(plan, sources, r, name, found = waysOf(plan, sources, r)) 
     }),
   );
   // What the page draws: no belt, lift, splitter or pipe stands in another one, also not in the lines of the stacks.
-  const nodes = [...splits, ...joins, ...overflows].map(({ at, item, first, link }) => ({
+  const nodes = [...splits, ...joins].map(({ at, item, first, link }) => ({
       at,
       pipe: Item.of(item ?? strands.find((l) => l.id === (link ?? first[0])).item).isFluid,
     })),

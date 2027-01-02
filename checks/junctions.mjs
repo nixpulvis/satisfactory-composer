@@ -11,7 +11,6 @@ import { INPUTS, portOfInput, putFirst, setPriority, withPriorities } from "../s
 import { disconnect, portOf, sendAll, setRule, withBelt, withRules } from "../src/smart.ts";
 import { DEPOT, MERGER, PRIORITY, SINK, SMART, SPLITTER, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { putOnTop, stacked } from "../src/stacked.ts";
-import { turnOf } from "../src/plan.ts";
 import { copied } from "../src/saved.ts";
 import { check, finish, looks } from "./looks.mjs";
 
@@ -118,10 +117,10 @@ carries(
   plan({ a: mine("normal", "MinerMk1", { output: { item: ORE, rate: 120 } }), m: { of: MERGER }, s: smelter(makes(30)), c: { of: STORAGE } }, ["a > m", "m > s", "m > c"]),
   [120, 30, 90],
 );
-// Storage comes before a sink, also behind a merger.
+// Each connection of a machine gets the same, also one to storage or to a sink, and also behind a merger.
 for (const [name, lines, want] of [
-  ["the sink behind it", ["a > c", "a > m", "m > k"], [60, 0, 0]],
-  ["the storage behind it", ["a > k", "a > m", "m > c"], [0, 60, 60]],
+  ["the sink behind it", ["a > c", "a > m", "m > k"], [30, 30, 30]],
+  ["the storage behind it", ["a > k", "a > m", "m > c"], [30, 30, 30]],
 ]) {
   const p = plan({ a: mine("normal", "MinerMk1", { limit: 1 }), m: { of: MERGER }, c: { of: STORAGE }, k: { of: SINK } }, lines),
     r = carries(name, p, want),
@@ -143,7 +142,7 @@ work(plan({ m: { of: MERGER }, n: { of: MERGER } }, ["m > n", "n > m"]), sources
   lies("two items", p);
   putOnTop(p);
   const answer = reflow(askOf(p, sources, work(p, sources), 0)),
-    sorters = sortersOf(answer, (l) => turnOf(p, sources, l));
+    sorters = sortersOf(answer);
   check(sorters.length === 1 && sorters[0].type === "Smart Splitter", "a Smart Splitter behind the merger");
   carries("a splitter does not sort", plan({ ...places, t: { of: SPLITTER } }, [...into, "m > t", `m > t of ${COPPER}`, "t > x", `t > y of ${COPPER}`]), [30, 30, 30, 30, 30, 30], "Use a Smart Splitter"); // prettier-ignore
 }
@@ -509,7 +508,7 @@ carries(
     const r = work(p, sources),
       flow = (end, id) => p.links.reduce((sum, l) => sum + (l[end] === id ? r.flows[l.id] : 0), 0),
       direct = { ...pastJunctions(p, sources).plan, places: p.places },
-      q = work({ ...direct, links: direct.links.map(({ by: _, ...l }) => l) }, sources);
+      q = work({ ...direct, links: direct.links.flatMap(({ by: _, ...l }) => (l.to === "c" ? [] : [l])) }, sources);
     for (const id of joints) if (p.links.some((l) => l.from === id) && p.links.some((l) => l.to === id)) check(Math.abs(flow("from", id) - flow("to", id)) < 0.01, `any plan ${n}: ${id} gets ${flow("to", id)} and gives ${flow("from", id)}`); // prettier-ignore
     // A priority says which mine works, but not how much there is.
     const free = ends.filter((id) => !places[id].output);
@@ -520,7 +519,7 @@ carries(
         isOpen = beside.some((l) => joints.includes(l.to) && !p.links.some((o) => o.from === l.to));
       if (places[at.from].of === SPLITTER && !isOpen)
         check(r.flows[at.id] > Math.max(0, ...beside.map((l) => r.flows[l.id])) - 0.01, `any plan ${n}: c gets ${r.flows[at.id]} beside ${beside.map((l) => r.flows[l.id])}`);
-      // What a machine gets is never more than without the splitters.
+      // What a machine gets is never more than without the splitters and without what stands beside it there.
       for (const id of ends) if (places[id].output) check(r.runs[id] < q.runs[id] + 1e-3, `any plan ${n}: ${id} runs ${r.runs[id]} times, and ${q.runs[id]} without the splitters`);
     } else {
       for (const id of free.length ? ends.filter((id) => !free.includes(id)) : ranked.length ? ends : [...mines, ...ends])
