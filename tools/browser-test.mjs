@@ -158,18 +158,6 @@ const drawn = async (page, time) => {
   await page.waitForTimeout(time);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
 };
-/** Show all with a finger. Chromium can drop a tap that comes soon after a finger that slid, thus this taps again if no click came. */
-const tapFit = async (page) => {
-  for (let i = 0; i < 3; i++) {
-    await page.evaluate(() => {
-      window.fitted = false;
-      document.querySelector("#fit").addEventListener("click", () => (window.fitted = true), { once: true });
-    });
-    await page.tap("#fit");
-    await drawn(page, 200);
-    if (await page.evaluate(() => window.fitted)) return;
-  }
-};
 /** Close the plan that shows, or another one, and say yes to the question. The tab goes a moment after that. */
 const closePlan = async (page, which = ".tab:has([aria-current]) .close") => {
   const cross = await page.locator(which).last().elementHandle();
@@ -4090,7 +4078,8 @@ await Promise.all([
     await page.touchscreen.tap(...(await middle(".card .name")));
     await page.waitForTimeout(300);
     check("fingers: a tap on a card below the button for the details opens nothing", (await page.isVisible("#more")) && !(await showsDetails(page)));
-    await tapFit(page);
+    await page.tap("#fit");
+    await drawn(page, 200);
     for (const at of ["#plans", "#way button", ".bar", "#graph"]) {
       await pinch(await middle(at));
       check(`fingers: a pinch does not zoom the page: ${at} ${await scale()}`, (await scale()) === 1);
@@ -4137,7 +4126,8 @@ await Promise.all([
     await pinch([x, y]);
     check(`fingers: a pinch still zooms the graph: ${before} to ${await wide()}`, (await wide()) > before * 1.1 && (await scale()) === 1);
     // What was between the fingers at the start is between them at the end.
-    await tapFit(page);
+    await page.tap("#fit");
+    await drawn(page, 200);
     const look = () => page.locator("#graph").evaluate((g) => g.dataset.look.split(",").map(Number)),
       frame = await page.locator("#graph").boundingBox(),
       under = ([X, Y, K], [px, py]) => [(px - frame.x - X) / K, (py - frame.y - Y) / K];
@@ -4150,7 +4140,8 @@ await Promise.all([
       check(`fingers: a pinch zooms and moves the graph at once: ${off.toFixed(1)} px off, ${(now[2] / old[2]).toFixed(2)} times the size`, off < 12 && now[2] > 2 * old[2]);
     }
     // One finger moves the view, until a second one drags. Then there is a box between the two.
-    await tapFit(page);
+    await page.tap("#fit");
+    await drawn(page, 200);
     {
       const at = (id, x, y) => ({ id, x, y }),
         on = () => page.evaluate(() => [...document.querySelectorAll(".card.on")].map((c) => c.dataset.id).join()),
@@ -4219,7 +4210,8 @@ await Promise.all([
       check("fingers: after a box, one finger moves the view", Math.abs((await look())[0] - before[0] - 40) < 6);
     }
     // While a card is held, the view stays still.
-    await tapFit(page);
+    await page.tap("#fit");
+    await drawn(page, 200);
     const still = await look(),
       [cx, cy] = await middle(".card .name"),
       place = () => page.locator(".card").first().boundingBox(),
@@ -4245,7 +4237,8 @@ await Promise.all([
     await page.waitForTimeout(100);
     check("fingers: after that, the graph zooms again", (await look())[2] > still[2]);
     // The other way round, the finger on the card belongs to the pinch.
-    await tapFit(page);
+    await page.tap("#fit");
+    await drawn(page, 200);
     const [bx, by] = await middle(".card .name"),
       cards = () => page.evaluate(() => [...document.querySelectorAll(".card")].map((c) => c.style.transform + c.style.left + c.style.top).join()),
       [size, spots] = [(await look())[2], await cards()];
@@ -4258,7 +4251,8 @@ await Promise.all([
       `fingers: a pinch that ends on a card zooms, and the card stays: ${size} to ${(await look())[2]}`,
       (await look())[2] > size * 1.1 && !(await page.locator(".card.moves").count()),
     );
-    await tapFit(page);
+    await page.tap("#fit");
+    await drawn(page, 200);
     check("fingers: no card has moved", (await cards()) === spots);
     await page.tap("#add");
     await page.waitForSelector(".chooser");
