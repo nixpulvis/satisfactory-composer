@@ -41,6 +41,7 @@ import { DEPOT, MERGER, SINK, SPLITTER, STORAGE, isSink, sinkSource, storageSour
 import { space } from "../src/stack.ts";
 import { reflow } from "../src/reflow.ts";
 import { copied } from "../src/saved.ts";
+import { clipFrom, keptRows, mainOutput, rowsOf } from "../src/your-outposts.ts";
 import { check, finish, looks } from "./looks.mjs";
 
 const all = new Map(EXAMPLES.filter((g) => g.full && !g.alt).map((g) => [g.id, { key: g.id, name: g.name, factory: exampleFactory(g.id), piece: pieceOf(exampleFactory(g.id)) }]));
@@ -778,5 +779,54 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
   look("a depot after a rate", { in: new ItemMap([[INGOT, 15]]) }, 240, fills, ["a b", "b e", "c d", "d e"], [15, 15, 90, 90]);
   // The container takes all that the rate lets in, and keeps what the depot does not upload.
   look("a depot on two ways", { in: new ItemMap([[INGOT, 40]]) }, 15, { a: [smelter], b: [STORAGE, IN], c: [DEPOT] }, ["a b", "a c", "b c"], [40, 7.5, 7.5]);
+}
+{
+  // The rows of the Add list, from a plan that shows and from the text of one that does not.
+  const P = { at: [0, 0, 0], turns: 0 },
+    p = {
+      places: [
+        { ...P, id: "a", source: "file:Mine.1", in: "o1" },
+        { ...P, id: "b", source: "file:Other", in: "o2" },
+        { ...P, id: "c", source: "file:Alone" },
+      ],
+      links: [],
+      outposts: [
+        { id: "o1", name: "One", spread: 3 },
+        { id: "o2", name: "Two", spread: 3, in: "o1" },
+        { id: "o3", name: "Empty", spread: 3 },
+      ],
+      files: ["Mine.1", "Other", "Alone"].map((name) => ({ name, sbp: "" })),
+    },
+    text = JSON.stringify({ composer: 1, ...p }),
+    said = (rows) => rows.map((o) => `${[...o.path, o.name].join(" / ")}: ${o.sources}`).join("; "),
+    kept = JSON.stringify([{ id: "o1", net: [["Desc_Motor", 5]] }]);
+  check(said(keptRows(text, null)) === "Empty: ; One: file:Mine.1,file:Other; One / Two: file:Other", `the outposts of a kept plan: ${said(keptRows(text, null))}`);
+  check(keptRows(text, kept)[1].net[0][1] === 5 && !keptRows(text, kept)[2].net, "an outpost of a kept plan has the numbers that the page kept");
+  check(
+    keptRows(text, kept)
+      .slice(1)
+      .every((o) => /^#[0-9a-f]{6}$/.test(o.color)) && keptRows(text, kept)[1].color !== keptRows(text, kept)[2].color,
+    "each row has the color of its outpost",
+  );
+  // The icon of a row.
+  const mainOf = (...net) => mainOutput(new Map(net.map(([key, v]) => [key === "power" ? Item.power : Item.of(key), v])))?.name;
+  check(mainOf(["Desc_IronScrew", 20], ["Desc_Motor", 5], ["power", 900]) === "Motor", "the most points come first, and not the highest rate");
+  check(
+    mainOf(["Desc_LiquidFuel", 60], ["power", 900]) === "Fuel" && mainOf(["Desc_LiquidFuel", 60], ["Desc_IronScrew", 1]) === "Screws",
+    "a fluid is before power, and after an item",
+  );
+  check(mainOf(["power", 75], ["Desc_Coal", -15]) === "Power" && !mainOf(["Desc_Coal", -15]), "power if nothing else comes out, and nothing without an output");
+  check(keptRows(text, "{").length === 3 && !keptRows("{", null).length, "damaged texts do not stop the list");
+  const clip = clipFrom(text, "o1");
+  check(
+    clip.outposts.map((o) => o.name).join() === "One,Two" && clip.files.map((f) => f.name).join() === "Mine.1,Other",
+    `a copy of One has ${clip.outposts.map((o) => o.name)} and the files ${clip.files.map((f) => f.name)}`,
+  );
+  const small = { places: [{ ...end, in: "o1" }], links: [], outposts: [{ id: "o1", name: "One", spread: 3 }] },
+    [row] = rowsOf(small, all, work(small, all), () => 500);
+  check(
+    row.net.some(([key, v]) => key === Item.power.key && v === 500),
+    "a row has the Production of its outpost",
+  );
 }
 finish("Outposts: Reflow in one moves nothing else.");

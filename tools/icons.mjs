@@ -15,6 +15,8 @@ import { launch } from "./browser.mjs";
 
 const WIKI = "https://satisfactory.wiki.gg/api.php?format=json&formatversion=2&action=query&prop=imageinfo&iiprop=url&iiurlwidth=" + SIZE,
   SRC = path.join(import.meta.dirname, "../src"),
+  /** The pixels that stay free on each side of an icon. Most of the pictures go from edge to edge. */
+  ROOM = 5,
   items = [...new Set(Recipe.all.flatMap((r) => [...r.in, ...r.out].map(([item]) => item)))].sort((a, b) => (a.key < b.key ? -1 : 1)),
   /** What a row or a heading of a list can be. */
   buildings = [
@@ -51,6 +53,7 @@ const WIKI = "https://satisfactory.wiki.gg/api.php?format=json&formatversion=2&a
   all = [
     ...[...items, SOMERSLOOP].map(({ key, name }) => ({ key, name })),
     ...buildings.map((key) => ({ key, name: key === "Foundation_8x1_01" ? "Foundation 1m (FICSIT)" : kindOf(key).name })),
+    { key: Item.power.key, name: "ResIcon Power" },
   ],
   folder = process.argv[2],
   fileOf = ({ name }) => path.join(folder, name + ".png"),
@@ -83,7 +86,7 @@ const pictures = all.map((one) => fs.readFileSync(fileOf(one)).toString("base64"
 const browser = await launch(),
   page = await browser.newPage(),
   webp = await page.evaluate(
-    async ([pictures, SIZE, COLUMNS]) => {
+    async ([pictures, SIZE, COLUMNS, ROOM]) => {
       const c = document.createElement("canvas");
       c.width = SIZE * COLUMNS;
       c.height = SIZE * Math.ceil(pictures.length / COLUMNS);
@@ -91,11 +94,11 @@ const browser = await launch(),
         const image = new Image();
         image.src = "data:image/png;base64," + data;
         await image.decode();
-        c.getContext("2d").drawImage(image, (i % COLUMNS) * SIZE, Math.floor(i / COLUMNS) * SIZE, SIZE, SIZE);
+        c.getContext("2d").drawImage(image, (i % COLUMNS) * SIZE + ROOM, Math.floor(i / COLUMNS) * SIZE + ROOM, SIZE - 2 * ROOM, SIZE - 2 * ROOM);
       }
       return c.toDataURL("image/webp", 0.85).split(",")[1];
     },
-    [pictures, SIZE, COLUMNS],
+    [pictures, SIZE, COLUMNS, ROOM],
   );
 await browser.close();
 fs.writeFileSync(path.join(SRC, "icons.webp"), Buffer.from(webp, "base64"));

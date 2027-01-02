@@ -1388,8 +1388,15 @@ p > .set {
   outline: none;
 }
 .chooser h2 {
+  flex: none;
   margin-bottom: 10px;
   font-size: 20px;
+  /* The names of some plans and outposts are long. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .chooser h3 {
   margin: 12px 0 4px;
@@ -1398,26 +1405,43 @@ p > .set {
 }
 .chooser h3.part {
   margin-top: 14px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--line);
   font-size: 17px;
   color: inherit;
 }
 /* The name of a group stays in view while its choices scroll, below the name of its part. */
+.choices section {
+  background: inherit;
+}
 .choices h3 {
   position: sticky;
   z-index: 1;
   top: 0;
   margin: 0;
-  padding: 8px 0 4px;
   background: inherit;
 }
 .choices h3.part {
   z-index: 2;
   height: 36px;
   margin: 0;
+  padding: 8px 0 4px;
 }
-.choices .part ~ h3:not(.part) {
+/* A group has a band with its name, which starts where the names of its choices do. */
+.choices h3:not(.part) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 2px 10px;
+}
+.choices h3:not(.part)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 2px 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.choices .part ~ section h3 {
   top: 36px;
 }
 .choices .part ~ .part {
@@ -1428,7 +1452,7 @@ p > .set {
   margin-inline-start: 8px;
 }
 .chooser.tabbed {
-  width: min(420px, 100vw - 16px);
+  width: min(520px, 100vw - 16px);
   height: min(560px, 100dvh - 16px);
   max-height: none;
 }
@@ -1451,6 +1475,34 @@ p > .set {
 }
 .chooser .shut {
   display: none;
+}
+.find {
+  flex: none;
+  position: relative;
+}
+.find input {
+  padding-inline-end: 44px;
+}
+.find input::-webkit-search-cancel-button {
+  display: none;
+}
+.find .clear {
+  position: absolute;
+  inset: 0 0 0 auto;
+  min-height: 0;
+  color: var(--soft);
+  background: none;
+}
+/* A disc, so that it does not look like the button that closes the list. */
+.find .clear svg {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  padding: 3px;
+  border-radius: 50%;
+  stroke: #202126;
+  stroke-width: 3.5;
+  background: var(--soft);
 }
 /* Tabs that share one line */
 .halves {
@@ -1506,6 +1558,19 @@ p > .set {
   color: var(--dk);
   background: var(--or);
 }
+/* The ways stand alone, and the name of the group is only for a screen reader. */
+.split.untitled {
+  background: #0003;
+}
+.split.untitled.open {
+  background: #43454f;
+}
+.split.untitled > button:not([aria-pressed="true"]) {
+  color: inherit;
+}
+.split.untitled > span {
+  display: none;
+}
 /* Each tab of the list has the width of its text, so that all fit on a phone. */
 .chooser .halves :is(button, .split) {
   flex: 1 1 auto;
@@ -1516,13 +1581,13 @@ p > .set {
 .choices {
   overflow-y: auto;
   /* The arrow keys bring no choice below the headings that stay in view. */
-  scroll-padding-top: 40px;
+  scroll-padding-top: 42px;
   overscroll-behavior: contain;
   margin-top: 6px;
   background: inherit;
 }
 .choices:has(.part) {
-  scroll-padding-top: 76px;
+  scroll-padding-top: 78px;
 }
 .tabbed .choices {
   flex: 1;
@@ -1535,10 +1600,7 @@ p > .set {
 /* What the list leaves out, with the way there */
 .chooser .under {
   flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 16px;
+  margin: 0;
   padding-top: 8px;
   border-top: 1px solid var(--line);
   font-size: 13px;
@@ -1583,6 +1645,10 @@ p > .set {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.choices .path {
+  font-weight: 400;
+  color: var(--soft);
+}
 /* The icon stands beside both lines. */
 .choices button.pictured {
   display: grid;
@@ -1597,14 +1663,47 @@ p > .set {
   width: 38px;
   height: 38px;
 }
-.choices h3:has(.item-icon) {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+/* An outpost has its color, as its card. */
+.choices [style*="--tone"] .item-icon {
+  background-color: color-mix(in srgb, var(--tone) 40%, #2a2c33);
+  box-shadow: 0 0 0 2px var(--tone);
 }
+/* Those in the same outpost have a line through their icons. */
+.choices :is(.up, .down) {
+  position: relative;
+  isolation: isolate;
+}
+.choices :is(.up, .down) .item-icon {
+  z-index: 1;
+}
+.choices .up::before,
+.choices .down::after {
+  content: "";
+  position: absolute;
+  left: 22px;
+  width: 2px;
+  background: var(--tone);
+}
+.choices .up::before {
+  top: -1px;
+  bottom: 50%;
+}
+.choices .down::after {
+  background: var(--next);
+  top: 50%;
+  bottom: -1px;
+}
+.choices .item-icon.none {
+  background-image: none;
+}
+.choices h3:has(.item-icon) {
+  padding-inline-start: 5px;
+}
+/* The band is its square. */
 .choices h3 .item-icon {
-  width: 28px;
-  height: 28px;
+  width: 38px;
+  height: 38px;
+  background-color: transparent;
 }
 .choices .makes {
   color: var(--ink);
@@ -2273,11 +2372,20 @@ kbd {
     }
   }
 }
-/* A narrow phone */
-@container (max-width: 345px) {
-  .chooser .halves button {
-    padding-inline: 4px;
-    font-size: 13px;
+/* From side to side of the screen, it has no corners. */
+@media (max-width: 700px) {
+  .chooser,
+  .chooser.tabbed {
+    border-radius: 0;
+  }
+}
+/* On a phone, the tabs take two lines, so that their names have room. */
+@container (max-width: 480px) {
+  .chooser .halves {
+    flex-wrap: wrap;
+  }
+  .chooser .halves .untitled {
+    flex-basis: 100%;
   }
 }
 /* A phone on its side has little space above the results. */
@@ -2286,8 +2394,7 @@ kbd {
   .rest small {
     display: none;
   }
-  .chooser input[type="search"] {
-    flex: none;
+  .find {
     width: calc(100% - 44px);
   }
 }

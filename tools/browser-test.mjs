@@ -954,6 +954,171 @@ await Promise.all([
     await page.locator("#chosen button", { hasText: "Take apart" }).click();
     check("outposts: take one apart", (await works.count()) === 0 && (await page.locator(".card").count()) === 11 && (await sums()) === numbers);
   }),
+  visit("your outposts", "", { width: 1600, height: 900 }, async (page) => {
+    const { saved } = toolsOf(page),
+      list = async () => {
+        await page.click("#add");
+        await page.locator(".halves button", { hasText: "Outposts" }).click();
+      },
+      shown = async () => (await page.locator(".choices:not(.above, .rest)").innerText()).replace(/\s+/g, " "),
+      names = () => page.locator(".choices b").allInnerTexts(),
+      current = async () => JSON.parse(await page.evaluate(() => Object.entries(localStorage).find(([k]) => / plan \w+$/.test(k))[1]));
+    await list();
+    const title = () => page.locator(".chooser h2").innerText();
+    check(`your outposts: the list has the name of the plan: ${await title()}`, (await title()) === "Add to Plan 1");
+    check(`your outposts: without any, only a new one: ${await shown()}`, (await names()).join() === "New outpost");
+    await page.keyboard.press("Escape");
+    await page.click("#example");
+    await placed(page);
+    const first = await saved(),
+      { name } = first.outposts[0];
+    // Another plan has the outposts of this one, with the numbers from when the person left it.
+    await page.click("#new-plan");
+    await page.waitForSelector("#empty:visible");
+    await list();
+    const row = await shown();
+    check(`your outposts: another plan shows them: ${row}`, (await names())[0] === "New outpost" && row.includes(` Plan 1 ${name} `) && / → /.test(row) && !/\d\/min/.test(row));
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await page.waitForSelector("#empty:visible");
+    await list();
+    check("your outposts: also after a reload", (await shown()) === row);
+    // An item finds it too.
+    const made = / → (.*)$/.exec(row)[1];
+    await page.fill(".chooser [type=search]", made);
+    check(`your outposts: a search for ${made} finds it`, (await names()).includes(name));
+    await page.fill(".chooser [type=search]", "");
+    await page.locator(".choices button", { hasText: name }).click();
+    await page.waitForSelector(".card.outpost.on");
+    const copy = await current(),
+      inside = (plan) =>
+        plan.places
+          .filter((p) => p.in === plan.outposts[0].id)
+          .map((p) => p.source)
+          .sort()
+          .join();
+    check("your outposts: a press adds a copy with all that is in it", copy.outposts.length === 1 && copy.outposts[0].name === name && inside(copy) === inside(first));
+    check("your outposts: and the first plan stays as it is", JSON.stringify((await saved()).places) === JSON.stringify(first.places));
+    await list();
+    check(`your outposts: those of this plan are first: ${await shown()}`, /^New outpost .* Plan 2 .* Plan 1 /.test(await shown()) && (await names()).length === 3);
+    await page.keyboard.press("Escape");
+    // What is locked is not in the list.
+    await page.click("#way [aria-current]");
+    await page.click("#unlock-none");
+    await list();
+    check("your outposts: none with something locked", (await names()).join() === "New outpost");
+    await page.locator(".choices button", { hasText: "New outpost" }).click();
+    check("your outposts: a new one", (await current()).outposts.length === 2);
+    // It has nothing in it, and is in the list too.
+    await list();
+    check(`your outposts: an empty one: ${await shown()}`, /^New outpost .* Plan 2 \S.* Empty$/.test(await shown()));
+    await page.locator(".choices button", { hasText: "Empty" }).click();
+    check("your outposts: a copy of an empty one", (await current()).outposts.length === 3);
+    // One in another shows what it is in, and comes right after it.
+    await page.click("#way [aria-current]");
+    await page.click("#unlock-all");
+    await page.locator(".card.outpost", { hasText: name }).getByRole("button", { name: "Open" }).click();
+    await list();
+    check(`your outposts: in an open outpost, the list has its name: ${await title()}`, (await title()) === `Add to ${name}`);
+    await page.locator(".choices button", { hasText: "New outpost" }).click();
+    await list();
+    const inner = (await current()).outposts.at(-1).name,
+      lines = () => page.locator(".choices .line > :first-child").allInnerTexts(),
+      paths = await lines();
+    check(`your outposts: with their paths, in that order: ${paths}`, paths.indexOf(`${name} / ${inner}`) === paths.indexOf(name) + 1);
+    const joined = await page.locator(".choices button.down + button.up .line > :first-child").allInnerTexts();
+    check(`your outposts: a line joins it with the one that it is in: ${joined}`, joined.join() === `${name} / ${inner}`);
+    await page.fill(".chooser [type=search]", `${name} / ${inner}`);
+    check("your outposts: a search for a path", (await lines()).join() === `${name} / ${inner}`);
+  }),
+  visit("pull an outpost", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, shut, saved, pull } = toolsOf(page),
+      outposts = page.locator(".card.outpost"),
+      names = () => page.locator(".choices:not(.above) b").allInnerTexts(),
+      // What the connections between the copy and the rest carry.
+      joints = (plan, id) => {
+        const inside = (p) => plan.places.find((q) => q.id === p).in === id;
+        return plan.links.filter((l) => inside(l.from) !== inside(l.to)).map((l) => `${inside(l.to) ? "to" : "from"} ${l.item}`);
+      },
+      // The place of the graph that is free of cards, below the middle.
+      away = async (from) => {
+        const q = await page.locator("#graph").boundingBox();
+        await pull(from, q.x + q.width / 2, q.y + q.height - 60);
+      },
+      apart = () =>
+        page.evaluate(() => {
+          const all = [...document.querySelectorAll(".card")].map((c) => c.getBoundingClientRect());
+          return all.every((a, n) => all.slice(n + 1).every((b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+        }),
+      tab = () => page.locator(".halves button", { hasText: "Outposts" });
+    await page.click("#example");
+    await placed(page);
+    const first = await saved(),
+      { name } = first.outposts[0],
+      ore = page.locator(".card", { hasText: "Iron Ore Mine" }).first().locator(".end.out .dot");
+    for (const [what, from, way, item] of [
+      ["Iron Ore", () => ore, "to", "Desc_OreIron"],
+      ["Steel Pipe", () => page.locator(".card", { hasText: "Stator Assembler" }).locator(".end.in", { hasText: "Steel Pipe" }).locator(".dot"), "from", "Desc_SteelPipe"],
+    ]) {
+      const before = await saved();
+      await away(from());
+      await tab().click();
+      check(`pull an outpost: the list for ${what} has it, and no new one: ${await names()}`, (await names()).length === before.outposts.length && (await names())[0] === name);
+      await page.locator(".choices:not(.above) button", { hasText: name }).first().click();
+      await page.waitForFunction((n) => document.querySelectorAll(".card.outpost").length === n, before.outposts.length + 1);
+      const now = await saved(),
+        copy = now.outposts.find((o) => !before.outposts.some((q) => q.id === o.id)),
+        joined = joints(now, copy.id);
+      check(`pull an outpost: the copy is connected for ${what}, and for nothing else: ${joined}`, joined.length > 0 && joined.every((j) => j === `${way} ${item}`));
+      check(`pull an outpost: no cards cover each other with ${what}`, await apart());
+      await page.keyboard.press("ControlOrMeta+z");
+      check(
+        `pull an outpost: one step back takes it away with ${what}`,
+        JSON.stringify((await saved()).outposts) === JSON.stringify(before.outposts) && (await saved()).links.length === before.links.length,
+      );
+    }
+    // Nothing of these has wire.
+    await away(page.locator(".card", { hasText: "Wire Constructor" }).locator(".end.out .dot"));
+    check("pull an outpost: no tab without one that fits", await tab().isDisabled());
+    await page.keyboard.press("Escape");
+    // An empty container takes what the outpost makes.
+    await page.click("#add");
+    await page.fill(".chooser [type=search]", "AWESOME Sink");
+    await page.locator(".choices button", { hasText: "AWESOME Sink" }).first().click();
+    await away(page.locator(".card", { hasText: "AWESOME Sink" }).locator(".end.in .dot").first());
+    await tab().click();
+    await page.locator(".choices:not(.above) button", { hasText: name }).first().click();
+    await page.waitForFunction(() => document.querySelectorAll(".card.outpost").length === 2);
+    const now = await saved(),
+      joined = joints(now, now.outposts.at(-1).id);
+    check(`pull an outpost: a sink gets its main product: ${joined}`, joined.length > 0 && joined.every((j) => j === "from Desc_SteelPipe"));
+    // In 3D, in an open outpost of another plan.
+    await page.click("#new-plan");
+    await page.waitForSelector("#empty:visible");
+    await add("New outpost");
+    await shut();
+    await outposts.getByRole("button", { name: "Open" }).click();
+    await add("Iron Ore Mine");
+    await shut();
+    await page.click("#views [value=model]");
+    await placed(page);
+    await page.locator("[data-a=reset]").dispatchEvent("click");
+    const view = await page.locator("#view canvas").boundingBox(),
+      ball = await ballOf(page, ORANGE);
+    await pull({ boundingBox: async () => ({ ...ball, width: 0, height: 0 }) }, view.x + 30, view.y + view.height - 100);
+    await tab().click();
+    await page.locator(".choices:not(.above) button", { hasText: name }).first().click();
+    const last = await page.waitForFunction(() => {
+      const plan = Object.entries(localStorage).flatMap(([k, v]) => (/ plan \w+$/.test(k) ? [JSON.parse(v)] : []))[0];
+      return plan?.outposts.length === 2 && plan;
+    });
+    const own = await last.jsonValue(),
+      nested = own.outposts.find((o) => o.in);
+    check(
+      `pull an outpost: in 3D, it goes in the outpost of the mine: ${joints(own, nested?.id)}`,
+      nested?.name === name && nested.in === own.outposts.find((o) => !o.in).id && joints(own, nested.id).join() === "to Desc_OreIron",
+    );
+  }),
   visit("outputs", "", { width: 1600, height: 900 }, async (page) => {
     const { saved, card, drop, pull } = toolsOf(page);
     await page.click("#example");
@@ -1105,7 +1270,8 @@ await Promise.all([
     check("inputs: a right click takes it away", !(await saved()).places.some((p) => p.brings) && !/Rotor/.test(await original.innerText()));
     // In an outpost with nothing in it.
     await page.click("#add");
-    await page.locator(".under button", { hasText: "New outpost" }).click();
+    await page.locator(".halves button", { hasText: "Outposts" }).click();
+    await page.locator(".choices button", { hasText: "New outpost" }).click();
     await shut();
     await spaced(page);
     const empty = page.locator(".card.outpost", { hasText: "Empty" });
@@ -3509,7 +3675,7 @@ await Promise.all([
       await page.click("#views [value=model]");
       const { same, own } = await page.evaluate(() => ({ same: window.others() === window.first, own: Object.keys(localStorage).filter((k) => k.includes("/pr-7/")) }));
       check("preview: does not change what the others have", same);
-      check("preview: keeps its own plans and settings", own.length === 4 && own.some((k) => k.endsWith(" views")));
+      check("preview: keeps its own plans and settings", own.length === 5 && [" plans", " views", " outposts"].every((end) => own.some((k) => k.endsWith(end))), own.join());
     },
   ),
   visit(
@@ -4505,7 +4671,7 @@ await Promise.all([
     await page.click("#add");
     await page.fill(".chooser [type=search]", "Alumina Solution");
     await page.waitForTimeout(100);
-    await page.locator('.choices [data-part="Blueprints"] ~ button').first().click();
+    await page.locator('.choices [data-part="Blueprints"] ~ section button').first().click();
     await openDetails(page);
     // Two copies need more water than one Mk.1 pipe brings, and each of them alone does not.
     await page.fill("#limit", "2");
@@ -4532,7 +4698,7 @@ await Promise.all([
     }
     await page.fill(".chooser [type=search]", "Alumina Solution");
     await page.waitForTimeout(100);
-    await page.locator('.choices button:not([data-part="Blueprints"] ~ *)', { hasText: "Alumina Solution" }).first().click();
+    await page.locator('.choices button:not([data-part="Blueprints"] ~ section *)', { hasText: "Alumina Solution" }).first().click();
     await placed(page);
     const ends = await page.locator(".card .end").evaluateAll((l) =>
       l.map((e) => {
@@ -4575,7 +4741,7 @@ await Promise.all([
     await page.fill(".chooser [type=search]", "Aluminum Ingot");
     await page.waitForTimeout(100);
     // The machines come before the heading of the blueprints.
-    await page.locator('.choices button:not([data-part="Blueprints"] ~ *)', { hasText: "Aluminum Ingot" }).first().click();
+    await page.locator('.choices button:not([data-part="Blueprints"] ~ section *)', { hasText: "Aluminum Ingot" }).first().click();
     await openDetails(page);
     await page.locator("#chosen .primary", { hasText: "Add automatically" }).click();
     await placed(page);
@@ -4590,7 +4756,7 @@ await Promise.all([
     await page.click("#add");
     await page.fill(".chooser [type=search]", "Aluminum Ingot");
     await page.waitForTimeout(100);
-    await page.locator('.choices [data-part="Blueprints"] ~ button').first().click();
+    await page.locator('.choices [data-part="Blueprints"] ~ section button').first().click();
     await openDetails(page);
     await page.locator("#chosen .primary", { hasText: "Add automatically" }).click();
     await page.waitForTimeout(200);
@@ -5051,12 +5217,13 @@ await Promise.all([
     await page.click("#info");
     check("unlocks: the app info has the version of the game", /game version \d+(\.\d+)+, checked on \w+ \d+, \d{4}\.$/.test(await text("#game-version")));
     await page.locator("dialog button").click();
+    // The page removes a closed dialog a moment later.
     check("unlocks: and closes again", !(await page.locator("dialog[open]").count()));
     await page.click("#unlock-none");
     check("unlocks: one press locks all but Tier 0", (await counted()).startsWith("6 of") && (await saved()).unlocked.length === 6 && (await page.isDisabled("#unlock-none")));
     await page.click("#add");
     const early = await rows();
-    await page.locator(".chooser .under button", { hasText: "Unlocks" }).click();
+    await page.click(".chooser .under button");
     check("unlocks: a line below Add goes to the unlocks", !(await page.locator(".chooser").count()) && (await page.locator("#unlocks").isVisible()));
     await page.click("#add");
     await page.keyboard.type("Plastic");
@@ -6148,9 +6315,32 @@ await Promise.all([
       .evaluate((list) => {
         const h = [...list.querySelectorAll("h3")].find((e) => e.textContent === "Assembler");
         list.scrollTop = h.offsetTop + 600;
-        return h.getBoundingClientRect().top - list.getBoundingClientRect().top;
+        return [h, list].map((e) => e.getBoundingClientRect().top);
       });
-    check(`machines: the name of the machine stays in view: ${top}`, Math.abs(top) < 2);
+    check(`machines: the name of the machine stays in view, on a whole pixel, so that nothing shows above it: ${top}`, top[0] === top[1] && Number.isInteger(top[1]));
+    // At any place of the results of a search, only one name of a group is below the name of its part.
+    await page.fill(".chooser [type=search]", "iron");
+    const names = await page
+      .locator(".choices:not(.above)")
+      .first()
+      .evaluate((list) => {
+        const all = [...list.querySelectorAll("h3:not(.part)")],
+          most = [];
+        for (let at = 0; at < list.scrollHeight - list.clientHeight; at += 15) {
+          list.scrollTop = at;
+          const boxes = all.map((h) => h.getBoundingClientRect());
+          most.push(boxes.filter((a, i) => boxes.some((b, j) => j !== i && a.top < b.bottom - 1 && b.top < a.bottom - 1)).length);
+        }
+        return [most.length, Math.max(...most)];
+      });
+    check(`machines: no name of a group stands on another one: ${names}`, names[0] > 20 && names[1] === 0);
+    await page.click(".chooser .clear");
+    check(
+      "machines: the x clears the search, and the field keeps the keys",
+      (await page.evaluate(() => document.activeElement.type + document.activeElement.value)) === "search" &&
+        !(await page.locator(".choices .part").count()) &&
+        !(await page.locator(".chooser .clear").isVisible()),
+    );
     await tab("Blueprints").click();
     const [files, first] = [await page.locator("#load").boundingBox(), await choice(/^Iron Plate Constructor x4/).boundingBox()];
     check(
@@ -6172,7 +6362,13 @@ await Promise.all([
     await page.dblclick("#add");
     check("machines: a double-click leaves it open", (await page.locator(".chooser").count()) === 1);
     check("machines: outposts are not between the machines", !(await choice(/^Outpost/).count()));
-    check("machines: a new one has a button below the list", (await page.locator(".under button").allInnerTexts()).join() === "New outpost");
+    await tab("Outposts").click();
+    check(
+      "machines: they have a tab beside Blueprints, in one group",
+      (await page.locator(".choices button", { hasText: "New outpost" }).isVisible()) &&
+        (await page.locator(".split.untitled.open button").allInnerTexts()).join() === "Blueprints,Outposts",
+    );
+    await tab("Base").click();
     await page.fill(".chooser [type=search]", "iron plate");
     // The arrow keys bring no choice below a heading.
     const seen = () =>

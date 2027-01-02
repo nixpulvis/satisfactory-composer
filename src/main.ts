@@ -28,7 +28,7 @@ import {
 import { MATERIALS, Model, beltParts, cssColor, box, Viewer, frame, merge, pathLength, repeat, groupAt, type PortLine, type Vec3 } from "satisfactory-engine/model";
 import { pieceOf, type Port } from "./piece.ts";
 import { createBackground } from "./background";
-import { closeChooser, openChooser, type Choice, type Facts, type Tabs } from "./chooser";
+import { closeChooser, openChooser, type Choice, type Facts, type Group, type Tabs } from "./chooser";
 import { $, el, follow, hoverPanel, isRight, MAC, openDialog, padlock, pullLine, selectFields, splitButton, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
@@ -104,7 +104,7 @@ import { missingSource } from "./missing";
 import { tradeIn } from "./power";
 import { addCosts, costsOfFactory, costsOfLine, costsOfTube, costsOfType, noCosts, type Costs } from "./cost";
 import { hasIcon, pictured } from "./icons";
-import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, groupsOf, offersFor, type Offer } from "./offers";
+import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, OUTPOSTS, groupsOf, offersFor, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, machineOf, machineOrder, machineShape, machineSource, purposeOf, recipeName, shortName, usualMachine } from "./machines";
 import {
   BELOW,
@@ -165,6 +165,7 @@ import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { orderRows } from "./rows";
 import { beltMark, fastest, maxBelt, mostOn } from "./belts";
+import { clipFrom, keptRows, mainOutput, rowsOf, type OutpostRow } from "./your-outposts";
 import { BELTS, allUnlocks, canUse, isAlways, isLater, setUnlocked, toUnlock, unlockedIn } from "./unlocks";
 import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf } from "./stack";
 import { setApart } from "./apart";
@@ -223,6 +224,7 @@ import {
   takes,
   putCards,
   toFree,
+  GRID,
   useBeside,
   work,
   inSpots,
@@ -1033,6 +1035,7 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
   isNew = () => isEmpty() && !plan.started,
   tabs = createTabs<Visit>($("plans"), KEY, {
     text: () => shared().write(),
+    outposts: () => JSON.stringify(rowsOf(plan, sources, result, madeIn)),
     empty: () => isEmpty(),
     emptyText(text) {
       try {
@@ -1156,8 +1159,8 @@ function say(text: string, time = 4000) {
   clearTimeout(told);
   told = window.setTimeout(() => ($("hint").hidden = true), time);
 }
-/** node is the middle of the new cards, if the person chose a place for them. */
-async function pasteText(text: string, node?: [number, number]) {
+/** node is the middle of the new cards, if the person chose a place for them. With a joint, the copy is an outpost at the end of a connection that the person pulled. */
+async function pasteText(text: string, node?: [number, number], joint?: { end: ItemEnd; drop: Drop }) {
   let data: Copied;
   try {
     data = JSON.parse(text);
@@ -1171,15 +1174,32 @@ async function pasteText(text: string, node?: [number, number]) {
   data = { ...data, ...mendParts(data) };
   const places = await withSources(data, plan, ...parsed(past, next));
   if (!places.length && !data.outposts.length) return;
-  const add = () =>
+  const add = () => {
+    let bad: string | undefined;
     change(() => {
       const old = idsNow(),
-        top = paste(plan, { ...data, places }, open, newId),
+        // In 3D, it goes to the outpost of the blueprint that it is for.
+        level = joint?.drop.port ? byId(joint.end.id)?.in : open,
+        top = paste(plan, { ...data, places }, level, newId),
         some = plan.places.filter((p) => !old.has(p.id));
       mendLinks(plan, sources);
       giveWork(plan, sources);
-      toFree(plan, sources, work(plan, sources).copies, ...some);
-      if (top.every((c) => c.node)) {
+      // What goes in and out of the copy depends on its rates.
+      result = work(plan, sources);
+      if (joint) {
+        const { end, drop } = joint,
+          near = (waitingFor(end)[0] ?? meant(end)[0])?.at,
+          to = drop.ground ?? (near && [near[0], near[2]]);
+        bad = joinWith(end, top[0].id);
+        if (to) putNear(some, to);
+        if (drop.node) putEnd(top[0] as Outpost, end, drop.node);
+        // The page knows a better place for its card then.
+        else delete top[0].node;
+      }
+      toFree(plan, sources, result.copies, ...some);
+      if (joint) {
+        if (joint.drop.node) drawn();
+      } else if (top.every((c) => c.node)) {
         if (node || data.from !== levelNow()) {
           const [x, y] = node ?? graph.middle(),
             middle = (k: 0 | 1, size: number) => (Math.min(...top.map((c) => c.node![k])) + Math.max(...top.map((c) => c.node![k])) + size) / 2,
@@ -1191,7 +1211,22 @@ async function pasteText(text: string, node?: [number, number]) {
       } else for (const c of top) delete c.node;
       pick(...top.map((c) => c.id));
     });
+    fail(bad);
+  };
   withPlaces(add);
+}
+/** Move places, all by the same and on the grid, until their middle is at a point of the ground. */
+function putNear(some: Place[], to: [number, number]) {
+  const [x, z] = ([0, 2] as const).map((k, i) => {
+    const all = some.map((p) => p.at[k]);
+    return Math.round((to[i] - (Math.min(...all) + Math.max(...all)) / 2) / GRID) * GRID;
+  });
+  for (const p of some) p.at = [p.at[0] + x, p.at[1], p.at[2] + z];
+}
+/** Put the card of an outpost where a person let go of a connection, with its input or output for that at the pointer. */
+function putEnd(o: Outpost, { item, out }: ItemEnd, [x, y]: [number, number]) {
+  const row = [...tradeOf(plan, sources, result, o.id)[out ? "in" : "out"].keys()].indexOf(item);
+  putCard(plan, sources, result, o, out ? x : x - CARD.w, y - CARD.head - CARD.row * (Math.max(0, row) + 0.5));
 }
 /** If the person writes in a field, marked a text or has a question open, the browser copies and pastes by itself. */
 const FIELDS = "input:not([type=checkbox], [type=range]), select",
@@ -1395,34 +1430,42 @@ function joinCards(end: End, other: string, at?: [number, number], on?: Item, po
     if (items.length === 1) return joinCards({ ...end, item: items[0].item }, other, undefined, undefined, port);
     return items.length ? askForAny(end.id, at!, {}, undefined, other, end.port) : undefined;
   }
-  const { id, item, out } = end,
-    [from, to] = out ? [id, other] : [other, id],
-    old = bundlesAt(plan, open).find((b) => b.from === from && b.to === to && b.item === item);
-  let bad: string | undefined;
   // From another output of a Smart Splitter, or to another input of a Priority Merger, it moves there.
-  const target = { id: other, item, out: !out, port },
-    here = { ...end, item },
-    [start, goal] = out ? [here, target] : [target, here],
+  const here = { ...end, item: end.item },
+    [start, goal] = startAndGoal(here, other, port),
+    old = bundlesAt(plan, open).find((b) => b.from === start.id && b.to === goal.id && b.item === here.item),
     moves = (there?: string, now?: string) => !!there && there !== now;
   if (old && !moves(start.port, old.port) && !moves(goal.port, old.toPort)) return cut([old.id]);
-  change(() => {
-    for (const p of waitingFor(start)) nameInput(p, anyOf(start.port)!, item);
-    const a = meant({ id: from, item, out: true });
-    if (to === GATE.out)
-      for (const p of a) {
-        if (p.source === SMART) {
-          const side = outputFor(p, item, start.port);
-          if (!side) return void (bad ??= whyClosed(p, item, start.port));
-          if (!p.rules?.[side]) setRule(plan, sources, p, side, firstRule(plan, sources, p, item));
-        }
-        sendOut(plan, p, item, open!);
-      }
-    // An input for any item is for this one after the first look.
-    const takers = to === GATE.out ? [] : takersOf(goal);
-    if (from === GATE.in) for (const q of takers) takeIn(plan, q, item, open!);
-    if (to !== GATE.out) bad ??= sendTo(a, goal, portAt(start), takers);
-  });
+  let bad: string | undefined;
+  change(() => void (bad = joinWith(here, other, port)));
   fail(bad);
+}
+/** The two ends of a connection between an end and another card, in the direction of the item. */
+function startAndGoal(here: ItemEnd, other: string, port?: string): [ItemEnd, ItemEnd] {
+  const target = { id: other, item: here.item, out: !here.out, port };
+  return here.out ? [here, target] : [target, here];
+}
+/** Connect an end with another card, as part of a change. This gives a reason if that can't be. */
+function joinWith(here: ItemEnd, other: string, port?: string): string | undefined {
+  const { item } = here,
+    [start, goal] = startAndGoal(here, other, port);
+  for (const p of waitingFor(start)) nameInput(p, anyOf(start.port)!, item);
+  const a = meant({ id: start.id, item, out: true });
+  if (goal.id === GATE.out) {
+    for (const p of a) {
+      if (p.source === SMART) {
+        const side = outputFor(p, item, start.port);
+        if (!side) return whyClosed(p, item, start.port);
+        if (!p.rules?.[side]) setRule(plan, sources, p, side, firstRule(plan, sources, p, item));
+      }
+      sendOut(plan, p, item, open!);
+    }
+    return;
+  }
+  // An input for any item is for this one after the first look.
+  const takers = takersOf(goal);
+  if (start.id === GATE.in) for (const q of takers) takeIn(plan, q, item, open!);
+  return sendTo(a, goal, portAt(start), takers);
 }
 /** Join a card with an input of the open outpost that is for no item yet. Away from the rows of the Input, this makes a new one. Joined again, it goes away. */
 function joinInput(end: End, other: string, at?: [number, number], on?: Item, port?: string): void {
@@ -1605,7 +1648,7 @@ function moveTo(ids: string[], where: string, choose = true) {
 }
 /** The tab of the list that was open last. The browser remembers it. */
 const ADD_TAB = KEY + " add";
-let addTab = [MACHINERY, ALTERNATES, LOGISTICS, BLUEPRINTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
+let addTab = [MACHINERY, ALTERNATES, LOGISTICS, BLUEPRINTS, OUTPOSTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
 /** The tabs of all lists with things to add. They open at the same one. */
 const addTabs = (): Tabs => ({
   list: [
@@ -1617,11 +1660,19 @@ const addTabs = (): Tabs => ({
       ],
     },
     { title: LOGISTICS, parts: [{ part: LOGISTICS, name: LOGISTICS }] },
-    { title: BLUEPRINTS, parts: [{ part: BLUEPRINTS, name: BLUEPRINTS }] },
+    {
+      title: "Blueprints and outposts",
+      // Both are one card with others in it.
+      hidden: true,
+      parts: [
+        { part: BLUEPRINTS, name: BLUEPRINTS },
+        { part: OUTPOSTS, name: OUTPOSTS },
+      ],
+    },
   ],
   open: addTab,
   opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
-  notes: plan.unlocked ? [{ text: "What is locked is not in this list.", button: "Unlocks", run: showUnlocks }] : [],
+  note: plan.unlocked && { text: "What is locked is not in this list.", button: "Unlocks", run: showUnlocks },
 });
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
@@ -1646,6 +1697,8 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
     from = named[0].port ?? drop.port?.id,
     /** What takes any item gets all that such an output lets through. A machine gets only its own item. */
     whole: End | undefined = out && isGeneralOutput(named[0].id, from) ? { id: named[0].id, out, port: from } : undefined;
+  // To read the other plans takes time, thus only once for each list.
+  let outposts: Group[] | undefined;
   openChooser(
     out ? `Send ${names} to` : `Get ${names} from`,
     ...at,
@@ -1679,7 +1732,8 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           } else here.push({ name: card.title, icon: () => iconAt(card.id), facts: () => ({ needs: many ? e.item.name : undefined }), run: () => joinCards(e, card.id) });
         }
       }
-      return [{ title: "Connect to", choices: here, above: true }, ...groupsOf(offers, (o) => addAt(o.source(), o.end, drop))];
+      outposts ??= outpostsFor(drop, (net) => named.find((e) => (net.get(e.item) ?? 0) * (out ? -1 : 1) > 0));
+      return [{ title: "Connect to", choices: here, above: true }, ...groupsOf(offers, (o) => addAt(o.source(), o.end, drop)), ...outposts];
     },
     closed,
     addTabs(),
@@ -1702,6 +1756,7 @@ function feeds(o: Offer, to: Source) {
 /** Ask what goes to a sink, with all that makes something for it. With from, only the outputs of that card. */
 function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => void, from?: string, into?: string) {
   const to = sourceOf(byId(id) ?? waitingFor({ id, out: false, port: into })[0]);
+  let outposts: Group[] | undefined;
   openChooser(
     `Send to ${nameOf(id)}`,
     ...at,
@@ -1738,6 +1793,13 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
         ...groupsOf(offers, (o) => {
           addAt(o.source(), { id, item: o.kind === "sink" ? undefined : feeds(o, to), out: false, port: into }, drop);
         }),
+        ...(from
+          ? []
+          : (outposts ??= outpostsFor(drop, (net) => {
+              const main = mainOutput(net),
+                item = [...(main ? [main] : []), ...net.keys()].find((i) => net.get(i)! > 0 && sinksIt(to, i));
+              return item && { id, item, out: false, port: into };
+            }))),
       ];
     },
     closed,
@@ -1748,6 +1810,7 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
 const wants = (o: Offer) => (o.needs ?? [...o.source().piece.net].flatMap(([i, v]) => (v < 0 ? [i] : []))).find((i) => !i.isFluid);
 /** Ask where an empty container brings something, with all that needs parts. With to, only the inputs of that card. */
 function askForUser(end: End, at: [number, number], drop: Drop, closed?: () => void, to?: string) {
+  let outposts: Group[] | undefined;
   openChooser(
     `Send from ${end.id === GATE.in ? "Input" : nameOf(end.id)} to`,
     ...at,
@@ -1763,7 +1826,16 @@ function askForUser(end: End, at: [number, number], drop: Drop, closed?: () => v
                   .map(({ item, name }): Choice => ({ name: card.title, words: name, facts: () => ({ needs: name }), run: () => joinCards({ ...end, item }, card.id) })),
         ),
         offers = to ? [] : allOffers(searching).filter((o) => (o.kind === "sink" ? isAnything : wants(o)));
-      return [{ title: "Connect to", choices: here, above: true }, ...groupsOf(offers, (o) => addAt(o.source(), { ...end, item: o.kind === "sink" ? undefined : wants(o) }, drop))];
+      return [
+        { title: "Connect to", choices: here, above: true },
+        ...groupsOf(offers, (o) => addAt(o.source(), { ...end, item: o.kind === "sink" ? undefined : wants(o) }, drop)),
+        ...(to
+          ? []
+          : (outposts ??= outpostsFor(drop, (net) => {
+              const item = [...net.keys()].find((i) => net.get(i)! < 0 && !i.isFluid);
+              return item && { ...end, item };
+            }))),
+      ];
     },
     closed,
     to ? undefined : addTabs(),
@@ -1774,30 +1846,82 @@ const copiedText = (text: string) => {
   const { places, outposts } = JSON.parse(text) as Copied;
   return [...outposts, ...places].filter((q) => !q.in).map((q) => ("name" in q ? q.name : (sources.get(q.source)?.name ?? ""))).filter(Boolean).join(", "); // prettier-ignore
 };
+/** What goes in (below 0) and out of an outpost. */
+type Net = ReadonlyMap<Item, number>;
+/** The outposts of all plans. A press adds a copy, with all that is in it. At the end of a connection, only those that fit show. */
+function outpostGroups(add: (copy: string, net: Net) => void, fits: (net: Net) => boolean = () => true): Group[] {
+  const isOpen = (key: string) => {
+      const s = key === SINK ? sink() : takesParts(key) ? storage(key) : (sources.get(key) ?? mine(key) ?? machine(key));
+      // Of a file that is not here, nobody knows what it needs. The copy then says it.
+      return !s || canUse(plan, ...toUnlock(s));
+    },
+    group = (title: string, rows: OutpostRow[], clip: (id: string) => Clip & { files: PlanFile[] }): Group => ({
+      part: OUTPOSTS,
+      title,
+      choices: rows
+        .map((o) => ({ o, net: new Map((o.net ?? []).map(([key, v]) => [Item.of(key), v])) }))
+        .filter(({ o, net }) => fits(net) && (!plan.unlocked || o.sources.every(isOpen)))
+        .map(({ o, net }) => {
+          const main = mainOutput(net),
+            namesOf = (sign: number) =>
+              [...net.keys()]
+                .filter((i) => net.get(i)! * sign > 0)
+                .sort((a, b) => +(b === main) - +(a === main))
+                .map((i) => i.name)
+                .join(" + ");
+          return {
+            name: o.name,
+            icon: () => main?.key,
+            tone: o.color,
+            line: o.root,
+            path: o.path,
+            words: [[...o.path, o.name].join(" / "), ...[...net.keys()].map((i) => i.name)].join("\n"),
+            facts: () => (o.sources.length ? { needs: namesOf(-1), makes: namesOf(1) } : { needs: "Empty" }),
+            run: () => add(JSON.stringify({ composer: 1, from: "", ...clip(o.id) } satisfies Copied), net),
+          };
+        }),
+    });
+  return [
+    group(tabs.name(), rowsOf(plan, sources, result, madeIn), (id) => {
+      const clip = copyOf(plan, [id]);
+      return { ...clip, files: filesFor(clip.places) };
+    }),
+    ...tabs.others().map(({ name, text, outposts }) => group(name, keptRows(text, outposts), (id) => clipFrom(text, id))),
+  ].filter((g) => g.choices.length);
+}
+/** The outposts for the end of a connection. joint finds the item of an outpost that goes there or comes from there. */
+const outpostsFor = (drop: Drop, joint: (net: Net) => ItemEnd | undefined) =>
+  outpostGroups(
+    (copy, net) => void pasteText(copy, undefined, { end: joint(net)!, drop }),
+    (net) => !!joint(net),
+  );
 /** Ask what to add where the person pressed, or with no place for its card. */
 function askAny(at: [number, number], node?: [number, number], button?: HTMLElement) {
   // Nobody can add something to a blueprint.
   if (inside) enter(open);
-  const tabs = addTabs(),
-    corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)],
+  const corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)],
     newOutpost = () =>
       change(() => {
         pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
         if (node) drawn();
       });
+  // To read the other plans takes time, thus only once for each list.
+  let outposts: Group[] | undefined;
   openChooser(
-    "Add to the plan",
+    // In an open outpost, it goes in there.
+    `Add to ${outpostOf(plan, open)?.name ?? tabs.name()}`,
     ...at,
     (searching) => {
       return [
         ...(copied ? [{ part: "Copied", title: "", choices: [{ name: "Paste", facts: () => ({ needs: copiedText(copied!) }), run: () => void pasteText(copied!, node) }] }] : []),
         ...groupsOf(allOffers(searching), (o) => place(o.source(), corner(65))),
+        { part: OUTPOSTS, title: "", choices: [{ name: "New outpost", facts: () => ({ needs: "A nested group of buildings" }), run: newOutpost }] },
+        ...(outposts ??= outpostGroups((copy) => void pasteText(copy, node))),
       ];
     },
     undefined,
     {
-      ...tabs,
-      notes: [...tabs.notes!, { button: "New outpost", run: newOutpost }],
+      ...addTabs(),
       head: { part: BLUEPRINTS, element: $("load") },
       button,
     },
