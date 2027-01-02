@@ -12,6 +12,8 @@ export interface OutpostRow {
   name: string;
   /** The names of the outposts that it is in, from the factory. */
   path: string[];
+  /** The outermost outpost that it is in, or its own id. */
+  root: string;
   /** As in the graph. */
   color: string;
   /** What goes in (below 0) and out, by the keys of the items. Without it, nobody has worked out the plan yet. The rows show no rates, because a copy has its own. */
@@ -29,7 +31,7 @@ export function mainOutput(net: ReadonlyMap<Item, number>): Item | undefined {
   return [...net.keys()].filter((i) => net.get(i)! > 0).sort((a, b) => rank(b) - rank(a) || value(b) - value(a))[0];
 }
 /** The outposts of a plan by their paths, thus each one comes right before those in it. */
-function byPath(plan: Plan): { o: Outpost; path: string[] }[] {
+function byPath(plan: Plan): { o: Outpost; path: string[]; root: string }[] {
   const compare = (a: Outpost[], b: Outpost[]) => {
     const i = a.findIndex((o, n) => o !== b[n]);
     if (i < 0 || !b[i]) return a.length - b.length;
@@ -39,11 +41,11 @@ function byPath(plan: Plan): { o: Outpost; path: string[] }[] {
   return (plan.outposts ?? [])
     .map((o) => pathTo(plan, o.id))
     .sort(compare)
-    .map((all) => ({ o: all.at(-1)!, path: all.slice(0, -1).map((o) => o.name) }));
+    .map((all) => ({ o: all.at(-1)!, path: all.slice(0, -1).map((o) => o.name), root: all[0].id }));
 }
 /** The outposts of a plan that has its numbers. */
 export const rowsOf = (plan: Plan, sources: Sources, result: Result, production: (places: Place[]) => number): OutpostRow[] =>
-  byPath(plan).map(({ o, path }) => {
+  byPath(plan).map(({ o, path, root }) => {
     const places = placesIn(plan, o.id),
       { in: needs, out } = tradeOf(plan, sources, result, o.id),
       net = new Map<Item, number>(),
@@ -55,6 +57,7 @@ export const rowsOf = (plan: Plan, sources: Sources, result: Result, production:
       id: o.id,
       name: o.name,
       path,
+      root,
       color: colorOf(plan, o.id),
       net: [...net].filter(([item, v]) => !isAny(item) && Math.abs(v) > 1e-6).map(([item, v]): [string, number] => [item.key, v]),
       sources: [...new Set(places.map((p) => p.source))],
@@ -71,9 +74,9 @@ export function keptRows(text: string, kept: string | null): OutpostRow[] {
     } catch {
       // Then the rows have no rates.
     }
-    return byPath(plan).map(({ o, path }) => {
+    return byPath(plan).map(({ o, path, root }) => {
       const { net } = (Array.isArray(known) && known.find((k) => k?.id === o.id)) || ({} as Partial<OutpostRow>);
-      return { id: o.id, name: o.name, path, color: colorOf(plan, o.id), net, sources: [...new Set(placesIn(plan, o.id).map((p) => p.source))] };
+      return { id: o.id, name: o.name, path, root, color: colorOf(plan, o.id), net, sources: [...new Set(placesIn(plan, o.id).map((p) => p.source))] };
     });
   } catch {
     // The page can't read that plan. Its tab says so.

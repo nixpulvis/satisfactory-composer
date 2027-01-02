@@ -1023,6 +1023,8 @@ await Promise.all([
       lines = () => page.locator(".choices .line > :first-child").allInnerTexts(),
       paths = await lines();
     check(`your outposts: with their paths, in that order: ${paths}`, paths.indexOf(`${name} / ${inner}`) === paths.indexOf(name) + 1);
+    const joined = await page.locator(".choices button.down + button.up .line > :first-child").allInnerTexts();
+    check(`your outposts: a line joins it with the one that it is in: ${joined}`, joined.join() === `${name} / ${inner}`);
     await page.fill(".chooser [type=search]", `${name} / ${inner}`);
     check("your outposts: a search for a path", (await lines()).join() === `${name} / ${inner}`);
   }),

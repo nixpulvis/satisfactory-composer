@@ -1605,6 +1605,31 @@ p > .set {
   background-color: color-mix(in srgb, var(--tone) 40%, #2a2c33);
   box-shadow: 0 0 0 2px var(--tone);
 }
+/* Those in the same outpost have a line through their icons. */
+.choices :is(.up, .down) {
+  position: relative;
+  isolation: isolate;
+}
+.choices :is(.up, .down) .item-icon {
+  z-index: 1;
+}
+.choices .up::before,
+.choices .down::after {
+  content: "";
+  position: absolute;
+  left: 22px;
+  width: 2px;
+  background: var(--tone);
+}
+.choices .up::before {
+  top: -1px;
+  bottom: 50%;
+}
+.choices .down::after {
+  background: var(--next);
+  top: 50%;
+  bottom: -1px;
+}
 .choices .item-icon.none {
   background-image: none;
 }

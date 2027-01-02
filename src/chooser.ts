@@ -21,6 +21,8 @@ export interface Choice {
   icon?: () => string | undefined;
   /** The color of an outpost. It stands behind the icon, or alone. */
   tone?: string;
+  /** A line goes through the icons of those that have the same one here and stand one after the other. */
+  line?: string;
   /** More words to find it with, such as its items. */
   words?: string;
   run(): void;
@@ -156,7 +158,14 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     show = (g: Group, _: number, all: Group[]): Node[] => {
       const named = g.title && !(tabs && g.title === g.part && all.filter((o) => o.part === g.part).length === 1);
       const icon = iconOf(g.icon);
-      return [...(named ? [el("h3", {}, ...(icon ? [icon] : []), g.title)] : []), ...g.choices.map(button)];
+      const rows = g.choices.map(button);
+      g.choices.slice(1).forEach(({ line, tone }, i) => {
+        if (!line || line !== g.choices[i].line) return;
+        rows[i].classList.add("down");
+        rows[i].style.setProperty("--next", tone ?? "");
+        rows[i + 1].classList.add("up");
+      });
+      return [...(named ? [el("h3", {}, ...(icon ? [icon] : []), g.title)] : []), ...rows];
     },
     fill = () => {
       const text = input.value.trim(),

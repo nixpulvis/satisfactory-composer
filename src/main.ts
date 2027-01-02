@@ -1771,6 +1771,7 @@ function outpostGroups(node?: [number, number]): Group[] {
             name: o.name,
             icon: () => main?.key,
             tone: o.color,
+            line: o.root,
             path: o.path,
             words: [[...o.path, o.name].join(" / "), ...[...net.keys()].map((i) => i.name)].join("\n"),
             facts: () => (o.sources.length ? { needs: namesOf(-1), makes: namesOf(1) } : { needs: "Empty" }),
