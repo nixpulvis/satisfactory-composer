@@ -2094,10 +2094,6 @@ await Promise.all([
     check(`taller details: the browser remembers the size: ${await tall()}`, Math.abs((await tall()) - pulled) < 3);
     const most = await pull(450);
     check(`taller details: the views keep some space: ${await views()}`, most > pulled && (await views()) === 96 && (await fits(page)));
-    await grip.tap();
-    check(`taller details: a tap brings the usual size back: ${await tall()}`, (await tall()) === usual);
-    await grip.tap();
-    check(`taller details: a tap gives the largest size: ${await tall()}`, Math.abs((await tall()) - most) < 3);
     await grip.press("ArrowDown");
     check(`taller details: the arrow keys work too: ${await tall()}`, (await tall()) < most - 20);
     /** What shows of the details that are open. */
@@ -2108,8 +2104,24 @@ await Promise.all([
       });
       check(`taller details: the smallest size has the title and the line below it, without the tabs: ${what} ${JSON.stringify(seen)}`, seen.words && !seen.tabs);
     };
+    const chosen = await tall();
     await pull(-450);
     await smallest("a blueprint");
+    await page.locator("#least").tap();
+    check(`taller details: Restore brings the height back: ${await tall()}`, (await tall()) === chosen);
+    await page.locator("#least").tap();
+    await smallest("Minimize");
+    await page.locator("#most").tap();
+    const all = await page.locator("#details").boundingBox(),
+      over = await page.evaluate(() => [[20, 20], [190, 300], [360, 570]].every(([x, y]) => document.elementFromPoint(x, y).closest("#details"))); // prettier-ignore
+    check(`taller details: Maximize takes the whole screen: ${JSON.stringify(all)}`, over && all.y === 0 && all.height === 579 && all.width === 382);
+    await page.locator("#most").tap();
+    check(`taller details: Restore brings the height back from there too: ${await tall()}`, (await tall()) === chosen && (await grip.isVisible()));
+    await page.locator("#most").tap();
+    await page.locator("#close").tap();
+    await openDetails();
+    check(`taller details: the next ones open at the usual height: ${await tall()}`, (await tall()) === chosen);
+    await page.locator("#least").tap();
     await page.locator("#way [aria-current]").tap();
     await smallest("the plan");
   }),

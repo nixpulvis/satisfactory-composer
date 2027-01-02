@@ -363,17 +363,27 @@ button.icon {
   border-inline-start: 1px solid #34363f;
   background: #202126;
 }
-/* The title and the close button stay at the top, and all else goes below them. The button takes no space, and the title leaves it free. */
-#close {
+/* The title and the buttons beside it stay at the top, and all else goes below them. The buttons take no space, and the title leaves it free. */
+.corner {
+  display: flex;
   position: sticky;
   z-index: 2;
   top: 10px;
   float: inline-end;
+  margin: 10px -8px -46px 0;
+}
+.corner button {
+  justify-content: center;
   width: 36px;
   min-height: 36px;
-  margin: 10px -8px -46px 0;
   padding: 0;
   background: none;
+}
+/* Only on a phone */
+#least,
+#most,
+.corner .back {
+  display: none;
 }
 .details h2 {
   position: sticky;
@@ -1888,9 +1898,22 @@ kbd {
   }
   .details {
     width: auto;
-    max-height: max(var(--least, 0px), calc(var(--tall) * 100dvh));
+    max-height: max(var(--least), calc(var(--tall) * 100dvh));
     scroll-padding-top: 44px;
     border: 0;
+  }
+  [data-size="least"] .details {
+    max-height: var(--least);
+  }
+  /* Over all of the page. A message still shows above them. */
+  [data-size="most"] .details {
+    position: fixed;
+    z-index: 3;
+    inset: 0;
+    max-height: none;
+  }
+  [data-size="most"] .hint {
+    z-index: 4;
   }
   /* The handle above the details makes them taller. A finger can also take it a little above and below. */
   #grip:has(+ .details:not([hidden])) {
@@ -1919,12 +1942,26 @@ kbd {
     background: var(--or);
   }
   /* The handle is the space above the title. */
-  #close {
+  .corner {
     top: 0;
     margin-block: 0 -36px;
   }
+  .corner button,
+  #least,
+  #most {
+    display: inline-flex;
+    width: 32px;
+  }
+  /* The button of the size that it has goes back from there. */
+  .corner [aria-pressed="true"] .back {
+    display: block;
+  }
+  .corner [aria-pressed="true"] .size {
+    display: none;
+  }
   .details h2 {
     padding-top: 6px;
+    padding-inline-end: 108px;
   }
   .details h2:has(.kind) {
     padding-top: 2px;

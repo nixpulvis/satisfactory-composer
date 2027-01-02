@@ -2625,6 +2625,8 @@ function showDetails() {
   if (now && now !== about) $("details").scrollTop = 0;
   about = now;
   $("stage").style.setProperty("--least", `${leastDetails()}px`);
+  // The next ones open as tall as the person made them.
+  if ($("details").hidden) sizeDetails();
 }
 
 /** The height of the title and the line below it. On a phone, the details are never smaller, and then the tabs do not show. */
@@ -3200,6 +3202,23 @@ $("views").onclick = (e) => {
   };
 }
 
+/** On a phone, the details can show only their title, or take the whole screen. Without either, they are as tall as the person made them. */
+function sizeDetails(size?: "least" | "most") {
+  const { dataset } = $("stage");
+  if (size) dataset.size = size;
+  else delete dataset.size;
+  for (const [id, name] of [
+    ["least", "Minimize"],
+    ["most", "Maximize"],
+  ] as const) {
+    $(id).ariaPressed = String(size === id);
+    $(id).ariaLabel = size === id ? "Restore" : name;
+  }
+  // Only the title and the line below it show then, whatever was in sight before.
+  if (size === "least") $("details").scrollTop = 0;
+}
+for (const id of ["least", "most"] as const) $(id).onclick = () => sizeDetails($("stage").dataset.size === id ? undefined : id);
+
 // On a phone, the handle above the details makes them taller, and the views smaller. How tall they are is a setting of the app.
 {
   const TALL = KEY + " details",
@@ -3207,59 +3226,51 @@ $("views").onclick = (e) => {
     LEAST = 96,
     grip = $("grip"),
     box = $("details"),
-    panes = $("divide").parentElement!,
-    /** The most that the details can have, because the views keep some space too. */
-    most = () => box.offsetHeight + panes.clientHeight - LEAST;
+    panes = $("divide").parentElement!;
   let tall = USUAL,
-    from: { y: number; height: number; tall: number; moved: boolean } | undefined;
+    from: { y: number; height: number; tall: number } | undefined;
   const set = (to: number) => {
       tall = Math.max(0, Math.min(0.9, to));
       $("stage").style.setProperty("--tall", String(tall));
       grip.ariaValueNow = String(Math.round(tall * 100));
     },
-    setHeight = (height: number) => {
-      const least = leastDetails();
-      set(Math.max(least, Math.min(most(), height)) / innerHeight);
-      // The smallest size has the title and the line below it, whatever was in sight before.
-      if (height <= least) box.scrollTop = 0;
+    setHeight = (height: number, before = tall) => {
+      // At the end, they are minimized, and keep the height for later.
+      if (height <= leastDetails()) {
+        set(before);
+        return sizeDetails("least");
+      }
+      // The views keep some space too.
+      const to = Math.min(box.offsetHeight + panes.clientHeight - LEAST, height) / innerHeight;
+      sizeDetails();
+      set(to);
     },
-    keep = () => keepSetting(TALL, String(tall)),
-    /** The largest size, or from there the usual one. */
-    toggle = () => {
-      const largest = most() / innerHeight;
-      set(tall < largest - 0.01 ? largest : USUAL);
-      keep();
-    };
+    keep = () => keepSetting(TALL, String(tall));
   set(+(setting(TALL) ?? "") || USUAL);
   grip.onpointerdown = (e) => {
     if (e.button) return;
     grip.setPointerCapture(e.pointerId);
-    from = { y: e.clientY, height: box.offsetHeight, tall, moved: false };
+    from = { y: e.clientY, height: box.offsetHeight, tall };
   };
   grip.onpointermove = (e) => {
     if (!from || !grip.hasPointerCapture(e.pointerId)) return;
-    const up = from.y - e.clientY;
-    from.moved ||= Math.abs(up) > 4;
-    if (!from.moved) return;
-    setHeight(from.height + up);
+    const up = from.y - e.clientY,
+      short = box.scrollHeight <= box.clientHeight;
+    if (!up) return;
+    setHeight(from.height + up, from.tall);
     // Short details are never taller than what is in them. A pull up on those does not make the others smaller.
-    if (up > 0 && tall < from.tall) set(from.tall);
-  };
-  grip.onpointerup = () => {
-    if (from && !from.moved) toggle();
+    if (up > 0 && short && tall < from.tall) set(from.tall);
   };
   grip.onlostpointercapture = () => {
-    if (from?.moved) keep();
+    keep();
     from = undefined;
   };
   grip.onkeydown = (e) => {
     const step = { ArrowUp: 1, ArrowDown: -1 }[e.key];
-    if (e.key === "Enter") toggle();
-    else if (step) {
-      setHeight((tall + step * 0.05) * innerHeight);
-      keep();
-    } else return;
+    if (!step) return;
     e.preventDefault();
+    setHeight(box.offsetHeight + step * 0.05 * innerHeight);
+    keep();
   };
 }
 
