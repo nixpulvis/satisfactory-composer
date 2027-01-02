@@ -1627,10 +1627,7 @@ function solved(
     const inner = fullestBelt(of(p.id).factory) * copies[p.id].speed;
     if (!isEnough(inner, false, max)) problems.push({ place: p.id, text: `A belt in ${of(p.id).name} needs to carry ${numberFormat(inner)}/min. ${tooSlow(false)}` });
   }
-  for (const [a, b] of overlaps(boxesOf(plan, sources, copies)))
-    // The size of one without its file is only a guess.
-    if (!of(a.p.id).missing && !of(b.p.id).missing)
-      problems.push({ place: a.p.id, text: `${of(a.p.id).name} and ${of(b.p.id).name} stand in the same space. One of them must move.`, tight: true });
+  problems.push(...inSameSpace(plan, sources, copies));
   return {
     ...s,
     over: [...unsent, ...kept],
@@ -1910,6 +1907,25 @@ function boxesOf(real: Plan, known: Sources, copies: Result["copies"]): Box[] {
     return s ? [{ p: real.places.find((q) => q.id === p.id)!, ...space(p, s, copies[p.id].copies), full: filled(p, s, copies[p.id].copies) }] : [];
   });
 }
+/** The blueprints that stand in each other, each pair as a problem. */
+const inSameSpace = (plan: Plan, sources: Sources, copies: Result["copies"]): Result["problems"] =>
+  overlaps(boxesOf(plan, sources, copies)).flatMap(([a, b]) => {
+    const [s, t] = [a, b].map(({ p }) => sources.get(p.source)!);
+    // The size of one without its file is only a guess.
+    return s.missing || t.missing ? [] : [{ place: a.p.id, text: `${s.name} and ${t.name} stand in the same space. One of them must move.`, tight: true }];
+  });
+/** A plan as text, without what says only where things stand. No rate follows from that. */
+export const withoutSpots = ({ manual, drawn, reflow, spread, fixed, ...plan }: Plan) =>
+  JSON.stringify({
+    ...plan,
+    places: plan.places.map(({ at, turns, stack, back, front, turned, node, ...p }) => p),
+    outposts: plan.outposts?.map(({ node, reflow, ...o }) => o),
+  });
+/** The same result after the blueprints moved, without working out the rates again. */
+export const inSpots = (plan: Plan, sources: Sources, result: Result): Result => ({
+  ...result,
+  problems: [...result.problems.filter((q) => !q.tight), ...inSameSpace(plan, sources, result.copies)],
+});
 /** The pairs whose buildings stand in each other. Two blueprints can share a foundation. */
 const overlaps = (boxes: Box[]) =>
   boxes.flatMap((a, i) =>

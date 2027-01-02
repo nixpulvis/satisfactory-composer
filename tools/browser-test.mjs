@@ -3550,6 +3550,37 @@ await Promise.all([
     await page.evaluate(() => localStorage.setItem("satisfactory-composer views", "other"));
     check("last view: an unknown one counts as none", (await again()) === "both");
   }),
+  visit("graph first", "", { width: 1400, height: 900 }, async (page) => {
+    await page.click("#example");
+    await page.waitForSelector(".card");
+    await drawsModel(page);
+    // The label of the picture has the number of blueprints in the model.
+    const model = () => page.locator("#view canvas").getAttribute("aria-label"),
+      card = () => page.locator(".card[data-id=p1]").innerText(),
+      [first, one] = [await model(), await card()];
+    await page.click("#views [value=graph]");
+    await page.locator(".card[data-id=p1]").click({ button: "right" });
+    await page.fill("#limit", "7");
+    await page.press("#limit", "Tab");
+    await placed(page);
+    await drawn(page, 300);
+    const seven = await card();
+    check("graph first: the graph alone makes no model", seven !== one && (await model()) === first);
+    await page.click("#views [value=model]");
+    await placed(page);
+    const second = await model();
+    check(`graph first: the 3D view then has the model of now: ${first} / ${second}`, second !== first && (await drawsModel(page)));
+    await page.click("#views [value=both]");
+    await placed(page);
+    // The layout for the plan before is known, thus only the picture is between the two.
+    const now = await page.evaluate(() => {
+      document.getElementById("undo").click();
+      return [document.querySelector(".card[data-id=p1]").innerText, document.querySelector("#view canvas").ariaLabel, document.getElementById("model").ariaBusy];
+    });
+    check(`graph first: with both, the graph changes before the model: ${now.slice(1)}`, now[0] !== seven && now[1] === second && now[2] === "true");
+    await placed(page);
+    check("graph first: and the model follows", (await model()) === first);
+  }),
   visit("phone", "", { width: 390, height: 844 }, async (page) => {
     await page.click("#example");
     await page.waitForTimeout(400);
