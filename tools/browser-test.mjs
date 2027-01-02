@@ -4573,14 +4573,14 @@ await Promise.all([
       rows = () => page.locator(".choices b").allInnerTexts(),
       counted = () => text("#unlocks .unlocked span"),
       open = async (title) => page.locator("#unlocks summary", { hasText: title }).click();
-    // New starts an empty plan, with all unlocked or nothing.
+    // New starts an empty plan, with all unlocked or only Tier 0.
     const isNew = () => page.locator("#empty").isVisible();
     check(
       "unlocks: a button to start a plan",
       (await text("#new .split")).split(/\s+/).join() === "New,Start,Unlocked" && (await page.locator("#new .split button").count()) === 2 && (await isNew()),
     );
     await page.click("#new-start");
-    check("unlocks: Start locks all, and shows the unlocks", !(await isNew()) && (await saved()).unlocked.length === 0 && (await page.locator("#unlocks").isVisible()));
+    check("unlocks: Start locks all but Tier 0, and shows the unlocks", !(await isNew()) && (await saved()).unlocked.length === 0 && (await page.locator("#unlocks").isVisible()));
     await page.click("#undo");
     check("unlocks: Undo goes back to the start", await isNew());
     await page.click("#new-unlocked");
@@ -4595,13 +4595,14 @@ await Promise.all([
     check("unlocks: at first, all is unlocked", +n > 150 && n === of && !("unlocked" in (await saved())) && (await page.isDisabled("#unlock-all")), await counted());
     check("unlocks: the version of the game", /game version \d+(\.\d+)+, checked on \w+ \d+, \d{4}\.$/.test(await text("#game-version")));
     await page.click("#unlock-none");
-    check("unlocks: one press locks all", (await counted()).startsWith("2 of") && (await saved()).unlocked.length === 0 && (await page.isDisabled("#unlock-none")));
+    check("unlocks: one press locks all but Tier 0", (await counted()).startsWith("6 of") && (await saved()).unlocked.length === 0 && (await page.isDisabled("#unlock-none")));
     await page.click("#add");
-    check("unlocks: then Add has only what needs no unlock", (await rows()).join() === "Outpost,Unlocks", await rows());
+    const early = await rows();
+    check("unlocks: then Add still has Tier 0", early.includes("Iron Plate") && early.includes("Unlocks") && !early.includes("Reinforced Iron Plate") && early.length < 40, early);
     await page.keyboard.press("Escape");
     // The first tiers bring iron, but no oil.
     await open("Milestones");
-    for (const tier of [0, 1, 2]) await page.check(`[id="unlock-milestone Tier ${tier}"]`);
+    for (const tier of [1, 2]) await page.check(`[id="unlock-milestone Tier ${tier}"]`);
     check("unlocks: a tier is a part of the milestones", await page.locator("#unlock-milestone").evaluate((b) => b.indeterminate && !b.checked));
     await page.click("#add");
     await page.keyboard.type("Iron P");
@@ -4617,19 +4618,26 @@ await Promise.all([
     check("unlocks: a reload keeps them", /^12 of/.test(await counted()), await counted());
     check("unlocks: Max belt has only those", (await page.locator("#max-belt option").count()) === 2 && (await page.inputValue("#max-belt")) === "2");
     await open("Milestones");
-    check("unlocks: nobody can lock the first belt", await page.locator(`[id="unlock-Tier 0 - HUB Upgrade 4"]`).evaluate((b) => b.checked && b.disabled));
+    check(
+      "unlocks: nobody can lock Tier 0",
+      await page.evaluate(() => ["Tier 0 - HUB Upgrade 4", "milestone Tier 0"].every((id) => ((b) => b.checked && b.disabled)(document.getElementById(`unlock-${id}`)))),
+    );
     // One of a later phase brings those of the phases before it.
     await page.locator(`[id="unlock-Tier 5 - Oil Processing"]`).check();
     const isOn = (id) => page.locator(`[id="unlock-${id}"]`).isChecked();
     check("unlocks: a milestone unlocks the phases before it", (await isOn("phase-1")) && (await isOn("phase-2")) && !(await isOn("phase-3")) && !(await isOn("phase-4")));
     // What is there already stays, and one press unlocks it.
+    await shut();
+    await add("Reinforced Iron Plate");
+    await shut();
+    await page.click("#way [aria-current]");
     await page.click("#unlock-none");
     await shut();
-    await card("Iron Plate").locator(".name").click({ button: "right" });
+    await card("Reinforced Iron Plate").locator(".name").click({ button: "right" });
     const warning = page.locator("#chosen .warn", { hasText: "is locked" });
-    check("unlocks: what is there says what it needs", /It needs HUB Upgrade 3 \(Tier 0\)\./.test(await warning.innerText()), await warning.innerText());
+    check("unlocks: what is there says what it needs", /It needs Part Assembly \(Tier 2\)\./.test(await warning.innerText()), await warning.innerText());
     await warning.getByRole("button", { name: "Unlock", exact: true }).click();
-    check("unlocks: a press unlocks it", (await warning.count()) === 0 && (await saved()).unlocked.join() === "Tier 0 - HUB Upgrade 3");
+    check("unlocks: a press unlocks it", (await warning.count()) === 0 && (await saved()).unlocked.join() === "Tier 2 - Part Assembly");
     await page.click("#undo");
     check("unlocks: Undo takes it back", (await saved()).unlocked.length === 0);
     await shut();

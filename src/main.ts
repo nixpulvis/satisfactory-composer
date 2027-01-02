@@ -5914,11 +5914,12 @@ function goneLists(places: Place[]): Node[] {
   ];
 }
 const DAY = new Intl.DateTimeFormat("en", { dateStyle: "long", timeZone: "UTC" });
-/** A box for some unlocks: it is checked if all of them are unlocked, and half if only some are. given says why a person can't change it. */
-function unlockBox(id: string, name: string, all: Unlock[], given?: string): Node {
+/** A box for some unlocks: it is checked if all of them are unlocked, and half if only some are. by says why a person can't change it. */
+function unlockBox(id: string, name: string, all: Unlock[], by?: string): Node {
   const set = unlockedIn(plan),
     // What is always unlocked does not count for its group.
     some = all.filter((u) => !isAlways(u)),
+    given = some.length ? by : "It is always unlocked",
     n = some.filter((u) => set.has(u)).length,
     box = el("input", {
       type: "checkbox",
@@ -5948,7 +5949,6 @@ function unlockList(): Node {
     groupsIn = (some: Unlock[]) =>
       grouped(some, groupText).map(({ name, list }) => groupBox(`${list[0].kind} ${list[0].group}`, name, list, ...list.map((u) => unlockBox(u.key, u.name, [u], given(u))))),
     given = (u: Unlock) => {
-      if (isAlways(u)) return "Every plan needs it, thus it is always unlocked";
       if (u.kind === "alternate" && !set.has(u) && Unlock.waysTo(u.recipes[0]).some((way) => way.every((o) => set.has(o)))) return "Research in the MAM gives it too";
     };
   return el(
@@ -6040,11 +6040,11 @@ const startPlan = (unlocked: boolean) => {
   if (!unlocked) showUnlocks();
 };
 const newButton = splitButton("New", [
-  { name: "Start", label: "New plan with nothing unlocked", run: () => startPlan(false) },
+  { name: "Start", label: "New plan with only Tier 0 unlocked", run: () => startPlan(false) },
   { name: "Unlocked", label: "New plan with all unlocked", run: () => startPlan(true) },
 ]);
 newButton.parts[0].id = "new-start";
-newButton.parts[0].title = "For a new game: nothing is unlocked";
+newButton.parts[0].title = "For a new game: only Tier 0 is unlocked";
 newButton.parts[1].id = "new-unlocked";
 newButton.parts[1].title = "All milestones, research and alternate recipes are unlocked";
 $("new").prepend(newButton.whole);

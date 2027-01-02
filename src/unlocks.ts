@@ -19,8 +19,8 @@ const PIPES = ["Pipeline", "PipelineMK2"],
 
 /** The belt of a mark, as a part to unlock. */
 export const beltOf = (mark: number): Unlockable => `ConveyorBeltMk${mark}`;
-/** What no plan can do without, thus nobody can lock it: the first belt, and the foundations below the machines. */
-const ALWAYS = ["Tier 0 - HUB Upgrade 4", "Tier 1 - Base Building"],
+/** What nobody can lock: Tier 0, so that a new plan has something to build and the first belt, and the foundations below the machines. */
+const ALWAYS = [...[2, 3, 4, 5, 6].map((n) => `Tier 0 - HUB Upgrade ${n}`), "Tier 1 - Base Building"],
   /** It brings the MAM. Without it, no research counts. */
   MAM = "Tier 1 - Field Research",
   /** Composer does not use them yet. Each of them has an issue on GitHub. */

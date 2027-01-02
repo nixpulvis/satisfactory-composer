@@ -37,17 +37,26 @@ const keys = (test) =>
   needs = (plan, s) => lockedFor(plan, toUnlock(s)).map(unlockText),
   of = (key) => sources.find((s) => s.key === key);
 
-// All or none.
+// All or none. With none, there is still Tier 0.
+const first = new Set(["SmelterMk1", "ConstructorMk1", "GeneratorBiomass_Automated", "MinerMk1", "StorageContainerMk1", "SpaceElevator"]),
+  atFirst = [];
 for (const s of sources) {
   check(!needs(all, s).length, `unlocks: ${s.name} is locked at first`);
   const locked = lockedFor(none, toUnlock(s)),
     plan = { unlocked: [] };
-  check(locked.length > 0, `unlocks: ${s.name} is there with none`);
+  if (!locked.length) {
+    atFirst.push(s.name);
+    check(
+      toUnlock(s).some((t) => first.has(t)),
+      `unlocks: ${s.name} is there with none`,
+    );
+  }
   // What it says is enough.
   setUnlocked(plan, locked, true);
   check(canUse(plan, ...toUnlock(s)), `unlocks: ${s.name} needs more than ${locked.map(unlockText)}`);
 }
-check(unlockedIn(all).size === allUnlocks().length && unlockedIn(none).size === 2, "unlocks: all, and none");
+for (const name of ["Smelter: Iron Ingot", "Constructor: Iron Plate", "Iron Ore Mine", "Storage Container"]) check(atFirst.includes(name), `unlocks: ${name} is locked with none`);
+check(unlockedIn(all).size === allUnlocks().length && [...unlockedIn(none)].every(isAlways) && unlockedIn(none).size === 6, "unlocks: all, and none");
 
 // Only what changes something here is in the list.
 {
@@ -106,7 +115,7 @@ for (const [s, plan, text] of [
 // The machine for an item is one that is unlocked.
 {
   const usual = (item, plan) => usualMachine(Item.of(item), (m) => canUse(plan, ...ofMachine(m)));
-  check(!usual("Desc_IronPlate", none) && usual("Desc_IronPlate", tier(0)), "unlocks: the usual machine");
+  check(usual("Desc_IronPlate", none) && !usual("Desc_IronPlateReinforced", none) && usual("Desc_IronPlateReinforced", tier(2)), "unlocks: the usual machine");
   check(!usual("Desc_Plastic", tier(4)) && usual("Desc_Plastic", tier(5)) === usualMachine(Item.of("Desc_Plastic")), "unlocks: the usual machine of Tier 5");
 }
 

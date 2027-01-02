@@ -172,7 +172,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
           return [heading, ...show(g, i, shown)];
         }),
       );
-      if (!shown.length && !onTop.length) list.append(el("p", { className: "soft" }, text ? "Nothing with this name." : "Nothing here fits."));
+      if (!shown.length && !onTop.length) list.append(el("p", { className: "soft" }, "Nothing found."));
       if (!tabs) return;
       above.replaceChildren(...onTop.flatMap(show));
       above.hidden = !onTop.length;
