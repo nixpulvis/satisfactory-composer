@@ -5460,6 +5460,18 @@ await Promise.all([
     check(`power: the way back shows the net: ${net}`, /^\+/.test(net) && Math.abs(+net.replace(/[+,]| MW/g, "") - (made - needed)) < 0.6);
     check("power: a net above 0 is not red", !(await isRed(page)));
     check("power: draws the generators", await drawsModel(page));
+    // One generator is not enough for 20 miners.
+    await page.click("#new-plan");
+    await add("coal generator", /^Coal\s*15/);
+    await add("iron ore", /^Iron Ore Mine/);
+    await openDetails(page);
+    await page.fill("#limit", "20");
+    await page.press("#limit", "Tab");
+    await page.waitForFunction(() => document.querySelector("#way .lacking"));
+    await page.click("#way [aria-current]");
+    const nets = await page.locator("#way span, #details .power > :last-child").evaluateAll((l) => l.map((e) => `${e.innerText} ${getComputedStyle(e).color}`));
+    check(`power: a net below 0 is red on the button and in the details: ${nets}`, nets.join() === Array(2).fill("-25 MW rgb(255, 129, 120)").join());
+    check("power: the details have both parts of it", /\+75 - 100 = -25 MW/.test(await text(page.locator("#details .power"))));
     // The blueprints of the example. Their files do not say what they burn.
     await page.click("#new-plan");
     const own = await add("fuel generator", /^Fuel Generator/);

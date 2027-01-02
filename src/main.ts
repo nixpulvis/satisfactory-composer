@@ -2553,7 +2553,6 @@ function showWay() {
     ...steps.map(({ id, name, className = "" }, i) => {
       const left = steps.length - 1 - i,
         places = id && id === inside ? [byId(id)] : placesIn(plan, id),
-        net = netText(places),
         b = el(
           "button",
           {
@@ -2564,7 +2563,7 @@ function showWay() {
             onclick: () => (left ? enter(id) : showNumbers()),
           },
           el("b", {}, name),
-          el("span", { className: net.startsWith("-") ? "lacking" : "", title: "Production minus Consumption" }, net),
+          netPower(places),
           ...(n && !i ? [el("i", { title: `${n} thing${n === 1 ? "" : "s"} to look at` }, String(n))] : []),
         );
       if (className === "outpost") b.style.setProperty("--tone", colorOf(plan, id!));
@@ -2690,30 +2689,18 @@ function countText(places: Place[]) {
   return [...(blueprints || !machines ? [counted(blueprints, "blueprint")] : []), ...(machines ? [counted(machines, "machine")] : [])].join(", ");
 }
 const madeIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].makes, 0),
-  /** The power that the generators of some places make, minus what the places need: "+1,734.2 MW" or "-265.8 MW". */
-  netText = (places: Place[]) => {
+  /** The power that the generators of some places make, minus what the places need: "+1,734.2 MW", or "-265.8 MW" in red. */
+  netPower = (places: Place[]) => {
     const net = madeIn(places) - powerIn(places),
-      size = numberFormat(Math.abs(net));
-    return `${size === "0" ? "" : net < 0 ? "-" : "+"}${size} MW`;
+      size = numberFormat(Math.abs(net)),
+      sign = size === "0" ? "" : net < 0 ? "-" : "+";
+    return el("span", { className: sign === "-" ? "lacking" : "", title: "Production minus Consumption" }, `${sign}${size} MW`);
   },
   /** The net with its two parts, if it has both: "+2,000 - 265.8 = +1,734.2 MW". */
-  powerText = (places: Place[]) => {
+  powerSum = (places: Place[]) => {
     const [made, needed] = [madeIn(places), powerIn(places)],
-      net = netText(places),
-      tone = net.startsWith("-") ? "lacking" : "";
-    return el(
-      "span",
-      { className: "power" },
-      ...(made && needed
-        ? [
-            el("span", { className: "gained" }, `+${numberFormat(made)}`),
-            " ",
-            el("span", { className: "lacking" }, `- ${numberFormat(needed)}`),
-            " = ",
-            el("span", { className: tone }, net),
-          ]
-        : [el("span", { className: tone || (made ? "gained" : "") }, net)]),
-    );
+      parts = [el("span", { className: "gained" }, `+${numberFormat(made)}`), " ", el("span", { className: "lacking" }, `- ${numberFormat(needed)}`), " = "];
+    return el("span", { className: "power" }, ...(made && needed ? parts : []), netPower(places));
   },
   powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].power, 0),
   counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
@@ -5830,7 +5817,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         counted(machines, "machine"),
         "",
       ].join(", "),
-      powerText(places),
+      powerSum(places),
     );
   };
 function tradeLists(t: ReturnType<typeof tradeOf>, places: Place[], { amounts = [], bring = [] }: { amounts?: Node[]; bring?: Node[] } = {}): Node[] {
