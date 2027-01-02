@@ -2325,7 +2325,7 @@ await Promise.all([
     check(`evenly: two that want more get the same: ${now}`, now.join() === "2 × at 50% of 100%,4 × at 50% of 100%");
     await card("Iron Plate").locator(".name").click({ button: "right" });
     const why = (await page.locator("#unused").innerText()).replace(/\s+/g, " ").trim();
-    check(`evenly: the details say why: ${why}`, why === "Only 50% is possible. Not enough comes in.");
+    check(`evenly: the details say why: ${why}`, why === "Only 50% is possible. Smelter: Iron Ingot is limited to 2 machines at 100%.");
   }),
   visit("lock", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(lockPlan))}` }, async (page) => {
     const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
@@ -4387,7 +4387,7 @@ await Promise.all([
     await ask("200");
     check(
       "storage: a rate that is too high says so",
-      /Only 180\/min is possible/.test(await page.locator("#chosen").innerText()) && /180 of 200\/min/.test(await depot.innerText()),
+      /Only 90\/min is possible/.test(await page.locator("#chosen").innerText()) && /90 of 200\/min/.test(await depot.innerText()) && /90\/min/.test(await box.innerText()),
     );
     await ask("50");
     await shut();
@@ -4515,6 +4515,53 @@ await Promise.all([
     await placed(page);
     check("mixed: a chosen belt loses one of its ends", both === 2 && /^Iron Ingot\s/.test(await text()) && (await saved()).places.length === 2);
   }),
+  // A mine at its full clock speed brings too little for a machine and a container. Both get the same, and the page names the mine.
+  visit("even parts", "", { width: 1600, height: 900 }, async (page) => {
+    const { saved, card } = toolsOf(page),
+      place = (id, source, x, z, more) => ({ id, source, at: [x, 0, z], turns: 0, ...more }),
+      link = (from, to, item) => ({ id: from + to, from, fromPort: "", to, toPort: "", item: `Desc_${item}` }),
+      places = [
+        place("stone", "mine:Desc_Stone normal MinerMk2", 0, 0, { limit: 1, clock: 1 }),
+        place("steel", "machine:Recipe_IngotSteel", 0, 60, { output: { item: "Desc_SteelIngot", rate: 400 } }),
+        place("pipes", "machine:Recipe_SteelBeam", 40, 60),
+        place("concrete", "machine:Recipe_Concrete", 40, 0),
+        place("beams", "machine:Recipe_EncasedIndustrialBeam", 80, 0, { output: { item: "Desc_SteelPlateReinforced", rate: 6 } }),
+        place("box", "storage", 80, 40),
+      ],
+      links = [
+        link("stone", "concrete", "Stone"),
+        link("steel", "pipes", "SteelIngot"),
+        link("pipes", "beams", "SteelPlate"),
+        link("concrete", "beams", "Cement"),
+        link("concrete", "box", "Cement"),
+      ];
+    await page
+      .locator("input[type=file]")
+      .first()
+      .setInputFiles({ name: "even.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ composer: 1, manual: true, places, links })) });
+    await page.locator(".card").nth(5).waitFor({ state: "attached" });
+    const box = card("Storage Container");
+    // 120/min of Limestone is 40/min of Concrete.
+    check("even parts: the container gets as much as the machine", /20\/min/.test(await box.innerText()));
+    await card("Encased Industrial Beam").locator(".name").click({ button: "right" });
+    const why = await page.locator("#chosen").innerText();
+    check("even parts: the details name what holds it back", /Limestone Mine is limited to/.test(why) && !/Iron Ore Mine/.test(why));
+    await card("Concrete").first().locator(".name").click({ button: "right" });
+    const warning = page.locator("#chosen .warn", { hasText: "Storage Container takes too much" });
+    check("even parts: the page says what takes too much", (await warning.count()) === 1);
+    await warning.locator("button").click();
+    await drawn(page, 50);
+    const splitter = (await saved()).places.filter((p) => p.source === "smart splitter");
+    check("even parts: one press gives the container only the overflow", splitter.length === 1 && /4\/min/.test(await box.innerText()));
+    const columns = Object.fromEntries((await saved()).places.map((p) => [p.id, p.node[0]]));
+    check(
+      "even parts: the splitter is between the others in the graph",
+      columns.concrete < columns[splitter[0].id] && columns[splitter[0].id] < columns.box && columns.box === columns.beams,
+    );
+    await page.click("#undo");
+    await drawn(page, 50);
+    check("even parts: one step back", (await saved()).places.length === 6 && /20\/min/.test(await box.innerText()));
+  }),
   visit("full storage", "", { width: 1600, height: 900 }, async (page) => {
     const { saved, card } = toolsOf(page),
       place = (id, source, x, z, more) => ({ id, source, at: [x, 0, z], turns: 0, ...more }),
@@ -4539,8 +4586,11 @@ await Promise.all([
     await warning.locator("button").click();
     await placed(page);
     const now = await saved(),
-      sinks = now.places.filter((p) => p.source === "sink");
-    check("full storage: one sink takes the rest of both", sinks.length === 1 && now.links.filter((l) => l.to === sinks[0].id && l.from === "box").length === 2);
+      sinks = now.places.filter((p) => p.source === "sink"),
+      splitter = now.places.find((p) => p.source === "smart splitter"),
+      overflow = Object.values(splitter.rules).filter((rule) => rule === "overflow"),
+      fromIt = now.links.filter((l) => l.from === splitter.id && l.to === sinks[0].id);
+    check("full storage: one sink takes the rest of both", sinks.length === 1 && overflow.length === 1 && fromIt.length === 2 && fromIt[0].fromPort === fromIt[1].fromPort);
     check("full storage: then nothing is wrong", !(await page.locator("#chosen .warn").count()));
     check("full storage: the sink says that it gets only the overflow", (await card("AWESOME Sink").innerText()).includes("Only overflow"));
   }),
@@ -4809,8 +4859,10 @@ await Promise.all([
     await placed(page);
     await card("Iron Ingot Smelter").locator(".name").click({ button: "right" });
     await page.locator("#chosen button", { hasText: "Sink the other 60/min" }).click();
-    const sink = page.locator(".card.sink");
+    const sink = page.locator(".card.sink", { hasText: "AWESOME Sink" });
     check("sinks: a button sinks what is left over", /Iron Ingot\s+60\/min\s+Any item\s+120 points\/min/.test(await sink.innerText()));
+    const overflow = (await saved()).places.filter((p) => p.source === "smart splitter").map((p) => Object.values(p.rules).filter((rule) => rule === "overflow").length);
+    check("sinks: a Smart Splitter sends it the overflow", overflow.join() === "1");
     // The same sink takes more, with a pull to its card.
     const plates = await card("Iron Plate Constructor x4").locator(".end.out i").boundingBox(),
       to = await sink.locator(".name").boundingBox();
@@ -4818,16 +4870,16 @@ await Promise.all([
     await page.mouse.down();
     await page.mouse.move(to.x + 40, to.y + 10, { steps: 5 });
     await page.mouse.up();
-    check("sinks: a pull to the card adds an item", (await saved()).links.length === 3 && /600 points\/min/.test(await sink.innerText()));
+    check("sinks: a pull to the card adds an item", (await saved()).links.length === 4 && /600 points\/min/.test(await sink.innerText()));
     await sink.locator(".name").click({ button: "right" });
     check("sinks: tell their power and their points", /140\/min, 30 MW[^]*Iron Plate\s[^/]*\/min[^/]*480 points/.test(await page.locator("#chosen").innerText()));
     await page.keyboard.press("Delete");
-    check("sinks: the Delete key removes one", (await saved()).places.length === 2 && (await saved()).links.length === 1);
-    await page.reload();
-    await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
-    await add("AWESOME Sink");
+    check("sinks: the Delete key removes one", (await saved()).places.length === 3 && (await saved()).links.length === 2);
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 3);
+    await add("AWESOME Sink");
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 4);
     check("sinks: an empty one stays in the plan", /Nothing to sink/.test(await sink.innerText()));
     await add("Alumina Solution");
     check("sinks: take no fluids", (await offers("Alumina Solution", "Silica")) && !(await offers("Alumina Solution", "Alumina Solution")));

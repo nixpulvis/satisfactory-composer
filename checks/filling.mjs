@@ -176,4 +176,4 @@ for (let n = 0; n < COUNT; n++) {
     say(total(r.runs) > total(before.runs) - 1e-3, `what fills a container takes from those that use ${item}: ${total(before.runs)} to ${total(r.runs)}`);
   }
 }
-finish(`${COUNT} random factories fill their containers with what the others leave`);
+finish(`${COUNT} random factories fill their containers with an even part`);

@@ -58,33 +58,23 @@ export function limitSinks(plan: Plan, sources: Sources, s: Solution): { from: s
       ),
     add = (l: Joint, rate: number) => (s.flows[l.id] = (s.flows[l.id] ?? 0) + rate),
     left: { from: string; item: Item; rate: number }[] = [];
-  /** Give some of an item to the others that take what is left over: to the depots with room, then to the containers, and then to the sinks. */
+  /** Give some of an item to the others that take what is left over. Each gets the same, until it has no more room. */
   const give = (from: string, item: Item, rate: number, seen: string[] = []) => {
-    const takers = plan.links.filter((l) => l.from === from && l.item === item && !seen.includes(l.to) && takesRest(plan, sources, l) && room(l) > 1e-6),
-      containers = takers.filter((l) => takesParts(at.get(l.to)!.source) && !isDepot(l.to)),
-      sinks = takers.filter((l) => !takesParts(at.get(l.to)!.source));
-    // The ones with the least room come first, thus the others share what those can't take.
-    const depots = takers
-      .filter((l) => isDepot(l.to))
-      .map((l) => ({ l, room: Math.max(0, speed - into(l.to)) }))
-      .sort((a, b) => a.room - b.room);
-    depots.forEach(({ l }, i) => {
-      const part = Math.min(rate / (depots.length - i), Math.max(0, speed - into(l.to)), room(l));
+    const space = (l: Joint) => Math.min(room(l), isDepot(l.to) ? Math.max(0, speed - into(l.to)) : Infinity),
+      takers = plan.links
+        .filter((l) => l.from === from && l.item === item && !seen.includes(l.to) && takesRest(plan, sources, l))
+        .map((l) => ({ l, space: space(l) }))
+        .filter((q) => q.space > 1e-6)
+        // The ones with the least room come first, thus the others share what those can't take.
+        .sort((a, b) => a.space - b.space || 0);
+    takers.forEach(({ l }, i) => {
+      const part = Math.min(rate / (takers.length - i), space(l));
+      if (part < 1e-6) return;
       add(l, part);
       rate -= part;
+      s.runs[l.to] ||= 1;
+      if (takesParts(at.get(l.to)!.source) && !isDepot(l.to)) give(l.to, item, part, [...seen, from]);
     });
-    // The sinks get what the containers have no room for.
-    for (const some of [containers, sinks])
-      some
-        .sort((a, b) => room(a) - room(b) || 0)
-        .forEach((l, i) => {
-          const part = Math.min(rate / (some.length - i), room(l));
-          if (part < 1e-6) return;
-          add(l, part);
-          rate -= part;
-          s.runs[l.to] ||= 1;
-          if (some === containers) give(l.to, item, part, [...seen, from]);
-        });
     if (rate < 1e-6) return;
     const p = at.get(from)!,
       goesOut = isOpen(plan, p, item) && !hasMost(plan, p, item);

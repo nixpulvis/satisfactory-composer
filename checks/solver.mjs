@@ -227,7 +227,8 @@ for (let k = 0; k < COUNT; k++) {
   connect(plan, sources, add("well", mineSource(mineKey(oil))), pack, oil);
   check(!told().length && work(plan, sources).reached.plastic > 0.999, `a loop with another source: ${told()}`);
 }
-// Each output that is set and also goes to the storage is made in full, also if one is made from the other.
+// Each output that is set and also goes to the storage is made in full, also if one is made from the other. Half of the wire goes to the storage, as
+// at a splitter, so there is enough for 3.75 of the 5 stators.
 {
   const sources = new Map([[STORAGE, storageSource()]]),
     plan = { places: [{ id: "s", source: STORAGE, at: [0, 0, 0], turns: 0 }], links: [] },
@@ -249,9 +250,9 @@ for (let k = 0; k < COUNT; k++) {
     JSON.stringify(stored) ===
       JSON.stringify(
         new ItemMap([
-          [Item.of("Desc_SteelPipe"), 25],
-          [Item.of("Desc_Wire"), 20],
-          [Item.of("Desc_Stator"), 5],
+          [Item.of("Desc_SteelPipe"), 28.75],
+          [Item.of("Desc_Wire"), 30],
+          [Item.of("Desc_Stator"), 3.75],
         ]),
       ),
     `what goes to the storage: ${JSON.stringify(stored)}`,

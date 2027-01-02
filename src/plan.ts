@@ -1,13 +1,13 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
 import { Belt as ConveyorBelt, Lift, Machine, Network, type Cap, type Factory, type Output as OutputRate, ItemMap, Item, numberFormat } from "satisfactory-engine/factory";
 import { type Piece, type Port, type Solution } from "./piece.ts";
-import { settle, type Belt as Carried, type Maker, type Rest } from "./built.ts";
+import { settle, share, type Belt as Carried, type Maker, type Rest } from "./built.ts";
 import { type Lock, ownOf } from "./lock.ts";
 import { copied } from "./saved.ts";
 import { isEnough, maxBelt, mostOn } from "./belts.ts";
 import { asksOut, gatesIn, hasMost, hasRate, solverGates, timesThrough, type Gate, type PlanNode } from "./gates.ts";
 import { INPUTS, inputFor, levelAt, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
-import { pastJunctions, setSides, splitterProblems, whyFull, type Flat } from "./junctions.ts";
+import { pastJunctions, setSides, splitterProblems, whyFull, type Flat, type Greedy } from "./junctions.ts";
 import { machineOf, purposeOf } from "./machines.ts";
 import { mendMixes, mixesOf } from "./mix.ts";
 import { HANDFUL, pastStorage, stepsOf, type Held, type Past } from "./through.ts";
@@ -41,10 +41,10 @@ import {
   PRIORITY,
   SMART,
 } from "./sinks.ts";
-import { disconnect, firstRule, OUTPUTS, lets, outputFor, portOf, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
+import { disconnect, firstRule, OUTPUTS, lets, outputFor, portOf, sendOverflow, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
 import { pipesFor } from "./wells.ts";
 import { limitSinks } from "./uploads.ts";
-import { needsOf, elevatorKey, isElevator, itemsOf, neededOf } from "./elevator.ts";
+import { elevatorKey, isElevator, itemsOf, neededOf } from "./elevator.ts";
 import { tradeIn } from "./power.ts";
 import { ownSign, signOf, type Key, type Sign } from "./signs.ts";
 import { filled, sizeOf, space } from "./stack.ts";
@@ -231,9 +231,9 @@ export interface Result extends Solution {
   load: Record<string, { power: number; makes: number; machines: number }>;
   /**
    * sink is an item that can go to a sink, and then the problem is gone. rate is how much of it, if it is not what is left over at the place.
-   * first has the connections that should go in before the others at this merger.
+   * first has the connections that should go in before the others at this merger. greedy takes so much from this place that the others get too little.
    */
-  problems: { place?: string; text: string; sink?: Item | Item[]; rate?: number; tight?: boolean; short?: boolean; first?: string[] }[];
+  problems: { place?: string; text: string; sink?: Item | Item[]; rate?: number; tight?: boolean; short?: boolean; first?: string[]; greedy?: Greedy }[];
   /** The outputs that limits hold back: what is possible in a minute, and the places whose limits are too low, with the copies that they need and the speed that would do with the copies that they have. */
   short: Short[];
   /** What each connection carries when the storage is full: what a container or a depot no longer takes goes to the sink beside it. */
@@ -772,19 +772,29 @@ function solved(
     if (!isFull(to)) return isEnd(to);
     return real.links.some((q) => q.from === to.id && q.item === l.item && !seen.includes(q.to) && hasRoom(q, isEnd, [...seen, to.id]));
   };
-  /** How much depots can take on a connection in a minute, also behind containers that are full: what they upload, unless a rate says how much comes. */
-  const uploadsOn = (l: Joint, seen: string[] = []): number => {
+  /**
+   * How much storage can take on a connection in a minute if it has no room for all, also behind containers that are full: what a depot uploads, and a
+   * rate that is at most, unless only what it takes in any case counts. A rate that says how much comes is not here.
+   */
+  const uploadsOn = (l: Joint, anyCase = false, seen: string[] = []): number => {
     const to = real.places.find((p) => p.id === l.to);
     if (!to || seen.includes(to.id) || isOnStandby(real, to) || gates.some((g) => g.item === l.item && timesThrough(real, g, l) > 0)) return 0;
+    const isAtMost = (key: "asks" | "fills", item: Item) => to[key]?.get(item) !== undefined && signOf(to, `${key} ${item}`) === "<",
+      most = (item: Item) => Math.min(...(["asks", "fills"] as const).map((key) => (isAtMost(key, item) ? to[key]!.get(item)! : Infinity)));
     if (to.source === DEPOT) {
-      const isOpen = (item: Item) => !to.asks?.get(item) || takesMore(real, to, item),
-        all = new Set(real.links.filter((q) => q.to === to.id && isOpen(q.item)).map((q) => `${q.from} ${q.item}`));
-      if (isFull(to) || !isOpen(l.item)) return 0;
-      const asked = [...(asksOf(real, to) ?? [])].reduce((sum, [item, rate]) => sum + (isOpen(item) ? 0 : rate), 0);
-      return Math.max(0, uploadOf(real) - asked) / all.size;
+      const isOpen = (item: Item) => !to.asks?.get(item) || isAtMost("asks", item) || takesMore(real, to, item),
+        all = [...new Map(real.links.filter((q) => q.to === to.id && isOpen(q.item)).map((q) => [`${q.from} ${q.item}`, q])).values()];
+      if (isFull(to) || !isOpen(l.item) || (anyCase && most(l.item) < Infinity)) return 0;
+      const asked = [...(asksOf(real, to) ?? [])].reduce((sum, [item, rate]) => sum + (isOpen(item) ? 0 : rate), 0),
+        n = all.findIndex((q) => q.from === l.from && q.item === l.item);
+      return share(Math.max(0, uploadOf(real) - asked), all.map((q) => most(q.item)))[n]; // prettier-ignore
+    }
+    if (isStorage(to.source) && !isFull(to)) {
+      const into = real.links.filter((q) => q.to === to.id && q.item === l.item);
+      return !anyCase && most(l.item) < Infinity ? most(l.item) / into.length : 0;
     }
     if (!isJunction(to.source) && !isFull(to)) return 0;
-    return real.links.reduce((sum, q) => sum + (q.from === to.id && q.item === l.item ? uploadsOn(q, [...seen, to.id]) : 0), 0);
+    return real.links.reduce((sum, q) => sum + (q.from === to.id && q.item === l.item ? uploadsOn(q, anyCase, [...seen, to.id]) : 0), 0);
   };
   // Locked machines run as in the game: while what they make has a place to go, such as a container, they use all of their clock speed.
   const wanted = places.flatMap((p) => {
@@ -810,6 +820,12 @@ function solved(
         .filter((i) => rateOf(of(p.id), i) > 0)
         .map((i) => real.links.filter((l) => l.from === p.id && l.item === i))
         .filter((own) => own.length),
+    /** If the belt of an output parts before it comes to where this connection goes. */
+    isBeside = (own: Joint[], l: Joint, seen: string[] = []): boolean => {
+      if (own.length > 1 || isJunction(real.places.find((q) => q.id === l.to)?.source)) return true;
+      const next = seen.includes(l.to) ? [] : real.links.filter((q) => q.from === l.to && q.item === l.item);
+      return next.some((q) => isBeside(next, q, [...seen, l.to]));
+    },
     /**
      * The machines without a lock that make more than what the others need, because something takes more. Before a container that fills, all copies
      * work in full, unless the person said how much comes to it, or that it is at most so much. At a splitter of the person, a container or a sink
@@ -820,8 +836,8 @@ function solved(
         if (p.lock || off.has(p.id) || of(p.id).missing || isFree(p) || slow.has(p.id) || (p.output && !passes(p) && ownSign(p, "output") !== ">")) return [];
         const made = takersOf(p),
           isWhole = made.length > 0 && made.every((own) => own.some((l) => hasRoom(l, canFill))),
-          /** At a splitter it takes its part, and a depot what it uploads. */
-          takesSome = (own: Joint[]) => own.some((l) => (isJunction(real.places.find((q) => q.id === l.to)?.source) && hasRoom(l)) || uploadsOn(l) > 0),
+          /** Where the belt parts, it takes as much as the others, up to a rate that is at most. A depot always takes what it uploads. */
+          takesSome = (own: Joint[]) => own.some((l) => (isBeside(own, l) && (hasRoom(l) || uploadsOn(l) > 0)) || uploadsOn(l, true) > 0),
           // Of several items, only one can have no room for more than that. Otherwise one that can't go on stops the others.
           tight = made.filter((own) => !own.some((l) => hasRoom(l)));
         return isWhole || (made.some(takesSome) && (!tight.length || (tight.length === 1 && takesSome(tight[0])))) ? [[p.id, isWhole] as const] : [];
@@ -839,7 +855,9 @@ function solved(
         fastest = copies * (p.clock === undefined || signOf(p, "clock") === ">" ? clock(p) : usual);
       return Math.min(feeders.get(p.id) ? Math.max(copies * usual, Math.min(need, fastest)) : Math.min(need, fastest), output(p), waiting.get(p.id)?.run ?? Infinity);
     },
-    isBuilt = feeders.size > 0 || places.some((p) => p.lock && !off.has(p.id) && !of(p.id).missing);
+    isBuilt =
+      feeders.size > 0 ||
+      places.some((p) => !off.has(p.id) && !of(p.id).missing && (p.lock || takersOf(p).some((own) => own.some((l) => isBeside(own, l) && (hasRoom(l) || uploadsOn(l) > 0)))));
   // What is locked is built, and parts can be short there. Then the belts share as in the game: each machine at an output gets the same, until it has
   // enough, and a container or a sink gets what is left. What is not locked is planned: it takes part as a machine that wants its planned size.
   // Ends without a number share in the same way what the others leave of what the machines before them can make: each belt gets the same, and
@@ -864,12 +882,30 @@ function solved(
       /** The belts that each connection of the solver goes over. */
       over = new Map<string, string[]>(),
       /** What leaves the makers, by the output where it parts from them: the connections of the solver, and those of the person that begin there. */
-      leaving = new Map<string, { from: string; item: Item; evenly: boolean; links: string[]; first: Joint[] }>(),
+      leaving = new Map<string, { from: string; item: Item; evenly: boolean; links: string[]; first: Joint[]; base?: string }>(),
       /** The connections of the person that a connection of the solver goes over. */
       known = new Set<string>(),
-      placeOf = (id: string) => real.places.find((p) => p.id === id);
+      placeOf = (id: string) => real.places.find((p) => p.id === id),
+      /** All that a container takes in, if the person says so. */
+      takesIn = (p: Place, item: Item) => (isStorage(p.source) && p.asks?.get(item) !== undefined && signOf(p, `asks ${item}`) !== ">" ? p.asks.get(item)! : Infinity),
+      /** The connection of the person. One for what is over a rate has that as its own. */
+      ownOfStep = (l: Joint) => (l as { own?: Joint }).own ?? l,
+      /** The belts to the containers that send an item out of an outpost for a machine, by the connection of the solver for that rate. */
+      outs = new Map(
+        extra.links.flatMap((l) => {
+          const way = past.waysOut(
+            l.from,
+            gates.find((g) => g.id === l.to)!,
+          )[0];
+          return way ? [[l.id, way.flatMap(stepsOf)] as const] : [];
+        }),
+      ),
+      /** The items that go through a container. It passes them on as a splitter does, and keeps what nothing after it takes. */
+      throughs = new Set(
+        links.flatMap((l) => (outs.get(l.id) ?? stepsOf(l as Joint).slice(0, -1)).flatMap((q) => (isJunction(placeOf(q.to)?.source) ? [] : [`${q.to} ${q.item}`]))),
+      );
     for (const l of links) {
-      const steps = stepsOf(l as Joint),
+      const steps = outs.get(l.id) ?? stepsOf(l as Joint),
         { item } = l,
         // Where nothing is built and nothing fills, a sink asks for nothing by itself. Then it pulls nothing through a merger or a splitter either, and only
         // gets what the plan leaves for it.
@@ -880,13 +916,13 @@ function solved(
       steps.forEach((step, i) => {
         part.push(step);
         const last = i === steps.length - 1,
-          passes = !last && !isLeft && isJunction(placeOf(step.to)?.source);
-        // A container on the way is no end of a belt here: what comes out of it is what goes in.
+          isStore = !isLeft && throughs.has(`${step.to} ${item}`),
+          passes = !isLeft && (isStore || (!last && isJunction(placeOf(step.to)?.source)));
         if (!passes && !last) return;
         const to = passes ? `${step.to} ${item}` : l.to,
           start = placeOf(part[0].from),
           overflow = start?.source === SMART && start.rules?.[sideOf(part[0].fromPort)!] === "overflow";
-        if (passes && !passers.has(to)) passers.set(to, { id: to, net: new ItemMap(), most: Infinity, passes: item });
+        if (passes && !passers.has(to)) passers.set(to, { id: to, net: new ItemMap(), most: takesIn(placeOf(step.to)!, item), passes: item });
         // What comes from something else is not known here. Then too little of it holds nothing back.
         if (from === l.from && !made.has(from)) {
           if (passes) passers.get(to)!.open = [item];
@@ -896,17 +932,63 @@ function solved(
           over.set(l.id, [...(over.get(l.id) ?? []), id]);
           startOf.set(id, part[0]);
         } else {
-          // At a usual output of a splitter, a container gets as much as each belt there. Anywhere else it gets what the belts leave.
+          // At an output of a machine and at a usual output of a splitter, a container gets as much as each belt there. An Overflow output, and a
+          // sink beside machines, get what the belts leave.
           // Each output of a splitter has its own part. What is not at one gets what the belts leave, all of it together.
-          const evenly = from !== l.from && !overflow,
-            key = from === l.from ? `${from} ${item}` : `${from} ${item} ${part[0].id}`,
-            old = leaving.get(key) ?? { from, item, evenly, links: [], first: [] };
+          const key = `${from} ${item} ${ownOfStep(part[0]).id}`,
+            old = leaving.get(key) ?? { from, item, evenly: !overflow, links: [], first: [] };
           leaving.set(key, { ...old, links: [...old.links, l.id], first: [...old.first, part[0]] });
+        }
+        if (isStore && last) {
+          const old = leaving.get(to) ?? { from: to, item, evenly: false, links: [], first: [] };
+          leaving.set(to, { ...old, links: [...old.links, l.id], first: [...old.first, step] });
         }
         from = to;
         part = [];
       });
     }
+    // What a container does not keep goes on to the storage and the sinks after it. They share with the belts there, and the container keeps only the rest.
+    for (const [base, { item }] of [...leaving]) {
+      if (!throughs.has(base)) continue;
+      const goOn = (from: string, id: string, seen: string[]) => {
+        for (const l of real.links) {
+          const to = `${l.to} ${item}`,
+            { source, rules } = placeOf(id)!,
+            overflow = source === SMART && rules?.[sideOf(l.fromPort)!] === "overflow";
+          if (l.from !== id || l.item !== item) continue;
+          if (isJunction(placeOf(l.to)?.source)) {
+            if (seen.includes(l.to)) continue;
+            if (!passers.has(to)) passers.set(to, { id: to, net: new ItemMap(), most: Infinity, passes: item });
+            belts.set(l.id, { id: l.id, from, to, item, overflow, priority: levelAt(placeOf(l.to)!, l.toPort) });
+            known.add(l.id);
+            goOn(to, l.to, [...seen, l.to]);
+          } else if (toSink(real, sources, l)) {
+            known.add(l.id);
+            // One with a rate is there already, with its own connection of the solver.
+            if ([...leaving.values()].some((q) => q.from === from && q.item === item && q.first.some((f) => ownOfStep(f).id === l.id))) continue;
+            leaving.set(`${base} ${l.id}`, { from, item, evenly: !overflow, links: [], first: [l], base });
+          }
+        }
+      };
+      goOn(base, base.slice(0, -` ${item}`.length), []);
+    }
+    // A rate of an outpost holds back a connection that is the only one through it. Where there are several, only the solver knows what they carry together.
+    const mosts = new Map<string, number>();
+    for (const g of gates) {
+      const through = real.links.filter((l) => timesThrough(real, g, l) > 0);
+      if (g.most < Infinity && through.length === 1 && timesThrough(real, g, through[0]) === 1) mosts.set(through[0].id, Math.min(g.most, mosts.get(through[0].id) ?? Infinity));
+    }
+    const mostOver = (ids: string[]) => Math.min(...ids.map((id) => mosts.get(id) ?? Infinity));
+    for (const b of belts.values()) b.most = mostOver(b.id.split(" "));
+    // What goes on from a container where all of it ends in storage and sinks holds nothing back, thus its belts need no part here.
+    const passOn = (id: string, item: Item, seen: string[] = []) => {
+      for (const l of real.links) {
+        if (l.from !== id || l.item !== item || seen.includes(l.to)) continue;
+        known.add(l.id);
+        passOn(l.to, item, [...seen, l.to]);
+      }
+    };
+    for (const { item, first } of leaving.values()) for (const l of first) if (passesOn(placeOf(l.to)?.source ?? "") && !isJunction(placeOf(l.to)?.source)) passOn(l.to, item);
     // The ways of the solver never go back. In the game, a belt from a splitter back to the start brings its part there again.
     for (const l of real.links) {
       const [from, to] = [l.from, l.to].map((id) => `${id} ${l.item}`);
@@ -919,19 +1001,41 @@ function solved(
       const into = parts.map((q) => q.links.map((id) => belts.get(over.get(id)?.at(-1) ?? "")));
       if (into.flat().every((b) => b)) into.forEach((some, i) => some.forEach((b) => (b!.mix = { id: `${n} ${i}`, share: parts[i].share })));
     }
-    const leavesFor = (free: Set<string>) =>
-        [...leaving].map(([id, { from, item, evenly, links: ids, first }]) => {
-          // What the plan gives each of them, such as a rate of their own. Several connections of the solver can begin with the same one of the person,
-          // and one for what is left over has that as its own.
-          const asks = new Map<string, number>(),
-            owns = first.map((l) => (l as { own?: Joint }).own?.id ?? l.id);
-          ids.forEach((id, i) => asks.set(owns[i], (asks.get(owns[i]) ?? 0) + (s.flows[id] ?? 0)));
-          const asked = [...asks.values()].reduce((a, b) => a + b, 0),
-            // What has room takes all that a built machine has left, and all that an end without a number makes. A depot takes what it uploads.
-            isMore = links.some((l) => ids.includes(l.id) && places.some((p) => p.id === l.from && (p.lock || feeders.has(p.id) || (free.has(p.id) && aims(p)!.item === l.item)))),
-            most = () => [...asks].reduce((sum, [id, rate]) => sum + Math.max(rate, ...first.flatMap((l, i) => (owns[i] === id ? [uploadsOn(l)] : []))), 0);
-          return { id, from, item, evenly, asked, takes: !isMore ? asked : first.some((q) => hasRoom(q)) ? Infinity : most() };
+    /** If what makes this has more than the others need: it is built, it works in full, or it is an end without a number. */
+    const isMore = (ids: string[], free: Set<string>) =>
+        links.some((l) => ids.includes(l.id) && places.some((p) => p.id === l.from && (p.lock || feeders.has(p.id) || (free.has(p.id) && aims(p)!.item === l.item)))),
+      /** The rate of an end that only one connection brings. The plan can bring less, because other ends come first there, but a belt knows no order. */
+      rateFor = new Map(
+        asks.flatMap((q) => {
+          const own = links.filter((l) => l.to === q.id);
+          return own.length === 1 ? [[own[0].id, q.rate] as const] : [];
         }),
+      ),
+      leavesFor = (free: Set<string>) => {
+        const given = new Map<string, number>(),
+          /** What has room takes all, and a depot what it uploads. */
+          after = [...leaving].flatMap(([id, { from, item, evenly, first, base }]) => {
+            if (!base || !isMore(leaving.get(base)!.links, free)) return [];
+            const takes = hasRoom(first[0]) ? Infinity : uploadsOn(first[0]);
+            given.set(base, (given.get(base) ?? 0) + takes);
+            return [{ id, base, from, item, evenly, asked: 0, takes }];
+          });
+        return [
+          ...after,
+          ...[...leaving].flatMap(([id, { from, item, evenly, links: ids, first, base }]) => {
+            if (base) return [];
+            // What the plan gives each of them, such as a rate of their own. Several connections of the solver can begin with the same one of the
+            // person, and one for what is left over has that as its own.
+            const asks = new Map<string, number>(),
+              owns = first.map((l) => ownOfStep(l).id);
+            ids.forEach((id, i) => asks.set(owns[i], (asks.get(owns[i]) ?? 0) + Math.max(s.flows[id] ?? 0, rateFor.get(id) ?? 0)));
+            const asked = [...asks.values()].reduce((a, b) => a + b, 0),
+              most = () => [...asks].reduce((sum, [id, rate]) => sum + (Math.max(0, ...first.flatMap((l, i) => (owns[i] === id ? [uploadsOn(l)] : []))) || rate), 0),
+              takes = !isMore(ids, free) ? asked : first.some((q) => hasRoom(q)) ? Infinity : most();
+            return [{ id, base: id, from, item, evenly, asked, takes: Math.min(takes < Infinity ? Math.max(0, takes - (given.get(id) ?? 0)) : takes, mostOver(owns)) }];
+          }),
+        ];
+      },
       ends = new Set(places.filter(isFree).map((p) => p.id));
     const /** Each end is at most as large as this. */
       endsAt = (all: Maker[], most: (id: string) => number) => all.map((q) => (ends.has(q.id) ? { ...q, most: Math.min(q.most, most(q.id)) } : q)),
@@ -951,17 +1055,23 @@ function solved(
       /** What the others need, and what containers ask for. What only has room needs nothing. */
       needed = (free: Set<string>) =>
         leavesFor(free).map((r) => {
-          const own = links.filter((l) => leaving.get(r.id)!.links.includes(l.id));
+          const own = links.filter((l) => leaving.get(r.base)!.links.includes(l.id));
           if (r.takes < Infinity || !own.some((l) => fromFeeder.has(l.id))) return r;
+          if (r.id !== r.base) return { ...r, takes: 0, isBeside: true };
           return { ...r, takes: own.reduce((sum, l) => sum + (placeBy.has(l.to) ? 0 : (s.flows[l.id] ?? 0)), 0), isBeside: r.evenly };
         }),
       /** As many as the person permits. */
-      open = makers.map((q) => (feeders.has(q.id) ? { ...q, most: sizeFor(placeBy.get(q.id)!, Infinity) } : q)),
+      most = makers.map((q) => (feeders.has(q.id) ? { ...q, most: sizeFor(placeBy.get(q.id)!, Infinity) } : q)),
+      /** An end takes what is there, and is no reason for more than a clock speed that is at least. So those run only as fast as the others need them. */
+      atLeast = new Set(places.flatMap((p) => (ends.size && feeders.has(p.id) && p.clock !== undefined && signOf(p, "clock") === ">" ? [p.id] : []))),
+      others = atLeast.size ? settle([...most.map((q) => (ends.has(q.id) ? { ...q, most: 0 } : q)), ...passers.values()], [...belts.values()], needed(ends)).runs : {},
+      open = most.map((q) => (atLeast.has(q.id) ? { ...q, most: sizeFor(placeBy.get(q.id)!, others[q.id]) } : q)),
       // With the ends as the plan has them, the belts must bring each of them to what it does in the plan. They do not where a loop feeds
       // itself. Then the ends stay as the plan has them. Behind mergers and splitters of the person that are built, the plan is no measure,
       // because it sees them as connections for each way. There, each of their belts must be known here.
       fits = () => {
-        if (passers.size) return real.links.every((l) => known.has(l.id) || ![l.from, l.to].some((id) => isJunction(placeOf(id)?.source)));
+        if (passers.size || leavesFor(ends).some((r) => r.evenly && r.takes > r.asked))
+          return real.links.every((l) => known.has(l.id) || ![l.from, l.to].some((id) => isJunction(placeOf(id)?.source)));
         const planned = endsAt(open, (id) => s.runs[id]),
           { runs, steady } = settle([...planned, ...passers.values()], [...belts.values()], needed(ends));
         return steady && planned.every((q) => !ends.has(q.id) || !(runs[q.id] < s.runs[q.id] * (1 - 1e-6) - 1e-6));
@@ -971,7 +1081,7 @@ function solved(
       const into = [...belts.values()],
         leaves: Rest[] = needed(ends),
         /** The same, but a container takes all that it can. */
-        filling = leavesFor(ends).map((r, i) => (r.takes === Infinity && leaving.get(r.id)!.first.some((q) => hasRoom(q, canFill)) ? r : leaves[i])),
+        filling = leavesFor(ends).map((r, i) => (r.takes === Infinity && leaving.get(r.base)!.first.some((q) => hasRoom(q, canFill)) ? r : leaves[i])),
         solve = (some: Maker[], rests: Rest[], first?: Record<string, number>, all: Carried[] = into) =>
           settle([...some, ...passers.values()], first ? all.map((b) => ({ ...b, first: first[b.id] })) : all, rests).runs,
         /** If a merger or a splitter brings something to what takes all that comes. Then its belt takes as much as the largest one beside it. */
@@ -1013,6 +1123,28 @@ function solved(
     }
     const /** A little more than the number, so that a rounding error holds nothing back. */
       about = (rate: number) => rate * (1 + 1e-9) + 1e-9,
+      /** The solver gives all storage and sinks the same of what is left at an output. Here each gets no more than its belt brings, and the others get the rest. */
+      partLeft = (caps: Cap[]) => {
+        for (const from of new Set(links.map((l) => l.from)))
+          for (const item of new Set(links.flatMap((l) => (l.from === from ? [l.item] : [])))) {
+            const own = links.filter((l) => l.from === from && l.item === item && toSink(plan, sources, l));
+            if (own.length < 2) continue;
+            const rate = own.reduce((sum, l) => sum + (s.flows[l.id] ?? 0), 0),
+              most = own.map((l) =>
+                Math.max(
+                  0,
+                  Math.min(
+                    ...caps.flatMap((c) =>
+                      c.links.includes(l.id) ? [c.rate - c.links.reduce((sum, id) => sum + (own.some((q) => q.id === id) ? 0 : (s.flows[id] ?? 0)), 0)] : [],
+                    ),
+                  ),
+                ),
+              ),
+              got = share(rate, most),
+              over = Math.max(0, rate - got.reduce((a, b) => a + b, 0));
+            own.forEach((l, i) => (s.flows[l.id] = got[i] + over / own.length));
+          }
+      },
       /**
        * Let the belts settle, and solve again with what they give. The ends in free share what the others leave. It says if each of them came to
        * its part, and which connections are short.
@@ -1033,10 +1165,12 @@ function solved(
                   leaves.map((r) => ({ ...r, takes: r.takes < Infinity ? r.asked : 0 })),
                 )
               : undefined,
+          /** What a container keeps at a rate comes before what goes on from it to an end without a number. */
+          fillsFirst = (r: (typeof leaves)[number]) => r.takes < Infinity && links.some((l) => fillers.has(l.to) && leaving.get(r.id)?.links.includes(l.id)),
           settled = settle(
             [...sized, ...passers.values()],
             [...belts.values()].map((b) => ({ ...b, first: numbered?.flows[b.id] })),
-            leaves.map((r) => ({ ...r, first: r.takes < Infinity ? numbered?.left.find((q) => q.id === r.id)?.kept : 0 })),
+            leaves.map((r) => ({ ...r, first: fillsFirst(r) ? r.takes : r.takes < Infinity ? numbered?.left.find((q) => q.id === r.id)?.kept : 0 })),
           ),
           loose = [...free].filter((id) => !(settled.runs[id] < Infinity));
         // An end that nothing holds back stays as the plan has it. Then it takes only that much from what it shares with the others.
@@ -1050,39 +1184,57 @@ function solved(
                 : [],
             ),
           ),
-          rest = settled.left.flatMap(({ id, rate }) => (isBuilt && rate < Infinity ? [{ id: `left ${id}`, rate: about(rate), links: leaving.get(id!)!.links }] : [])),
+          rest = [...leaving].flatMap(([id, { links }]) => {
+            const rate = leaves.reduce((sum, r) => sum + (r.base === id ? settled.left.find((q) => q.id === r.id)!.rate : 0), 0);
+            return isBuilt && rate < Infinity ? [{ id: `left ${id}`, rate: about(rate), links }] : [];
+          }),
           // The solver sees each way past mergers and splitters as a connection of its own. It may not carry more over a belt there than the belt does.
+          // Where several belts bring the same to one place, it also can't take more from one because another one brings less.
+          isOneOf = (b: Carried) => [...belts.values()].some((q) => q !== b && q.to === b.to && q.item === b.item),
           carried = [...belts.values()].flatMap((b) =>
-            isBuilt && (passers.has(b.from) || passers.has(b.to)) && settled.flows[b.id] < Infinity
+            isBuilt && (passers.has(b.from) || passers.has(b.to) || isOneOf(b)) && settled.flows[b.id] < Infinity
               ? [{ id: `belt ${b.id}`, rate: about(settled.flows[b.id]), links: links.filter((l) => over.get(l.id)?.includes(b.id)).map((l) => l.id) }]
               : [],
           ),
           // An end without a number grows to its part. One that nothing holds back stays as the plan has it.
           grown = new Map(places.flatMap((p) => (free.has(p.id) && most.has(p.id) ? [[p.id, aims(p)!.item] as const] : []))),
           steady = settled.steady && (numbered?.steady ?? true);
-        if (isBuilt || (grown.size && steady))
+        if (isBuilt || (grown.size && steady)) {
+          // A belt brings a part to what the plan had nothing for, because other ends came first there.
+          const late = isBuilt ? asks.filter((q) => s.runs[q.id] < 1 - 1e-6 && links.some((l) => l.to === q.id && rateFor.has(l.id))).map((q) => q.id) : [];
           again(
-            grown,
+            new Map([...grown, ...late.map((id) => [id, Item.of(id)] as const)]),
             asBefore,
-            most,
+            new Map([...most, ...late.map((id) => [id, 1] as const)]),
             [...rest, ...carried],
             new Map(makers.flatMap((q) => (places.find((p) => p.id === q.id)!.lock || feeders.has(q.id) ? [[q.id, settled.runs[q.id]] as const] : []))),
           );
+          for (const id of late) s.reached[id] = s.runs[id];
+          partLeft([...rest, ...carried]);
+        }
         return {
           fine: steady && [...grown.keys()].every((id) => s.runs[id] > most.get(id)! * (1 - 1e-6) - 1e-6),
-          /** Find the splitters before this place where a container or a sink takes what something else needs. */
+          /** Find the outputs before this place where a container or a sink takes what something else needs. */
           crowds: (id: string) => {
             for (const b of settled.short) {
               const l = startOf.get(b),
                 { from } = belts.get(b)!;
-              if (l && passers.has(from) && settled.wants[b] < Infinity && leaves.some((r) => r.from === from && r.evenly && r.takes > r.asked) && comesAfter(real, l.to, id))
+              if (l && settled.wants[b] < Infinity && leaves.some((r) => r.from === from && r.evenly && r.takes > r.asked) && comesAfter(real, l.to, id))
                 crowded.set(l.id, settled.wants[b]);
+            }
+            // One that asks for a rate itself is not a belt to a machine.
+            for (const r of leaves) {
+              const got = settled.left.find((q) => q.id === r.id)?.kept ?? 0,
+                step = leaving.get(r.id)?.first[0],
+                l = step && real.links.find((q) => q.id === ownOfStep(step).id);
+              if (!l || !r.evenly || got > r.asked * (1 - 1e-6) - 1e-6 || !comesAfter(real, l.to, id)) continue;
+              if (leaves.some((q) => q !== r && q.from === r.from && q.item === r.item && q.evenly && q.takes > q.asked)) crowded.set(l.id, r.asked);
             }
           },
           isShort: (l: { id: string }) => !!over.get(l.id)?.some((id) => settled.short.includes(id)) || rest.some((c) => c.links.includes(l.id)),
         };
       },
-      before = { runs: s.runs, flows: s.flows, needs: s.needs, spare: s.spare };
+      before = { runs: s.runs, flows: s.flows, needs: s.needs, spare: s.spare, reached: { ...s.reached } };
     let shares = canShare ? shareWith(ends) : undefined;
     // Where the solver can't bring an end to its part, the belts see something that the plan does not have. Then the ends stay as the plan has them.
     if (shares && !shares.fine) {
@@ -1090,12 +1242,14 @@ function solved(
       shares = undefined;
     }
     if (!shares && isBuilt) shares = shareWith(new Set());
-    for (const [id, isWhole] of feeders) if (s.runs[id] > before.runs[id] + 1e-4) more[id] = isWhole;
+    // One that should work in full but can't is one of them too: then not enough comes to it.
+    for (const [id, isWhole] of feeders)
+      if (s.runs[id] > before.runs[id] + 1e-4 || (isWhole && s.runs[id] > 1e-4 && s.runs[id] < sizeFor(placeBy.get(id)!, s.runs[id]) - 1e-4)) more[id] = isWhole;
     // What the person asks for can get less now, and the page says so.
     for (const q of shares ? all : []) {
       if (!q.output || q.output.most || s.reached[q.id] === undefined || !(q.output.rate > 0)) continue;
       const part = Math.max(0, left(q, q.output.item) / q.output.rate);
-      if (part > s.reached[q.id] - 1e-6) continue;
+      if (part > before.reached[q.id] - 1e-6) continue;
       s.reached[q.id] = part;
       shares!.crowds(asks.some((a) => a.id === q.id) ? ownerOf(q.id) : q.id);
       const from = links.find((l) => l.to === q.id && shares!.isShort(l))?.from;
@@ -1109,27 +1263,14 @@ function solved(
     now = new Map(gates.map((g) => [g.id, through(g.id)]));
   /** How much of what comes to a sink with a rate of its own is over that. */
   const beside = new Map<string, number>();
-  // All that comes to one place goes on the connection of the person again. What a sink takes over its rate goes to the storage beside it first.
+  // All that comes to one place goes on the connection of the person again.
   for (const l of [...rests, ...extra.rests]) {
     const rate = s.flows[l.id] ?? 0,
-      { own } = l,
-      stores = toStorage(plan, own) ? [] : plan.links.filter((q) => q.from === own.from && q.item === own.item && toStorage(plan, q) && takesRest(plan, sources, q)),
-      to = stores.length ? stores : [own];
-    for (const q of to) {
-      s.flows[q.id] = (s.flows[q.id] ?? 0) + rate / to.length;
-      beside.set(q.id, (beside.get(q.id) ?? 0) + rate / to.length);
-    }
-    if (rate > 1e-6) for (const q of to) s.runs[q.to] ||= 1;
+      { own } = l;
+    s.flows[own.id] = (s.flows[own.id] ?? 0) + rate;
+    beside.set(own.id, (beside.get(own.id) ?? 0) + rate);
+    if (rate > 1e-6) s.runs[own.to] ||= 1;
     delete s.flows[l.id];
-  }
-  // The solver gives all that take the rest the same. A sink gets only what the storage beside it does not take.
-  for (const l of plan.links) {
-    if (!isOverflow(plan, sources, l) || !(s.flows[l.id] > 0)) continue;
-    const stores = restsBeside(plan, sources, l).filter((q) => toStorage(plan, q));
-    // Storage with a rate has all that it asks for.
-    if (!stores.length) continue;
-    for (const q of stores) s.flows[q.id] = (s.flows[q.id] ?? 0) + s.flows[l.id] / stores.length;
-    s.flows[l.id] = 0;
   }
   // What goes out of an outpost is left over in the plan, or goes to a sink there.
   const sent = new Map<string, number>();
@@ -1139,10 +1280,7 @@ function solved(
     delete s.flows[l.id];
     // A container that sends the item out of this outpost does that for the machines that fill it.
     if (past.sendOut(s, l.from, gate, out)) continue;
-    const sinks = storageFirst(
-      plan,
-      plan.links.filter((q) => q.from === l.from && toSink(plan, sources, q) && leavesFrom(gate, q)),
-    );
+    const sinks = plan.links.filter((q) => q.from === l.from && toSink(plan, sources, q) && leavesFrom(gate, q));
     for (const q of sinks) s.flows[q.id] = (s.flows[q.id] ?? 0) + out / sinks.length;
     if (!sinks.length && out > 1e-6) {
       s.spare[l.from].set(l.item, (s.spare[l.from].get(l.item) ?? 0) + out);
@@ -1168,10 +1306,7 @@ function solved(
     if (!(over > 1e-6)) continue;
     for (const l of from) {
       const part = (restOf(l) * over) / all,
-        others = storageFirst(
-          plan,
-          restsBeside(plan, sources, l).filter((q) => !times(q)),
-        );
+        others = restsBeside(plan, sources, l).filter((q) => !times(q));
       if (!part) continue;
       s.flows[l.id] -= part;
       for (const q of others) s.flows[q.id] = (s.flows[q.id] ?? 0) + part / others.length;
@@ -1639,7 +1774,7 @@ function solved(
     unmet,
     asBuilt,
     more,
-    full: flat.spread(whenFull(flat.plan, sources, flat.flows)),
+    full: flat.spread(whenFull(flat.plan, sources, flat.flows), { isFull: true }),
     copies,
     power,
     machines,
@@ -2020,20 +2155,6 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
     }
   }
 }
-/**
- * After fill, for a Space Elevator without a time. It takes what is left over, thus it gets nothing of a part that is also in another part of its phase.
- * Then it gets the time that its other parts take.
- */
-export function giveTime(plan: Plan, sources: Sources, p: Place) {
-  if (p.minutes) return;
-  // On standby it takes nothing, but the time is for when it works again.
-  const { flows } = work({ ...plan, places: plan.places.map((q) => (q.id === p.id ? { ...q, standby: undefined } : q)) }, sources),
-    times = needsOf(p.source)
-      .filter(([item]) => isJoined(plan, p, item))
-      .map(([item, count]) => count / plan.links.reduce((sum, l) => sum + (l.to === p.id && l.item === item ? (flows[l.id] ?? 0) : 0), 0)),
-    some = times.filter((t) => t < Infinity);
-  if (some.length && some.length < times.length) p.minutes = Math.ceil(Math.max(...some) - 1e-6);
-}
 /** Leave out what fill brought and nothing needs, because another place has enough left over. old has the places from before, which all stay. */
 export function leaveIdle(plan: Plan, sources: Sources, old: Set<string>) {
   const none = idle(plan, sources, work(plan, sources)),
@@ -2086,7 +2207,7 @@ export function useBeside(plan: Plan, sources: Sources, old: Set<string>, sink: 
             to = { id: newId(next.places), source: s.key, at: [from.at[0], 0, from.at[2]], turns: 0, ...(from.in && { in: from.in }) };
             next.places.push(to);
           }
-          connect(next, sources, from, to, what);
+          sendOverflow(next, sources, from, to, [what]);
         }
       return next;
     };
@@ -2178,20 +2299,16 @@ const hasWayOut = (plan: Plan, sources: Sources, id: string, item: Item, seen: s
     }));
 /** All connections that take what is left over of the same item at the same place, with this one. */
 const restsBeside = (plan: Plan, sources: Sources, l: Joint) => plan.links.filter((q) => q.from === l.from && q.item === l.item && toSink(plan, sources, q));
-/** Of those that take what is left over, the storage, or all if there is none. */
-export const storageFirst = (plan: Plan, links: Joint[]) => (links.some((l) => toStorage(plan, l)) ? links.filter((l) => toStorage(plan, l)) : links);
-/** A connection to a sink that has a storage beside it, thus it gets only what that does not take. */
-export const isOverflow = (plan: Plan, sources: Sources, l: Joint) =>
+/** A connection to a sink that has a storage beside it, thus it gets all when that is full. */
+export const isBesideStorage = (plan: Plan, sources: Sources, l: Joint) =>
   toSink(plan, sources, l) && !toStorage(plan, l) && plan.links.some((q) => q.from === l.from && q.item === l.item && toStorage(plan, q));
-/** Who gets an item first: 0 is what needs it, then the storage, and then the sinks beside a storage. */
-export const turnOf = (plan: Plan, sources: Sources, l: Joint) => (!toSink(plan, sources, l) ? 0 : isOverflow(plan, sources, l) ? 2 : 1);
 /** What the connections carry when the storage is full. */
 function whenFull(plan: Plan, sources: Sources, flows: Record<string, number>): Record<string, number> {
   const full = { ...flows };
   for (const l of plan.links) {
-    if (!isOverflow(plan, sources, l)) continue;
+    if (!isBesideStorage(plan, sources, l)) continue;
     const beside = plan.links.filter((q) => q.from === l.from && q.item === l.item),
-      sinks = beside.filter((q) => isOverflow(plan, sources, q)).length;
+      sinks = beside.filter((q) => isBesideStorage(plan, sources, q)).length;
     for (const q of beside) {
       // What goes on from a container still goes on when that is full.
       if (!toStorage(plan, q) || plan.links.some((o) => o.from === q.to && o.item === q.item)) continue;
@@ -2495,6 +2612,24 @@ export function putCards(plan: Plan, sources: Sources, result: Result, some: (Pl
   };
   for (let d; (d = hit()) !== undefined;) down = d;
   for (const q of some) q.node = [Math.round(q.node![0]), Math.round(q.node![1] + down)];
+}
+/** Put the new card of a merger or a splitter between those that it joins. If there is no room, what comes after it moves on by one column. */
+export function putBetween(plan: Plan, sources: Sources, result: Result, card: Place): boolean {
+  const all = cardsAt(plan, card.in),
+    column = CARD.w + CARD.gap,
+    joined = (out: boolean) => {
+      const ids = new Set(bundlesAt(plan, card.in).flatMap((b) => (out ? (b.from === card.id ? [b.to] : []) : b.to === card.id ? [b.from] : [])));
+      return all.flatMap((c) => (ids.has(c.id) && c.node ? [c.node] : []));
+    },
+    [into, out] = [joined(false), joined(true)];
+  if (!into.length || !out.length) return false;
+  const before = Math.max(...into.map(([x]) => x)),
+    after = Math.min(...out.map(([x]) => x));
+  if (after <= before) return false;
+  const missing = Math.max(0, before + 2 * column - after);
+  for (const c of missing ? all : []) if (c.node && c.node[0] >= after) c.node = [c.node[0] + missing, c.node[1]];
+  putCard(plan, sources, result, card, before + column, into[0][1]);
+  return true;
 }
 /** How high the cards are, for makeRoomForCards. */
 export const heightsOf = (plan: Plan, sources: Sources, result: Result) =>

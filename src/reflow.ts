@@ -89,7 +89,7 @@ export function unpacked(text: string): Ask {
 /** What comes back from the worker is plain data. */
 export const received = (answer: Answer): Answer => {
   const withItem = <T extends { item: Item }>(v: T): T => ({ ...v, item: Item.of(v.item.key) });
-  return { ...answer, strands: answer.strands.map(withItem), splits: answer.splits.map(withItem), overflows: answer.overflows.map(withItem) };
+  return { ...answer, strands: answer.strands.map(withItem), splits: answer.splits.map(withItem) };
 };
 /** Arrange the plan, unless it has its places, or only the outposts that wait for it, and lay its belts and pipes. */
 export function reflow({ key, plan, sources: known, result: some }: Ask): Answer {

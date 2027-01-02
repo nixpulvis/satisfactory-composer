@@ -5,7 +5,7 @@ import { junctionSource } from "../src/junctions.ts";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { RAW, mineKey, mineSource } from "../src/mines.ts";
 import { readPlan } from "../src/mend.ts";
-import { connect, giveWork, fill, giveTime, isOverflow, leaveIdle, setPhase, useBeside, work } from "../src/plan.ts";
+import { connect, giveWork, fill, isBesideStorage, leaveIdle, setPhase, useBeside, work } from "../src/plan.ts";
 import { MERGER, SINK, STORAGE, sinkSource, sinksIt, storageSource } from "../src/sinks.ts";
 import { check, finish, looks, tidy } from "./looks.mjs";
 
@@ -30,6 +30,7 @@ same(["8:20:30", "0:00:30", "8:20:60", "8:20", "0:05", "8", "2.5", ".5", "0", "0
 same([PLATING, FRAMEWORK, Item.of("Desc_SpaceElevatorPart_9"), Item.of("Desc_IronPlate")].map(phaseFor), [1, 2, 4, undefined], "the first phase of an item");
 
 // Each part of a phase has an input of its own, and the belts to all of them have room.
+// In Phase 5, Nuclear Pasta is also in the Ballistic Warp Drive, and both get the same of it.
 for (const [i, key] of PHASES.entries()) {
   const needs = needsOf(key),
     name = `phase ${i + 1}`,
@@ -53,10 +54,10 @@ for (const [i, key] of PHASES.entries()) {
   join(plan, FRAMEWORK, "e", FRAMEWORK);
   same(phaseText(elevatorKey(2), rates(plan, now())), "2 of 3 parts come in", "one part is missing");
   same(phaseText(elevatorKey(2), new ItemMap()), "Nothing comes in", "all parts are missing");
-  // A sink beside it gets only what the elevator does not take.
+  // A sink beside it gets the same.
   join(plan, PLATING, "s", PLATING);
   let r = now();
-  same([rates(plan, r).get(PLATING), r.flows[plan.links.at(-1).id], isOverflow(plan, sources, plan.links.at(-1))], [10, 0, true], "a sink beside it");
+  same([rates(plan, r).get(PLATING), r.flows[plan.links.at(-1).id], isBesideStorage(plan, sources, plan.links.at(-1))], [5, 5, true], "a sink beside it");
   plan.links.pop();
   // In another phase, the connections and the rates of parts that it does not need go away. The machines stay as they are.
   const runs = r.runs[FRAMEWORK],
@@ -141,14 +142,11 @@ for (const [i, key] of PHASES.entries()) {
   fill(plan, all, e, choose);
   useBeside(plan, all, new Set(["e"]), () => all.get(SINK));
   giveWork(plan, all);
-  giveTime(plan, all, e);
   leaveIdle(plan, all, new Set(["e"]));
   giveWork(plan, all);
   const r = work(plan, all),
     come = rates(plan, r);
   check(needs.every(([item]) => come.get(item) > 0), `all for Phase ${i + 1}: ${JSON.stringify(come)}`); // prettier-ignore
-  // Only in Phase 5 is a part in another one: Nuclear Pasta is in the Ballistic Warp Drive.
-  check(!!e.minutes === (i === 4), `all for Phase ${i + 1} sets the time ${e.minutes}`);
   // The page never chooses how to make Ficsite Ingots.
   check(
     Object.values(r.needs).every((some) => [...some.keys()].every((item) => item === Item.of("Desc_FicsiteIngot") || some.get(item) < 1e-6)),

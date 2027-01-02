@@ -76,9 +76,9 @@ for (const kind of [STORAGE, INDUSTRIAL]) {
   gives(`${kind} beside a smelter`, beside({}, ingots(30), {}, kind), { s: 30, c: 90 }, { m: 1 });
   gives(`${kind} beside a smelter, and full`, beside({}, ingots(30), FULL, kind), { s: 30, c: 0 }, { m: 0.25 });
 }
-gives("as many mines as the smelters need, in full", beside({}, ingots(150), {}), { s: 150, c: 90 }, { m: 2 });
+gives("as many mines as the smelters need, in full", beside({}, ingots(150), {}), { s: 150, c: 210 }, { m: 3 });
 gives("two mines", beside({ limit: 2 }, ingots(30), {}), { s: 30, c: 210 }, { m: 2 });
-gives("one mine at most", beside({ limit: 3, signs: { limit: "<" } }, ingots(150), {}), { s: 150, c: 90 }, { m: 2 });
+gives("four mines at most", beside({ limit: 4, signs: { limit: "<" } }, ingots(150), {}), { s: 150, c: 210 }, { m: 3 });
 gives("a clock speed of the person", beside({ clock: 0.5 }, ingots(30), {}), { s: 30, c: 30 }, { m: 0.5 });
 // An output or a rate of its own says how much comes.
 gives("an output of the mine", beside({ output: { item: ORE, rate: 70 } }, ingots(30), {}), { s: 30, c: 40 });
@@ -86,8 +86,8 @@ gives("a rate of the container", beside({}, ingots(30), { asks: new ItemMap([[OR
 gives("a rate to fill it", beside({}, ingots(30), { fills: new ItemMap([[ORE, 20]]) }), { s: 30, c: 20 });
 // At least is that much, and then all that the game would bring.
 gives("a rate of at least", beside({}, ingots(30), { asks: new ItemMap([[ORE, 20]]), signs: { [`asks ${ORE}`]: ">" } }), { s: 30, c: 90 });
-// A sink takes what is left over, and is no reason to make more.
-gives("a sink", beside({}, ingots(30), {}, SINK), { s: 30, c: 0 }, { m: 0.25 });
+// A sink takes as much as each connection beside it, as at a splitter.
+gives("a sink", beside({}, ingots(30), {}, SINK), { s: 30, c: 30 }, { m: 0.5 });
 // What is full ignores a rate to fill it, and a rate of its own is only the most that comes.
 gives("full, with a rate to fill it", beside({}, ingots(30), { ...FULL, fills: new ItemMap([[ORE, 20]]) }), { s: 30, c: 0 });
 gives("full, with a rate", beside({}, ingots(30), { ...FULL, asks: new ItemMap([[ORE, 20]]) }), { s: 30, c: 0 });
@@ -95,7 +95,7 @@ gives("full, with a rate", beside({}, ingots(30), { ...FULL, asks: new ItemMap([
 const between = (c, more = {}, links = []) => plan({ m: [MINE], c: [STORAGE, c], s: [SMELTER, ingots(30)], ...more }, ["m c", "c s", ...links]);
 gives("between two machines", between({}), { c: 120, s: 30 }, { m: 1 });
 gives("between two machines, and full", between(FULL), { c: 30, s: 30 }, { m: 0.25 });
-gives("full, with a sink after it", between(FULL, { k: [SINK] }, ["c k"]), { c: 30, s: 30, k: 0 }, { m: 0.25 });
+gives("full, with a sink after it", between(FULL, { k: [SINK] }, ["c k"]), { c: 60, s: 30, k: 30 }, { m: 0.5 });
 gives("full before one that fills", between(FULL, { d: [STORAGE] }, ["c d"]), { c: 120, s: 30, d: 90 }, { m: 1 });
 gives("full before one that is full", between(FULL, { d: [STORAGE, FULL] }, ["c d"]), { c: 30, s: 30, d: 0 }, { m: 0.25 });
 gives("full before one on standby", plan({ m: [MINE], c: [STORAGE, FULL], s: [SMELTER, { standby: true }] }, ["m c", "c s"]), { c: 0, s: 0 }, { m: 0 });
@@ -110,7 +110,7 @@ gives(
   plan({ m: [MINE, { limit: 1, clock: 1 }], j: [SPLITTER], s: [SMELTER, ingots(90)], c: [STORAGE] }, ["m j", "j s", "j c"]),
   { s: 60, c: 60 },
   { m: 1 },
-  /Storage Container takes too much, so Smelter: Iron Ingot does not get its 90\/min\. Use a Smart Splitter with Overflow/,
+  /Storage Container takes too much, so Smelter: Iron Ingot does not get its 90\/min\./,
 );
 // A Dimensional Depot takes what it uploads, here 15/min for all its items, and the machines before it make that too. It is not in the way of more.
 gives("a depot alone", plan({ m: [MINE], d: [DEPOT] }, ["m d"]), { d: 15 }, { m: 0.125 });
