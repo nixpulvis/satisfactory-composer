@@ -1800,7 +1800,8 @@ function askAny(at: [number, number], node?: [number, number], button?: HTMLElem
   // To read the other plans takes time, thus only once for each list.
   let outposts: Group[] | undefined;
   openChooser(
-    "Add to the plan",
+    // In an open outpost, it goes in there.
+    `Add to ${outpostOf(plan, open)?.name ?? tabs.name()}`,
     ...at,
     (searching) => {
       return [

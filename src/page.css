@@ -1377,8 +1377,15 @@ p > .set {
   outline: none;
 }
 .chooser h2 {
+  flex: none;
   margin-bottom: 10px;
   font-size: 20px;
+  /* The names of some plans and outposts are long. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .chooser h3 {
   margin: 12px 0 4px;

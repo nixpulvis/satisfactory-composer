@@ -964,6 +964,8 @@ await Promise.all([
       names = () => page.locator(".choices b").allInnerTexts(),
       current = async () => JSON.parse(await page.evaluate(() => Object.entries(localStorage).find(([k]) => / plan \w+$/.test(k))[1]));
     await list();
+    const title = () => page.locator(".chooser h2").innerText();
+    check(`your outposts: the list has the name of the plan: ${await title()}`, (await title()) === "Add to Plan 1");
     check(`your outposts: without any, only a new one: ${await shown()}`, (await names()).join() === "New outpost");
     await page.keyboard.press("Escape");
     await page.click("#example");
@@ -1017,6 +1019,7 @@ await Promise.all([
     await page.click("#unlock-all");
     await page.locator(".card.outpost", { hasText: name }).getByRole("button", { name: "Open" }).click();
     await list();
+    check(`your outposts: in an open outpost, the list has its name: ${await title()}`, (await title()) === `Add to ${name}`);
     await page.locator(".choices button", { hasText: "New outpost" }).click();
     await list();
     const inner = (await current()).outposts.at(-1).name,
