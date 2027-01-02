@@ -234,7 +234,7 @@ select {
   display: flex;
   align-items: center;
   gap: 0.35em;
-  font-size: clamp(26px, 4vw, 38px);
+  font-size: clamp(20px, 6.8vw, 38px);
 }
 .empty h1 img {
   width: 1.3em;
