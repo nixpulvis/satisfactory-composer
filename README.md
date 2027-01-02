@@ -46,7 +46,7 @@ Compose a [Satisfactory](https://www.satisfactorygame.com/) factory from your ow
 - Ctrl+A (⌘A on a Mac) chooses all that the graph shows. In an open outpost, that is only what is in it.
 - Copy, cut and paste with the usual keys, also from one plan to another. On a phone, Copy and Cut are in the details, and then a Paste button is in the bar at the bottom. A copy keeps the connections between the blueprints that you chose together.
 - Open a blueprint, as you open an outpost, to see its machines, what each one needs and makes, and one copy of it in 3D.
-- Keep several plans in tabs. Click the name of the open tab to rename it. Drag a tab to move it; if there are more tabs than fit, a finger holds it for a moment first. Composer asks before a plan closes, unless it is empty, and Undo brings back one that you just closed.
+- Keep several plans in tabs. Click the name of the open tab to rename it. Drag a tab to move it; if there are more tabs than fit, a finger holds it for a moment first. Composer asks before a plan closes, unless it is empty, and Undo brings back one that you just closed. If two browser windows show the same plan, a change in one also shows in the other.
 - Open, save and share a plan with the buttons at the top left. A saved plan is a file on your computer.
 - Share a plan with a link that has the whole plan in it. No server keeps it. Your own blueprint files can go along, or only their names. Then the link is short, and the other person adds the files. Each file goes to the blueprint with its name.
 
