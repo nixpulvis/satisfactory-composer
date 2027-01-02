@@ -222,7 +222,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-==== Icons of the items ====
+==== Icons of the items and the buildings ====
 
-The icons of the items come from the game Satisfactory, by way of the Official Satisfactory Wiki (https://satisfactory.wiki.gg/).
+The icons of the items and the buildings come from the game Satisfactory, by way of the Official Satisfactory Wiki (https://satisfactory.wiki.gg/).
 They belong to Coffee Stain Studios, who did not make or approve this app. The license of this app does not cover them.
