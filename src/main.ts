@@ -149,7 +149,7 @@ import {
   anyOf,
   ruleOf,
 } from "./sinks";
-import { SIGNS, dropSigns, isSign, symbolOf, ownSign, setSign, signOf, type Key, type Sign } from "./signs";
+import { isLess, SIGNS, dropSigns, isSign, symbolOf, ownSign, setSign, signOf, type Key, type Sign } from "./signs";
 import { beltsAt, junctionSource } from "./junctions";
 import { INPUTS, LEVELS, inputOf, portOfInput, putFirst, setPriority, withPriorities } from "./priority";
 import { OUTPUTS, firstRule, itemsThrough, outputFor, portOf, ruleName, setRule, sideOf, sendAll, sendOverflow, sortSmart, whyClosed, disconnect, withRules } from "./smart";
@@ -317,7 +317,7 @@ const markFor = (q: Place | Outpost, key: Key) => {
   return sign && sign !== usualSign(plan, sources, { ...q, signs: undefined }, key) ? symbolOf(sign) + " " : "";
 };
 /** If a number is just what the person set. With at least, it can also be more. */
-const isMet = (now: number, set: number, sign: Sign) => now > set * 0.9995 && (sign !== ">" || now < set * 1.0005);
+const isMet = (now: number, set: number, sign: Sign) => !isLess(now, set) && (sign !== ">" || now < set * 1.0005);
 /**
  * If a card shows only the number that the person set, because that is just what it gets. Not with at least or at most in its text: these leave open
  * how much it is, thus the card says that too, as in "1 of ≥ 1/min".
@@ -823,7 +823,7 @@ function fillText(p: Place): { rate: string; set?: string } | undefined {
   if (!some.length || isOnStandby(plan, p)) return;
   const set = some.reduce((sum, [, rate]) => sum + rate, 0),
     now = some.reduce((sum, [item, rate]) => sum + Math.min(rate, Math.max(0, sunk(id, item) - sentFrom(id, item))), 0);
-  return now > set * 0.9995 ? { rate: `${numberFormat(set)}/min` } : { rate: numberFormat(now), set: `${numberFormat(set)}/min` };
+  return !isLess(now, set) ? { rate: `${numberFormat(set)}/min` } : { rate: numberFormat(now), set: `${numberFormat(set)}/min` };
 }
 /** Send what the others leave of an item to a sink near its blueprint: one that has room, or a new one. */
 function sinkRest(p: Place, item: Item | Item[], rate = item instanceof Item ? (result.spare[p.id]?.get(item) ?? 0) : 0) {
@@ -2844,7 +2844,7 @@ function showGraph() {
       { copies, speed, efficiency, byOutput, why = "" } = result.copies[c.id],
       // With at most or at least, it can be another number than the one of the person. A lock has only numbers that are met.
       countMet = !!c.lock || copies === c.limit,
-      clockMet = c.clock !== undefined && isMet(speed, c.clock, signOf(c, "clock")),
+      clockMet = c.clock !== undefined && isMet(speed * 100, c.clock * 100, signOf(c, "clock")),
       locked = !!c.lock,
       net = (out: boolean) =>
         side(
@@ -2890,7 +2890,7 @@ function showGraph() {
                     ...q,
                     set: full || mark + q.item.rateText(rate),
                     rate: full ? mark + q.rate : numberFormat(now),
-                    ...(now < rate * 0.9995 && sign !== "<" && { held: `Only ${q.rate} is possible.` }),
+                    ...(isLess(now, rate) && sign !== "<" && { held: `Only ${q.rate} is possible.` }),
                   };
                 })
                 .concat(
@@ -2944,7 +2944,7 @@ function showGraph() {
         // The output is the most that it makes, thus the card shows both numbers if it makes less.
         const run = result.runs[c.id] ?? 0,
           mark = markFor(c, "output"),
-          full = showsOne(isMet(run, all, usualOr(c, "output")), mark);
+          full = showsOne(isMet((run / all) * c.output!.rate, c.output!.rate, usualOr(c, "output")), mark);
         return {
           ...o,
           held: heldText(c.id, true) || unmetAt(c.id, "output"),
@@ -3776,7 +3776,10 @@ function fuelField(p: Place, fuels: Item[]) {
   return field("Fuel", select, true);
 }
 /** If a place makes all of the output that the person set. */
-const makesAll = (p: Place) => (result.runs[p.id] ?? 0) > (outputRun(p, sourceOf(p)) ?? Infinity) * 0.9995;
+const makesAll = (p: Place) => {
+  const all = outputRun(p, sourceOf(p));
+  return !!all && !isLess(((result.runs[p.id] ?? 0) / all) * p.output!.rate, p.output!.rate);
+};
 /** The part of a set output that a place could make, but nothing takes it. A sink can take it. */
 function notMade(p: Place, item: Item): number {
   if (isOnStandby(plan, p) || ownSign(p, "output") === "<") return 0;
@@ -3870,7 +3873,7 @@ function ratesAt(p: Place): Row[] {
     const texts = [...(set ? [withMark(p, `asks ${item}`, item.rateText(set))] : []), ...(fill ? [`${withMark(p, `fills ${item}`, item.rateText(fill))} to fill`] : [])],
       // At most is never too little.
       [asks, fills] = [signOf(p, `asks ${item}`) === "<" ? 0 : (set ?? 0), fillsOf(p)?.get(item) ?? 0];
-    return [{ label: item.name, text: texts.join(", "), held: asks * 0.9995 > now || fills * 0.9995 > now - sentFrom(p.id, item) }];
+    return [{ label: item.name, text: texts.join(", "), held: isLess(now, asks) || isLess(now - sentFrom(p.id, item), fills) }];
   });
 }
 /** The shares of a custom mix, each with its source. */
@@ -4092,7 +4095,7 @@ function rateFields(o: Outpost, out: boolean): Node[] {
     if (low) showError(input, heldRate(low));
     else if (bad) showError(input, bad);
     else if (now > set * 1.0005 && ownSign(o, key) === ">") input.closest("label")!.after(el("p", { className: "note all" }, `${item.rateText(now)} is needed.`));
-    else if (now < set * 0.9995) input.closest("label")!.after(el("p", { className: "note all" }, `Only ${item.rateText(now)} is needed.`));
+    else if (isLess(now, set)) input.closest("label")!.after(el("p", { className: "note all" }, `Only ${item.rateText(now)} is needed.`));
   }
   // These are for no item yet, thus they have no rate.
   const rows = anys.map(([port, to]) =>
@@ -4662,7 +4665,7 @@ function sinkInputs(p: Place, items: Item[]): Node[] {
       ...(hand ? [el("p", { className: "note all" }, "Nothing brings it here, so put it in by hand.")] : []),
       endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)]), ...(isElevator(p.source) ? [neededRow(p, item)] : [])),
     );
-    if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && now < set * 0.9995)
+    if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && isLess(now, set))
       showError(
         input,
         p.source === DEPOT && sunk(p.id) > uploadOf(plan) * 0.9995 ? `The upload speed is only ${numberFormat(uploadOf(plan))}/min.` : `Only ${item.rateText(now)} is possible.`,
@@ -4694,7 +4697,7 @@ function addFill(fields: Element, p: Place, item: Item) {
   const sign = signOf(p, `fills ${item}`);
   fields.append(field("Fill", signed(withUnit(input, item.unit.trim()), p, `fills ${item}`, now, put), true));
   if (set !== undefined && !isMet(now, set, sign) && sign !== "=" && (sign === "<" || now > set)) fields.append(staysNote(item, now, sign));
-  if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && now < set * 0.9995) showError(input, `Only ${item.rateText(now)} is left after what goes on.`);
+  if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && isLess(now, set)) showError(input, `Only ${item.rateText(now)} is left after what goes on.`);
 }
 /** How many points a sink asks for, from all its items. */
 function pointsField(p: Place): Node {

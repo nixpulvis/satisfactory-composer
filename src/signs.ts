@@ -1,5 +1,5 @@
 // Whether a number of the person is the most, the least, or exactly what they want.
-import { Item } from "satisfactory-engine/factory";
+import { Item, numberFormat } from "satisfactory-engine/factory";
 import type { Outpost, Place } from "./plan.ts";
 
 /** "<" is at most, "=" is exactly, and ">" is at least. */
@@ -12,6 +12,12 @@ export const SIGNS: { sign: Sign; mark: string; text: string }[] = [
 ];
 export const symbolOf = (sign: Sign) => SIGNS.find((q) => q.sign === sign)!.mark;
 export const isSign = (v: unknown): v is Sign => SIGNS.some((q) => q.sign === v);
+
+/**
+ * If there is less than the number of the person. A clock speed has only so many digits, and people type a rate as the page shows it, such as 4.17 for
+ * 25/6, so what looks the same is the same.
+ */
+export const isLess = (now: number, set: number) => now < set * 0.9995 && numberFormat(now) !== numberFormat(set);
 
 /** A number with a sign. One for an item has that after its name, such as "asks Desc_IronIngot". in and out are the rates of an outpost. */
 export type Key = "output" | "limit" | "clock" | "points" | "minutes" | `${"asks" | "fills" | "in" | "out"} ${string}`;

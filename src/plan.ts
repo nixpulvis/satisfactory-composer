@@ -46,7 +46,7 @@ import { pipesFor } from "./wells.ts";
 import { limitSinks } from "./uploads.ts";
 import { elevatorKey, isElevator, itemsOf, neededOf } from "./elevator.ts";
 import { tradeIn } from "./power.ts";
-import { ownSign, signOf, type Key, type Sign } from "./signs.ts";
+import { isLess, ownSign, signOf, type Key, type Sign } from "./signs.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
 import { LEAST } from "./strands.ts";
@@ -1370,11 +1370,13 @@ function solved(
     },
     copies = Object.fromEntries(places.map((p) => [p.id, atClock(p)])),
     rates = new Map(all.map((q) => [q.id, q.output?.rate ?? 0])),
-    low = network.shortfalls(asked(all), s).map(({ id, by }): Short & { needs: Map<string, number> } => {
-      const rate = rates.get(id)!;
+    /** How much of an output there is, and if that is less than what is set. Only these are short, thus the messages of the plan and of the page agree. */
+    madeOf = (id: string) => s.reached[id] * rates.get(id)!,
+    reached = Object.fromEntries(all.map((q) => [q.id, isLess(madeOf(q.id), rates.get(q.id)!) ? 0 : 1])),
+    low = network.shortfalls(asked(all), { reached }).map(({ id, by }): Short & { needs: Map<string, number> } => {
       return {
         id,
-        can: s.reached[id] * rate,
+        can: madeOf(id),
         needs: new Map(by.map((q) => [q.id, q.run])),
         gates: gates.filter((g) => by.some((q) => q.id === g.id)),
         stores: past.held.filter((h) => by.some((q) => q.id === h.id)),
@@ -1415,7 +1417,7 @@ function solved(
     tight = gates.flatMap((g): Result["tight"] => {
       const need = Math.max(...low.map((q) => q.needs.get(g.id) ?? 0)),
         ends = extra.stops.some((q) => q.id === g.id);
-      return need > 0 ? [{ ...g, now: now.get(g.id)!, need }] : ends && s.reached[g.id] < 0.999 ? [{ ...g, now: now.get(g.id)! }] : [];
+      return need > 0 ? [{ ...g, now: now.get(g.id)!, need }] : ends && isLess(s.reached[g.id] * g.rate, g.rate) ? [{ ...g, now: now.get(g.id)! }] : [];
     }),
     load: Result["load"] = {},
     problems: Result["problems"] = [];
@@ -1465,7 +1467,13 @@ function solved(
     power += load[p.id].power;
     machines += load[p.id].machines;
     // An end that is locked makes what it can, and less is no fault.
-    if (p.output && !(p.lock && p.output.auto) && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.output.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
+    if (
+      p.output &&
+      !(p.lock && p.output.auto) &&
+      !of(p.id).missing &&
+      isLess(s.reached[p.id] * p.output.rate, p.output.rate) &&
+      (!p.output.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))
+    ) {
       const it = short.find((q) => q.id === p.id),
         why = orShared(it ? reasons(it, p) : [], p.id),
         loop = why.length ? undefined : stoppedBy(p);
@@ -1483,7 +1491,7 @@ function solved(
     }
   }
   for (const { id, place, item, rate } of asks) {
-    if (s.reached[id] > 0.999) continue;
+    if (!isLess(s.reached[id] * rate, rate)) continue;
     const it = low.find((q) => q.id === id),
       why = orShared(it ? reasons(it) : [], id);
     // What fills a container, and what comes to one that passes its items on, follow below, from the flows in the end.
@@ -1594,15 +1602,15 @@ function solved(
       }
       continue;
     }
-    if (s.runs[p.id] < low * 0.9995)
-      miss(p.id, "output", `Only ${numberFormat(s.runs[p.id] * rateOf(of(p.id), p.output!.item))}${p.output!.item.unit} is possible.`, of(p.id).name);
+    const perRun = rateOf(of(p.id), p.output!.item);
+    if (isLess(s.runs[p.id] * perRun, low * perRun)) miss(p.id, "output", `Only ${numberFormat(s.runs[p.id] * perRun)}${p.output!.item.unit} is possible.`, of(p.id).name);
     for (const q of left.slice(0, 1)) miss(p.id, "output", nowhere(q), of(p.id).name);
   }
   for (const g of gates) {
     if (!g.sign || g.sign === "<" || tight.some((q) => q.id === g.id)) continue;
     const key: Key = `${g.out ? "out" : "in"} ${g.item}`,
       inside = (p: Place) => !!shownAs(plan, p.id, g.outpost);
-    if (extra.caps.some((c) => c.id === g.id) && now.get(g.id)! < g.rate * 0.9995)
+    if (extra.caps.some((c) => c.id === g.id) && isLess(now.get(g.id)!, g.rate))
       miss(g.outpost, key, `Only ${numberFormat(now.get(g.id)!)}${g.item.unit} is possible.`, outpostName(g));
     // What works more for this has more of its products.
     for (const q of places
@@ -1619,7 +1627,7 @@ function solved(
     if (sign === "<") continue;
     const byHand = past.hands.find((h) => h.place === place && h.item === item),
       comes = plan.links.reduce((sum, l) => sum + (l.to === place && l.item === item ? (s.flows[l.id] ?? 0) : 0), (byHand ? s.runs[byHand.id] : 0) * HANDFUL);
-    if (comes > rate * 0.999) continue;
+    if (!isLess(comes, rate)) continue;
     const it = low.find((q) => q.id === asks.find((a) => a.place === place && a.item === item)?.id),
       why = it ? reasons(it) : [];
     problems.push({
@@ -1638,7 +1646,7 @@ function solved(
         end = asks.find((q) => q.item === item && q.place !== p.id && past.ownerOf(q.place) === p.id),
         it = end && low.find((q) => q.id === end.id),
         why = orShared(it ? reasons(it, p) : [], p.id);
-      if (stays > rate * 0.999) continue;
+      if (!isLess(stays, rate)) continue;
       problems.push({
         place: p.id,
         text:

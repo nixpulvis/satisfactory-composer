@@ -208,6 +208,22 @@ same("nothing is wrong with at most", run({ m: [MINE, output(60, "<")], s: [SMEL
   const f = run({ m: [MINE, FULL], j: [SPLITTER], s: [SMELTER, { limit: 1 }], c: [STORAGE] }, [`m j ${ORE}`, `j s ${ORE}`, `j c ${ORE}`]);
   same("past a splitter", both(f), [30, 90]);
 }
+// Just over what is possible is too much too, and the limit says so. What the page shows as the same number is no fault.
+for (const [rate, short] of [
+  [1200, 0],
+  [1201, 1],
+  [1202, 1],
+]) {
+  const { r } = run({ m: [MINE, { limit: 10, clock: 1 }], s: [SMELTER, output(rate, "=", INGOT)] }, LINE.slice(0, 1));
+  same(`${rate} of 1,200`, [r.short.length, r.short[0]?.by.map((b) => b.id) ?? [], r.problems.filter((q) => q.place === "s").length], short ? [1, ["m"], 1] : [0, [], 0]);
+}
+for (const [rate, short] of [
+  [4.17, 0],
+  [4.18, 1],
+]) {
+  const { r } = run({ m: [MINE, output(25 / 6)], c: [STORAGE, { asks: new ItemMap([[ORE, rate]]) }] }, [`m c ${ORE}`]);
+  same(`${rate} of 25/6`, r.problems.length, short);
+}
 // Found in a review.
 same("at most 4 nodes, and 2 are enough", count(4, "<", 240), "2 at 100%");
 same("at most 1 node, and it must go faster", count(1, "<", 240), "1 at 200%");
