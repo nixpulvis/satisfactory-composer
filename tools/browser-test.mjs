@@ -2113,8 +2113,7 @@ await Promise.all([
     await page.locator(".card .name").first().tap();
     await page.tap("#more");
     await page.tap("#copy");
-    check(`paste on a phone: the page says where Paste is: ${await hint()}`, /Close the details/.test(await hint()));
-    await page.tap("#close");
+    check(`paste on a phone: Copy closes the details, and the page says where Paste is: ${await hint()}`, !(await showsDetails(page)) && /in the bar below/.test(await hint()));
     check("paste on a phone: the button is there, and the bar fits", (await paste.isVisible()) && (await fits(page)));
     await paste.tap();
     await page.waitForFunction((n) => document.querySelectorAll(".card").length > n, before);
@@ -2127,8 +2126,65 @@ await Promise.all([
     await page.tap("#new-plan");
     await paste.tap();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
-    check("paste on a phone: it goes to another plan too", await paste.isVisible());
+    check("paste on a phone: it goes to another plan too", (await count()) === 1);
   }),
+  // The README says that a screen has at least 360 px.
+  ...[360, 382, 701, 1280].map((width) =>
+    visit(`actions ${width}`, "", { width, height: 579, ...(width < 701 && { isMobile: true, hasTouch: true }) }, async (page) => {
+      await page.evaluate(() => void (document.execCommand = () => false));
+      await page.click("#example");
+      await placed(page);
+      const small = width < 701,
+        shows = () =>
+          page
+            .locator("#copy-chosen, #remove-chosen, #paste")
+            .evaluateAll((l) => l.flatMap((b) => (b.checkVisibility() ? [b.ariaLabel + (b.innerText.trim() && ":" + b.innerText.trim())] : [])).join(" ")),
+        // No button is too small for a finger, or has its name cut off.
+        room = () =>
+          page
+            .locator(".bar > *, #views button")
+            .evaluateAll((l) => l.every((b) => !b.checkVisibility() || (b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().width >= 36))),
+        is = async (what, names) => {
+          const now = await shows(),
+            good = names.map((n) => (small ? n : `${n}:${n}`)).join(" ");
+          check(`actions ${width}: ${what}: ${now}`, now === good && (await fits(page)) && (await room()));
+        },
+        count = () => page.locator(".card").count(),
+        before = await count(),
+        card = page.locator(".card .name").first();
+      await is("none when nothing is chosen", []);
+      await card.click();
+      await is("for a card", ["Copy", "Remove"]);
+      await page.click("#copy-chosen");
+      await is("after a copy", small ? ["Paste"] : ["Copy", "Remove", "Paste"]);
+      await page.click("#paste");
+      await page.waitForFunction((n) => document.querySelectorAll(".card").length > n, before);
+      await is("the pasted one is chosen", small ? ["Copy", "Remove"] : ["Copy", "Remove", "Paste"]);
+      await page.click("#remove-chosen");
+      await page.waitForFunction((n) => document.querySelectorAll(".card").length === n, before);
+      await is("after Remove", ["Paste"]);
+      await page.click("#undo");
+      await page.waitForFunction((n) => document.querySelectorAll(".card").length > n, before);
+      await card.click();
+      await is("with Redo", small ? ["Copy", "Remove"] : ["Copy", "Remove", "Paste"]);
+      await page.click("#redo");
+      const lines = () => page.locator(".hit").count(),
+        all = await lines();
+      await page.locator(".hit").first().dispatchEvent("pointerdown", { button: 0, isPrimary: true, pointerId: 9 });
+      await is("for a connection", ["Disconnect", "Paste"]);
+      await page.click("#remove-chosen");
+      await page.waitForFunction((n) => document.querySelectorAll(".hit").length < n, all);
+      // The name at the top left chooses the open outpost, which is not in the view.
+      await page.click("#undo");
+      await page.locator(".card.outpost .name").first().dblclick();
+      await page.waitForFunction(() => document.querySelectorAll("#way button").length > 1);
+      await page.locator("#way button").last().click();
+      check(
+        `actions ${width}: the open outpost is not there to remove`,
+        (await showsDetails(page)) && (await page.locator("#copy-chosen, #remove-chosen").evaluateAll((l) => l.every((b) => b.hidden))),
+      );
+    }),
+  ),
   visit("taller details", "", { width: 382, height: 579, isMobile: true, hasTouch: true }, async (page) => {
     await page.tap("#example");
     await placed(page);

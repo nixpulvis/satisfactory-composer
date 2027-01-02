@@ -365,7 +365,14 @@ button.icon {
   padding: 0;
   border-color: transparent;
 }
+/* With its name beside the picture. On a phone, only the picture shows. */
+button.tool {
+  gap: 7px;
+  width: auto;
+  padding: 0 10px;
+}
 .icon svg {
+  flex: none;
   width: 20px;
   fill: none;
   stroke: currentColor;
@@ -2176,8 +2183,15 @@ kbd {
   .details .halves:not(.small) button {
     min-height: 36px;
   }
+  button.tool {
+    width: 44px;
+    padding: 0;
+  }
+  /* Paste has the place of Copy when nothing is chosen. */
   #views [value="both"],
-  .more span {
+  .more span,
+  .tool span,
+  #copy-chosen:not([hidden]) ~ #paste {
     display: none;
   }
 }

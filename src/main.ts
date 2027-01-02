@@ -1102,13 +1102,29 @@ const COPY = MAC ? "⌘C" : "Ctrl+C",
   CUT = MAC ? "⌘X" : "Ctrl+X",
   PASTE = MAC ? "⌘V" : "Ctrl+V";
 const chosenIds = () => (chosen ? [chosen] : many);
-/** A screen without keys has a button to paste, when there is something to paste. Nobody can add something to a blueprint. */
-function showPaste() {
-  $("paste").hidden = !copied || !matchMedia("(hover: none)").matches;
+/** The buttons beside Add: what the person can do with what they chose in the view, and Paste when there is something to paste. */
+function showActions() {
+  // The open outpost or blueprint is not in the view.
+  const some = chosenIds().some((id) => id !== open && id !== inside),
+    word = wires.length ? "Disconnect" : "Remove";
+  $("copy-chosen").hidden = !some;
+  $("remove-chosen").hidden = !some && !wires.length;
+  $("remove-chosen").lastElementChild!.textContent = word;
+  $("paste").hidden = !copied;
+  // Nobody can add something to a blueprint.
   $<HTMLButtonElement>("paste").disabled = !!inside;
+  // On a phone, only the picture shows.
+  for (const [id, name, key] of [
+    ["copy-chosen", "Copy", COPY],
+    ["remove-chosen", word, "Del"],
+    ["paste", "Paste", PASTE],
+  ]) {
+    $(id).ariaLabel = name;
+    $(id).title = `${name} (${key})`;
+  }
 }
 function pasteHint(word: string) {
-  if ($("paste").hidden) return `${word}. ${PASTE} pastes it, also in another plan.`;
+  if (!matchMedia("(hover: none)").matches) return `${word}. ${PASTE} pastes it, also in another plan.`;
   // On a phone, the open details hide the bar with the button.
   return $("paste").checkVisibility() ? `${word}. Press Paste in the bar below.` : `${word}. Close the details, then press Paste.`;
 }
@@ -1119,7 +1135,7 @@ function copyChosen(word = "Copied") {
   const clip = copyOf(plan, ids),
     text: Copied = { composer: 1, from: levelNow(), ...clip, files: filesFor(clip.places) };
   copied = JSON.stringify(text);
-  showPaste();
+  showActions();
   say(pasteHint(word));
   return copied;
 }
@@ -1196,9 +1212,21 @@ function copyByButton() {
   const text = copied ? undefined : copyChosen();
   if (text) navigator.clipboard?.writeText(text).catch(() => {});
 }
+/** On a phone, Paste shows only when nothing is chosen, and not below open details. */
+function copyForPaste() {
+  copyByButton();
+  if ($("paste").checkVisibility()) return;
+  pressOn([]);
+  say(pasteHint("Copied"));
+}
+/** Remove what is chosen. */
+function removeChosen() {
+  if (wires.length) cut(wires);
+  else removeAll(chosenIds());
+}
 /** The buttons do the same as the keys. */
 const copyButtons = () => [
-  keyed("Copy", COPY, () => copyByButton(), { id: "copy" }),
+  keyed("Copy", COPY, copyForPaste, { id: "copy" }),
   keyed(
     "Cut",
     CUT,
@@ -2621,7 +2649,7 @@ function show() {
   showWay();
   showUndo();
   $("redo").hidden = !next.length;
-  showPaste();
+  showActions();
   $("reflow").hidden = !!inside || !hasOrder();
   if ($("reflow").hidden) $("reflow-settings").hidePopover();
   // Without outposts, there is nothing more than what is here.
@@ -6104,6 +6132,8 @@ $("more").onclick = () => {
   detailed = true;
   show();
 };
+$("copy-chosen").onclick = copyForPaste;
+$("remove-chosen").onclick = removeChosen;
 $("paste").onclick = () => void pasteText(copied!);
 $("undo").onclick = () => {
   if (tabs.canUnclose()) return tabs.unclose();
@@ -6350,9 +6380,7 @@ addEventListener("keydown", (e) => {
   if ((e.target as Element).closest?.(FIELDS)) return;
   if ((e.key === "Delete" || e.key === "Backspace") && (chosen || many.length || wires.length)) {
     e.preventDefault();
-    if (chosen) removeAll([chosen]);
-    else if (many.length) removeAll(many);
-    else cut(wires);
+    removeChosen();
   }
   const key = e.key.toLowerCase();
   // The letters on the buttons of the details. They wait while a list is open.
