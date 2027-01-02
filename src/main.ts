@@ -3237,6 +3237,10 @@ $("views").onclick = (e) => {
   views(last && /^(graph|both|model)$/.test(last) ? last : innerWidth > 1050 && innerHeight > 650 ? "both" : "graph");
 }
 
+// After a quick move of a finger, the browser takes the next tap, up to a second later, only as the end of a scroll, and makes no click of it. These parts never
+// scroll by the browser, so it does not get the moves on them.
+for (const id of ["graph", "view", "grip", "divide", "plans"]) $(id).addEventListener("touchmove", (e) => e.cancelable && e.preventDefault(), { passive: false });
+
 // The line between the two views gives one more space, and the other less.
 {
   const SHARE = KEY + " share",
