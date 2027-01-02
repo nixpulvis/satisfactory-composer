@@ -1,0 +1,105 @@
+// What the person has unlocked: nothing that is locked is added, what is there already stays and says what it needs, and the belts and pipes follow.
+import fs from "node:fs";
+import { GAME_DATA, Item, Machine, Recipe, Unlock } from "satisfactory-engine/factory";
+import { fastest } from "../src/belts.ts";
+import { EXAMPLES, exampleFactory } from "../src/example/index.ts";
+import { machineKey, machineSource, MACHINES, usualMachine } from "../src/machines.ts";
+import { readPlan } from "../src/mend.ts";
+import { MINERS, mineKey, mineSource, wellKey } from "../src/mines.ts";
+import { pieceOf } from "../src/piece.ts";
+import { topSpeed, work } from "../src/plan.ts";
+import { planIn } from "../src/saved.ts";
+import { DEPOT, INDUSTRIAL, SINK, sinkSource, SMART, STORAGE, storageSource } from "../src/sinks.ts";
+import { junctionSource } from "../src/junctions.ts";
+import { canUse, lockedFor, ofMachine, setUnlocked, toUnlock, unlockedIn, unlockText } from "../src/unlocks.ts";
+import { check, finish } from "./looks.mjs";
+
+const keys = (test) => Unlock.all.filter(test).map((u) => u.key),
+  none = { unlocked: [] },
+  all = {},
+  /** All milestones up to a tier. */
+  tier = (n) => ({ unlocked: keys((u) => u.kind === "milestone" && +u.group.slice(5) <= n) }),
+  sources = [
+    ...MACHINES.flatMap(({ choices }) => choices.map((m) => machineSource(machineKey(m)))),
+    ...MINERS.map((m) => mineSource(mineKey(Item.of("Desc_OreIron"), "normal", m))),
+    mineSource(wellKey(Item.of("Desc_NitrogenGas"))),
+    ...[STORAGE, INDUSTRIAL, DEPOT].map(storageSource),
+    sinkSource(),
+    junctionSource(SMART),
+    ...EXAMPLES.map(({ id, name }) => {
+      const factory = exampleFactory(id);
+      return { key: "example:" + id, name, factory, piece: pieceOf(factory) };
+    }),
+  ],
+  needs = (plan, s) => lockedFor(plan, toUnlock(s)).map(unlockText),
+  of = (key) => sources.find((s) => s.key === key);
+
+// All or none.
+for (const s of sources) {
+  check(!needs(all, s).length, `unlocks: ${s.name} is locked at first`);
+  const locked = lockedFor(none, toUnlock(s)),
+    plan = { unlocked: [] };
+  check(locked.length > 0, `unlocks: ${s.name} is there with none`);
+  // What it says is enough.
+  setUnlocked(plan, locked, true);
+  check(canUse(plan, ...toUnlock(s)), `unlocks: ${s.name} needs more than ${locked.map(unlockText)}`);
+}
+check(unlockedIn(all).size === Unlock.all.length && !unlockedIn(none).size, "unlocks: all, and none");
+
+// Each kind of source.
+for (const [s, plan, text] of [
+  [of(SINK), none, "Resource Sink Bonus Program (Tier 2)"],
+  [of(DEPOT), tier(9), "Dimensional Depot (Alien Technology Research)"],
+  [of(INDUSTRIAL), tier(3), "Logistics Mk.3 (Tier 4)"],
+  [of(SMART), tier(9), "Smart Splitter (Caterium Research)"],
+  [of(mineKey(Item.of("Desc_OreIron"), "normal", "MinerMk2")), tier(3), "Advanced Steel Production (Tier 4)"],
+  [of(wellKey(Item.of("Desc_NitrogenGas"))), tier(7), "Advanced Aluminum Production (Tier 8)"],
+  [of(machineKey(new Machine("ConstructorMk1", { recipe: Recipe.of("Recipe_Alternate_Screw") }))), tier(9), "Cast Screws (alternate recipe)"],
+  [of(machineKey(usualMachine(Item.of("Desc_Plastic")))), tier(4), "Oil Processing (Tier 5)"],
+])
+  check(needs(plan, s).join() === text, `unlocks: ${s.name}: ${needs(plan, s)}`);
+
+// The machine for an item is one that is unlocked.
+{
+  const usual = (item, plan) => usualMachine(Item.of(item), (m) => canUse(plan, ...ofMachine(m)));
+  check(!usual("Desc_IronPlate", none) && usual("Desc_IronPlate", tier(0)), "unlocks: the usual machine");
+  check(!usual("Desc_Plastic", tier(4)) && usual("Desc_Plastic", tier(5)) === usualMachine(Item.of("Desc_Plastic")), "unlocks: the usual machine of Tier 5");
+}
+
+// Belts and pipes.
+{
+  const marks = (plan) => Object.values(fastest(plan)).join();
+  check(marks(all) === "6,2" && marks(none) === "1,1" && marks(tier(4)) === "3,1" && marks(tier(6)) === "4,2", "unlocks: the fastest belt and pipe");
+  check(marks({ ...tier(4), belt: 2 }) === "2,1" && marks({ ...tier(4), belt: 5 }) === "3,1", "unlocks: Max belt");
+  const pump = mineSource(mineKey(Item.of("Desc_LiquidOil"), "pure")),
+    p = { id: "a", source: pump.key, at: [0, 0, 0], turns: 0, limit: 1, clock: 2.5, output: { item: Item.of("Desc_LiquidOil"), rate: 600 } },
+    texts = (plan) => work({ places: [{ ...p }], links: [], ...plan }, new Map([[pump.key, pump]])).problems.map((q) => q.text);
+  check(topSpeed(pump) === 2.5 && topSpeed(pump, fastest(tier(5))) === 1.25, `unlocks: an oil pump on a slow pipe: ${topSpeed(pump, fastest(tier(5)))}`);
+  check(!texts(all).length && /The max pipe is Mk\.1, which carries only 300 m³\/min\.$/.test(texts(tier(5))[0]), `unlocks: a slow pipe: ${texts(tier(5))}`);
+}
+
+// What is in the plan stays, and says what it needs.
+{
+  const s = of(machineKey(usualMachine(Item.of("Desc_Plastic")))),
+    plan = { places: [{ id: "a", source: s.key, at: [0, 0, 0], turns: 0 }], links: [], ...tier(4) },
+    locked = () => work(plan, new Map([[s.key, s]])).problems.filter((q) => q.locked),
+    [problem] = locked();
+  check(problem?.place === "a" && / is locked\. It needs Oil Processing \(Tier 5\)\.$/.test(problem.text), `unlocks: a locked machine: ${problem?.text}`);
+  setUnlocked(plan, problem.locked, true);
+  check(!locked().length, "unlocks: a press unlocks it");
+  setUnlocked(plan, Unlock.all, true);
+  check(!("unlocked" in plan), "unlocks: a plan with all has no list");
+  setUnlocked(plan, [Unlock.of("Tier 9 - Peak Efficiency")], false);
+  check(plan.unlocked.length === Unlock.all.length - 1 && fastest(plan).belt === 5, "unlocks: lock one of all");
+}
+
+// A saved plan keeps it, and what nobody knows goes away.
+{
+  const read = (unlocked) => readPlan(JSON.stringify({ composer: 1, places: [], links: [], unlocked })).unlocked;
+  check(read([]).length === 0 && read(undefined) === undefined && read("x") === undefined, "unlocks: a saved plan");
+  check(read(["Tier 3 - Coal Power", "No such thing", 3]).join() === "Tier 3 - Coal Power", "unlocks: a bad key in a saved plan");
+  check(planIn(JSON.stringify({ places: [], links: [], ...tier(1) })).unlocked.join() === tier(1).unlocked.join(), "unlocks: undo keeps it");
+}
+// The README names the version of the game.
+check(fs.readFileSync(new URL("../README.md", import.meta.url), "utf8").includes(`game version ${GAME_DATA.version}.`), "unlocks: the version in the README");
+finish("Only what the person has unlocked is added.");

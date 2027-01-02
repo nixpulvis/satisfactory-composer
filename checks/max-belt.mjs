@@ -11,14 +11,15 @@ import { marksIn, stackOf } from "../src/stack.ts";
 import { waysOf } from "../src/ways.ts";
 import { check, finish, looks, tidy } from "./looks.mjs";
 
-const all = new Map();
+const mk = (belt) => ({ belt, pipe: 2 }),
+  all = new Map();
 for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
   const factory = exampleFactory(g.id);
   all.set(g.id, { key: g.id, name: g.name, factory, piece: pieceOf(factory) });
 }
 for (const i of RAW) all.set(mineKey(i), mineSource(mineKey(i)));
 
-check(beltMark(100, false, 1) === 1 && beltMark(100, false) === 2 && beltMark(500, true, 1) === 2, "max belt: the mark of a rate");
+check(beltMark(100, false, mk(1)) === 1 && beltMark(100, false) === 2 && beltMark(500, true, mk(1)) === 2, "max belt: the mark of a rate");
 
 // The rows get shorter, and each belt carries no more than the fastest one.
 for (const [start, rate, belts] of [
@@ -35,7 +36,7 @@ for (const [start, rate, belts] of [
   const usual = count();
   for (const belt of belts) {
     const name = `${start} with Mk.${belt}`,
-      most = mostOn(false, belt);
+      most = mostOn(false, mk(belt));
     plan.belt = belt;
     tidy(plan, all, work(plan, all));
     const r = work(plan, all),
@@ -56,7 +57,7 @@ for (const [start, rate, belts] of [
           check(each * stack.carries(port, i) <= most + 0.1, `${name}: ${own.name} has too much on a row`);
         }
       check(
-        [...marksIn(own, stack, 0, () => 1e4, belt)].every(([id, mark]) => mark <= belt || own.factory.buildings.find((b) => b.id === id).type.startsWith("Pipe")),
+        [...marksIn(own, stack, 0, () => 1e4, mk(belt))].every(([id, mark]) => mark <= belt || own.factory.buildings.find((b) => b.id === id).type.startsWith("Pipe")),
         `${name}: a belt is faster than Mk.${belt}`,
       );
     }
@@ -75,13 +76,13 @@ for (const [start, rate, belts] of [
   plan.belt = 1;
   const { problems } = work(plan, some);
   check(problems.length === 1 && /The max belt is Mk\.1, which carries only 60\/min\.$/.test(problems[0].text), `max belt: one machine: ${JSON.stringify(problems)}`);
-  check(topSpeed(wire) === 2.5 && topSpeed(wire, 1) === 1.5, `max belt: the clock speed: ${topSpeed(wire, 1)}`);
+  check(topSpeed(wire) === 2.5 && topSpeed(wire, mk(1)) === 1.5, `max belt: the clock speed: ${topSpeed(wire, mk(1))}`);
 }
 // A miner gets no higher clock speed on its own than its belt can take.
 {
   const key = mineKey(Item.of("Desc_OreIron"), "pure", "MinerMk2"),
     ore = mineSource(key);
-  check(topSpeed(ore) === 2.5 && topSpeed(ore, 4) === 2 && topSpeed(ore, 1) === 1, `max belt: a miner: ${[topSpeed(ore), topSpeed(ore, 4)]}`);
+  check(topSpeed(ore) === 2.5 && topSpeed(ore, mk(4)) === 2 && topSpeed(ore, mk(1)) === 1, `max belt: a miner: ${[topSpeed(ore), topSpeed(ore, mk(4))]}`);
 }
 // A saved plan keeps it, and a bad one goes away.
 {

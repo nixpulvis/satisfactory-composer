@@ -1,10 +1,24 @@
 // A plan: blueprints at their places, and the connections between them. It does not know about the page or the 3D view.
-import { Belt as ConveyorBelt, Lift, Machine, Network, type Cap, type Factory, type Output as OutputRate, ItemMap, Item, numberFormat } from "satisfactory-engine/factory";
+import {
+  Belt as ConveyorBelt,
+  Lift,
+  Machine,
+  Network,
+  type Cap,
+  type Factory,
+  type Output as OutputRate,
+  Pipe,
+  type Unlock,
+  ItemMap,
+  Item,
+  numberFormat,
+} from "satisfactory-engine/factory";
 import { type Piece, type Port, type Solution } from "./piece.ts";
 import { settle, share, type Belt as Carried, type Maker, type Rest } from "./built.ts";
 import { type Lock, ownOf } from "./lock.ts";
 import { copied } from "./saved.ts";
-import { isEnough, maxBelt, mostOn } from "./belts.ts";
+import { fastest, isEnough, mostOn, tooSlow, type Fastest } from "./belts.ts";
+import { lockedFor, toUnlock, unlockText } from "./unlocks.ts";
 import { asksOut, gatesIn, hasMost, hasRate, solverGates, timesThrough, type Gate, type PlanNode } from "./gates.ts";
 import { INPUTS, inputFor, levelAt, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
 import { pastJunctions, setSides, splitterProblems, whyFull, type Flat, type Greedy } from "./junctions.ts";
@@ -202,6 +216,8 @@ export interface Plan {
   asked?: boolean;
   /** The mark of the fastest belt that the person has unlocked, from 1. Without it, that is the fastest one of the game. */
   belt?: number;
+  /** What the person has unlocked in the game: the keys of the library's Unlock. Without it, that is all. */
+  unlocked?: string[];
 }
 export type Sources = Map<string, Source>;
 
@@ -234,9 +250,21 @@ export interface Result extends Solution {
   /**
    * sink is an item that can go to a sink, and then the problem is gone. rate is how much of it, if it is not what is left over at the place.
    * first has the connections that should go in before the others at this merger. greedy takes so much from this place that the others get too little.
+   * locked has what a person has to unlock for the place.
    * apart has the items of a container or a depot that should each have one of their own, because they stop each other.
    */
-  problems: { place?: string; text: string; sink?: Item | Item[]; rate?: number; tight?: boolean; short?: boolean; first?: string[]; greedy?: Greedy; apart?: Item[] }[];
+  problems: {
+    place?: string;
+    text: string;
+    sink?: Item | Item[];
+    rate?: number;
+    tight?: boolean;
+    short?: boolean;
+    first?: string[];
+    greedy?: Greedy;
+    apart?: Item[];
+    locked?: Unlock[];
+  }[];
   /** The outputs that limits hold back: what is possible in a minute, and the places whose limits are too low, with the copies that they need and the speed that would do with the copies that they have. */
   short: Short[];
   /** What each connection carries when the storage is full: what a container or a depot no longer takes goes to the sink beside it. */
@@ -267,15 +295,16 @@ export interface Short {
   by: { id: string; copies: number; speed: number; rate?: number }[];
 }
 
-/** The most that one of the belts of a blueprint carries at the speed of the file. */
-const fullestBelt = ({ analysis, buildings }: Factory) =>
-  Math.max(0, ...buildings.filter((b) => b instanceof ConveyorBelt || b instanceof Lift).map((b) => Math.abs(analysis.of(b).flow?.perMinute ?? 0)));
-/** The highest clock speed of a source, before one of its machines, belts or pipes is at its end. A mine is one machine. max is the fastest belt. */
-export function topSpeed({ key, factory, piece }: Source, max?: number): number {
+/** The most that one of the belts or the pipes of a blueprint carries at the speed of the file. */
+const fullest = ({ analysis, buildings }: Factory, pipe: boolean) =>
+  Math.max(0, ...buildings.filter((b) => (pipe ? b instanceof Pipe : b instanceof ConveyorBelt || b instanceof Lift)).map((b) => Math.abs(analysis.of(b).flow?.perMinute ?? 0)));
+/** The highest clock speed of a source, before one of its machines, belts or pipes is at its end. A mine is one machine. max has the fastest belt and pipe. */
+export function topSpeed({ key, factory, piece }: Source, max?: Fastest): number {
   const mine = mineOf(key),
-    belt = mine && !mine.item.isFluid ? Math.max(0, ...piece.net.values()) : 0,
+    // Each well has as many pipes as it needs.
+    most = mine && !mine.nodes ? Math.max(0, ...piece.net.values()) : 0,
     // At the usual speed, what is too much for a belt is a problem that the page shows.
-    top = !mine ? factory.analysis.mostSpeed({ belt: max }) : belt > 0 ? Math.min(Machine.maxClock, Math.max(1, mostOn(false, max) / belt)) : Machine.maxClock;
+    top = !mine ? factory.analysis.mostSpeed(max) : most > 0 ? Math.min(Machine.maxClock, Math.max(1, mostOn(mine.item.isFluid, max) / most)) : Machine.maxClock;
   return Math.floor(top * 1e4 + 1e-6) / 1e4;
 }
 /**
@@ -302,10 +331,10 @@ function mostClock(plan: Plan, p: Place, sources: Sources) {
     needed = () =>
       plan.places.some((q) => (wants(q) || [...s.piece.net.keys()].some((i) => asksOut(plan, q, i)) || asksForSome(plan, q)) && comesAfter(plan, p.id, q.id)) || isBeside(),
     /** With at least, it can go faster if all copies together are too few for what is needed. */
-    more = () => (p.limit !== undefined && signOf(p, "limit") !== ">" ? Math.max(p.clock!, topSpeed(s, maxBelt(plan))) : Math.max(p.clock!, 1)),
+    more = () => (p.limit !== undefined && signOf(p, "limit") !== ">" ? Math.max(p.clock!, topSpeed(s, fastest(plan))) : Math.max(p.clock!, 1)),
     clock =
       (p.clock !== undefined && signOf(p, "clock") === ">" ? more() : p.clock) ??
-      (mineOf(p.source) && p.limit !== undefined && signOf(p, "limit") !== ">" && needed() ? topSpeed(s, maxBelt(plan)) : 1);
+      (mineOf(p.source) && p.limit !== undefined && signOf(p, "limit") !== ">" && needed() ? topSpeed(s, fastest(plan)) : 1);
   return clock > 1 ? Math.min(clock, topSpeed(s)) : clock;
 }
 
@@ -1814,11 +1843,8 @@ function solved(
   }
   // All connections at one opening share its belt, and so do the copies. It gets the mark that it needs. If the fastest one is not enough, the
   // copies stand in more rows, thus only what is too much for one copy is a problem.
-  const max = maxBelt(real),
-    tooSlow = (pipe: boolean) =>
-      pipe || max === maxBelt({})
-        ? `No ${pipe ? "pipe" : "belt"} is fast enough for that.`
-        : `The max belt is Mk.${max}, which carries only ${numberFormat(mostOn(false, max))}/min.`;
+  const max = fastest(real),
+    game = fastest({});
   for (const p of real.places.filter((p) => sources.has(p.source))) {
     delete p.most;
     delete p.pipes;
@@ -1843,23 +1869,25 @@ function solved(
         names = items.map((i) => i.name);
       problems.push({
         place: p.id,
-        text: `${numberFormat(each)}${items[0].unit} of ${listed(names)} go ${port.out ? "out of" : "into"} one ${of(p.id).name}. ${tooSlow(port.pipe)}`,
+        text: `${numberFormat(each)}${items[0].unit} of ${listed(names)} go ${port.out ? "out of" : "into"} one ${of(p.id).name}. ${tooSlow(port.pipe, max)}`,
       });
     }
     // With slower belts than those of the game, one between the machines of a blueprint can be too slow too.
-    if (
-      max === maxBelt({}) ||
-      !copies[p.id].copies ||
-      of(p.id).missing ||
-      mineOf(p.source) ||
-      machineOf(p.source) ||
-      takesParts(p.source) ||
-      Object.values(p.most ?? {}).includes(0)
-    )
-      continue;
-    const inner = fullestBelt(of(p.id).factory) * copies[p.id].speed;
-    if (!isEnough(inner, false, max)) problems.push({ place: p.id, text: `A belt in ${of(p.id).name} needs to carry ${numberFormat(inner)}/min. ${tooSlow(false)}` });
+    if (!copies[p.id].copies || of(p.id).missing || mineOf(p.source) || machineOf(p.source) || takesParts(p.source) || Object.values(p.most ?? {}).includes(0)) continue;
+    for (const pipe of [false, true]) {
+      if (pipe ? max.pipe === game.pipe : max.belt === game.belt) continue;
+      const inner = fullest(of(p.id).factory, pipe) * copies[p.id].speed,
+        unit = pipe ? " m³" : "";
+      if (!isEnough(inner, pipe, max))
+        problems.push({ place: p.id, text: `A ${pipe ? "pipe" : "belt"} in ${of(p.id).name} needs to carry ${numberFormat(inner)}${unit}/min. ${tooSlow(pipe, max)}` });
+    }
   }
+  // What was there before the person locked it stays.
+  if (real.unlocked)
+    for (const p of real.places.filter((p) => sources.has(p.source))) {
+      const locked = lockedFor(real, toUnlock(of(p.id)));
+      if (locked.length) problems.push({ place: p.id, text: `${of(p.id).name} is locked. It needs ${listed(locked.map(unlockText))}.`, locked });
+    }
   problems.push(...inSameSpace(plan, sources, copies));
   return {
     ...s,

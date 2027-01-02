@@ -3,7 +3,7 @@
 import { Belt, Building, Factory, Lift, Machine, PowerLine, type BuildingPort, type BuildingData, type SplitterFilter, ItemMap, Item } from "satisfactory-engine/factory";
 import { floorOf } from "./blocks.ts";
 import { pieceOf } from "./piece.ts";
-import { maxBelt, mostOn } from "./belts.ts";
+import { fastest, mostOn } from "./belts.ts";
 import { needsOf, isElevator, neededOf, whyNotInPhase } from "./elevator.ts";
 import type { Place, Plan, Source } from "./plan";
 import { ownSign, setSign, signOf, type Sign } from "./signs.ts";
@@ -317,7 +317,7 @@ export function whyNotSunk(item: Item, s?: Source): string {
 }
 /** The sink that is best for more items: one at the same level that has room on its belt, and no rate of the person. */
 export function sinkWithRoom(plan: Plan, sources: Map<string, Source>, flows: Record<string, number>, level: Place["in"], rate: number): Place | undefined {
-  const most = mostOn(false, maxBelt(plan));
+  const most = mostOn(false, fastest(plan));
   return plan.places.find(
     (p) =>
       p.in === level &&

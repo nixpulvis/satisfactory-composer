@@ -212,7 +212,7 @@ const toolsOf = (page) => {
     total = async () => {
       await shut();
       await page.click("#way [aria-current]");
-      await page.evaluate(() => document.querySelectorAll("#total details").forEach((d) => (d.open = true)));
+      await page.evaluate(() => document.querySelectorAll("#total details:not(#unlocks *)").forEach((d) => (d.open = true)));
       const plan = await text("#total");
       await half(page, "Build");
       const t = plan + "\n" + (await text("#total"));
@@ -4567,6 +4567,55 @@ await Promise.all([
     await page.selectOption("#max-belt", "6");
     await placed(page);
     check("max belt: the fastest one is as before", !("belt" in (await saved())) && (await build()) === before);
+  }),
+  visit("unlocks", "", { width: 1600, height: 900 }, async (page) => {
+    const { add, saved, shut, card, text } = toolsOf(page),
+      rows = () => page.locator(".choices b").allInnerTexts(),
+      counted = () => text("#unlocks .unlocked span"),
+      open = async (title) => page.locator("#unlocks summary", { hasText: title }).click();
+    // A new plan has them in Add, because it has no other details yet.
+    await page.click("#add");
+    const all = await rows();
+    await page.locator(".choices b", { hasText: /^Unlocks$/ }).click();
+    const [, n, of] = /^(\d+) of (\d+) unlocked$/.exec(await counted()) ?? [];
+    check("unlocks: at first, all is unlocked", +n > 200 && n === of && !("unlocked" in (await saved())) && (await page.isDisabled("#unlock-all")), await counted());
+    check("unlocks: the version of the game", /game version \d+(\.\d+)+, checked on \w+ \d+, \d{4}\.$/.test(await text("#game-version")));
+    await page.click("#unlock-none");
+    check("unlocks: one press locks all", (await counted()).startsWith("0 of") && (await saved()).unlocked.length === 0 && (await page.isDisabled("#unlock-none")));
+    await page.click("#add");
+    check("unlocks: then Add has only what needs no unlock", (await rows()).join() === "Outpost,Unlocks", await rows());
+    await page.keyboard.press("Escape");
+    // The first tiers bring iron, but no oil.
+    await open("Milestones");
+    for (const tier of [0, 1, 2]) await page.check(`[id="unlock-milestone Tier ${tier}"]`);
+    check("unlocks: a tier is a part of the milestones", await page.locator("#unlock-milestone").evaluate((b) => b.indeterminate && !b.checked));
+    await page.click("#add");
+    await page.keyboard.type("Iron P");
+    const some = await rows();
+    check("unlocks: Add has what those bring", some.includes("Iron Plate") && !some.some((t) => /Coated|Steel Cast/.test(t)) && all.length > some.length, some);
+    await page.keyboard.press("Escape");
+    await add("Iron Plate");
+    const choices = await page.locator("#recipe option").allInnerTexts();
+    check("unlocks: the recipes of a machine", choices.includes("Iron Rod") && !choices.some((t) => t.startsWith("Alternate") || t === "Steel Beam"), choices);
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
+    await page.click("#way [aria-current]");
+    check("unlocks: a reload keeps them", /^[1-9]\d of/.test(await counted()), await counted());
+    check("unlocks: Max belt has only those", (await page.locator("#max-belt option").count()) === 2 && (await page.inputValue("#max-belt")) === "2");
+    // What is there already stays, and one press unlocks it.
+    await page.click("#unlock-none");
+    await shut();
+    await card("Iron Plate").locator(".name").click({ button: "right" });
+    const warning = page.locator("#chosen .warn", { hasText: "is locked" });
+    check("unlocks: what is there says what it needs", /It needs HUB Upgrade 3 \(Tier 0\)\./.test(await warning.innerText()), await warning.innerText());
+    await warning.getByRole("button", { name: "Unlock", exact: true }).click();
+    check("unlocks: a press unlocks it", (await warning.count()) === 0 && (await saved()).unlocked.join() === "Tier 0 - HUB Upgrade 3");
+    await page.click("#undo");
+    check("unlocks: Undo takes it back", (await saved()).unlocked.length === 0);
+    await shut();
+    await page.click("#way [aria-current]");
+    await page.click("#unlock-all");
+    check("unlocks: one press unlocks all again", !("unlocked" in (await saved())) && (await page.inputValue("#max-belt")) === "6");
   }),
   visit("storage", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card, shut } = toolsOf(page);

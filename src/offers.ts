@@ -2,6 +2,7 @@
 import { Item } from "satisfactory-engine/factory";
 import type { Facts, Group } from "./chooser";
 import type { Source } from "./plan";
+import type { Unlockable } from "./unlocks";
 
 export const MACHINERY = "Machines",
   ALTERNATES = "Machines, with alternate recipes",
@@ -41,6 +42,8 @@ export interface Offer {
   source(): Source;
   /** What it is at the end of a connection for an item, which goes there or comes from there. Nothing, if it does not fit. */
   forItem(item: Item, out: boolean): Offer | undefined;
+  /** What a person has to unlock for it. Without this, the source says it. */
+  parts?: Unlockable[];
   /** Its place between the others of its kind that fit an item. */
   order?: Order;
 }
