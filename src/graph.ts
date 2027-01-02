@@ -532,14 +532,13 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       },
     );
   }
-  /** A box around the cards to choose, from a place on the page. */
-  function lassoFrom(x: number, y: number) {
-    const box = el("div", { className: "lasso" }),
-      a = spot(x, y).to;
-    let [x0, y0, x1, y1] = [...a, ...a];
+  /** A box around the cards to choose. */
+  function area() {
+    const box = el("div", { className: "lasso" });
+    let [x0, y0, x1, y1] = [0, 0, 0, 0];
     return {
-      to(x: number, y: number) {
-        const b = spot(x, y).to;
+      /** Put two opposite corners here, in the graph. */
+      span(a: [number, number], b: [number, number]) {
         [x0, y0, x1, y1] = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
         layer.append(box);
         box.style.cssText = `left:${x0}px;top:${y0}px;width:${x1 - x0}px;height:${y1 - y0}px`;
@@ -551,19 +550,17 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   /** Pull a box with the mouse. */
   function lasso(e: PointerEvent) {
     if (e.button === 2) noMenu();
-    const area = lassoFrom(e.clientX, e.clientY);
-    follow(
-      e,
-      (p) => area.to(p.clientX, p.clientY),
-      (p, moved, stopped) => {
-        if (moved && !stopped) area.to(p.clientX, p.clientY);
-        area.remove();
-        if (stopped) return;
-        if (moved) area.choose();
-        else if (e.button) act.add(spot(p.clientX, p.clientY));
-        else act.choose([]);
-      },
-    );
+    const box = area(),
+      from = spot(e.clientX, e.clientY).to,
+      to = (p: PointerEvent) => box.span(from, spot(p.clientX, p.clientY).to);
+    follow(e, to, (p, moved, stopped) => {
+      if (moved && !stopped) to(p);
+      box.remove();
+      if (stopped) return;
+      if (moved) box.choose();
+      else if (e.button) act.add(spot(p.clientX, p.clientY));
+      else act.choose([]);
+    });
   }
 
   function draw(c: Card, on: boolean) {
@@ -697,33 +694,33 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     true,
   );
 
-  /** What two fingers do. They pull a box if they go the same way, and change the size of the view if they go apart or together. */
-  let two: { from: [number, number][]; does?: "box" | "pinch"; area?: ReturnType<typeof lassoFrom>; stopped?: boolean } | undefined;
+  /** What two fingers do. They change the size of the view if both move, apart or together. Else there is a box between them. */
+  let two: { from: [number, number][]; does?: "box" | "pinch"; area?: ReturnType<typeof area>; stopped?: boolean } | undefined;
   const middle = ([a, b]: [number, number][]): [number, number] => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
     between = ([a, b]: [number, number][]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   function twoFingers() {
     // The browser tells the moves of the two one after the other, thus this waits for both.
     if (!two || down.size < 2) return;
-    const now = [...down.values()],
-      [a, b] = [middle(two.from), middle(now)],
-      [far, old] = [between(now), between(two.from)],
-      moved = Math.hypot(b[0] - a[0], b[1] - a[1]),
-      wider = Math.abs(far - old);
+    const { from } = two,
+      now = [...down.values()];
     if (!two.does) {
-      if (Math.max(moved, wider) < 12) return;
-      // A finger that stays while the other one goes away from it is a pinch. It moves the middle by half of that.
-      two.does = moved > 2 * wider ? "box" : "pinch";
-      if (two.does === "box") two.area = lassoFrom(...a);
+      const [a, b] = now.map(([x, y], i) => [x - from[i][0], y - from[i][1]]),
+        [less, more] = [Math.hypot(a[0], a[1]), Math.hypot(b[0], b[1])].sort((p, q) => p - q);
+      if (more < 12) return;
+      // A finger that rests is never quite still.
+      two.does = less > more / 4 && a[0] * b[0] + a[1] * b[1] < 0 ? "pinch" : "box";
+      if (two.does === "box") two.area = area();
     }
-    if (two.does === "box") return two.area!.to(...b);
+    if (two.area) return two.area.span(spot(...now[0]).to, spot(...now[1]).to);
+    const [a, b] = [middle(from), middle(now)];
     // The view goes along with the middle of the two fingers, and changes its size around it.
     X += b[0] - a[0];
     Y += b[1] - a[1];
-    zoom(far / Math.max(1, old), ...b);
+    zoom(between(now) / Math.max(1, between(from)), ...b);
     two.from = now;
   }
 
-  // The background: one pointer moves the view, two change its size or pull a box. While a card is held, the view stays still.
+  // The background: one pointer moves the view, two change its size or make a box. While a card is held, the view stays still.
   box.addEventListener("pointerdown", (e) => {
     if (held || e.button === 1 || down.size > 1 || !(down.size || e.target === box || e.target === wires || e.target === layer)) return;
     (document.activeElement as HTMLElement | null)?.blur();
