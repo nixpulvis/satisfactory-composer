@@ -35,7 +35,27 @@ export interface Offer {
   needs?: Item[];
   /** Only when it is necessary, because it takes time to read a blueprint. */
   source(): Source;
+  /** What it is at the end of a connection for an item, which goes there or comes from there. Nothing, if it does not fit. */
+  forItem(item: Item, out: boolean): Offer | undefined;
+  /** Its place between the others of its kind that fit an item. */
+  order?: Order;
 }
+/** The first one that is different counts, and the lower one comes first. */
+export type Order = (number | string)[];
+export function compare(a: Order, b: Order) {
+  const i = a.findIndex((v, n) => v !== b[n]),
+    [v, w] = [a[i], b[i]];
+  return i < 0 ? 0 : typeof v === "number" ? v - (w as number) : v.localeCompare(w as string);
+}
+
+/** What of a list fits at the end of a connection for an item. Each list for a known item comes from here. */
+export const offersFor = (offers: Offer[], item: Item, out: boolean) =>
+  Object.keys(KINDS).flatMap((kind) =>
+    offers
+      .filter((o) => o.kind === kind)
+      .flatMap((o) => o.forItem(item, out) ?? [])
+      .sort((a, b) => compare(a.order ?? [], b.order ?? [])),
+  );
 
 /** The groups of a list. */
 export function groupsOf<O extends Offer>(offers: O[], run: (offer: O) => void): Group[] {

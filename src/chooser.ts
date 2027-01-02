@@ -24,6 +24,8 @@ export interface Group {
   /** Without a title, the choices show without a heading. */
   title: string;
   choices: Choice[];
+  /** It stands above the tabs, and shows whichever one is open. */
+  above?: boolean;
 }
 
 function cross() {
@@ -32,15 +34,15 @@ function cross() {
   return s;
 }
 
-/** Tabs above the list. A search looks in all of them. */
+/** Tabs above the list. A search looks in all of them. Nobody can open one without choices. */
 export interface Tabs {
   /** A tab with more than one part has a button for each, with a short name. A press on its title opens the one that was open last. */
   list: { title: string; parts: { part: string; name: string }[] }[];
   open: string;
   /** The person opened another one. */
   opened(part: string): void;
-  /** What shows above the list of a part. */
-  head: { part: string; element: HTMLElement };
+  /** What shows above the list of a part. Its tab opens without choices too. */
+  head?: { part: string; element: HTMLElement };
   /** The list stands on this button, as one shape with it. A second press on it closes the list. */
   button?: HTMLElement;
 }
@@ -58,8 +60,9 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     input = el("input", { type: "search", placeholder: "Machine, blueprint or item", ariaLabel: "Find a machine or a blueprint", autocomplete: "off" }),
     // Without an onclick, a double tap zooms the page on an iPhone. See touch-action in page.css.
     list = el("div", { className: "choices", onclick: () => {} }),
+    above = el("div", { className: "choices above", onclick: () => {} }),
     rest = el("div", { className: "choices rest", onclick: () => {} }),
-    head = tabs?.head.element,
+    head = tabs?.head?.element,
     foot = tabs?.button,
     home = head?.parentElement,
     known = (tabs?.list ?? []).flatMap((t) => t.parts.map((p) => p.part)),
@@ -78,7 +81,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
       const ways = parts.length > 1 ? parts : [],
         split = splitButton(
           title,
-          () => go(last),
+          () => go(full(last) ? last : parts.find((p) => full(p.part))!.part),
           ways.map(({ part, name }) => ({ name, run: () => go(part) })),
         ),
         { main } = split,
@@ -86,16 +89,16 @@ export function openChooser(title: string, x: number, y: number, all: (searching
         whole = some.length ? split.whole : main;
       return {
         whole,
-        /** Without an open part, a search shows all of them, and found has those with results. */
-        mark(at: string | undefined, found: (part: string) => boolean) {
+        /** Without an open part, a search shows all of them. */
+        mark(at?: string) {
           const here = parts.some((p) => p.part === at);
           if (here) last = at!;
           main.ariaPressed = String(here);
-          main.disabled = !at && !parts.some((p) => found(p.part));
+          main.disabled = !parts.some((p) => full(p.part));
           whole.classList.toggle("open", here);
           for (const { part, b } of some) {
             b.ariaPressed = String(part === at);
-            b.disabled = !at && !found(part);
+            b.disabled = !full(part);
           }
         },
       };
@@ -106,7 +109,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
       el("h2", {}, title),
       el("button", { type: "button", className: "icon shut", ariaLabel: "Close", onclick: () => close() }, cross()),
       input,
-      ...(tabs ? [el("div", { className: "halves", role: "group", ariaLabel: "What to add" }, ...halves.map((h) => h.whole)), head!] : []),
+      ...(tabs ? [above, el("div", { className: "halves", role: "group", ariaLabel: "What to add" }, ...halves.map((h) => h.whole)), ...(head ? [head] : [])] : []),
       list,
       ...(tabs ? [rest] : []),
     ),
@@ -130,9 +133,10 @@ export function openChooser(title: string, x: number, y: number, all: (searching
       if (needs || makes) b.append(el("small", {}, needs ?? "", ...(makes ? [needs ? " → " : "→ ", el("span", { className: "makes" }, makes)] : [])));
       return b;
     },
-    show = (g: Group): Node[] => {
-      const choices = g.choices.map(button);
-      return [...(g.title ? [el("h3", {}, g.title)] : []), ...choices];
+    /** A group that is all of its tab needs no heading with the name of that tab. */
+    show = (g: Group, _: number, all: Group[]): Node[] => {
+      const named = g.title && !(tabs && g.title === g.part && all.filter((o) => o.part === g.part).length === 1);
+      return [...(named ? [el("h3", {}, g.title)] : []), ...g.choices.map(button)];
     },
     fill = () => {
       const text = input.value.trim(),
@@ -147,24 +151,31 @@ export function openChooser(title: string, x: number, y: number, all: (searching
         tabbed = (g: Group) => known.includes(g.part!),
         /** The order of the tabs, and then what has no tab. */
         rank = (g: Group) => (tabbed(g) ? known.indexOf(g.part!) : known.length),
+        onTop = tabs ? groups.filter((g) => g.above) : [],
+        below = groups.filter((g) => !onTop.includes(g));
+      full = (part) => groups.some((g) => g.part === part) || (!text && part === tabs?.head?.part);
+      // The tab that was open last can have nothing that fits here.
+      const at = open && !full(open) ? (known.find(full) ?? open) : open,
         // Without a search, only the open tab shows.
-        shown = !tabs ? groups : text ? groups.sort((a, b) => rank(a) - rank(b)) : groups.filter((g) => g.part === open);
+        shown = !tabs ? groups : text ? below.sort((a, b) => rank(a) - rank(b)) : below.filter((g) => g.part === at);
       list.replaceChildren(
         ...shown.flatMap((g, i) => {
-          if (!tabs || !text || !g.part || g.part === shown[i - 1]?.part) return show(g);
+          if (!tabs || !text || !g.part || g.part === shown[i - 1]?.part) return show(g, i, shown);
           const n = shown.reduce((sum, o) => sum + (o.part === g.part ? o.choices.length : 0), 0);
           const heading = el("h3", { className: "part" }, g.part, el("small", {}, String(n)));
           heading.dataset.part = g.part;
-          return [heading, ...show(g)];
+          return [heading, ...show(g, i, shown)];
         }),
       );
-      if (!shown.length) list.append(el("p", { className: "soft" }, text ? "Nothing with this name." : "Nothing here fits."));
+      if (!shown.length && !onTop.length) list.append(el("p", { className: "soft" }, text ? "Nothing with this name." : "Nothing here fits."));
       if (!tabs) return;
-      rest.replaceChildren(...(text ? [] : groups.filter((g) => !tabbed(g)).flatMap(show)));
-      rest.hidden = !!text;
-      head!.hidden = !!text || open !== tabs.head.part;
+      above.replaceChildren(...onTop.flatMap(show));
+      above.hidden = !onTop.length;
+      rest.replaceChildren(...(text ? [] : below.filter((g) => !tabbed(g)).flatMap(show)));
+      rest.hidden = !rest.childElementCount;
+      if (head) head.hidden = !!text || at !== tabs.head!.part;
       // A search shows all parts, so none is the open one.
-      for (const h of halves) h.mark(text ? undefined : open, (part) => groups.some((g) => g.part === part));
+      for (const h of halves) h.mark(text ? undefined : at);
     },
     // The list keeps its place in the window when its size changes. On a phone, it stays above the keyboard.
     put = () => {
@@ -179,7 +190,9 @@ export function openChooser(title: string, x: number, y: number, all: (searching
       box.style.setProperty("--room", seen.height + "px");
       box.style.setProperty("--under", Math.max(0, innerHeight - seen.offsetTop - seen.height) + "px");
     };
-  let open = tabs?.open;
+  let open = tabs?.open,
+    /** If a part has choices now. */
+    full = (_part: string) => false;
   input.oninput = () => (fill(), put(), (list.scrollTop = 0));
   box.onkeydown = (e) => {
     const buttons = [...box.querySelectorAll<HTMLElement>(".choices button")],
