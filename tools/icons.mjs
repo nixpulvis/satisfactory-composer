@@ -34,24 +34,30 @@ const WIKI = "https://satisfactory.wiki.gg/api.php?format=json&formatversion=2&a
   folder = process.argv[2],
   fileOf = ({ name }) => path.join(folder, name + ".png"),
   get = async (url) => {
-    await setTimeout(500);
+    await setTimeout(1500);
     const r = await fetch(url);
     if (!r.ok) throw new Error(`${r.status} for ${url}`);
     return r;
   };
 if (!folder) throw new Error("Name a folder for the icons.");
 fs.mkdirSync(folder, { recursive: true });
-/** Some pictures are only there under another name, such as that of the Screw. */
-const urlOf = async ({ name }) => {
-  for (const more of ["", "&redirects=1"]) {
-    const { query } = await (await get(`${WIKI}&titles=${encodeURIComponent(`File:${name}.png`)}${more}`)).json(),
-      url = query.pages[0].imageinfo?.[0].thumburl;
-    if (url) return url;
+const waiting = all.filter((one) => !fs.existsSync(fileOf(one))),
+  /** Where the pictures are, by name. The wiki answers for 50 of them at a time. */
+  urls = new Map();
+// Some are only there under another name, such as that of the Screw. But for others, such as the Converter, the other name is a picture of a question mark.
+for (const more of ["", "&redirects=1"]) {
+  const names = waiting.map(({ name }) => name).filter((name) => !urls.has(name));
+  for (let i = 0; i < names.length; i += 50) {
+    const titles = names.slice(i, i + 50).map((name) => `File:${name}.png`),
+      { query } = await (await get(`${WIKI}&titles=${encodeURIComponent(titles.join("|"))}${more}`)).json(),
+      from = new Map((query.redirects ?? []).map((r) => [r.to, r.from]));
+    for (const { title, imageinfo } of query.pages) if (imageinfo) urls.set((from.get(title) ?? title).slice(5, -4), imageinfo[0].thumburl);
   }
-  throw new Error(`The wiki has no icon for ${name}.`);
-};
-for (const one of all) if (!fs.existsSync(fileOf(one))) fs.writeFileSync(fileOf(one), Buffer.from(await (await get(await urlOf(one))).arrayBuffer()));
-const pictures = all.map((one) => fs.readFileSync(fileOf(item)).toString("base64"));
+}
+const without = waiting.filter(({ name }) => !urls.has(name));
+if (without.length) throw new Error(`The wiki has no icon for ${without.map(({ name }) => name).join(", ")}.`);
+for (const one of waiting) fs.writeFileSync(fileOf(one), Buffer.from(await (await get(urls.get(one.name))).arrayBuffer()));
+const pictures = all.map((one) => fs.readFileSync(fileOf(one)).toString("base64"));
 
 const browser = await launch(),
   page = await browser.newPage(),

@@ -569,8 +569,8 @@ const mineOffer = (made: Item): Offer => {
       if (!m.rates[out ? "in" : "out"].some(([i]) => i === item)) return;
       // It can make some of what it needs itself.
       const rate = machine(machineKey(m))!.piece.net.get(item) ?? 0;
-      // Few of them fit, thus the machine is in the name and not in a heading.
-      if (out ? rate < 0 : rate > 0) return { ...machineOffer(m), name: `${m.name}: ${shortName(m)}`, order: machineOrder(m, item, !out) };
+      // Few of them fit, thus the machine is in the name and the icon, and not in a heading.
+      if (out ? rate < 0 : rate > 0) return { ...machineOffer(m), name: `${m.name}: ${shortName(m)}`, icon: () => m.type, order: machineOrder(m, item, !out) };
     },
   }),
   sinkOffer = (needs: string, gives: string): Offer => ({

@@ -83,7 +83,7 @@ Each open pull request from a branch of this repository has a live preview at `/
 | `src/junctions.ts`                                    | The mergers and splitters that a person puts between others                                                         |
 | `src/smart.ts`                                        | The Smart Splitters of a person: the rules of their outputs, and the connections that follow from them              |
 | `src/priority.ts`                                     | The Priority Mergers of a person: the priorities of their inputs, and which belt comes to which input               |
-| `src/icons.ts`, `src/icons.webp`, `src/icons.json`    | The icons of the items. `node tools/icons.mjs <folder>` makes the last two                                          |
+| `src/icons.ts`, `src/icons.webp`, `src/icons.json`    | The icons of the items and the buildings. `node tools/icons.mjs <folder>` makes the last two                                          |
 | `src/settle.ts`                                       | What each belt between mergers and splitters carries, also in balancers and loops                                   |
 | `src/belts.ts`                                        | The fastest belt of a plan, and the mark that a rate needs                                                          |
 | `src/mines.ts`, `src/sinks.ts`, `src/outposts.ts`     | What else is not a blueprint of the game                                                                            |
@@ -124,4 +124,4 @@ This also writes the numbers of the guide to `checks/guide.json`, and `npm run c
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The icons of the items are from the game and belong to Coffee Stain Studios, so the MIT license does not cover them. The works of others in the app have their own licenses: [public/licenses.txt](public/licenses.txt).
+MIT, see [LICENSE](LICENSE). The icons of the items and the buildings are from the game and belong to Coffee Stain Studios, so the MIT license does not cover them. The works of others in the app have their own licenses: [public/licenses.txt](public/licenses.txt).

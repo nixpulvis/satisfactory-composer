@@ -3991,6 +3991,17 @@ await Promise.all([
   }),
   visit("icons", "", {}, async (page) => {
     await page.click("#add");
+    for (const [tab, without] of [
+      ["Base", ""],
+      ["Alternate", ""],
+      ["Logistics", "Sinks and storage,Mergers and splitters,Project Assembly"],
+    ]) {
+      await page.locator(".halves button", { hasText: tab }).click();
+      const bare = await page
+        .locator(".choices:not(.rest) :is(h3, button)")
+        .evaluateAll((l) => l.filter((e) => !(e.querySelector(".item-icon")?.getBoundingClientRect().width > 20)).map((e) => (e.querySelector("b") ?? e).textContent));
+      check(`icons: each machine and each row of ${tab} has one: ${bare}`, bare.join() === without);
+    }
     await page.fill(".chooser [type=search]", "Alumina Solution");
     await page.waitForTimeout(100);
     await page.locator('.choices button:not([data-part="Blueprints"] ~ *)', { hasText: "Alumina Solution" }).first().click();
