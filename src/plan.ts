@@ -782,15 +782,17 @@ function solved(
       placeOf = (id: string) => real.places.find((p) => p.id === id);
     for (const l of links) {
       const steps = stepsOf(l as Joint),
-        { item } = l;
+        { item } = l,
+        // Without a lock, a container or a sink asks for nothing by itself. Then it pulls nothing through a merger or a splitter either, and only
+        // gets what the plan leaves for it.
+        isLeft = !isBuilt && !made.has(l.to);
       for (const step of steps) known.add(step.id);
       let from = l.from,
         part: Joint[] = [];
       steps.forEach((step, i) => {
         part.push(step);
         const last = i === steps.length - 1,
-          // Only what is built has the mergers and splitters of the person in it. In a plan, they are connections for each way, as for the solver.
-          passes = isBuilt && !last && isJunction(placeOf(step.to)?.source);
+          passes = !last && !isLeft && isJunction(placeOf(step.to)?.source);
         // A container on the way is no end of a belt here: what comes out of it is what goes in.
         if (!passes && !last) return;
         const to = passes ? `${step.to} ${item}` : l.to,
@@ -815,6 +817,14 @@ function solved(
         from = to;
         part = [];
       });
+    }
+    // The ways of the solver never go back. In the game, a belt from a splitter back to the start brings its part there again.
+    for (const l of real.links) {
+      const [from, to] = [l.from, l.to].map((id) => `${id} ${l.item}`);
+      if (known.has(l.id) || !passers.has(from) || !passers.has(to)) continue;
+      const start = placeOf(l.from)!;
+      belts.set(l.id, { id: l.id, from, to, item: l.item, overflow: start.rules?.[sideOf(l.fromPort)!] === "overflow", priority: levelAt(placeOf(l.to)!, l.toPort) });
+      known.add(l.id);
     }
     const leavesFor = (free: Set<string>) =>
         [...leaving].map(([id, { from, item, evenly, links: ids, first }]) => ({

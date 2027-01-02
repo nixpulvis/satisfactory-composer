@@ -1,10 +1,14 @@
 // Ends without a number share what the machines before them make as a splitter does: each belt gets the same, and what one can't take goes to the
 // others. What has a number of its own gets its part first. The answers here are worked out without the page.
 import { Item } from "satisfactory-engine/factory";
+import { lock } from "../src/lock.ts";
 import { machineSource } from "../src/machines.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { connect, giveWork, work } from "../src/plan.ts";
-import { STORAGE, storageSource } from "../src/sinks.ts";
+import { junctionSource } from "../src/junctions.ts";
+import { setPriority } from "../src/priority.ts";
+import { MERGER, PRIORITY, SMART, SPLITTER, STORAGE, storageSource } from "../src/sinks.ts";
+import { portOf, setRule } from "../src/smart.ts";
 import { check, finish } from "./looks.mjs";
 
 const ORE = Item.of("Desc_OreIron"),
@@ -17,7 +21,12 @@ const ORE = Item.of("Desc_OreIron"),
   SCREWS = "machine:Recipe_Screw",
   /** What one machine takes in a minute. */
   TAKES = { [PLATES]: 30, [RODS]: 15, [SCREWS]: 10 },
-  sources = new Map([[MINE, mineSource(MINE)], ...[SMELTER, PLATES, RODS, SCREWS].map((k) => [k, machineSource(k)]), [STORAGE, storageSource(STORAGE)]]);
+  sources = new Map([
+    [MINE, mineSource(MINE)],
+    ...[SMELTER, PLATES, RODS, SCREWS].map((k) => [k, machineSource(k)]),
+    [STORAGE, storageSource(STORAGE)],
+    ...[MERGER, PRIORITY, SPLITTER, SMART].map((k) => [k, junctionSource(k)]),
+  ]);
 let seed = +(process.env.SEED ?? 1);
 const random = () => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed / 2147483648),
   pick = (list) => list[Math.floor(random() * list.length)],
@@ -33,19 +42,26 @@ function even(rate, wants) {
   });
   return got;
 }
-/** places: by their ids, the source and the numbers. links: "from to". What comes to each place is the result. */
-function run(places, links) {
+/**
+ * places: by their ids, the source and the numbers. links: "from to", and "from to overflow" for the Overflow output of a Smart Splitter. What
+ * comes to each place is the result.
+ */
+function run(places, links, change) {
   const plan = { places: Object.entries(places).map(([id, [source, q]], i) => ({ id, source, at: [i * 100, 0, 0], turns: 0, ...q })), links: [] },
     at = (id) => plan.places.find((p) => p.id === id),
+    /** What comes out of a merger or a splitter is what went in. */
+    itemOf = (p) => makes[p.source] ?? plan.links.find((l) => l.to === p.id).item,
     makes = { [MINE]: ORE, [SMELTER]: INGOT, [PLATES]: Item.of("Desc_IronPlate"), [RODS]: ROD, [SCREWS]: Item.of("Desc_IronScrew") };
   for (const l of links) {
-    const [a, b] = l.split(" "),
-      wrong = connect(plan, sources, at(a), at(b), makes[at(a).source]);
+    const [a, b, overflow] = l.split(" ");
+    if (overflow) setRule(plan, sources, at(a), "right", "overflow", true);
+    const wrong = connect(plan, sources, at(a), at(b), itemOf(at(a)), overflow && { from: { id: portOf("right") } });
     if (wrong) throw new Error(`${l}: ${wrong}`);
   }
   giveWork(plan, sources);
+  change?.(plan);
   const r = work(plan, sources);
-  return { plan, r, to: (id) => plan.links.reduce((n, l) => n + (l.to === id ? (r.flows[l.id] ?? 0) : 0), 0) };
+  return { plan, r, at, to: (id) => plan.links.reduce((n, l) => n + (l.to === id ? (r.flows[l.id] ?? 0) : 0), 0) };
 }
 const near = (a, b) => Math.abs(a - b) < 0.01 + 1e-4 * Math.abs(b),
   same = (what, now, wanted) =>
@@ -84,6 +100,50 @@ const near = (a, b) => Math.abs(a - b) < 0.01 + 1e-4 * Math.abs(b),
   same("an output of 20/min Iron Plate comes first", gets(first), [30, 10]);
 }
 
+// Mergers and splitters of the person share as they are built, with a lock and without one. The smelter makes 60/min.
+{
+  const parts = (places, links, ids, change = () => {}) =>
+      [false, true].map((isLocked) => {
+        const f = run({ m: [MINE], a: [SMELTER, { limit: 2, clock: 1 }], k: [STORAGE], ...places }, ["m a", ...links], (plan) => {
+          change(plan);
+          if (isLocked)
+            lock(
+              plan,
+              sources,
+              work(plan, sources),
+              plan.places.find((p) => p.id === "a"),
+            );
+        });
+        return [isLocked ? "locked" : "not locked", ids.map((id) => f.to(id))];
+      }),
+    all = (name, wanted, ...of) => {
+      for (const [how, now] of parts(...of)) same(`${name}, ${how}`, now, wanted);
+    },
+    three = (q = {}, source = SPLITTER) => ({ s: [source], t: [source], x: [PLATES], y: [PLATES, q], z: [PLATES] }),
+    row = ["a s", "s x", "s t", "t y", "t z"],
+    ends = ["x", "y", "z"];
+  all("one splitter", [20, 20, 20], { s: [SPLITTER], x: [PLATES], y: [PLATES], z: [PLATES] }, ["a s", "s x", "s y", "s z"], ends);
+  all("two splitters in a row", [30, 15, 15], three(), row, ends);
+  all("the second one is limited", [30, 7.5, 22.5], three({ limit: 1, clock: 0.25, signs: { limit: "<" } }), row, ends);
+  all("an overflow", [60, 0], { s: [SMART], x: [PLATES], y: [PLATES] }, ["a s", "s x", "s y overflow"], ["x", "y"]);
+  all("an overflow after one that is full", [30, 30], { s: [SMART], x: [PLATES, atMost(1)], y: [PLATES] }, ["a s", "s x", "s y overflow"], ["x", "y"]);
+  // The third output goes back to the start: each of the two ends gets half, and with a limit the other one gets the rest.
+  const back = ["a g", "g s", "s x", "s y", "s g"];
+  for (const merger of [MERGER, PRIORITY]) {
+    all("a belt back to the start", [30, 30], { g: [merger], s: [SPLITTER], x: [PLATES], y: [PLATES] }, back, ["x", "y"]);
+    all("a belt back, with a limit", [45, 15], { g: [merger], s: [SPLITTER], x: [PLATES], y: [PLATES, { limit: 1, clock: 0.5, signs: { limit: "<" } }] }, back, ["x", "y"]);
+  }
+  // Two smelters of 60/min on one merger, and one of them also has an end of its own. The merger takes the same from both.
+  const two = { b: [SMELTER, { limit: 2, clock: 1 }], g: [MERGER], x: [PLATES], y: [PLATES, atMost(2)] },
+    joined = ["m b", "a x", "a g", "b g", "g y"];
+  all("a merger takes the same from both", [30, 60], two, joined, ["x", "y"]);
+  all("a Priority Merger takes first from the other one", [60, 60], { ...two, g: [PRIORITY] }, joined, ["x", "y"], (plan) => {
+    const g = plan.places.find((p) => p.id === "g");
+    setPriority(g, "left", 0);
+    setPriority(g, "center", 2);
+  });
+}
+
 // Random trees: smelters with a count, and below them ends and rod constructors with ends of their own. Each end has a count of at most some,
 // or none. At each machine the belts share evenly what comes, and what those behind one belt can't take goes to the others.
 const COUNT = +(process.env.COUNT ?? 150);
@@ -108,20 +168,36 @@ for (let n = 0; n < COUNT; n++) {
       links.push(`${from} ${id}`);
       const below = Array.from({ length: pick([1, 2, 2, 3]) }, () => end(id, SCREWS));
       return { id, below, wants: sum(below.map((q) => q.wants)) };
+    },
+    /** A splitter, or a Smart Splitter whose last output is for what the others leave. */
+    splitter = (from, deep = 0) => {
+      const id = `s${Object.keys(places).length}`,
+        isSmart = random() < 0.4;
+      places[id] = [isSmart ? SMART : SPLITTER, {}];
+      links.push(`${from} ${id}`);
+      const below = Array.from({ length: pick([2, 3]) }, () => (random() < 0.4 && deep < 2 ? splitter(id, deep + 1) : end(id, pick([PLATES, RODS])))),
+        last = links.findIndex((l) => l === `${id} ${below.at(-1).id}`);
+      // The rule of the last output is there before the other belts are.
+      if (isSmart) links[last] += " overflow";
+      return { id, below, wants: sum(below.map((q) => q.wants)), isSmart };
     };
   places.a = [SMELTER, { limit: pick([1, 2, 3, 4]), clock: pick([0.5, 2 / 3, 1]) }];
   links.push("m a");
   const rate = 30 * places.a[1].limit * places.a[1].clock,
-    top = Array.from({ length: pick([2, 2, 3]) }, () => (random() < 0.4 ? rods("a") : end("a", pick([PLATES, RODS])))),
+    top = Array.from({ length: pick([2, 2, 3]) }, () => pick([() => rods("a"), () => splitter("a"), () => end("a", pick([PLATES, RODS]))])()),
     wanted = new Map(),
-    give = (rate, some) =>
-      even(
-        rate,
-        some.map((q) => q.wants),
-      ).forEach((v, i) => {
+    give = (rate, some, isSmart) => {
+      const first = isSmart ? some.slice(0, -1) : some,
+        got = even(
+          rate,
+          first.map((q) => q.wants),
+        );
+      if (isSmart) got.push(Math.min(some.at(-1).wants, rate - sum(got)));
+      got.forEach((v, i) => {
         wanted.set(some[i].id, v);
-        if (some[i].below) give(v, some[i].below);
+        if (some[i].below) give(v, some[i].below, some[i].isSmart);
       });
+    };
   give(rate, top);
   let f;
   try {

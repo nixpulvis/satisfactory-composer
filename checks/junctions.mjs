@@ -1,4 +1,4 @@
-// The mergers and splitters of a person: they change no number, each belt has an opening of its own, and the belts have room.
+// The mergers and splitters of a person: they change no number that is set, each belt has an opening of its own, and the belts have room.
 import { Item, ItemMap } from "satisfactory-engine/factory";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { junctionSource, pastJunctions } from "../src/junctions.ts";
@@ -481,7 +481,8 @@ carries(
   check(signs.join() === "0,1,2", `the signs: ${signs}`);
 }
 
-// In any plan, the numbers are those of the same plan with a connection for each way, and what comes in goes out.
+// In any plan, the numbers are those of the same plan with a connection for each way, and what comes in goes out. Only ends without a number can
+// get another part, because each splitter of the person parts what comes to it (checks/shares.mjs). What has a number keeps it.
 {
   const LOOKS = Number(process.env.LOOKS ?? 40);
   let seed = 7;
@@ -510,8 +511,15 @@ carries(
       q = work({ ...direct, links: direct.links.map(({ by: _, ...l }) => l) }, sources);
     for (const id of joints) if (p.links.some((l) => l.from === id) && p.links.some((l) => l.to === id)) check(Math.abs(flow("from", id) - flow("to", id)) < 0.01, `any plan ${n}: ${id} gets ${flow("to", id)} and gives ${flow("from", id)}`); // prettier-ignore
     // A priority says which mine works, but not how much there is.
-    for (const id of ranked.length ? ends : [...mines, ...ends])
+    const free = ends.filter((id) => !places[id].output);
+    for (const id of free.length ? ends.filter((id) => !free.includes(id)) : ranked.length ? ends : [...mines, ...ends])
       check(Math.abs(r.runs[id] - q.runs[id]) < 1e-3, `any plan ${n}: ${id} runs ${r.runs[id]} times and not ${q.runs[id]}`);
+    // A merger takes the same from each input, also where another mine could bring more. So one end alone can get less, but never more.
+    if (free.length === 1)
+      check(
+        r.runs[free[0]] > 0 === q.runs[free[0]] > 0 && r.runs[free[0]] < q.runs[free[0]] + 1e-3,
+        `any plan ${n}: ${free} runs ${r.runs[free[0]]} times, and ${q.runs[free[0]]} without the splitters`,
+      );
     // Where more than two belts share one opening, their splitters can still be too near to each other. That was so before there were mergers of a person.
     const shared = joints.some((id) => p.links.filter((l) => ([MERGER, PRIORITY].includes(places[id].of) ? l.from : l.to) === id).length > 2);
     if (n < LOOKS && !shared) lies(`any plan ${n}`, p);
