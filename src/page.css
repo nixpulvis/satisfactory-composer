@@ -231,7 +231,29 @@ select {
   margin-top: 8px;
 }
 .empty h1 {
-  font-size: clamp(28px, 4vw, 38px);
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  font-size: clamp(26px, 4vw, 38px);
+}
+.empty h1 img {
+  width: 1.3em;
+  height: 1.3em;
+}
+.empty dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px 14px;
+  margin: 10px 0 0;
+  font-size: 15px;
+  text-align: start;
+}
+.empty dt {
+  font-weight: 600;
+}
+.empty dd {
+  margin: 0;
+  color: var(--soft);
 }
 #new .split {
   --size: 44px;
