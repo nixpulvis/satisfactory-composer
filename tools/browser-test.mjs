@@ -289,6 +289,16 @@ const ratePlan = {
     ["box", "depot"],
   ].map(([from, to]) => ({ id: to, from, fromPort: "", to, toPort: "", item: "Desc_IronIngot" })),
 };
+/** A mine whose nodes give 1,200/min at the most, for a smelter. */
+const overPlan = {
+  composer: 1,
+  drawn: true,
+  places: [
+    { id: "mine", source: "mine:Desc_OreCopper normal MinerMk2", x: 0, y: 0, z: 0, turn: 0, node: [0, 0], limit: 10, clock: 1 },
+    { id: "smelter", source: "machine:Recipe_IngotCopper", x: 60, y: 0, z: 0, turn: 0, node: [330, 0] },
+  ],
+  links: [{ id: "ore", from: "mine", fromPort: "", to: "smelter", toPort: "", item: "Desc_OreCopper" }],
+};
 /** A smelter for plates, and for rods that are on standby. */
 const lockPlan = {
   composer: 1,
@@ -2225,6 +2235,21 @@ await Promise.all([
       check("rate: the details say who needs it", (await page.locator("#details").innerText()).includes("Store asks for 1/min of Iron Ingot at its Input."));
     },
   ),
+  visit("just over", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(overPlan))}` }, async (page) => {
+    await page.locator(".card .name", { hasText: "Smelter" }).click({ button: "right" });
+    for (const [rate, text] of [
+      [1200, ""],
+      [1200.1, "Only 1,200/min is possible. Copper Ore Mine is limited to 10 nodes at 100%."],
+      [1201, "Only 1,200/min is possible. Copper Ore Mine is limited to 10 nodes at 100%."],
+    ]) {
+      await page.fill("#goal", `${rate}`);
+      await page.press("#goal", "Tab");
+      await placed(page);
+      const error = (await page.locator("#goal-error").allInnerTexts()).join(),
+        note = (await page.locator("#less").allInnerTexts()).join();
+      check(`just over: ${rate}: ${error} ${note}`, error === text && !note);
+    }
+  }),
   // The details of each node open, whatever is locked or on standby. A number that one of them can't show would stop the page.
   visit("every", "", { width: 1500, height: 1100, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(everyPlan))}` }, async (page) => {
     const names = () => page.locator(".card .name").allInnerTexts(),
