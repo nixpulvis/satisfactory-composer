@@ -4207,6 +4207,8 @@ await Promise.all([
           // The browser answers before the page gets the move, and a busy computer can need long for that.
           await drawn(page, 50);
           const panned = await look();
+          // Two fingers that come down together are a pinch.
+          await page.waitForTimeout(300);
           await touch("touchStart", ...two(0, along));
           for (let i = 1; i <= 10; i++) {
             await touch("touchMove", ...two(i / 10, along));
@@ -4264,6 +4266,8 @@ await Promise.all([
       turn = () => page.locator("#graph").evaluate((g) => g.dispatchEvent(new WheelEvent("wheel", { deltaY: -300, clientX: 200, clientY: 200, bubbles: true, cancelable: true })));
     await touch("touchStart", at(0, cx, cy));
     await touch("touchMove", at(0, cx + 20, cy + 40));
+    // A second finger that comes at once would make a pinch of it.
+    await page.waitForTimeout(300);
     await touch("touchStart", at(0, cx + 20, cy + 40), at(1, x, y));
     for (let i = 1; i <= 6; i++) await touch("touchMove", at(0, cx + 20 + 5 * i, cy + 40), at(1, x, y + 15 * i));
     await turn();
@@ -4298,6 +4302,39 @@ await Promise.all([
     await page.tap("#fit");
     await drawn(page, 200);
     check("fingers: no card has moved", (await cards()) === spots);
+    // Two fingers that come down together zoom, wherever they are, also if one of them stays still or has moved a card a little.
+    const wire = await page.evaluate(() => {
+        for (const h of document.querySelectorAll(".hit"))
+          for (let i = 1; i < 20; i++) {
+            const p = h.getPointAtLength((h.getTotalLength() * i) / 20).matrixTransform(h.getScreenCTM());
+            if (document.elementFromPoint(p.x, p.y) === h) return [p.x, p.y];
+          }
+      }),
+      starts = { "the background": [x, y], "a card": await middle(".card .name"), "an output": await middle(".card .out .dot"), "a connection": wire };
+    for (const [what, [px, py]] of Object.entries(starts))
+      for (const early of [0, 12]) {
+        const old = await look(),
+          side = px < 195 ? 1 : -1,
+          second = (part) => at(1, px + side * (40 + 90 * part), py + early);
+        // The times say that the second finger comes at once, also if this computer is slow.
+        const start = Date.now() / 1000,
+          soon = (type, after, ...touchPoints) => finger.send("Input.dispatchTouchEvent", { type, touchPoints, timestamp: start + after });
+        await soon("touchStart", 0, at(0, px, py));
+        if (early) await soon("touchMove", 0.03, at(0, px, py + early));
+        await soon("touchStart", 0.06, at(0, px, py + early), second(0));
+        for (let i = 1; i <= 6; i++) {
+          await touch("touchMove", at(0, px, py + early), second(i / 6));
+          await page.waitForTimeout(16);
+        }
+        await touch("touchEnd");
+        await drawn(page, 100);
+        const now = await look(),
+          left = await page.evaluate(() => document.querySelectorAll(".lasso, .pull, .card.moves, .card.on, .wire.on, .chooser").length);
+        check(`fingers: a pinch with one still finger on ${what} zooms${early ? ", after a small move" : ""}: ${old[2]} to ${now[2]}`, now[2] > old[2] * 1.5);
+        check(`fingers: that pinch on ${what} chooses, moves and pulls nothing: ${left}`, !left && (await cards()) === spots);
+        await page.tap("#fit");
+        await drawn(page, 200);
+      }
     await page.tap("#add");
     await page.waitForSelector(".chooser");
     await pinch(await middle(".chooser"));

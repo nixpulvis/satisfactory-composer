@@ -104,23 +104,27 @@ export function noMenu() {
   for (const type of ["pointerdown", "keydown"]) addEventListener(type, () => done.abort(), once);
 }
 
-/** Follow a pointer until the person lets go. move gets only a real move, not the small one of a press. */
+/** Follow a pointer until the person lets go. move gets only a real move, not the small one of a press. The result stops it before that. */
 export function follow(e: PointerEvent, move: (q: PointerEvent) => void, done: (q: PointerEvent, moved: boolean, stopped: boolean) => void) {
-  let moved = false;
+  let moved = false,
+    over = false;
   const go = (q: PointerEvent) => {
       if (q.pointerId !== e.pointerId || !(moved ||= Math.hypot(q.clientX - e.clientX, q.clientY - e.clientY) > 5)) return;
       move(q);
     },
-    end = (q: PointerEvent) => {
-      if (q.pointerId !== e.pointerId) return;
+    end = (q: PointerEvent, stopped = q.type === "pointercancel") => {
+      if (over || q.pointerId !== e.pointerId) return;
+      over = true;
       removeEventListener("pointermove", go);
-      removeEventListener("pointerup", end);
-      removeEventListener("pointercancel", end);
-      done(q, moved, q.type === "pointercancel");
-    };
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", up);
+      done(q, moved, stopped);
+    },
+    up = (q: PointerEvent) => end(q);
   addEventListener("pointermove", go);
-  addEventListener("pointerup", end);
-  addEventListener("pointercancel", end);
+  addEventListener("pointerup", up);
+  addEventListener("pointercancel", up);
+  return () => end(e, true);
 }
 
 /** A line through points, with round corners. All its parts go along x or y. */
