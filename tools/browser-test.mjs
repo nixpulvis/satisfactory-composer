@@ -176,8 +176,12 @@ const flatExample = async (page) => {
 };
 /** A click only chooses. A right click, or the button in the corner, opens the details. */
 const showsDetails = (page) => page.locator("#details").isVisible();
-/** If the net power of the plan is red. */
-const isRed = (page) => page.locator("#way span").evaluate((e) => getComputedStyle(e).color === "rgb(255, 129, 120)");
+/** The texts of some elements, each with its color if it is green or red: "+75 MW green". */
+const colored = (page, selector) =>
+  page.locator(selector).evaluateAll((l) => {
+    const names = { "rgb(127, 220, 146)": " green", "rgb(255, 129, 120)": " red" };
+    return l.map((e) => e.innerText + (names[getComputedStyle(e).color] ?? ""));
+  });
 /** Open the details of what is chosen, such as what the page just added, if they are not open already. */
 const openDetails = async (page) => (await showsDetails(page)) || page.click("#more");
 /** Remove all that is in the plan. The plan itself stays. */
@@ -445,7 +449,7 @@ await Promise.all([
     check("app: the wheel zooms", (await far()) < d);
     await page.locator("[data-a=reset]").dispatchEvent("click");
     check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /^Plan 1\s+-382\.7 MW$/.test(await text("#way")));
-    check("app: a net power below 0 is red", await isRed(page));
+    check("app: a net power below 0 is red", (await colored(page, "#way span")).join() === "-382.7 MW red");
     const sum = await total();
     // The details take a part of the page, and the views get the rest.
     await press("Motor Assembler");
@@ -5436,8 +5440,8 @@ await Promise.all([
     check(`power: no minus if nothing needs power: ${await text(page.locator("#way"))}`, / \+75 MW$/.test(await text(page.locator("#way"))));
     check("power: nothing connects to it", (await card("Coal Generator: Coal").locator(".end.out .dot").count()) === 0);
     await openDetails(page);
-    const top = () => page.locator("#chosen .power").evaluate((e) => `${e.innerText} ${getComputedStyle(e.firstElementChild).color}`);
-    check(`power: a generator has what it makes at the top, in green: ${await top()}`, (await top()) === "+75 MW rgb(127, 220, 146)");
+    const top = async () => (await colored(page, "#chosen .power span")).join();
+    check(`power: a generator has what it makes at the top, in green: ${await top()}`, (await top()) === "+75 MW green");
     await page.fill("#goal", "1500");
     await page.press("#goal", "Tab");
     // The page changes the plan a moment after the field loses the focus.
@@ -5450,17 +5454,12 @@ await Promise.all([
     await page.getByRole("button", { name: "Add automatically" }).click();
     await placed(page);
     check("power: brings the coal and the water", (await saved()).places.length === 3 && (await saved()).links.length === 2);
-    const net = await text(page.locator("#way span"));
+    const [net] = await colored(page, "#way span");
     await page.click("#way [aria-current]");
-    const [, made, needed] = (/\+([\d.,]+) - ([\d.,]+) = /.exec(await text(page.locator("#details"))) ?? []).map((n) => +n.replaceAll(",", ""));
-    check(`power: the details have both numbers: ${made} and ${needed}`, made === 1500 && needed > 0);
-    const parts = await page.locator("#details .power span").evaluateAll((l) => l.map((e) => `${e.innerText} ${getComputedStyle(e).color}`));
-    check(
-      `power: what is made is green, what is needed is red, and the net is as on the button: ${parts}`,
-      /^\+1,500 rgb\(127, 220, 146\)$/.test(parts[0]) && /^- [\d.,]+ rgb\(255, 129, 120\)$/.test(parts[1]) && parts[2].startsWith(net) && !/255, 129, 120/.test(parts[2]),
-    );
-    check(`power: the way back shows the net: ${net}`, /^\+/.test(net) && Math.abs(+net.replace(/[+,]| MW/g, "") - (made - needed)) < 0.6);
-    check("power: a net above 0 is not red", !(await isRed(page)));
+    const sum = await colored(page, "#details .power span"),
+      [made, needed, left] = sum.map((s) => +s.replace(/[^\d.]/g, ""));
+    check(`power: the details have what is made, what is needed and the net of the button: ${sum}`, /^\+1,500 green,- [\d.]+ red,/.test(sum.join()) && sum[2] === net);
+    check(`power: the net is not red above 0: ${net}`, /^\+[\d.,]+ MW$/.test(net) && Math.abs(left - (made - needed)) < 0.6);
     check("power: draws the generators", await drawsModel(page));
     // One generator is not enough for 20 miners.
     await page.click("#new-plan");
@@ -5470,11 +5469,10 @@ await Promise.all([
     await page.fill("#limit", "20");
     await page.press("#limit", "Tab");
     await page.waitForFunction(() => document.querySelector("#way .lacking"));
-    check(`power: a machine has what it needs at the top, in red: ${await top()}`, (await top()) === "-100 MW rgb(255, 129, 120)");
+    check(`power: a machine has what it needs at the top, in red: ${await top()}`, (await top()) === "-100 MW red");
     await page.click("#way [aria-current]");
-    const nets = await page.locator("#way span, #details .power > :last-child").evaluateAll((l) => l.map((e) => `${e.innerText} ${getComputedStyle(e).color}`));
-    check(`power: a net below 0 is red on the button and in the details: ${nets}`, nets.join() === Array(2).fill("-25 MW rgb(255, 129, 120)").join());
-    check("power: the details have both parts of it", /\+75 - 100 = -25 MW/.test(await text(page.locator("#details .power"))));
+    const both = [await colored(page, "#way span"), await colored(page, "#details .power span")].join();
+    check(`power: a net below 0 is red on the button and in the details: ${both}`, both === "-25 MW red,+75 green,- 100 red,-25 MW red");
     // The blueprints of the example. Their files do not say what they burn.
     await page.click("#new-plan");
     const own = await add("fuel generator", /^Fuel Generator/);
