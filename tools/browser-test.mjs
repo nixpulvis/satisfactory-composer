@@ -2082,6 +2082,14 @@ await Promise.all([
       };
     const outpost = await find("left", async () => /^Steel Works/.test(await more.textContent()));
     check("choose in 3D: a click chooses an outpost and opens nothing", !!outpost && !(await showsDetails(page)));
+    check("choose in 3D: its card has the border", (await page.locator(".card.outpost.on").count()) === 1);
+    const nested = await find("left", async () => /^(Coal Mine|Steel Ingot Foundry|Steel Pipe Constructor)/.test(await more.textContent()));
+    check(
+      "choose in 3D: a blueprint in the closed outpost has the buttons, and the card of the outpost has no border",
+      !!nested && (await page.locator("#copy-chosen").isVisible()) && (await page.locator("#remove-chosen").isVisible()) && !(await page.locator(".card.on").count()),
+    );
+    await page.keyboard.press("Escape");
+    await find("left", async () => /^Steel Works/.test(await more.textContent()));
     const was = await where();
     await drag(outpost);
     check("choose in 3D: a drag moves the outpost without the details", (await where()) !== was && !(await showsDetails(page)));
@@ -2197,14 +2205,31 @@ await Promise.all([
         },
         gone = () => page.locator("#copy-chosen, #remove-chosen").evaluateAll((l) => l.every((b) => b.hidden)),
         cards = await count();
+      const into = async () => {
+        await page.mouse.move(...(await middle("Copper Ore Mine")));
+        await page.mouse.down();
+        await page.mouse.move(...(await middle("Steel Works")), { steps: 8 });
+        await page.mouse.up();
+        await page.waitForFunction((n) => document.querySelectorAll(".card").length < n, cards);
+      };
       await page.mouse.click(...(await middle("Copper Ore Mine")));
       check(`actions ${width}: a card is chosen`, !(await gone()));
-      await page.mouse.move(...(await middle("Copper Ore Mine")));
-      await page.mouse.down();
-      await page.mouse.move(...(await middle("Steel Works")), { steps: 8 });
-      await page.mouse.up();
-      await page.waitForFunction((n) => document.querySelectorAll(".card").length < n, cards);
-      check(`actions ${width}: no buttons for what went into an outpost`, await gone());
+      await into();
+      check(
+        `actions ${width}: what went into an outpost is not chosen any more`,
+        (await gone()) && !(await page.locator("#more").isVisible()) && !(await page.locator(".card.on").count()),
+      );
+      const left = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.length),
+        places = await left();
+      await page.keyboard.press("Delete");
+      check(`actions ${width}: thus the Delete key does not remove it`, (await left()) === places);
+      await page.click("#undo");
+      await page.waitForFunction((n) => document.querySelectorAll(".card").length === n, cards);
+      await page.mouse.click(...(await middle("Copper Ore Mine")));
+      await page.click("#more");
+      await into();
+      check(`actions ${width}: open details keep it`, /Copper Ore Mine/.test(await page.locator("#chosen h2").innerText()));
+      await page.click("#close");
       // Undo of a new connection while it is chosen.
       await page.click("#undo");
       await page.locator(".hit").first().dispatchEvent("pointerdown", { button: 0, isPrimary: true, pointerId: 9 });

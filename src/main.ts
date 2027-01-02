@@ -1113,8 +1113,8 @@ const COPY = MAC ? "⌘C" : "Ctrl+C",
 const chosenIds = () => (chosen ? [chosen] : many);
 /** All buttons beside Add, from the state of the page alone: Undo and Redo, what the person can do with what they chose in the view, and Paste. */
 function showActions() {
-  // Only what is in the view: not the open outpost or blueprint, and not what went into another outpost.
-  const some = chosenIds().some((id) => id !== inside && (byId(id) ?? outpostOf(plan, id))?.in === open),
+  // The open outpost or blueprint is not in the view.
+  const some = chosenIds().some((id) => id !== open && id !== inside),
     word = wires.length ? "Disconnect" : "Remove";
   $("undo").hidden = !past.length && !tabs.canUnclose();
   $("redo").hidden = !next.length;
@@ -1599,6 +1599,8 @@ function moveTo(ids: string[], where: string, choose = true) {
     }
     moveInto(plan, ids, to);
     if (where && choose) pick(to!);
+    // It is not in the view any more. Only open details still show it.
+    else if (!detailed && chosenIds().some((id) => ids.includes(id))) pick();
   });
 }
 /** The tab of the list that was open last. The browser remembers it. */
@@ -2962,8 +2964,8 @@ const anyRows = (level: string | undefined, joined: (item: Item) => boolean): Si
     rate: [...new Set(to.map((p) => sourceOf(p).name))].join(", "),
     joined: joined(port),
   }));
-/** The cards of what is chosen. In an open blueprint, that is a machine. A blueprint can be in an outpost that does not show its content here. */
-const chosenCards = () => (inside ? (part ? [part] : []) : [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []));
+/** The cards of what is chosen. In an open blueprint, that is a machine. What a person chose in 3D can be in an outpost that is closed here, and then it has no card. */
+const chosenCards = () => (inside ? (part ? [part] : []) : chosenIds().filter((id) => shownAs(plan, id, open) === id));
 function showGraph() {
   const one = openBlueprint();
   if (one) return showInside(one);
