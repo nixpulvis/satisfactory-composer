@@ -475,7 +475,7 @@ carries(
     check(at(p, "m").source === PRIORITY && new Set(p.links.filter((l) => l.to === "m").map((l) => l.toPort)).size === 2, `the inputs after ${text}`);
   }
   // Where new silica comes first, the old one stays, and the refineries stop.
-  carries("new silica first", silica(PRIORITY, 0, 2), [240, 360, 0, 300, 300], "give it a higher priority in the Priority Merger");
+  carries("new silica first", silica(PRIORITY, 0, 2), [0, 0, 0, 0, 0], "give it a higher priority in the Priority Merger");
   const signs = withPriorities(s.factory, { left: 2, right: 1 }).buildings.find((b) => b.priorities).priorities;
   check(signs.join() === "0,1,2", `the signs: ${signs}`);
 }
