@@ -2985,7 +2985,15 @@ function showGraph() {
       standby,
       locked,
       ...(efficiency !== undefined && !byOutput && !standby && { efficiency: { text: percent(efficiency, 1) + (c.built ? "" : " efficiency"), why } }),
-      count: s.missing ? "Needs its file" : standby ? "Standby" : copies ? `${countMet && !locked ? markFor(c, "limit") : ""}${numberFormat(copies)} ×` : "Not used",
+      count: s.missing
+        ? "Needs its file"
+        : standby
+          ? "Standby"
+          : copies
+            ? `${countMet && !locked ? markFor(c, "limit") : ""}${numberFormat(copies)} ×`
+            : fillsLoop(c)
+              ? "Only fills the loop"
+              : "Not used",
       speed:
         copies && !s.missing
           ? c.clock !== undefined && clockMet && !locked && markFor(c, "clock")
@@ -4250,6 +4258,16 @@ function connectButton(end: End, more: boolean) {
   );
   return b;
 }
+/** What fills a loop that then runs by itself: what comes back is all that the loop needs. The place that brings it back, and how much. */
+function fillsLoop(p: Place): { from: Place; item: Item; rate: number } | undefined {
+  if (isOnStandby(plan, p) || result.copies[p.id]?.copies) return;
+  const around = goesAround(plan, sources);
+  for (const l of plan.links) {
+    if (l.from !== p.id || around.has(l.id)) continue;
+    const back = plan.links.find((q) => q.to === l.to && q.item === l.item && around.has(q.id) && result.flows[q.id] > 0.01);
+    if (back) return { from: byId(back.from), item: l.item, rate: result.flows[back.id] };
+  }
+}
 /** The other end of a connection, and the button that takes it away. */
 const jointOf = (out: boolean, name: string, go: () => void, off: () => void) =>
   el(
@@ -5244,7 +5262,16 @@ function placeDetails(p: Place): Node[] {
     // What generators make is at Outputs.
     size = [...(m || single || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${numberFormat(power)} MW`] : [])].join(", "),
     standby = isOnStandby(plan, p),
-    text = copies ? size : standby ? "Standby" : made.length ? "Not used" : "Makes nothing",
+    loop = fillsLoop(p),
+    text = copies
+      ? size
+      : standby
+        ? "Standby"
+        : loop
+          ? `Only fills the loop. ${sourceOf(loop.from).name} then brings back all ${numberFormat(loop.rate)}${loop.item.unit} of ${loop.item.name}, and this waits.`
+          : made.length
+            ? "Not used"
+            : "Makes nothing",
     head: Node[] = [
       placeTitle(p),
       // The count and the clock speed are in the fields.
