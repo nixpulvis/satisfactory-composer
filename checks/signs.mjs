@@ -58,14 +58,14 @@ const same = (what, now, wanted) => check(JSON.stringify(now) === JSON.stringify
   both = (f) => [f.to("s"), f.to("c")],
   off = { limit: 1, standby: true };
 
-// Ends without an output grow together, each by the same number of machines. A clock speed that the copies of one keep to anyway changes nothing:
-// it is only the most that they do. Without a count, one machine is one copy at that clock speed.
+// Ends without an output share what comes as a splitter does: each belt gets the same. A clock speed is only the most that the copies of one do,
+// with a count and without one. What one end can't take goes to the other.
 for (const [what, a, gets, is] of [
   ["three smelters beside one", { limit: 3 }, [30, 30], "3 at 33.33%"],
   ["and with the clock speed that they have", { limit: 3, clock: 1 / 3 }, [30, 30], "3 at 33.33%"],
   ["and with one that they do not reach", { limit: 3, clock: 0.5 }, [30, 30], "3 at 33.33%"],
   ["and with one that holds them back", { limit: 3, clock: 0.25 }, [22.5, 37.5], "3 at 25%"],
-  ["without a count, a copy at 50% is half a machine", { clock: 0.5 }, [20, 40], "2 at 33.33%"],
+  ["without a count, a clock speed holds nothing back", { clock: 0.5 }, [30, 30], "2 at 50%"],
 ]) {
   const f = run({ m: [MINE, { limit: 1, clock: 0.5 }], a: [SMELTER, a], b: [SMELTER, {}], ca: [STORAGE, {}], cb: [STORAGE, {}] }, [
     `m a ${ORE}`,
@@ -73,7 +73,7 @@ for (const [what, a, gets, is] of [
     `a ca ${INGOT}`,
     `b cb ${INGOT}`,
   ]);
-  same(`ends grow together: ${what}`, [[f.to("a"), f.to("b")], f.at("a")], [gets, is]);
+  same(`ends share evenly: ${what}`, [[f.to("a"), f.to("b")], f.at("a")], [gets, is]);
 }
 // The output and the clock speed of a mine that can make 120.
 for (const [what, m, on, standby] of [

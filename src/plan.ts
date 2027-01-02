@@ -521,9 +521,10 @@ function solved(
     passes = (p: Place) =>
       outputOf(p) !== undefined && (isAsked(p, p.output!.item) || plan.links.some((l) => l.from === p.id && l.item === p.output!.item && !toSink(plan, sources, l))),
     /**
-     * The ends without a number grow together, each by the same number of machines. Without a count, one machine is one copy at the clock speed
-     * that the person set. With a count, the clock speed is only the most that the copies do, so that a clock speed that they keep to anyway
-     * changes nothing.
+     * For the solver, the ends without a number grow together, each by the same number of machines. Without a count, one machine is one copy at
+     * the clock speed that the person set. With a count, the clock speed is only the most that the copies do, so that a clock speed that they
+     * keep to anyway changes nothing. Where the ends share what the machines before them make, the belts then part it as a splitter does
+     * (shareWith), and this says only how large an end is that nothing holds back.
      */
     oneCopy = (p: Place) => (p.limit === undefined ? usualClock(p) : 1),
     aims = (p: Place): OutputRate | undefined => {
@@ -750,16 +751,21 @@ function solved(
     /** What gets less than it asks for, because something built before it makes too little for all that take from it: the stop, and that place. */
     shared = new Map<string, string>(),
     orShared = (why: string[], id: string) => (why.length || !shared.has(id) ? why : [`${of(shared.get(id)!).name} makes too little for all that take from it`]);
+  /** An end without a number, which makes as much as it gets. */
+  const isFree = (p: Place) => !p.lock && !off.has(p.id) && !of(p.id).missing && !!aims(p)?.most,
+    isBuilt = places.some((p) => p.lock && !off.has(p.id) && !of(p.id).missing);
   // What is locked is built, and parts can be short there. Then the belts share as in the game: each machine at an output gets the same, until it has
   // enough, and a container or a sink gets what is left. What is not locked is planned: it takes part as a machine that wants its planned size.
-  if (places.some((p) => p.lock && !off.has(p.id) && !of(p.id).missing)) {
+  // Ends without a number share in the same way what the others leave of what the machines before them can make: each belt gets the same, and
+  // what one can't take goes to the others. Thus what is behind one belt changes nothing on the others.
+  if (isBuilt || places.filter(isFree).length > 1) {
     const makers = stops.flatMap((q, i) => {
         const p = places[i];
         if (off.has(p.id) || of(p.id).missing || !q.piece.net.size) return [];
         const planned = slow.has(p.id) ? slow.get(p.id)!.rate / rateOf(of(p.id), slow.get(p.id)!.item) : Infinity;
         // With room after it, what is built does all that it can. An end with nothing after it is as large as the plan makes it. All others do
         // what those after them take.
-        const end = links.some((l) => l.from === p.id) ? Infinity : s.runs[p.id],
+        const end = isFree(p) || links.some((l) => l.from === p.id) ? Infinity : s.runs[p.id],
           most = wanted.find((w) => w.id === p.id)?.run ?? Math.min(mostRun(p), planned, end, p.lock ? mostOf(p) * usualClock(p) : Infinity);
         return [{ id: q.id, net: q.piece.net, open: q.open, least: q.least, most }];
       }),
@@ -771,16 +777,20 @@ function solved(
       over = new Map<string, string[]>(),
       /** What leaves the makers, by the output where it parts from them: the connections of the solver, and those of the person that begin there. */
       leaving = new Map<string, { from: string; item: Item; evenly: boolean; links: string[]; first: Joint[] }>(),
+      /** The connections of the person that a connection of the solver goes over. */
+      known = new Set<string>(),
       placeOf = (id: string) => real.places.find((p) => p.id === id);
     for (const l of links) {
       const steps = stepsOf(l as Joint),
         { item } = l;
+      for (const step of steps) known.add(step.id);
       let from = l.from,
         part: Joint[] = [];
       steps.forEach((step, i) => {
         part.push(step);
         const last = i === steps.length - 1,
-          passes = !last && isJunction(placeOf(step.to)?.source);
+          // Only what is built has the mergers and splitters of the person in it. In a plan, they are connections for each way, as for the solver.
+          passes = isBuilt && !last && isJunction(placeOf(step.to)?.source);
         // A container on the way is no end of a belt here: what comes out of it is what goes in.
         if (!passes && !last) return;
         const to = passes ? `${step.to} ${item}` : l.to,
@@ -806,40 +816,115 @@ function solved(
         part = [];
       });
     }
-    const settled = settle(
-        [...makers, ...passers.values()],
-        [...belts.values()],
+    const leavesFor = (free: Set<string>) =>
         [...leaving].map(([id, { from, item, evenly, links: ids, first }]) => ({
           id,
           from,
           item,
           evenly,
-          // What has room takes all that a built machine has left. All others take what the plan gives them.
+          // What has room takes all that a built machine has left, and all that an end without a number makes. All others take what the plan
+          // gives them.
           takes:
-            links.some((l) => ids.includes(l.id) && places.find((p) => p.id === l.from)?.lock) && first.some((q) => hasRoom(q))
+            links.some((l) => ids.includes(l.id) && places.some((p) => p.id === l.from && (p.lock || (free.has(p.id) && aims(p)!.item === l.item)))) &&
+            first.some((q) => hasRoom(q))
               ? Infinity
               : ids.reduce((sum, id) => sum + (s.flows[id] ?? 0), 0),
         })),
-      ),
+      ends = new Set(places.filter(isFree).map((p) => p.id)),
+      /** The makers where each end without a number is as large as the plan has it. */
+      planned = makers.map((q) => (ends.has(q.id) ? { ...q, most: Math.min(q.most, s.runs[q.id]) } : q)),
+      // With the ends as the plan has them, the belts must bring each of them to what it does in the plan. They do not where a loop feeds
+      // itself. Then the ends stay as the plan has them. Behind mergers and splitters of the person that are built, the plan is no measure,
+      // because it sees them as connections for each way. There, each of their belts must be known here, which a belt that goes back to the
+      // start is not.
+      fits = () => {
+        if (passers.size) return real.links.every((l) => known.has(l.id) || ![l.from, l.to].some((id) => isJunction(placeOf(id)?.source)));
+        const { runs, steady } = settle([...planned, ...passers.values()], [...belts.values()], leavesFor(ends));
+        return steady && planned.every((q) => !ends.has(q.id) || !(runs[q.id] < s.runs[q.id] * (1 - 1e-6) - 1e-6));
+      },
       /** A little more than the number, so that a rounding error holds nothing back. */
       about = (rate: number) => rate * (1 + 1e-9) + 1e-9,
-      most = new Map(makers.flatMap((q) => (settled.runs[q.id] < Infinity ? [[q.id, Math.min(q.most, about(settled.runs[q.id]))] as const] : []))),
-      rest = settled.left.flatMap(({ id, rate }) => (rate < Infinity ? [{ id: `left ${id}`, rate: about(rate), links: leaving.get(id!)!.links }] : [])),
-      // The solver sees each way past mergers and splitters as a connection of its own. It may not carry more over a belt there than the belt does.
-      carried = [...belts.values()].flatMap((b) =>
-        (passers.has(b.from) || passers.has(b.to)) && settled.flows[b.id] < Infinity
-          ? [{ id: `belt ${b.id}`, rate: about(settled.flows[b.id]), links: links.filter((l) => over.get(l.id)?.includes(b.id)).map((l) => l.id) }]
-          : [],
-      ),
-      isShort = (l: { id: string }) => !!over.get(l.id)?.some((id) => settled.short.includes(id)) || rest.some((c) => c.links.includes(l.id));
-    again(new Map(), asBefore, most, [...rest, ...carried], new Map(makers.flatMap((q) => (places.find((p) => p.id === q.id)!.lock ? [[q.id, settled.runs[q.id]] as const] : []))));
+      /**
+       * Let the belts settle, and solve again with what they give. The ends in free share what the others leave. It says if each of them came to
+       * its part, and which connections are short.
+       */
+      shareWith = (free: Set<string>): { fine: boolean; isShort: (l: { id: string }) => boolean } => {
+        const leaves = leavesFor(free),
+          /** The ends that do not share are as large as the plan has them. */
+          sized = makers.map((q) => (ends.has(q.id) && !free.has(q.id) ? { ...q, most: Math.min(q.most, s.runs[q.id]) } : q)),
+          // What has a number of its own comes first: a set output, a rate, a lock. Thus the belts settle without the ends that take what is
+          // left, and then again with them, where each belt and each container first gets what it had.
+          numbered = free.size
+            ? settle(
+                [...sized.map((q) => (free.has(q.id) ? { ...q, most: 0 } : q)), ...passers.values()],
+                [...belts.values()],
+                leaves.map((r) => (r.takes < Infinity ? r : { ...r, takes: 0 })),
+              )
+            : undefined,
+          settled = settle(
+            [...sized, ...passers.values()],
+            [...belts.values()].map((b) => ({ ...b, first: numbered?.flows[b.id] })),
+            leaves.map((r) => ({ ...r, first: r.takes < Infinity ? numbered?.left.find((q) => q.id === r.id)?.kept : 0 })),
+          ),
+          loose = [...free].filter((id) => !(settled.runs[id] < Infinity));
+        // An end that nothing holds back stays as the plan has it. Then it takes only that much from what it shares with the others.
+        if (loose.length) return shareWith(new Set([...free].filter((id) => !loose.includes(id))));
+        const // An end grows to its part and no more, also not by the little that is left where the belts came to rest, so that it counts no copy
+          // more for that. Without a lock, all others are planned, and stay as the plan has them.
+          most = new Map(
+            makers.flatMap((q) =>
+              settled.runs[q.id] < Infinity && (isBuilt || free.has(q.id))
+                ? [[q.id, Math.min(q.most, free.has(q.id) ? Math.round(settled.runs[q.id] * 1e7) / 1e7 : about(settled.runs[q.id]))] as const]
+                : [],
+            ),
+          ),
+          rest = settled.left.flatMap(({ id, rate }) => (isBuilt && rate < Infinity ? [{ id: `left ${id}`, rate: about(rate), links: leaving.get(id!)!.links }] : [])),
+          // The solver sees each way past mergers and splitters as a connection of its own. It may not carry more over a belt there than the belt does.
+          carried = [...belts.values()].flatMap((b) =>
+            isBuilt && (passers.has(b.from) || passers.has(b.to)) && settled.flows[b.id] < Infinity
+              ? [{ id: `belt ${b.id}`, rate: about(settled.flows[b.id]), links: links.filter((l) => over.get(l.id)?.includes(b.id)).map((l) => l.id) }]
+              : [],
+          ),
+          // An end without a number grows to its part. One that nothing holds back stays as the plan has it.
+          grown = new Map(places.flatMap((p) => (free.has(p.id) && most.has(p.id) ? [[p.id, aims(p)!.item] as const] : []))),
+          steady = settled.steady && (numbered?.steady ?? true);
+        if (isBuilt || (grown.size && steady))
+          again(
+            grown,
+            asBefore,
+            most,
+            [...rest, ...carried],
+            new Map(makers.flatMap((q) => (places.find((p) => p.id === q.id)!.lock ? [[q.id, settled.runs[q.id]] as const] : []))),
+          );
+        return {
+          fine: steady && [...grown.keys()].every((id) => s.runs[id] > most.get(id)! * (1 - 1e-6) - 1e-6),
+          isShort: (l: { id: string }) => !!over.get(l.id)?.some((id) => settled.short.includes(id)) || rest.some((c) => c.links.includes(l.id)),
+        };
+      },
+      before = { runs: s.runs, flows: s.flows, needs: s.needs, spare: s.spare };
+    /**
+     * If the ends without a number share something: not each of them can do a little more than in the plan, because what the machines before
+     * them make is used up. Where nothing holds them back, each is as large as the plan has it, such as one copy.
+     */
+    const isShared = () => {
+      const more = (id: string) => s.runs[id] * 1.01,
+        { runs } = settle([...makers.map((q) => (ends.has(q.id) ? { ...q, most: Math.min(q.most, more(q.id)) } : q)), ...passers.values()], [...belts.values()], leavesFor(ends));
+      return makers.some((q) => ends.has(q.id) && runs[q.id] < Math.min(q.most, more(q.id)) * (1 - 1e-6) - 1e-6);
+    };
+    let shares = ends.size > 1 && fits() && isShared() ? shareWith(ends) : undefined;
+    // Where the solver can't bring an end to its part, the belts see something that the plan does not have. Then the ends stay as the plan has them.
+    if (shares && !shares.fine) {
+      Object.assign(s, before);
+      shares = undefined;
+    }
+    if (!shares && isBuilt) shares = shareWith(new Set());
     // What the person asks for can get less now, and the page says so.
-    for (const q of all) {
+    for (const q of shares ? all : []) {
       if (!q.output || q.output.most || s.reached[q.id] === undefined || !(q.output.rate > 0)) continue;
       const part = Math.max(0, left(q, q.output.item) / q.output.rate);
       if (part > s.reached[q.id] - 1e-6) continue;
       s.reached[q.id] = part;
-      const from = links.find((l) => l.to === q.id && isShort(l))?.from;
+      const from = links.find((l) => l.to === q.id && shares!.isShort(l))?.from;
       if (from) shared.set(q.id, from);
     }
   }

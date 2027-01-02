@@ -161,9 +161,9 @@ runs("a container before one on standby", plan({ m: [MINE], s: [STORAGE], a: [SM
   runs("a product for one on standby", p, { r: 1, f: 0 }, /of Heavy Oil Residue left over/);
 }
 {
-  // Standby acts as if the machine is not there. Two smelters make 40/min, 30/min for the plates and 10/min for the rods that the screws need.
-  // With the screws on standby, the rods are an end as the plates are, and all is as in the plan without the screws. What is locked stays as
-  // it is built: with a lock on all of them, the rods still take 10/min and the plates 30/min.
+  // Standby acts as if the machine is not there. Two smelters make 40/min. One Screw constructor needs only 10/min of rods, thus the plates
+  // get 30/min. With the screws on standby, the rods are an end as the plates are, and all is as in the plan without the screws: 20/min each.
+  // What is locked stays as it is built: with a lock on all of them, the rods still take 10/min and the plates 30/min.
   const RODS = "machine:Recipe_IronRod",
     SCREWS = "machine:Recipe_Screw";
   for (const key of [RODS, SCREWS]) sources.set(key, machineSource(key));

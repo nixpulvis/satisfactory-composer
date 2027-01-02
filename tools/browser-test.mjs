@@ -623,7 +623,7 @@ await Promise.all([
     await pull(smelter.locator(".end.out i"), graph.x + graph.width / 2, graph.y + graph.height - 70);
     await page.keyboard.type("iron rod constructor x4");
     await page.keyboard.press("Enter");
-    // Neither end has a rate, so both grow with a limit on the first blueprint, until they use all ingots.
+    // Neither end has a rate, so both grow with a limit on the first blueprint, until they use all ingots. Each belt gets the same, 180/min.
     await smelter.locator(".name").click({ button: "right" });
     await page.fill("#limit", "3");
     await page.press("#limit", "Tab");
@@ -631,7 +631,7 @@ await Promise.all([
     const made = await total();
     check(
       `graph: the ends use all that a limit permits: ${made}`,
-      /at 100%/.test(await smelter.innerText()) && /Iron Rod\s+120\/min/.test(made) && /Iron Plate\s+160\/min/.test(made),
+      /at 100%/.test(await smelter.innerText()) && /Iron Rod\s+180\/min/.test(made) && /Iron Plate\s+120\/min/.test(made),
     );
     check("graph: a card has nothing to type in", !(await page.locator(".card input").count()));
     // Connect and disconnect two cards that are there.

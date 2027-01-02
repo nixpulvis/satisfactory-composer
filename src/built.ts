@@ -27,6 +27,8 @@ export interface Belt {
   overflow?: boolean;
   /** Its input at a Priority Merger. The one with the higher number gives all that it can first. */
   priority?: number;
+  /** What it gets before the belts beside it share the rest, because something with a number of its own needs it. */
+  first?: number;
 }
 /** What leaves the makers at one output, such as to a container or a sink. It gets only what the makers there do not take. */
 export interface Rest {
@@ -38,16 +40,20 @@ export interface Rest {
   takes: number;
   /** It is at a usual output of a splitter: it gets as much as each belt there, until it has enough. */
   evenly?: boolean;
+  /** What it gets before the others there share the rest. */
+  first?: number;
 }
 export interface Settled {
   /** How much each maker does. Infinity if nothing holds it back. */
   runs: Record<string, number>;
   /** What each belt carries in a minute. */
   flows: Record<string, number>;
-  /** What is left at each output with a rest, after the makers took their part. */
-  left: (Pick<Rest, "id" | "from" | "item"> & { rate: number })[];
+  /** What is left at each output with a rest, after the makers took their part, and how much of it the rest takes. */
+  left: (Pick<Rest, "id" | "from" | "item"> & { rate: number; kept: number })[];
   /** The belts that carry less than what is asked of them, because their item is short. */
   short: string[];
+  /** If the numbers came to rest. In a loop that feeds itself they can go on without an end. */
+  steady: boolean;
 }
 
 const PASSES = 400,
@@ -103,7 +109,7 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
       }),
     })),
     /** What each belt is asked to carry, and what each maker can do with its inputs. */
-    wants = new Map(known.map((l) => [l.id, Infinity])),
+    wants = new Map(known.map((l) => [l.id, 0])),
     can = new Map(makers.map((q) => [q.id, q.most])),
     flows = new Map<string, number>(),
     offers = new Map<string, number>(),
@@ -117,28 +123,43 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
     /** Halfway to the new number, so that numbers that depend on each other come to rest. */
     step = (old: number, next: number) => (old === Infinity || next === Infinity ? next : (old + next) / 2),
     far = (old: number, next: number) => (old === next ? 0 : old === Infinity || next === Infinity ? Infinity : Math.abs(old - next) / Math.max(1, old, next)),
+    /** Those with a part that comes first get that, and all share the rest. If that is too much, they share what there is. */
+    parted = (rate: number, asked: number[], turns: number[], first: number[]) => {
+      const base = first.map((f, i) => Math.min(f, asked[i]));
+      if (!(sum(base) > 0)) return share(rate, asked, turns);
+      if (sum(base) >= rate) return share(rate, base, turns);
+      const more = share(
+        rate - sum(base),
+        asked.map((w, i) => w - base[i]),
+        turns,
+      );
+      return base.map((b, i) => b + more[i]);
+    },
     sendOut = () => {
       for (const q of parts)
         for (const o of q.outputs) {
           const rate = o.rate * can.get(q.id)!,
             asked = [...o.belts.map(want), ...o.rest.map((r) => r.takes)],
-            got = share(rate, asked, o.turns);
+            first = [...o.belts, ...o.rest].map((l) => l.first ?? 0),
+            got = parted(rate, asked, o.turns, first);
           o.belts.forEach((l, i) => flows.set(l.id, got[i]));
           kept.set(key(q.id, o.item), got.slice(o.belts.length));
           // What a belt could get if its end took all that comes: this says how much the item holds that end back.
           o.belts.forEach((l, i) =>
             offers.set(
               l.id,
-              share(
+              parted(
                 rate,
                 asked.map((w, k) => (k === i ? Infinity : w)),
                 o.turns,
+                first,
               )[i],
             ),
           );
         }
     };
-  for (let pass = 0; pass < PASSES; pass++) {
+  let steady = false;
+  for (let pass = 0; pass < PASSES && !steady; pass++) {
     sendOut();
     let moved = 0;
     const next: [Map<string, number>, string, number][] = [];
@@ -161,7 +182,7 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
       moved = Math.max(moved, far(old, now));
       numbers.set(id, now);
     }
-    if (moved < SAME) break;
+    steady = moved < SAME;
   }
   sendOut();
   return {
@@ -173,9 +194,10 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[]): Settled {
           // What is not at a splitter gets all that the others leave.
           others = sum(o.belts.map((l) => flows.get(l.id)!)) + sum(got.filter((_, i) => o.rest[i].evenly)),
           most = o.rate * can.get(q.id)!;
-        return o.rest.map((r, i) => ({ id: r.id, from: q.id, item: o.item, rate: most === Infinity ? Infinity : r.evenly ? got[i] : Math.max(0, most - others) }));
+        return o.rest.map((r, i) => ({ id: r.id, from: q.id, item: o.item, rate: most === Infinity ? Infinity : r.evenly ? got[i] : Math.max(0, most - others), kept: got[i] }));
       }),
     ),
     short: known.filter((l) => flows.get(l.id)! < want(l) * (1 - 1e-6) - 1e-6).map((l) => l.id),
+    steady,
   };
 }
