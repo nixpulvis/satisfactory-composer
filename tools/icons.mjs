@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { Recipe, kindOf } from "satisfactory-engine/factory";
+import { Item, Recipe, kindOf } from "satisfactory-engine/factory";
 import { COLUMNS, SIZE } from "../src/icons.ts";
 import { MACHINES } from "../src/machines.ts";
 import { launch } from "./browser.mjs";
@@ -29,8 +29,29 @@ const WIKI = "https://satisfactory.wiki.gg/api.php?format=json&formatversion=2&a
     "ConveyorAttachmentSplitter",
     "ConveyorAttachmentSplitterSmart",
     "SpaceElevator",
+    // What else the lists of the details often have.
+    "MinerMk2",
+    "MinerMk3",
+    "OilPump",
+    "WaterPump",
+    "FrackingSmasher",
+    "FrackingExtractor",
+    "ConveyorAttachmentSplitterProgrammable",
+    ...[1, 2, 3, 4, 5, 6].map((mark) => `ConveyorLiftMk${mark}`),
+    "PipelineJunction_Cross",
+    "PipeHyper",
+    "PowerPoleMk1",
+    "PowerLine",
+    "FoundationPassthrough_Lift",
+    "FoundationPassthrough_Pipe",
+    "Foundation_8x1_01",
   ],
-  all = [...items.map(({ key, name }) => ({ key, name })), ...buildings.map((key) => ({ key, name: kindOf(key).name }))],
+  /** No recipe has it, but the list of boosters does. */
+  SOMERSLOOP = Item.of("Desc_WAT1"),
+  all = [
+    ...[...items, SOMERSLOOP].map(({ key, name }) => ({ key, name })),
+    ...buildings.map((key) => ({ key, name: key === "Foundation_8x1_01" ? "Foundation 1m (FICSIT)" : kindOf(key).name })),
+  ],
   folder = process.argv[2],
   fileOf = ({ name }) => path.join(folder, name + ".png"),
   get = async (url) => {

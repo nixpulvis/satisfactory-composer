@@ -1,5 +1,5 @@
 // The icons of the items and the buildings, as the game shows them. They are all in one picture, which tools/icons.mjs makes.
-import { el } from "./dom.ts";
+import { el, type Child } from "./dom.ts";
 import order from "./icons.json" with { type: "json" };
 
 /** The pixels of one icon in the picture, and how many are in a row there. */
@@ -18,4 +18,10 @@ export function iconOf(key?: string): HTMLElement | undefined {
   icon.style.backgroundPosition = `${(spot[0] / (COLUMNS - 1)) * 100}% ${(spot[1] / (rows - 1)) * 100}%`;
   icon.style.backgroundSize = `${COLUMNS * 100}% ${rows * 100}%`;
   return icon;
+}
+
+/** A text with its icon in front of it, or without one if there is none. */
+export function pictured(key: string | undefined, ...text: Child[]): HTMLElement {
+  const icon = iconOf(key);
+  return el("span", { className: icon ? "named" : "" }, ...(icon ? [icon] : []), ...text);
 }

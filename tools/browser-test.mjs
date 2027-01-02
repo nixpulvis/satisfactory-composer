@@ -4028,6 +4028,19 @@ await Promise.all([
       .locator(".choices button", { hasText: "Refinery: Alumina Solution" })
       .evaluateAll((l) => l.map((e) => e.querySelector(".item-icon")?.style.backgroundPosition));
     check(`icons: a card to connect to has the same one as the machine in the list: ${spots}`, spots.length === 2 && !!spots[0] && spots[0] === spots[1]);
+    await page.keyboard.press("Escape");
+    await page.locator(".card .name", { hasText: "Refinery: Alumina Solution" }).click({ button: "right" });
+    const shown = async (rows) =>
+      page.locator("#details").evaluate((d, rows) => [...d.querySelectorAll(rows)].map((e) => `${e.textContent}${e.querySelector(".item-icon") ? "" : " without"}`).join(), rows);
+    await half(page, "Plan");
+    const names = await shown("h2, .fields label.all > span:first-child");
+    check(
+      `icons: the title and each item of the details have one: ${names}`,
+      names.startsWith("Refinery: Alumina Solution,Recipe without,Bauxite,Water,Alumina Solution,Silica,") && !/(Solution|Bauxite|Water|Silica) without/.test(names),
+    );
+    await half(page, "Build");
+    const built = await shown("#all-buildings .pair > :first-child, #cost .pair > :first-child");
+    check(`icons: so do the buildings and the cost: ${built}`, built.startsWith("Refinery,") && !/(Refinery|Motor|Cable) without/.test(built));
   }),
   visit("beside", "", {}, async (page) => {
     await page.click("#add");

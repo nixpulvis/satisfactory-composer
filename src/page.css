@@ -1531,6 +1531,46 @@ p > .set {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* A name with its icon in the details */
+.named {
+  display: inline-flex;
+  vertical-align: top;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.named .item-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+}
+.pair:has(.named),
+.goes:has(.named) {
+  align-items: center;
+}
+.fields label .named {
+  margin-bottom: 4px;
+}
+/* Beside an item with its container below it. The list of machines has less room. */
+.named:has(> .stored) .item-icon {
+  width: 30px;
+  height: 30px;
+}
+h2 .named .item-icon {
+  width: 28px;
+  height: 28px;
+}
+/* All names of a list of buildings start at the same place, also those without an icon. */
+.lines:has(.named) .pair > span:first-child:not(.named, :has(.named)) {
+  padding-inline-start: 29px;
+}
+.lines:has(.named) .swatch {
+  width: 14px;
+  height: 14px;
+  margin-inline: -25px 11px;
+  vertical-align: -2px;
+}
 /* The items that go in and out: one line for each, if its connection fits beside it. */
 .details .items li {
   padding: 3px 0;
