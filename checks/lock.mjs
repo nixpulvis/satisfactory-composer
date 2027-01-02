@@ -240,7 +240,11 @@ for (const [sign, is, red] of [
   same("two smelters for 30 plates", f.is("a"), "2 at 75%, 100%");
   for (const l of [`a y ${INGOT}`, `a c ${INGOT}`]) connect(f.plan, sources, f.at("a"), f.at(l.split(" ")[1]), INGOT);
   f.now();
-  same("rule 4: one constructor for rods, and nothing for the container", [f.is("a"), f.is("y"), f.to("c")], ["2 at 100%, 100%", "1 at 100%, 100%", 0]);
+  same(
+    "rule 4: one constructor for rods, and the plates and the container share the rest",
+    [f.is("a"), f.is("y"), f.to("x"), f.to("c")],
+    ["2 at 100%, 100%", "1 at 100%, 100%", 22.5, 22.5],
+  );
 }
 // Rules 4 and 5 for many plans: without a container or a sink, a lock on one place, or on all of them, changes no count, no clock speed and no rate.
 // With one, the locked machines fill it: nothing does less, no count changes, and no problem comes.
@@ -352,18 +356,18 @@ same(
   [[45, 15], []],
 );
 same(
-  "rule 9: a container gets what the machines leave",
+  "rule 9: a container takes all that the machines leave",
   gets({ a: [SMELTER, BUILT], x: [PLATES, { limit: 1, clock: 1 }], c: [STORAGE, {}], ...STORES }, [`a x ${INGOT}`, `a c ${INGOT}`, `x cx ${PLATE}`], ["x", "c"]),
   [[30, 30], []],
 );
 same(
-  "rule 9: and nothing if they leave nothing, also with a rate of at least, and the page says so",
+  "rule 9: and as much as a machine that wants more, also with a rate of at least",
   gets(
     { a: [SMELTER, BUILT], x: [PLATES, BUILT], c: [STORAGE, { asks: new ItemMap([[INGOT, 5]]), signs: { [`asks ${INGOT}`]: ">" } }], ...STORES },
     [`a x ${INGOT}`, `a c ${INGOT}`, `x cx ${PLATE}`],
     ["x", "c"],
   ),
-  [[60, 0], ["Storage Container gets only 0 of 5/min of Iron Ingot, because Smelter: Iron Ingot makes too little for all that take from it."]],
+  [[30, 30], []],
 );
 // What is not locked is planned, and takes part as a machine that wants its planned size: 15/min for 10/min of plates, and 21/min for 14/min.
 for (const [plates, x, problems] of [

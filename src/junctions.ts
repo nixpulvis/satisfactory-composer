@@ -3,8 +3,8 @@
 import { Belt as ConveyorBelt, Factory, Merger, PriorityMerger, SmartSplitter, Splitter, Item, numberFormat } from "satisfactory-engine/factory";
 import { floorOf } from "./blocks.ts";
 import { pieceOf } from "./piece.ts";
-import { isOverflow, toSink, type Belt, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
-import { DEPOT, MERGER, PRIORITY, SMART, SPLITTER, isJunction, isMerger, picksSides, storedAt, uploadOf } from "./sinks.ts";
+import { toSink, type Belt, type Joint, type Place, type Plan, type Result, type Source, type Sources } from "./plan.ts";
+import { DEPOT, MERGER, PRIORITY, SMART, SPLITTER, isJunction, isMerger, isStorage, picksSides, storedAt, uploadOf } from "./sinks.ts";
 import { LEVELS, levelAt } from "./priority.ts";
 import { settle } from "./settle.ts";
 import { sideOf } from "./smart.ts";
@@ -91,8 +91,8 @@ export interface Flat {
   plan: Plan;
   /** The flows of that plan, after fill. */
   flows: Record<string, number>;
-  /** What the connections of the person carry, from what those of that plan do. */
-  spread(flows: Record<string, number>): Record<string, number>;
+  /** What the connections of the person carry, from what those of that plan do. With `isFull`, no storage takes more than these flows say. */
+  spread(flows: Record<string, number>, options?: { isFull?: boolean }): Record<string, number>;
   /** Put the flows back on the connections of the person. */
   fill(s: Pick<Result, "flows" | "runs">): void;
   /** The mergers and splitters where something does not get its part, because a sink there takes too much. */
@@ -123,8 +123,7 @@ export function pastJunctions(plan: Plan, sources: Sources): Flat {
         return { ...by[0], id: ["past", ...by.map((q) => q.id)].join(" "), to, toPort, by };
       });
   /** A sink where nothing goes on takes all that comes. */
-  const takesAll = (l: Joint) =>
-      toSink(plan, sources, l) && !isOverflow(plan, sources, l) && !plan.links.some((q) => q.from === l.to) && !(plan.outposts ?? []).some((o) => o.rates),
+  const takesAll = (l: Joint) => toSink(plan, sources, l) && !plan.links.some((q) => q.from === l.to) && !(plan.outposts ?? []).some((o) => o.rates),
     /** Overflow is only for what the other outputs do not take. */
     gives = (l: Joint) => {
       const p = joints.get(l.from)!,
@@ -133,7 +132,7 @@ export function pastJunctions(plan: Plan, sources: Sources): Flat {
     },
     /** A Priority Merger first takes from the input with the highest priority. */
     takes = (l: Joint) => LEVELS.length - levelAt(joints.get(l.to)!, l.toPort),
-    settleItem = (item: Item, all: Record<string, number>) => {
+    settleItem = (item: Item, all: Record<string, number>, isFull: boolean) => {
       const own = plan.links.filter((l) => l.item === item),
         on = (id: string) => passes(id, item),
         nodes = [...joints.keys()].filter(on),
@@ -142,21 +141,21 @@ export function pastJunctions(plan: Plan, sources: Sources): Flat {
           ends: own.filter((l) => on(l.from) && !on(l.to)),
           inside: own.filter((l) => on(l.from) && on(l.to)),
         },
-        free = parts.ends.filter(takesAll),
+        free = parts.ends.filter((l) => takesAll(l) && !(isFull && isStorage(plan.places.find((p) => p.id === l.to)!.source))),
         /** A depot takes no more than it uploads. */
         most = Object.fromEntries(free.map((l) => [l.id, plan.places.find((p) => p.id === l.to)!.source === DEPOT ? uploadOf(plan) : Infinity])),
         found = settle(nodes, parts, all, takes, gives, most);
       if (found) return void Object.assign(all, Object.fromEntries([...parts.inside, ...parts.ends].map((l) => [l.id, found[l.id]])));
-      if (free.length) for (const n of nodes) flat.short.add(`${n} ${item}`);
+      if (free.length && !isFull) for (const n of nodes) flat.short.add(`${n} ${item}`);
       const even = free.length && settle(nodes, parts, all, takes, gives);
       if (even) Object.assign(all, Object.fromEntries(parts.inside.map((l) => [l.id, even[l.id]])));
     };
   flat.plan = { ...plan, links };
-  flat.spread = (flows) => {
+  flat.spread = (flows, { isFull = false } = {}) => {
     const all = Object.fromEntries(plan.links.map((l) => [l.id, 0]));
     for (const l of links) for (const q of "by" in l ? l.by : [l]) all[q.id] += flows[l.id] ?? 0;
-    flat.short.clear();
-    for (const item of new Set(plan.links.filter((l) => joints.has(l.from) && (joints.has(l.to) || toSink(plan, sources, l))).map((l) => l.item))) settleItem(item, all);
+    if (!isFull) flat.short.clear();
+    for (const item of new Set(plan.links.filter((l) => joints.has(l.from) && (joints.has(l.to) || toSink(plan, sources, l))).map((l) => l.item))) settleItem(item, all, isFull);
     return all;
   };
   flat.fill = (s) => {
@@ -173,39 +172,49 @@ export const takesAll = (plan: Plan, sources: Sources, l: Joint, seen: string[] 
   (!seen.includes(l.to) &&
     isJunction(plan.places.find((p) => p.id === l.to)?.source) &&
     plan.links.some((q) => q.from === l.to && q.item === l.item && takesAll(plan, sources, q, [...seen, l.to])));
-/** What a splitter can't do, because it sends all its items to each output, and the same to each until one has enough. */
+/** What takes so much that others get too little, and the items that it takes. */
+export interface Greedy {
+  to: string;
+  items: Item[];
+}
+/** What a belt that parts can't do, because it sends all its items to each output, and the same to each until one has enough. */
 export function splitterProblems(
   plan: Plan,
   sources: Sources,
   flows: Record<string, number>,
   short: Flat["short"],
   nameOf: (id: string) => string,
-): { place: string; text: string }[] {
-  return plan.places
-    .filter((p) => p.source === SPLITTER)
-    .flatMap((p) => {
-      const belts = beltsAt(plan, p).map((links) => ({ links, to: links[0].to, flow: links.reduce((sum, l) => sum + (flows[l.id] ?? 0), 0) })),
-        items = storedAt(plan, p).filter((i) => plan.links.some((l) => (l.from === p.id || l.to === p.id) && l.item === i && flows[l.id] > 0.01));
-      if (belts.length < 2) return [];
-      for (const { links, to } of belts) {
-        const other = items.find((i) => !links.some((l) => l.item === i));
-        if (other)
-          return [
-            {
-              place: p.id,
-              text: `${other.name} can block ${nameOf(to)}. Use a Smart Splitter.`,
-            },
-          ];
-      }
-      const greedy = belts.filter((b) => b.links.some((l) => takesAll(plan, sources, l))).sort((a, b) => a.flow - b.flow)[0],
-        most = [...belts].sort((a, b) => b.flow - a.flow)[0];
-      if (!greedy || most.flow <= greedy.flow + 0.01 || !items.some((i) => short.has(`${p.id} ${i}`))) return [];
-      const rate = (v: number) => `${numberFormat(v)}${items[0].unit}`;
+): { place: string; text: string; greedy?: Greedy }[] {
+  const rates = (links: Joint[]) => links.reduce((sum, l) => sum + (flows[l.id] ?? 0), 0),
+    /** What takes too much from a place, if something else there gets too little. */
+    tooMuch = (place: string, belts: Joint[][], items: Item[]) => {
+      const all = belts.map((links) => ({ links, to: links[0].to, flow: rates(links) })),
+        greedy = all.filter((b) => b.links.some((l) => takesAll(plan, sources, l))).sort((a, b) => a.flow - b.flow)[0],
+        most = [...all].sort((a, b) => b.flow - a.flow)[0];
+      if (!greedy || most.flow <= greedy.flow + 0.01 || !items.some((i) => short.has(`${place} ${i}`))) return [];
       return [
         {
-          place: p.id,
-          text: `${nameOf(greedy.to)} takes too much, so ${nameOf(most.to)} does not get its ${rate(most.flow)}. Use a Smart Splitter with Overflow to ${nameOf(greedy.to)}.`,
+          place,
+          text: `${nameOf(greedy.to)} takes too much, so ${nameOf(most.to)} does not get its ${numberFormat(most.flow)}${items[0].unit}.`,
+          greedy: { to: greedy.to, items },
         },
       ];
-    });
+    };
+  return plan.places.flatMap((p) => {
+    // At an output of anything else, a Conveyor Splitter stands where the belt parts.
+    if (!isJunction(p.source))
+      return [...new Set(plan.links.filter((l) => l.from === p.id).map((l) => l.item))].flatMap((item) => {
+        const own = plan.links.filter((l) => l.from === p.id && l.item === item);
+        return own.length > 1 ? tooMuch(p.id, own.map((l) => [l]), [item]) : []; // prettier-ignore
+      });
+    if (p.source !== SPLITTER) return [];
+    const belts = beltsAt(plan, p),
+      items = storedAt(plan, p).filter((i) => plan.links.some((l) => (l.from === p.id || l.to === p.id) && l.item === i && flows[l.id] > 0.01));
+    if (belts.length < 2) return [];
+    for (const links of belts) {
+      const other = items.find((i) => !links.some((l) => l.item === i));
+      if (other) return [{ place: p.id, text: `${other.name} can block ${nameOf(links[0].to)}. Use a Smart Splitter.` }];
+    }
+    return tooMuch(p.id, belts, items);
+  });
 }

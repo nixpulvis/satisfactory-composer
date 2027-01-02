@@ -152,7 +152,7 @@ import {
 import { SIGNS, dropSigns, isSign, symbolOf, ownSign, setSign, signOf, type Key, type Sign } from "./signs";
 import { beltsAt, junctionSource } from "./junctions";
 import { INPUTS, LEVELS, inputOf, portOfInput, putFirst, setPriority, withPriorities } from "./priority";
-import { OUTPUTS, firstRule, itemsThrough, outputFor, portOf, ruleName, setRule, sideOf, sendAll, sortSmart, whyClosed, disconnect, withRules } from "./smart";
+import { OUTPUTS, firstRule, itemsThrough, outputFor, portOf, ruleName, setRule, sideOf, sendAll, sendOverflow, sortSmart, whyClosed, disconnect, withRules } from "./smart";
 import { putOnTop, stacked } from "./stacked";
 import { rulesText, sortersOf, type Sorter } from "./mixed";
 import { stackFor } from "./arrange";
@@ -160,7 +160,7 @@ import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { orderRows } from "./rows";
 import { beltMark, maxBelt, mostOn } from "./belts";
 import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf } from "./stack";
-import { ABOVE, DECK, stretches, type Join, type Overflow, type ResourceLine, type Split, type Way } from "./ways";
+import { ABOVE, DECK, stretches, type Join, type ResourceLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import type { Strand } from "./strands";
 import { createTabs } from "./tabs";
@@ -199,6 +199,7 @@ import {
   onlyFor,
   leaveIdle,
   topSpeed,
+  putBetween,
   putCard,
   rateAt,
   remove,
@@ -209,7 +210,6 @@ import {
   takes,
   putCards,
   toFree,
-  turnOf,
   useBeside,
   work,
   inSpots,
@@ -221,7 +221,6 @@ import {
   type Result,
   type Source,
   setPhase,
-  giveTime,
   usualSign,
 } from "./plan";
 
@@ -613,7 +612,6 @@ let plan: Plan = { places: [], links: [] },
   ways = new Map<string, Way>(),
   resourceLines: ResourceLine[] = [],
   joins: Join[] = [],
-  overflows: Overflow[] = [],
   /** The Smart Splitters on belts with several items, and in front of what takes only the rest. */
   sorters: Sorter[] = [],
   splits: Split[] = [],
@@ -700,7 +698,18 @@ function change(f: () => void, undo = true) {
     if (!(o ?? plan).drawn || !cards.some((c) => c.node)) layout(plan, sources, result, o?.id);
     else {
       if (plan === old && heights) makeRoomForCards(plan, sources, result, o?.id, heights);
-      for (const c of cards) if (!c.node) newCard(c);
+      const later = cards.filter((c) => !c.node);
+      // One that joins a card that has its place comes first, and then the others can join that.
+      while (later.length)
+        newCard(
+          later.splice(
+            Math.max(
+              0,
+              later.findIndex((c) => joinOf(c)),
+            ),
+            1,
+          )[0],
+        );
     }
     // From now on, the cards stay where they are.
     if (cards.length) (o ?? plan).drawn = true;
@@ -754,8 +763,8 @@ function use(answer: Answer) {
       );
     putOnTop(plan);
   });
-  ({ strands, ways, resourceLines, joins, overflows, splits } = answer);
-  sorters = sortersOf(answer, (l) => turnOf(plan, sources, l));
+  ({ strands, ways, resourceLines, joins, splits } = answer);
+  sorters = sortersOf(answer);
   if (isPlaced(plan)) return;
   // From now on, all stay where they are, and the belts for that are known.
   keepPlaces(plan);
@@ -815,7 +824,7 @@ function fillText(p: Place): { rate: string; set?: string } | undefined {
     now = some.reduce((sum, [item, rate]) => sum + Math.min(rate, Math.max(0, sunk(id, item) - sentFrom(id, item))), 0);
   return now > set * 0.9995 ? { rate: `${numberFormat(set)}/min` } : { rate: numberFormat(now), set: `${numberFormat(set)}/min` };
 }
-/** Send what is left of an item to a sink near its blueprint: one that has room, or a new one. */
+/** Send what the others leave of an item to a sink near its blueprint: one that has room, or a new one. */
 function sinkRest(p: Place, item: Item | Item[], rate = item instanceof Item ? (result.spare[p.id]?.get(item) ?? 0) : 0) {
   let bad: string | undefined;
   change(() => {
@@ -825,17 +834,32 @@ function sinkRest(p: Place, item: Item | Item[], rate = item instanceof Item ? (
       to = { id: newId(plan.places), source: sink().key, at: [p.at[0], 0, p.at[2]], turns: 0, ...(p.in && { in: p.in }) };
       plan.places.push(to);
     }
-    for (const i of [item].flat()) bad ??= connect(plan, sources, p, to, i);
+    bad = sendOverflow(plan, sources, p, to, [item].flat());
     giveWork(plan, sources);
     settle(old, p, 1);
   });
   fail(bad);
 }
+/** Put in a Smart Splitter, so that a place gets only what the others leave. */
+function leaveRest(p: Place, to: Place, items: Item[]) {
+  let bad: string | undefined;
+  change(() => {
+    const old = idsNow();
+    bad = sendOverflow(plan, sources, p, to, items);
+    giveWork(plan, sources);
+    settle(old, p, 1);
+  });
+  fail(bad);
+}
+const nodeOf = (id: string) => (byId(id) ?? outpostOf(plan, id))?.node;
+/** A connection of a new card to one that has its place. */
+const joinOf = (c: Place | Outpost) => [...bundlesAt(plan, c.in), ...bareAt(plan, c.in)].find((q) => (q.from === c.id && nodeOf(q.to)) || (q.to === c.id && nodeOf(q.from)));
 /** Put a new card beside one that it joins, or in the middle of the view. */
 function newCard(c: Place | Outpost) {
-  const node = (id: string) => (byId(id) ?? outpostOf(plan, id))?.node,
-    l = [...bundlesAt(plan, c.in), ...bareAt(plan, c.in)].find((q) => (q.from === c.id && node(q.to)) || (q.to === c.id && node(q.from))),
+  const l = joinOf(c),
+    node = nodeOf,
     put = (x: number, y: number) => putCard(plan, sources, result, c, x, y);
+  if ("source" in c && isJunction(c.source) && putBetween(plan, sources, result, c)) return;
   if (l) {
     const before = l.from === c.id,
       [x, y] = node(before ? l.to : l.from)!;
@@ -1877,7 +1901,7 @@ function linesBetween(own: Iterable<Strand>): Stretch[] {
       ways,
       list: stretches(
         ways,
-        [...splits, ...joins, ...overflows].map((n) => n.at),
+        [...splits, ...joins].map((n) => n.at),
       ).map(({ path, links }) => ({
         path,
         links,
@@ -3611,7 +3635,7 @@ function keyed(text: string, key: string, onclick: () => void, props: Record<str
 /** The names of the keys that are not a letter. */
 const KEYS: Record<string, string> = { Del: "Delete Backspace", "⌘C": "Meta+C", "Ctrl+C": "Control+C", "⌘X": "Meta+X", "Ctrl+X": "Control+X" };
 const warnings = (l: Result["problems"]) =>
-  l.map(({ place, text, sink: item, rate, tight, first }) => {
+  l.map(({ place, text, sink: item, rate, tight, first, greedy }) => {
     const w = el("p", { className: "warn" }, text);
     if (place && item)
       w.append(
@@ -3622,6 +3646,11 @@ const warnings = (l: Result["problems"]) =>
       w.append(
         " ",
         button("Make room", () => change(() => makeRoom(plan, sources, result.copies))),
+      );
+    if (place && greedy)
+      w.append(
+        " ",
+        button("Use a Smart Splitter with Overflow", () => leaveRest(byId(place), byId(greedy.to), greedy.items)),
       );
     if (place && first)
       w.append(
@@ -3759,6 +3788,27 @@ function sizedBy(p: Place): Place | undefined {
   });
   // If no end is open, an output at the end of the line decides, or a sink or a storage that asks for a rate.
   return held ?? plan.places.find((q) => q !== p && (makesAll(q) || asksForSome(plan, q) || fillsOf(q)) && comesAfter(live, p.id, q.id));
+}
+/**
+ * The nearest place before this one that runs as fast as it can, thus this one gets no more. If this one might need no more, it must be the only one
+ * that gets what comes from there.
+ */
+function heldBefore(p: Place, wantsMore: boolean): Place | undefined {
+  const live = running(),
+    flowing = live.links.filter((l) => result.flows[l.id] > 1e-6),
+    before = [p.id];
+  // The list grows while it goes on, thus the nearest ones come first.
+  for (const id of before) {
+    const q = byId(id);
+    if (
+      q !== p &&
+      q.limit &&
+      result.copies[id]?.speed > (q.clock ?? 1) * 0.9995 &&
+      (wantsMore || flowing.every((l) => l.from !== id || comesAfter({ ...live, links: flowing }, l.to, p.id)))
+    )
+      return q;
+    for (const l of flowing) if (l.to === id && !before.includes(l.from)) before.push(l.from);
+  }
 }
 /** Change what a mine is. All of them have the same opening, thus the connections stay. */
 function remake(p: Place, key: string) {
@@ -5334,13 +5384,17 @@ function placeDetails(p: Place): Node[] {
     asBuilt = result.asBuilt.includes(p.id) || result.more[p.id],
     // It makes less than the output that is set, and that is no error, because the others do not need more.
     less = !!goal && !standby && !short && !low && !badOutput && outputRun(p, s) !== undefined && !makesAll(p),
+    stop = (slow || less) && !makesAll(p) ? heldBefore(p, !!asBuilt) : undefined,
+    stopText = stop ? [button(sourceOf(stop).name, () => goTo(stop.id)), ` is limited to ${limitText(stop)}.`] : [],
     full = p.limit !== undefined && speed > (p.clock ?? 1) * 0.9995;
   if (less)
     goal.after(
       el(
         "p",
         { className: "note all", id: "less" },
-        ...(full ? [`Only ${item.rateText(amount)} is possible with ${limitText(p)}.`] : [`Only ${item.rateText(amount)} is needed`, ...(slow ? ["."] : because)]),
+        ...(full
+          ? [`Only ${item.rateText(amount)} is possible with ${limitText(p)}.`]
+          : [`Only ${item.rateText(amount)} is ${stop ? "possible. " : "needed"}`, ...(stop ? stopText : slow ? ["."] : because)]),
       ),
     );
   if (slow) {
@@ -5349,9 +5403,15 @@ function placeDetails(p: Place): Node[] {
         "p",
         { className: "note all", id: "unused" },
         // What fills a container does that as fast as it can, as in the game, and so does all that is locked. That has room, thus only its inputs hold it back.
-        asBuilt ? `Only ${percent(speed)} is possible. Not enough comes in.` : `Only ${percent(speed)} is needed`,
-        ...(asBuilt ? [] : makesAll(p) ? [` for ${item.rateText(p.output!.rate)}.`] : because),
-        ...(byClock && !p.lock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)
+        asBuilt || stop ? `Only ${percent(speed)} is possible. ${stop ? "" : "Not enough comes in."}` : `Only ${percent(speed)} is needed`,
+        ...(stop
+          ? [button(sourceOf(stop).name, () => goTo(stop.id)), ` is limited to ${limitText(stop)}.`]
+          : asBuilt
+            ? []
+            : makesAll(p)
+              ? [` for ${item.rateText(p.output!.rate)}.`]
+              : because),
+        ...(byClock && !stop && !p.lock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)
           ? [
               button(`Use ${percent(p.clock!)} here instead`, () => change(() => (p.limit = copies)), {
                 id: "size-by",
@@ -5430,7 +5490,6 @@ function buildChain(p: Place) {
     fill(plan, sources, p, standardFor(p));
     useBeside(plan, sources, old, sink);
     giveWork(plan, sources);
-    if (isElevator(p.source)) giveTime(plan, sources, p);
     leaveIdle(plan, sources, old);
     settle(old, p, -1);
   });
