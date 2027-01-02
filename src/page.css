@@ -358,7 +358,7 @@ button.icon {
   padding: 0 16px 16px;
   overflow-y: auto;
   /* What gets the focus is not below the title. */
-  scroll-padding-top: 64px;
+  scroll-padding-top: 54px;
   scrollbar-width: thin;
   border-inline-start: 1px solid #34363f;
   background: #202126;
@@ -367,11 +367,11 @@ button.icon {
 #close {
   position: sticky;
   z-index: 2;
-  top: 16px;
+  top: 10px;
   float: inline-end;
   width: 36px;
   min-height: 36px;
-  margin: 16px -8px -52px 0;
+  margin: 10px -8px -46px 0;
   padding: 0;
   background: none;
 }
@@ -381,15 +381,15 @@ button.icon {
   top: 0;
   margin: 0 -16px;
   /* One line is in the middle of the close button. */
-  padding: 20px 52px 10px 16px;
-  font-size: 24px;
-  line-height: 28px;
+  padding: 16px 52px 4px 16px;
+  font-size: 20px;
+  line-height: 24px;
   overflow-wrap: anywhere;
   background: #202126;
 }
 /* As the cards: a line around an outpost and a blueprint, in the color of its kind. The text is where it is in other titles. */
 .details h2:has(.kind) {
-  padding-block: 16px 6px;
+  padding-block: 12px 4px;
 }
 .details h2 .kind {
   display: inline-block;
@@ -405,7 +405,7 @@ button.icon {
   field-sizing: content;
   width: auto;
   min-width: 80px;
-  min-height: 36px;
+  min-height: 32px;
   padding: 0 28px 0 7px;
   border: 0;
   cursor: text;
@@ -1544,7 +1544,7 @@ p > .set {
 }
 /* What to decide, and what to build */
 .details .halves:not(.small) {
-  margin-top: 14px;
+  margin-top: 8px;
 }
 /* Four buttons are two lines of two, and a fifth one has a line of its own. */
 .actions:has(> :nth-child(4)) {
@@ -1918,24 +1918,16 @@ kbd {
   #grip:is(:hover, :active, :focus-visible)::after {
     background: var(--or);
   }
-  /* Less space around the title and the tabs, so that more of the rest shows. */
+  /* The handle is the space above the title. */
   #close {
     top: 0;
     margin-block: 0 -36px;
   }
   .details h2 {
-    padding-block: 6px 4px;
-    font-size: 20px;
-    line-height: 24px;
+    padding-top: 6px;
   }
   .details h2:has(.kind) {
-    padding-block: 2px 4px;
-  }
-  .details h2 input.kind {
-    min-height: 32px;
-  }
-  .details .halves:not(.small) {
-    margin-top: 8px;
+    padding-top: 2px;
   }
   .details .halves:not(.small) button {
     min-height: 36px;
