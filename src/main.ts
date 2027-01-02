@@ -103,7 +103,7 @@ import { missingSource } from "./missing";
 import { tradeIn } from "./power";
 import { addCosts, costsOfFactory, costsOfLine, costsOfTube, costsOfType, noCosts, type Costs } from "./cost";
 import { hasIcon, pictured } from "./icons";
-import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, groupsOf, offersFor, type Offer } from "./offers";
+import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, OUTPOSTS, groupsOf, offersFor, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, machineOf, machineOrder, machineShape, machineSource, purposeOf, recipeName, shortName, usualMachine } from "./machines";
 import {
   BELOW,
@@ -1567,7 +1567,7 @@ function moveTo(ids: string[], where: string, choose = true) {
 }
 /** The tab of the list that was open last. The browser remembers it. */
 const ADD_TAB = KEY + " add";
-let addTab = [MACHINERY, ALTERNATES, LOGISTICS, BLUEPRINTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
+let addTab = [MACHINERY, ALTERNATES, LOGISTICS, BLUEPRINTS, OUTPOSTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
 /** The tabs of all lists with things to add. They open at the same one. */
 const addTabs = (): Tabs => ({
   list: [
@@ -1579,7 +1579,15 @@ const addTabs = (): Tabs => ({
       ],
     },
     { title: LOGISTICS, parts: [{ part: LOGISTICS, name: LOGISTICS }] },
-    { title: BLUEPRINTS, parts: [{ part: BLUEPRINTS, name: BLUEPRINTS }] },
+    {
+      title: "Blueprints and outposts",
+      // Both are one card with others in it.
+      hidden: true,
+      parts: [
+        { part: BLUEPRINTS, name: BLUEPRINTS },
+        { part: OUTPOSTS, name: OUTPOSTS },
+      ],
+    },
   ],
   open: addTab,
   opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
@@ -1748,8 +1756,7 @@ function askAny(at: [number, number], node?: [number, number], button?: HTMLElem
       return [
         ...(copied ? [{ part: "Copied", title: "", choices: [{ name: "Paste", facts: () => ({ needs: copiedText(copied!) }), run: () => void pasteText(copied!, node) }] }] : []),
         {
-          // Like a blueprint, it is one card with others in it.
-          part: BLUEPRINTS,
+          part: OUTPOSTS,
           title: "",
           choices: [
             {
@@ -5939,7 +5946,6 @@ function goneLists(places: Place[]): Node[] {
     ...(mined.size ? [el("h3", {}, "Resources"), ul(rates(new ItemMap(mined)))] : []),
   ];
 }
-const DAY = new Intl.DateTimeFormat("en", { dateStyle: "long", timeZone: "UTC" });
 /** A box for some unlocks: it is checked if all of them are unlocked, and half if only some are. by says why a person can't change it. */
 function unlockBox(id: string, name: string, all: Unlock[], by?: string): Node {
   const set = unlockedIn(plan),
@@ -5998,11 +6004,6 @@ function unlockList(): Node {
         ...(kind === "milestone" ? grouped(some, phaseText).map(({ name, list }) => groupBox(`phase-${phaseOf(list[0])}`, name, list, ...groupsIn(list))) : groupsIn(some)),
       );
     }),
-    el(
-      "p",
-      { className: "soft", id: "game-version" },
-      `Recipes and unlocks are those of game version ${GAME_DATA.version}, checked on ${DAY.format(new Date(GAME_DATA.checked))}.`,
-    ),
   );
 }
 /** Open the details of the whole plan, at the top. */
@@ -6173,6 +6174,28 @@ $("save").title += ` (${MAC ? "⌘S" : "Ctrl+S"})`;
 if (!matchMedia("(pointer: coarse)").matches) $<HTMLInputElement>("open").accept = `${EXTENSION},.json`;
 /** Longer links do not fit in a message of some chats, and link shorteners refuse them. */
 const LONG = 2000;
+const DAY = new Intl.DateTimeFormat("en", { dateStyle: "long", timeZone: "UTC" }),
+  SOURCE = "https://github.com/nixpulvis/satisfactory-composer";
+/** What the app is, and what its data is from. */
+$("info").onclick = () => {
+  const link = (text: string, href: string) => el("a", { href, target: "_blank", rel: "noopener" }, text);
+  openDialog(
+    "Satisfactory Composer",
+    el("p", {}, "Plan factories with your own blueprints. Your plans and files stay in this browser."),
+    el("h3", {}, "Game version"),
+    el("p", { id: "game-version" }, `Recipes and unlocks are those of game version ${GAME_DATA.version}, checked on ${DAY.format(new Date(GAME_DATA.checked))}.`),
+    el("h3", {}, "More"),
+    el(
+      "ul",
+      {},
+      el("li", {}, link("How it works", `${SOURCE}#readme`)),
+      el("li", {}, link("Report a problem", `${SOURCE}/issues`)),
+      el("li", {}, link("Licenses", "./licenses.txt")),
+    ),
+    el("p", { className: "soft" }, "Satisfactory and its icons belong to Coffee Stain Studios, who did not make this app."),
+    el("div", { className: "row" }, el("button", { className: "primary", autofocus: true }, "Close")),
+  );
+};
 $("share").onclick = () =>
   // Before that, the blueprints of a new plan have no places.
   whenPlaced(() => {

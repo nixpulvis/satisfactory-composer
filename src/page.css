@@ -105,7 +105,8 @@ select {
   display: flex;
   border-inline-end: 1px solid #34363f;
 }
-.files-of-plan .icon {
+.files-of-plan .icon,
+#info {
   justify-content: center;
   width: 40px;
   min-height: 40px;
@@ -113,6 +114,7 @@ select {
   border-color: transparent;
   border-radius: 0;
 }
+#info:focus-visible,
 .files-of-plan :focus-visible,
 .files-of-plan input:focus-visible + span {
   outline-offset: -3px;
@@ -1323,6 +1325,12 @@ p > .set {
   gap: 8px;
   align-items: center;
 }
+.sure h3 {
+  margin: 16px 0 0;
+}
+.sure a {
+  color: var(--or);
+}
 .sure .check {
   margin-top: 14px;
 }
@@ -1407,7 +1415,7 @@ p > .set {
   margin-inline-start: 8px;
 }
 .chooser.tabbed {
-  width: min(420px, 100vw - 16px);
+  width: min(470px, 100vw - 16px);
   height: min(560px, 100dvh - 16px);
   max-height: none;
 }
@@ -1484,6 +1492,19 @@ p > .set {
 .split > * + [aria-pressed="true"] {
   color: var(--dk);
   background: var(--or);
+}
+/* The ways stand alone, and the name of the group is only for a screen reader. */
+.split.untitled {
+  background: #0003;
+}
+.split.untitled.open {
+  background: #43454f;
+}
+.split.untitled > button:not([aria-pressed="true"]) {
+  color: inherit;
+}
+.split.untitled > span {
+  display: none;
 }
 /* Each tab of the list has the width of its text, so that all fit on a phone. */
 .chooser .halves :is(button, .split) {
@@ -2229,11 +2250,17 @@ kbd {
     }
   }
 }
-/* A narrow phone */
-@container (max-width: 345px) {
+/* All tabs on one line of a phone */
+@container (max-width: 400px) {
   .chooser .halves button {
     padding-inline: 4px;
     font-size: 13px;
+  }
+}
+/* A narrow phone needs two lines. */
+@container (max-width: 345px) {
+  .chooser .halves {
+    flex-wrap: wrap;
   }
 }
 /* A phone on its side has little space above the results. */

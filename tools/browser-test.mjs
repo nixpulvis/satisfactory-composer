@@ -205,7 +205,7 @@ const rowsWith = async (page, hasText) => {
   /** The rows of all tabs of the open list. */
   allRows = async (page, what = "button") => {
     const all = await page.locator(`.chooser:not(.tabbed) .choices ${what}, .choices.above ${what}`).allInnerTexts();
-    for (const tab of await page.locator(".chooser .halves > button:enabled, .chooser .split button + button:enabled").all()) {
+    for (const tab of await page.locator(".chooser .halves > button:enabled, .chooser .split > * + button:enabled").all()) {
       await tab.click();
       all.push(...(await page.locator(`.choices:not(.above) ${what}`).allInnerTexts()));
     }
@@ -4813,7 +4813,10 @@ await Promise.all([
     await page.click("#way [aria-current]");
     const [, n, of] = /^(\d+) of (\d+) unlocked$/.exec(await counted()) ?? [];
     check("unlocks: at first, all is unlocked", +n > 150 && n === of && !("unlocked" in (await saved())) && (await page.isDisabled("#unlock-all")), await counted());
-    check("unlocks: the version of the game", /game version \d+(\.\d+)+, checked on \w+ \d+, \d{4}\.$/.test(await text("#game-version")));
+    await page.click("#info");
+    check("unlocks: the app info has the version of the game", /game version \d+(\.\d+)+, checked on \w+ \d+, \d{4}\.$/.test(await text("#game-version")));
+    await page.locator("dialog button").click();
+    check("unlocks: and closes again", !(await page.locator("dialog").count()));
     await page.click("#unlock-none");
     check("unlocks: one press locks all but Tier 0", (await counted()).startsWith("6 of") && (await saved()).unlocked.length === 0 && (await page.isDisabled("#unlock-none")));
     await page.click("#add");
@@ -5888,7 +5891,13 @@ await Promise.all([
     check("machines: Escape closes the list after a press on a heading", !(await page.locator(".chooser").count()));
     await page.dblclick("#add");
     check("machines: a double-click leaves it open", (await page.locator(".chooser").count()) === 1);
-    check("machines: an outpost can be added from each tab", (await choice(/^Outpost/).count()) === 1);
+    check("machines: outposts are not between the machines", !(await choice(/^Outpost/).count()));
+    await tab("Outposts").click();
+    check(
+      "machines: they have a tab beside Blueprints, in one group",
+      (await choice(/^Outpost/).count()) === 1 && (await page.locator(".split.untitled.open button").allInnerTexts()).join() === "Blueprints,Outposts",
+    );
+    await tab("Base").click();
     await page.fill(".chooser [type=search]", "iron plate");
     // The arrow keys bring no choice below a heading.
     const seen = () =>

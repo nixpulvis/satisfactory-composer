@@ -41,8 +41,11 @@ function cross() {
 
 /** Tabs above the list. A search looks in all of them. Nobody can open one without choices. */
 export interface Tabs {
-  /** A tab with more than one part has a button for each, with a short name. A press on its title opens the one that was open last. */
-  list: { title: string; parts: { part: string; name: string }[] }[];
+  /**
+   * A tab with more than one part has a button for each, with a short name. A press on its title opens the one that was open last. Without a visible title,
+   * the tab has only those buttons, which stand together as one group.
+   */
+  list: { title: string; hidden?: boolean; parts: { part: string; name: string }[] }[];
   open: string;
   /** The person opened another one. */
   opened(part: string): void;
@@ -83,16 +86,17 @@ export function openChooser(title: string, x: number, y: number, all: (searching
       const top = [...list.querySelectorAll<HTMLElement>(".part")].find((h) => h.dataset.part === part);
       if (top) list.scrollTop = top.getBoundingClientRect().top - list.getBoundingClientRect().top;
     },
-    halves = (tabs?.list ?? []).map(({ title, parts }) => {
+    halves = (tabs?.list ?? []).map(({ title, hidden, parts }) => {
       let last = parts[0].part;
       const ways = parts.length > 1 ? parts : [],
         main = el("button", { type: "button", onclick: () => go(full(last) ? last : parts.find((p) => full(p.part))!.part) }, title),
         split = splitButton(
-          main,
+          hidden ? title : main,
           ways.map(({ part, name }) => ({ name, run: () => go(part) })),
         ),
         some = ways.map(({ part }, i) => ({ part, b: split.parts[i] })),
         whole = some.length ? split.whole : main;
+      if (hidden) whole.classList.add("untitled");
       return {
         whole,
         /** Without an open part, a search shows all of them. */
