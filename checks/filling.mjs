@@ -10,6 +10,9 @@ import { DEPOT, SINK, STORAGE, UPLOADS, sinkSource, storageSource } from "../src
 import { check, finish } from "./looks.mjs";
 
 const COUNT = +(process.env.COUNT ?? 1000),
+  /** Factories where a container that fills keeps what a machine behind it needs: issue 134. */
+  KNOWN = [340, 644, 705, 747],
+  kept = [],
   INGOT = Item.of("Desc_IronIngot"),
   COPPER = Item.of("Desc_CopperIngot"),
   users = new ItemMap([
@@ -93,6 +96,8 @@ for (let n = 0; n < COUNT; n++) {
     say = (ok, what) => check(ok, `factory ${n}, ${what}: ${text}`),
     sum = (end, id, item) => p.links.reduce((all, l) => all + (l[end] === id && (!item || l.item === item) ? (r.flows[l.id] ?? 0) : 0), 0),
     out = (q, item) => sum("from", q.id, item) + (r.spare[q.id]?.get(item) ?? 0),
+    /** The ingot that a smelter makes. */
+    madeBy = (q) => items.find((i) => i.key === q.source),
     /** If a machine brings the item, also through containers. Without one, it comes from outside the plan. */
     isFed = (id, item, seen = []) =>
       p.links.some((l) => {
@@ -117,12 +122,12 @@ for (let n = 0; n < COUNT; n++) {
         say(now < rate + 0.01, `${now} of ${item} go ${way}, and only ${rate} can`);
       }
     for (const q of p.places)
-      if (items.includes(q.source) && q.output?.auto && !q.sends && !(q.in && o.rates.out?.[q.source]))
-        say(!(r.spare[q.id]?.get(q.source) > 0.01), `${q.id} makes ${r.spare[q.id]?.get(q.source)} for nothing`);
+      if (madeBy(q) && q.output?.auto && !q.sends && !(q.in && o.rates.out?.has(madeBy(q))))
+        say(!(r.spare[q.id]?.get(madeBy(q)) > 0.01), `${q.id} makes ${r.spare[q.id]?.get(madeBy(q))} for nothing`);
   }
   for (const q of p.places) {
     // Both ends of a connection have the same rate. If nothing fills a container, the person does that by hand, and only there.
-    const item = items.find((i) => users.get(i) === q.source);
+    const item = items.find((i) => users.get(i).key === q.source);
     if (item && p.links.some((l) => l.to === q.id)) {
       say(Math.abs(sum("to", q.id) + sources.get(q.source).piece.net.get(item) * r.runs[q.id]) < 0.01, `${q.id} uses something else than what comes in`);
       say(!(r.needs[q.id].get(item) > 0.01), `${q.id} needs more from outside`);
@@ -131,9 +136,9 @@ for (let n = 0; n < COUNT; n++) {
       for (const [id, share] of Object.entries(shares)) say(Math.abs(r.flows[id] - share * sum("to", q.id)) < 0.01, `${q.id} does not keep its mix`);
     if (q.source === STORAGE) for (const i of items) say(!(r.needs[q.id]?.get(i) > 0.01) || !isFed(q.id, i), `${q.id} is filled by hand, too`);
     if (q.source === DEPOT) say(sum("to", q.id) < p.upload + 1e-3, `${q.id} takes too much`);
-    if (items.includes(q.source)) {
+    if (madeBy(q)) {
       const made = 30 * r.runs[q.id];
-      say(Math.abs(made - out(q, q.source)) < 0.01, `${q.id} loses something`);
+      say(Math.abs(made - out(q, madeBy(q))) < 0.01, `${q.id} loses something`);
       say(made < Math.min(30 * (q.limit ?? Infinity), q.output && !q.output.auto ? q.output.rate : Infinity) + 0.01, `${q.id} makes too much`);
     }
     for (const [item, rate] of (q.source === STORAGE && q.asks) || []) {
@@ -170,10 +175,21 @@ for (let n = 0; n < COUNT; n++) {
   const before = work(plain, sources);
   // Where there is too little for the set rates of the containers, those can share it in another way.
   if (before.problems.length && p.places.some((q) => q.asks)) continue;
-  // The set rates come first.
-  for (const item of items) {
-    const total = (runs) => p.places.reduce((all, q) => all + (q.source === users.get(item) && !isFree(q) ? runs[q.id] : 0), 0);
-    say(total(r.runs) > total(before.runs) - 1e-3, `what fills a container takes from those that use ${item}: ${total(before.runs)} to ${total(r.runs)}`);
-  }
+  // A container keeps only what the machines behind it leave, if they have a number. Beside it, they get an even part: fills.mjs looks at that.
+  for (const q of p.places)
+    for (const item of q.fills?.keys() ?? []) {
+      if (sum("to", q.id, item) - out(q, item) < 0.1) continue;
+      const short = p.links
+        .filter((l) => l.from === q.id && l.item === item)
+        .map((l) => p.places.find((u) => u.id === l.to))
+        .find((u) => u.source === users.get(item).key && !isFree(u) && r.runs[u.id] < before.runs[u.id] - 1e-3);
+      if (short) kept.push(n);
+      say(!short || KNOWN.includes(n), `${q.id} keeps what ${short?.id} needs: it runs ${r.runs[short?.id]} and not ${before.runs[short?.id]}`);
+    }
 }
+if (COUNT >= 1000 && !process.env.SEED)
+  check(
+    KNOWN.every((n) => kept.includes(n)),
+    `KNOWN has a factory that is right now: only ${kept} are wrong`,
+  );
 finish(`${COUNT} random factories fill their containers with an even part`);

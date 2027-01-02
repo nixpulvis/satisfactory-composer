@@ -9,6 +9,7 @@ import { fill, giveWork, inSpots, makeRoom, makersOf, snap, spacesOf, withoutSpo
 import { reflow } from "../src/reflow.ts";
 import { filled } from "../src/stack.ts";
 import { check, finish } from "./looks.mjs";
+import { textOf } from "./maps.mjs";
 
 const COUNT = +(process.env.COUNT ?? 25);
 let seed = +(process.env.SEED ?? 1);
@@ -95,7 +96,7 @@ for (let n = 0; n < COUNT; n++) {
     const rates = withoutSpots(plan);
     run();
     check(withoutSpots(plan) === rates, `${name}: a new order changed more than the places`);
-    check(JSON.stringify(inSpots(plan, all, r)) === JSON.stringify(work(plan, all)), `${name}: the result for the new places is another one`);
+    check(textOf(inSpots(plan, all, r)) === textOf(work(plan, all)), `${name}: the result for the new places is another one`);
     check(spots(others) === was[0], `${name}: something outside moved`);
     check(look() === was[1], `${name}: something moved where Reflow is off`);
     if (still.length === here.length) check(spots(plan.places) === was[2], `${name}: it is off everywhere, and something moved`);

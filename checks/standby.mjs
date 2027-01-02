@@ -10,6 +10,7 @@ import { elevatorKey, elevatorSource } from "../src/elevator.ts";
 import { asksOf, DEPOT, MERGER, SINK, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { check, finish } from "./looks.mjs";
+import { textOf } from "./maps.mjs";
 
 const ORE = Item.of("Desc_OreIron"),
   INGOT = Item.of("Desc_IronIngot"),
@@ -80,13 +81,13 @@ runs("a clock speed on standby does not size the rest", two({ clock: 2.5, ...off
   // Off it again, all is as before.
   const p = line({}, rate(PLATE, 40)),
     a = p.places[1],
-    before = JSON.stringify(work(p, sources));
+    before = textOf(work(p, sources));
   a.standby = true;
   giveWork(p, sources);
-  check(JSON.stringify(work(p, sources)) !== before, "standby changes nothing");
+  check(textOf(work(p, sources)) !== before, "standby changes nothing");
   delete a.standby;
   giveWork(p, sources);
-  check(JSON.stringify(work(p, sources)) === before, "off standby, the plan is another one");
+  check(textOf(work(p, sources)) === before, "off standby, the plan is another one");
 }
 {
   // The others share what it brings to a mix.
@@ -255,7 +256,7 @@ runs(
   for (const type of [STORAGE, MERGER]) {
     runs(`past a ${type}`, past(type, {}), { a: 1, c: 1 });
     const r = runs(`past a ${type} on standby`, past(type), { m: 0, a: 0, c: 0 }, /makes only 0 of 20 Iron Plate\/min, because .* is on standby\.$/);
-    check(Object.values(r.flows).every((v) => !v) && !Object.keys(r.needs.s ?? {}).length, `past a ${type} on standby: ${JSON.stringify([r.flows, r.needs])}`);
+    check(Object.values(r.flows).every((v) => !v) && !r.needs.s?.size, `past a ${type} on standby: ${JSON.stringify([r.flows, r.needs])}`);
   }
   // With rates of their own, in a row, and with another user beside them.
   for (const more of [{}, { asks: new ItemMap([[INGOT, 30]]) }, { fills: new ItemMap([[INGOT, 15]]) }]) {
