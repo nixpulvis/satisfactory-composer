@@ -2,11 +2,9 @@
 // machines before it make less. Each input has one belt, thus this is for each input, and the items that come on one belt share it.
 import { ItemMap, type Item } from "satisfactory-engine/factory";
 import { isEnough, maxBelt, mostOn } from "./belts.ts";
-import { isElevator } from "./elevator.ts";
-import { connect, giveWork, newId, work, type Place, type Plan, type Result, type Sources } from "./plan.ts";
-import { copied } from "./saved.ts";
+import type { Place, Plan, Result, Sources } from "./plan.ts";
 import { isLess, setSign, signOf } from "./signs.ts";
-import { asksOf, fillsOf, isSink, shareOf, SMART } from "./sinks.ts";
+import { asksOf, fillsOf, isSink, shareOf } from "./sinks.ts";
 
 /** An input whose belt can't bring more, with the most of each item that comes in there. */
 export interface FullBelt {
@@ -79,53 +77,6 @@ export function fullAfter({ links, fullBelts = [] }: Pick<Plan, "links" | "fullB
   for (const id of ids) {
     if (id !== from && fullBelts.some((b) => b.place === id && b.most.has(item))) return id;
     for (const l of links) if (l.from === id && l.item === item) ids.add(l.to);
-  }
-}
-/** If a person can build more of it beside it. There is only one Space Elevator. */
-export const canBeBeside = ({ source }: Pick<Place, "source">) => !isElevator(source);
-/** Put more of a container, a depot or a sink beside it, with the same connections, until there are this many. They share its rates. This gives the new ones, or what is wrong. */
-export function putBeside(plan: Plan, sources: Sources, p: Place, count: number): Place[] | string {
-  const own = plan.links.filter((l) => l.to === p.id || l.from === p.id),
-    at = (id: string) => plan.places.find((q) => q.id === id)!,
-    part = (rates?: ItemMap) => rates && new ItemMap([...rates].map(([item, rate]) => [item, rate / count]));
-  if (p.asks) p.asks = part(p.asks);
-  if (p.fills) p.fills = part(p.fills);
-  if (p.points) p.points /= count;
-  const some: Place[] = [];
-  for (let n = 1; n < count; n++) {
-    const q = { ...copied({ places: [p], links: [] }).places[0], id: newId(plan.places) };
-    plan.places.push(q);
-    some.push(q);
-    for (const l of own) {
-      const [from, to] = [l.from, l.to].map((id) => (id === p.id ? q : at(id))),
-        // At a Smart Splitter, it comes from the same output.
-        port = from.source === SMART ? sources.get(SMART)!.piece.ports.find((o) => o.id === l.fromPort) : undefined,
-        bad = connect(plan, sources, from, to, l.item, { from: port });
-      if (bad) return bad;
-    }
-  }
-  return some;
-}
-/** How many of it there must be, so that no belt into them is full. Each one more lets more come in, thus this tries it. */
-export function neededBeside(plan: Plan, sources: Sources, p: Place): number {
-  for (let count = 2, before = 0; ; count++) {
-    const next = copied(plan),
-      some = putBeside(
-        next,
-        sources,
-        next.places.find((q) => q.id === p.id)!,
-        count,
-      );
-    // Another one has no place, such as at a Conveyor Splitter with three outputs.
-    if (typeof some === "string") return Math.max(2, count - 1);
-    giveWork(next, sources);
-    const r = work(next, sources),
-      ids = [p.id, ...some.map((q) => q.id)],
-      comes = next.links.reduce((sum, l) => sum + (ids.includes(l.to) ? (r.flows[l.id] ?? 0) : 0), 0);
-    if (![...r.fullBelts.map((b) => b.place), ...r.problems.map((q) => q.beside)].some((id) => id && ids.includes(id))) return count;
-    // One more brings nothing more.
-    if (!(comes > before + 1e-6)) return Math.max(2, count - 1);
-    before = comes;
   }
 }
 /** Solve a plan so that no input of a container or a sink gets more than its belt carries. What one can't take goes to the others, and that can fill their belts too. */

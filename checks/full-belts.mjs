@@ -3,7 +3,6 @@
 import { Item, ItemMap } from "satisfactory-engine/factory";
 import { mostOn } from "../src/belts.ts";
 import { elevatorKey, elevatorSource, needsOf } from "../src/elevator.ts";
-import { neededBeside, putBeside } from "../src/full-belts.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { machineSource } from "../src/machines.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
@@ -100,32 +99,6 @@ gives("two items, one of them less", mixed(2), [90, 30], "box");
     maker = "machine:Recipe_SpaceElevatorPart_1";
   sources.set(key, elevatorSource(key)).set(maker, machineSource(maker));
   gives("a Space Elevator", plan([["parts", maker, { limit: 100 }], ["lift", key]], [["parts > lift", part]]), [120], "lift"); // prettier-ignore
-}
-
-// More containers, until no belt is full.
-function beside(name, p, id, count) {
-  const own = p.places.find((q) => q.id === id),
-    n = neededBeside(p, sources, own),
-    some = putBeside(p, sources, own, n);
-  giveWork(p, sources);
-  const r = solve(p);
-  check(n === count && Array.isArray(some) && some.length === n - 1, `${name}: ${n} of them, and not ${count}`);
-  return r;
-}
-{
-  const p = plan(factory(), lines()),
-    r = beside("more containers", p, "box", 2);
-  check(!r.fullBelts.length && !r.problems.length && near(r.runs.screws, 4.5), `more containers: all goes in: ${r.runs.screws} ${JSON.stringify(r.problems)}`);
-  const q = smelted(STORAGE);
-  check(!beside("for a set output", q, "box", 3).problems.length, `for a set output, nothing is wrong then: ${JSON.stringify(solve(q).problems)}`);
-  const o = plan(
-    [
-      ["mine", MINE],
-      ["a", STORAGE, { asks: new ItemMap([[ORE, 200]]) }],
-    ],
-    [["mine > a", ORE]],
-  );
-  check(!beside("for a rate of its own", o, "a", 2).problems.length && o.places.every((u) => !u.asks || u.asks.get(ORE) === 100), "they share the rate");
 }
 
 // Random factories: no belt has too much, and if something makes less than with faster belts, a belt is full.

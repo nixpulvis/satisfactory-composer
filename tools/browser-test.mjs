@@ -5110,7 +5110,7 @@ await Promise.all([
   }),
   // A container takes in what its belt carries. What the screws then don't take goes to the other container.
   visit("full belt", "", { width: 1600, height: 900 }, async (page) => {
-    const { saved, card } = toolsOf(page),
+    const { card } = toolsOf(page),
       place = (id, source, x, z, more) => ({ id, source, at: [x, 0, z], turns: 0, ...more }),
       link = (from, to, item) => ({ id: from + to, from, fromPort: "", to, toPort: "", item: `Desc_${item}` }),
       places = [
@@ -5152,13 +5152,6 @@ await Promise.all([
     await boxes.filter({ hasText: "Screw" }).locator(".name").click({ button: "right" });
     const note = page.locator("#full-belt");
     check("full belt: the details say so", /The belt is full\. Mk\.2 carries only 120\/min\./.test(await note.innerText()));
-    await note.locator("button").click();
-    await drawn(page, 50);
-    check("full belt: one press puts a container beside it", (await saved()).places.length === 9 && (await rates()) === "45/min,60/min,90/min,90/min");
-    check("full belt: no belt is full then", !(await note.count()) && !(await page.locator(".card .wrong, .card .alert").count()));
-    await page.click("#undo");
-    await drawn(page, 50);
-    check("full belt: one step back", (await saved()).places.length === 8);
   }),
   visit("full storage", "", { width: 1600, height: 900 }, async (page) => {
     const { saved, card } = toolsOf(page),

@@ -46,7 +46,7 @@ import {
 import { disconnect, firstRule, OUTPUTS, lets, outputFor, portOf, sendOverflow, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
 import { pipesFor } from "./wells.ts";
 import { limitSinks } from "./uploads.ts";
-import { canBeBeside, fullAfter, solveWithBelts, type FullBelt } from "./full-belts.ts";
+import { fullAfter, solveWithBelts, type FullBelt } from "./full-belts.ts";
 import { elevatorKey, isElevator, itemsOf, neededOf } from "./elevator.ts";
 import { tradeIn } from "./power.ts";
 import { isLess, numberBeside, ownSign, signOf, type Key, type Sign } from "./signs.ts";
@@ -239,7 +239,6 @@ export interface Result extends Solution {
    * sink is an item that can go to a sink, and then the problem is gone. rate is how much of it, if it is not what is left over at the place.
    * first has the connections that should go in before the others at this merger. greedy takes so much from this place that the others get too little.
    * apart has the items of a container or a depot that should each have one of their own, because they stop each other.
-   * beside is a container, a depot or a sink that needs more of its kind beside it, because its belt is not enough.
    */
   problems: {
     place?: string;
@@ -251,7 +250,6 @@ export interface Result extends Solution {
     first?: string[];
     greedy?: Greedy;
     apart?: Item[];
-    beside?: string;
   }[];
   /** The outputs that limits hold back: what is possible in a minute, and the places whose limits are too low, with the copies that they need and the speed that would do with the copies that they have. */
   short: Short[];
@@ -1564,11 +1562,6 @@ function solved(
     return runsWith() ? undefined : (found.find(runsWith) ?? { place: found[0].place });
   };
   const inLoop = ({ item }: { item?: Item }) => `is in a loop that uses all that it makes. Connect another source ${item ? `of ${item.name} to it` : "for one of its inputs"}.`;
-  /** The container whose full belt is a reason for that. */
-  const besideOf = (q?: Short) => {
-    const held = q?.stores.find((h) => real.fullBelts?.some((b) => b.place === h.place && b.most.has(h.item)));
-    return held && { beside: held.place };
-  };
   let power = 0,
     machines = 0;
   for (const p of places) if (of(p.id).missing) problems.push({ place: p.id, text: `${of(p.id).name} needs its file. Add the .sbp file with this name.` });
@@ -1601,7 +1594,6 @@ function solved(
           `${name} ${p.output.input ? "takes" : "makes"} only ${numberBeside(now.rate, set.rate)} of ${numberBeside(set.rate, now.rate)} ${set.item === Item.power ? "MW" : `${set.item.name}/min`}` +
           (why.length ? `, because ${why.join(" and ")}.` : loop ? `, because ${loop.place === p ? "it" : of(loop.place.id).name} ${inLoop(loop)}` : "."),
         short: why.length > 0,
-        ...besideOf(it),
       });
     } else if (p.output?.auto && !of(p.id).missing) {
       const loop = stoppedBy(p);
@@ -1621,7 +1613,6 @@ function solved(
         `${of(place).name} gets only ${numberBeside(s.reached[id] * rate, rate)} of ${numberBeside(rate, s.reached[id] * rate)}${item.unit} of ${item.name}` +
         (why.length ? `, because ${why.join(" and ")}.` : "."),
       short: why.length > 0,
-      ...besideOf(it),
     });
   }
   for (const { from, item, rate } of unsent) {
@@ -1637,7 +1628,6 @@ function solved(
           : real.links.some((l) => l.from === from && l.item === item && real.places.find((p) => p.id === l.to)?.source === DEPOT)
             ? `the ${DEPOT_NAME} uploads only ${numberFormat(uploadOf(real))}/min.`
             : "nothing takes it."),
-      ...(full && { beside: full }),
       ...(item.sinkPoints && real.places.find((p) => p.id === full)?.source !== SINK && { sink: item }),
     });
   }
@@ -1651,7 +1641,6 @@ function solved(
         `${outpostName(g)} sends out only ${numberBeside(g.now, g.rate)} of ${numberBeside(g.rate, g.now)}${g.item.unit} of ${g.item.name}` +
         (why.length ? `, because ${why.join(" and ")}.` : "."),
       short: why.length > 0,
-      ...besideOf(it),
     });
   }
   for (const p of places) {
@@ -1767,7 +1756,6 @@ function solved(
         `${of(place).name} gets only ${numberBeside(comes, rate)} of ${numberBeside(rate, comes)}${item.unit} of ${item.name}` +
         (why.length ? `, because ${why.join(" and ")}.` : "."),
       short: why.length > 0,
-      ...besideOf(it),
     });
   }
   for (const p of plan.places)
@@ -1883,7 +1871,6 @@ function solved(
       problems.push({
         place: p.id,
         text: `${numberFormat(each)}${items[0].unit} of ${listed(names)} go ${port.out ? "out of" : "into"} one ${of(p.id).name}. ${tooSlow(port.pipe)}`,
-        ...(!port.out && canBeBeside(p) && isSink(of(p.id)) && { beside: p.id }),
       });
     }
     // With slower belts than those of the game, one between the machines of a blueprint can be too slow too.

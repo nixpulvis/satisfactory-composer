@@ -163,7 +163,6 @@ import { orderRows } from "./rows";
 import { beltMark, maxBelt, mostOn } from "./belts";
 import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf } from "./stack";
 import { setApart } from "./apart";
-import { canBeBeside, neededBeside, putBeside } from "./full-belts";
 import { ABOVE, DECK, stretches, type Join, type ResourceLine, type Split, type Way } from "./ways";
 import type { Vec2 } from "./router";
 import type { Strand } from "./strands";
@@ -918,21 +917,6 @@ function splitUp(p: Place, items: Item[]) {
     for (const q of some) if (q.node) putCard(plan, sources, result, q, ...q.node);
   });
 }
-/** Put more of a container, a depot or a sink beside it, as many as it takes until no belt into them is full. */
-function useMore(p: Place) {
-  let bad: string | undefined;
-  change(() => {
-    const old = idsNow(),
-      some = putBeside(plan, sources, p, neededBeside(plan, sources, p));
-    if (typeof some === "string") return void (bad = some);
-    giveWork(plan, sources);
-    settle(old, p, 1);
-    for (const q of some) if (q.node) putCard(plan, sources, result, q, ...q.node);
-  });
-  fail(bad);
-}
-/** The button for that. */
-const moreButton = (p: Place) => button(`Use more ${p.source === DEPOT ? "depots" : isStorage(p.source) ? "containers" : "sinks"}`, () => useMore(p));
 /** Put in a Smart Splitter, so that a place gets only what the others leave. */
 function leaveRest(p: Place, to: Place, items: Item[]) {
   let bad: string | undefined;
@@ -3889,7 +3873,7 @@ function keyed(text: string, key: string, onclick: () => void, props: Record<str
 /** The names of the keys that are not a letter. */
 const KEYS: Record<string, string> = { Del: "Delete Backspace", "⌘C": "Meta+C", "Ctrl+C": "Control+C", "⌘X": "Meta+X", "Ctrl+X": "Control+X" };
 const warnings = (l: Result["problems"]) =>
-  l.map(({ place, text, sink: item, rate, tight, first, greedy, apart, beside }) => {
+  l.map(({ place, text, sink: item, rate, tight, first, greedy, apart }) => {
     const w = el("p", { className: "warn" }, text);
     if (place && item)
       w.append(
@@ -3911,7 +3895,6 @@ const warnings = (l: Result["problems"]) =>
         " ",
         button(`Use a ${byId(place).source === DEPOT ? "depot" : "container"} for each item`, () => splitUp(byId(place), apart)),
       );
-    if (beside) w.append(" ", moreButton(byId(beside)));
     if (place && first)
       w.append(
         " ",
@@ -4951,14 +4934,7 @@ function sinkInputs(p: Place, items: Item[]): Node[] {
   // More would come, but the belt can't bring it. That is no fault, as in the game: what comes before it makes less.
   if (result.fullBelts.some((b) => b.place === p.id)) {
     const max = maxBelt(plan);
-    fields.append(
-      el(
-        "p",
-        { className: "note all", id: "full-belt" },
-        `The belt is full. Mk.${max} carries only ${numberFormat(mostOn(false, max))}/min. `,
-        ...(canBeBeside(p) ? [moreButton(p)] : []),
-      ),
-    );
+    fields.append(el("p", { className: "note all", id: "full-belt" }, `The belt is full. Mk.${max} carries only ${numberFormat(mostOn(false, max))}/min.`));
   }
   return [el("h3", {}, "Inputs"), fields];
 }
