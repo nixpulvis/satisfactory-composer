@@ -15,6 +15,8 @@ export interface TabActions<Visit> {
   leave(): Visit;
   /** Show a plan: as the person left it, from its text, or a new one. */
   enter(visit?: Visit, text?: string): Promise<void>;
+  /** Another window changed the plan that shows. Show it from its new text, but not if stale says that the person changed it here in the meantime. */
+  renew(text: string, stale: () => boolean): Promise<void>;
   text(): string;
   empty(): boolean;
   /** If a plan that does not show has nothing in it. */
@@ -38,7 +40,12 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
     /** The last press moved a tab, thus it does not open or close it. */
     moved = false,
     /** The browser did not keep the plan, and the person knows it. */
-    told = false;
+    told = false,
+    /** The text of the plan that shows, as this window last saw it in the storage. */
+    seen: string | null = null,
+    /** Another window changed the plan that shows. Until the person changes it here, this window only reads it, so that it can't overwrite the newer one. */
+    follows = false,
+    wait = 0;
 
   // ---- The storage ----
   // The first plan has the key that it had before there were tabs.
@@ -81,7 +88,11 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
         return { tabs: [] };
       }
     },
-    save = () => now && keep(nameOf(key, now.id), page.text()),
+    save = () => {
+      if (!now || follows) return;
+      keep(nameOf(key, now.id), page.text());
+      seen = textOf(now.id);
+    },
     saveList = () => {
       keep(listOf(key), JSON.stringify({ open: now?.id, tabs: tabs.map(({ id, name }) => ({ id, name })) }));
       show();
@@ -99,7 +110,36 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
       page.named();
     }
     for (const t of tabs) if (t !== now && e.key === nameOf(key, t.id)) delete t.visit;
+    if (e.key === nameOf(key, now.id)) catchUp();
   });
+  // A browser can stop a window that nobody sees. Then it hears of no change.
+  document.addEventListener("visibilitychange", () => document.hidden || catchUp());
+  /** Show what another window made of the plan. Many changes can come one after the other, and a window that nobody sees needs none of them. */
+  function catchUp() {
+    const text = now && textOf(now.id);
+    if (!text || text === seen) return;
+    follows = true;
+    clearTimeout(wait);
+    if (!document.hidden) wait = window.setTimeout(renew, 300);
+  }
+  async function renew() {
+    const t = now,
+      text = t && textOf(t.id);
+    if (!text || !follows) return;
+    seen = text;
+    gone = undefined;
+    try {
+      await page.renew(text, () => t !== now || !follows || seen !== text);
+    } catch (e) {
+      // The plan that shows stays.
+      console.error(e);
+    }
+  }
+  /** From now on, the plan that shows is the one of this window. */
+  function lead() {
+    follows = false;
+    clearTimeout(wait);
+  }
 
   // ---- The plans ----
   /** Show another plan. If it can't open, the old one stays. */
@@ -108,15 +148,22 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
     page.fail("");
     if (old) {
       save();
-      old.visit = page.leave();
+      const visit = page.leave();
+      // What another window changed comes from the storage.
+      if (!follows) old.visit = visit;
     }
+    lead();
     now = to;
+    seen = textOf(to.id);
     try {
       await page.enter(to.visit, text);
     } catch (e) {
       console.error(e);
       now = old;
-      if (old) await page.enter(old.visit);
+      if (old) {
+        seen = textOf(old.id);
+        await page.enter(old.visit, seen ?? undefined);
+      }
       return false;
     }
     delete to.visit;
@@ -419,7 +466,10 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
     canUnclose: () => !!gone,
     unclose,
     /** The person changed the plan, thus Undo is for that now. */
-    edited: () => (gone = undefined),
+    edited() {
+      gone = undefined;
+      lead();
+    },
     /** Show the plan that was open the last time. Until then, the page keeps nothing, thus it can't lose a plan. */
     async start() {
       const t = tabs.find((t) => t.id === list.open) ?? tabs[0];

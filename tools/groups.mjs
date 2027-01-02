@@ -10,7 +10,26 @@ const GROUPS = {
   /** Containers, depots, sinks and the Space Elevator. */
   storage: ["storage", "more", "mixed", "any item", "empty", "full", "full storage", "even parts", "evenly", "use up", "sinks", "points", "constraints of a sink", "elevator"],
   /** Mines and machines, and the belts and pipes between them. */
-  machines: ["machines", "power", "mines", "wells", "junctions", "smart", "priority", "max belt", "slow", "shared", "row", "rows", "ends", "overlap", "pipes", "beside", "loop"],
+  machines: [
+    "machines",
+    "power",
+    "mines",
+    "wells",
+    "junctions",
+    "smart",
+    "priority",
+    "max belt",
+    "slow",
+    "shared",
+    "row",
+    "rows",
+    "ends",
+    "overlap",
+    "pipes",
+    "icons",
+    "beside",
+    "loop",
+  ],
   /** Where things stand, in the graph and in 3D. */
   layout: ["layout", "reflow one", "stays", "room", "busy", "busy without a worker", "model", "both views", "last view", "slide on a computer", "slide on a phone"],
 };

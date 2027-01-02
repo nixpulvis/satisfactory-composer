@@ -99,6 +99,7 @@ import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
 import { tradeIn } from "./power";
 import { addCosts, costsOfFactory, costsOfLine, costsOfTube, costsOfType, noCosts, type Costs } from "./cost";
+import { hasIcon, pictured } from "./icons";
 import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, groupsOf, offersFor, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, machineOf, machineOrder, machineShape, machineSource, purposeOf, recipeName, shortName, usualMachine } from "./machines";
 import {
@@ -194,6 +195,7 @@ import {
   itemAt,
   knownItems,
   layout,
+  layoutAround,
   mainItem,
   mendLinks,
   makerOrder,
@@ -332,7 +334,9 @@ const isMet = (now: number, set: number, sign: Sign) => !isLess(now, set) && (si
 const showsOne = (met: boolean, mark: string) => met && (!mark || mark.startsWith(symbolOf("=")));
 const field = (label: Child, input: HTMLElement, all = false) => el("label", { className: all ? "all" : "" }, el("span", {}, label), input);
 const pair = (a: Child, b: Child) => el("div", { className: "pair" }, el("span", {}, a), el("span", {}, b));
-const rates = (o: ReadonlyMap<Item, number>) => [...o].map(([i, v]): [string, string] => [i.name, i.rateText(v)]);
+/** The name of an item in the details, with its icon. */
+const itemName = (i: Item) => pictured(i.key, i.name);
+const rates = (o: ReadonlyMap<Item, number>) => [...o].map(([i, v]): [Child, string] => [itemName(i), i.rateText(v)]);
 
 // ---- The blueprints ----
 const sources = new Map<string, Source>(),
@@ -527,6 +531,11 @@ const sourceFacts = (s: Source): Facts => {
     );
   },
   sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${new Building("ResourceSink").consumption} MW` });
+/** The icon of what a source makes. What makes nothing, or only power, has the one of its building. */
+const iconIn = (s: Source) => {
+  const made = mainItem(s)?.key;
+  return made && hasIcon(made) ? made : s.factory.buildings.find((b) => hasIcon(b.type))?.type;
+};
 // What the lists offer. Each kind of thing has one function for its row, which also says what it is for one item. groupsOf has the order for all lists.
 /** Blueprints for an item. Those that need it go by name. */
 const blueprintFor = (s: Source, offer: (s: Source) => Offer, item: Item, out: boolean): Offer | undefined => {
@@ -540,6 +549,7 @@ const mineOffer = (made: Item): Offer => {
     return {
       kind: "mine",
       name: mineName(mineOf(mineKey(made))!),
+      icon: () => made.key,
       words: made.name,
       facts: () => sourceFacts(source()),
       makes: [made],
@@ -551,6 +561,8 @@ const mineOffer = (made: Item): Offer => {
   machineOffer = (m: Machine): Offer => ({
     kind: isAlternate(m) ? "alternate" : "machine",
     name: shortName(m),
+    // A generator has one row for each fuel.
+    icon: () => (m instanceof Generator ? m.rates.in : m.rates.out)[0]?.[0].key,
     words: [m.name, recipeName(m), purposeOf(m)!.name, ...m.rates.out.map(([i]) => i.name)].join("\n"),
     facts: () => machineFacts(m),
     makes: m.rates.out.map(([i]) => i),
@@ -560,13 +572,14 @@ const mineOffer = (made: Item): Offer => {
       if (!m.rates[out ? "in" : "out"].some(([i]) => i === item)) return;
       // It can make some of what it needs itself.
       const rate = machine(machineKey(m))!.piece.net.get(item) ?? 0;
-      // Few of them fit, thus the machine is in the name and not in a heading.
-      if (out ? rate < 0 : rate > 0) return { ...machineOffer(m), name: `${m.name}: ${shortName(m)}`, order: machineOrder(m, item, !out) };
+      // Few of them fit, thus the machine is in the name and the icon, and not in a heading.
+      if (out ? rate < 0 : rate > 0) return { ...machineOffer(m), name: `${m.name}: ${shortName(m)}`, icon: () => m.type, order: machineOrder(m, item, !out) };
     },
   }),
   sinkOffer = (needs: string, gives: string): Offer => ({
     kind: "sink",
     name: SINK_NAME,
+    icon: () => iconIn(sink()),
     words: "",
     facts: () => sinkFacts(needs, gives),
     source: sink,
@@ -575,6 +588,7 @@ const mineOffer = (made: Item): Offer => {
   storageOffer = (key: string, needs = "Leftover parts, or a rate that you set"): Offer => ({
     kind: "sink",
     name: key === DEPOT ? DEPOT_NAME : STORAGE_NAME,
+    icon: () => iconIn(storage(key)),
     words: "",
     facts: () => ({ needs }),
     source: () => storage(key),
@@ -589,6 +603,7 @@ const mineOffer = (made: Item): Offer => {
     kind: "sink",
     title: "Mergers and splitters",
     name: storage(key).name,
+    icon: () => iconIn(storage(key)),
     words: "",
     facts: () => ({ needs: OFFER_TEXT[key] }),
     source: () => storage(key),
@@ -600,6 +615,7 @@ const mineOffer = (made: Item): Offer => {
     return {
       kind: "elevator",
       name: ELEVATOR_NAME,
+      icon: () => iconIn(storage(key)),
       words: Phase.all.flatMap((q) => [q.name, ...q.needs.map(([i]) => i.name)]).join("\n"),
       facts: () => ({ needs: item ? `${numberFormat(neededOf(key, item))} for ${phaseName(phaseNumber(key))}` : "The Project Parts of a phase" }),
       source: () => storage(key),
@@ -609,6 +625,7 @@ const mineOffer = (made: Item): Offer => {
   exampleOffer = (g: { id: string; name: string; alt?: unknown }, source = () => fromExample(g.id)!): Offer => ({
     kind: g.alt ? "exampleAlternate" : "example",
     name: g.name,
+    icon: () => iconIn(source()),
     words: "",
     facts: () => sourceFacts(source()),
     source,
@@ -617,6 +634,7 @@ const mineOffer = (made: Item): Offer => {
   ownOffer = (s: Source): Offer => ({
     kind: "own",
     name: s.name,
+    icon: () => iconIn(s),
     words: makes(s),
     facts: () => sourceFacts(s),
     source: () => s,
@@ -626,7 +644,7 @@ const mineOffer = (made: Item): Offer => {
 const allOffers = (search: boolean, alternates = search): Offer[] => [
   ...RAW.map(mineOffer),
   // Add has a heading for each machine.
-  ...MACHINES.flatMap(({ name, choices }) => choices.map((m) => ({ ...machineOffer(m), title: name }))),
+  ...MACHINES.flatMap(({ type, name, choices }) => choices.map((m) => ({ ...machineOffer(m), title: name, building: type }))),
   sinkOffer(`Up to ${numberFormat(mostOn(false, maxBelt(plan)))}/min leftover parts`, "points for coupons"),
   ...[STORAGE, DEPOT].map((key) => storageOffer(key)),
   ...[MERGER, PRIORITY, SPLITTER, SMART].map(junctionOffer),
@@ -950,11 +968,14 @@ async function withSources({ places, links, files: own = [] }: Pick<Plan, "place
     else mine(p.source) ?? machine(p.source);
   return places.filter((p) => sources.has(p.source));
 }
-async function fromFile(text: string) {
+/** stale says that something else happened while the blueprints came. Then the plan that shows stays. */
+async function fromFile(text: string, stale = () => false) {
   const data = readPlan(text);
   mendOutposts(data);
   const places = await withSources(data),
     has = new Set(places.map((p) => p.id));
+  if (stale()) return false;
+  later.length = 0;
   change(() => {
     plan = {
       places,
@@ -974,7 +995,9 @@ async function fromFile(text: string) {
     // Older files do not say that the blueprints have their places. If they stand free, they stay there.
     giveWork(plan, sources);
     plan.manual = !work(plan, sources).problems.some((q) => q.tight);
-  });
+  }, false);
+  past.length = next.length = 0;
+  return true;
 }
 
 /** All that belongs to one plan while another one shows. */
@@ -1044,6 +1067,10 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
       show();
       graph.fit();
     },
+    // The views, and what is chosen and open, stay as they are.
+    async renew(text, stale) {
+      if (await fromFile(text, stale)) show();
+    },
   });
 
 // ---- Copy and paste ----
@@ -1061,15 +1088,26 @@ const COPY = MAC ? "⌘C" : "Ctrl+C",
   CUT = MAC ? "⌘X" : "Ctrl+X",
   PASTE = MAC ? "⌘V" : "Ctrl+V";
 const chosenIds = () => (chosen ? [chosen] : many);
-const pasteHint = (word: string) => (matchMedia("(hover: none)").matches ? `${word}. Press Add to paste it.` : `${word}. ${PASTE} pastes it, also in another plan.`);
+/** A screen without keys has a button to paste, when there is something to paste. Nobody can add something to a blueprint. */
+function showPaste() {
+  $("paste").hidden = !copied || !matchMedia("(hover: none)").matches;
+  $<HTMLButtonElement>("paste").disabled = !!inside;
+}
+function pasteHint(word: string) {
+  if ($("paste").hidden) return `${word}. ${PASTE} pastes it, also in another plan.`;
+  // On a phone, the open details hide the bar with the button.
+  return $("paste").checkVisibility() ? `${word}. Press Paste in the bar below.` : `${word}. Close the details, then press Paste.`;
+}
 /** word is what the page says that it did. */
 function copyChosen(word = "Copied") {
   const ids = chosenIds();
   if (!ids.length) return;
   const clip = copyOf(plan, ids),
     text: Copied = { composer: 1, from: levelNow(), ...clip, files: filesFor(clip.places) };
+  copied = JSON.stringify(text);
+  showPaste();
   say(pasteHint(word));
-  return (copied = JSON.stringify(text));
+  return copied;
 }
 /** Tell something for a moment. */
 let told = 0;
@@ -1585,8 +1623,8 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
           if (whole && card.kind === "sink") {
             if (e === named[0] || !named.slice(0, named.indexOf(e)).some((q) => card.accepts?.(q.item)))
-              here.push({ name: card.title, facts: () => ({ needs: GENERAL.any }), run: () => void joinAll(whole, card.id) });
-          } else here.push({ name: card.title, facts: () => ({ needs: many ? e.item.name : undefined }), run: () => joinCards(e, card.id) });
+              here.push({ name: card.title, icon: () => iconAt(card.id), facts: () => ({ needs: GENERAL.any }), run: () => void joinAll(whole, card.id) });
+          } else here.push({ name: card.title, icon: () => iconAt(card.id), facts: () => ({ needs: many ? e.item.name : undefined }), run: () => joinCards(e, card.id) });
         }
       }
       return [{ title: "Connect to", choices: here, above: true }, ...groupsOf(offers, (o) => addAt(o.source(), o.end, drop))];
@@ -1594,6 +1632,11 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
     closed,
     addTabs(),
   );
+}
+/** The icon of a card to connect to. A machine has the one of its building, as in the rows below. An outpost has none. */
+function iconAt(id: string) {
+  const p = byId(id);
+  return p && (machineOf(p.source)?.type ?? iconIn(sourceOf(p)));
 }
 /** What an offer makes that a sink takes, its main product first. */
 function feeds(o: Offer, to: Source) {
@@ -1615,11 +1658,12 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
           from && card.id !== from
             ? []
             : isBare(card.id) && card.id !== id && !from
-              ? [{ name: card.title, facts: () => ({ makes: ANY.name }), run: () => void joinAll({ id, out: false, port: into }, card.id) }]
+              ? [{ name: card.title, icon: () => iconAt(card.id), facts: () => ({ makes: ANY.name }), run: () => void joinAll({ id, out: false, port: into }, card.id) }]
               : outputsOf(card)
                   .filter(({ item }) => item && sinksIt(to, item) && !bundles.some((l) => l.item === item && l.from === card.id && l.to === id))
                   .map(({ item, name, port }): Choice => ({
                     name: card.title,
+                    icon: () => iconAt(card.id),
                     words: name,
                     facts: () => ({ makes: name }),
                     run: () => joinCards({ id, item, out: false, port: into }, card.id, undefined, undefined, port),
@@ -1763,10 +1807,13 @@ const lineKey = (pipe: boolean, mark: number) => `${pipe ? "Pipe" : "Belt"} Mk.$
   layers = Object.keys(LAYERS),
   /** The place of each part in the lists: the machines first, and the floors and the walls last. */
   ranks = new Map([["Hypertube", 2.5]]),
+  /** The building of each part that has an icon. */
+  typeOf = new Map([["Hypertube", "PipeHyper"]]),
   rankOf = (key: string) => ranks.get(key) ?? (key.startsWith("Pipe Mk") ? 2 : 1),
   addBuilding = (to: Parts, type: string, n = 1) => {
     const { name, layer } = kindOf(type);
     ranks.set(name, layers.indexOf(layer));
+    if (hasIcon(type)) typeOf.set(name, type);
     addPart(to, name, n);
   };
 const shapes = new Map<string, THREE.Object3D>(),
@@ -1982,9 +2029,9 @@ function linesBetween(own: Iterable<Strand>): Stretch[] {
   const ids = new Set([...own].map((l) => l.id));
   return stretched.list.filter(({ links }) => links.some((id) => ids.has(id)));
 }
-/** The name of a part. A belt or a pipe has its color in the 3D view. */
+/** The name of a part, with its icon. A belt or a pipe has its color in the 3D view. */
 const partName = (key: string): Child => {
-  if (!isLine(key)) return key;
+  if (!isLine(key)) return pictured(typeOf.get(key), key);
   const mark = +key.slice(-1),
     swatch = el("i", { className: "swatch" });
   swatch.style.background = cssColor((key.startsWith("Pipe") ? Pipe : Belt).materialFor(mark).color.getHex());
@@ -2007,7 +2054,7 @@ function costRows({ items, unknown }: Costs): Node[] {
   if (!rows.length && !unknown.size) return [];
   return [
     el("h3", {}, "Cost"),
-    el("div", { id: "cost", className: "lines" }, ul(rows.map(([item, n]) => [item.name, numberFormat(Math.round(n))]))),
+    el("div", { id: "cost", className: "lines" }, ul(rows.map(([item, n]) => [itemName(item), numberFormat(Math.round(n))]))),
     ...(unknown.size ? [el("p", { className: "soft", id: "no-cost" }, `Without ${[...unknown].sort().join(", ")}, because the page does not know that cost.`)] : []),
   ];
 }
@@ -2537,7 +2584,7 @@ function showWay() {
             onclick: () => (left ? enter(id) : showNumbers()),
           },
           el("b", {}, name),
-          el("span", { title: madeIn(places) ? "The power that its generators make, minus the power that it needs" : "" }, powerText(places)),
+          netPower(places),
           ...(n && !i ? [el("i", { title: `${n} thing${n === 1 ? "" : "s"} to look at` }, String(n))] : []),
         );
       if (className === "outpost") b.style.setProperty("--tone", colorOf(plan, id!));
@@ -2559,6 +2606,7 @@ function show() {
   showWay();
   showUndo();
   $("redo").hidden = !next.length;
+  showPaste();
   $("reflow").hidden = !!inside || !hasOrder();
   if ($("reflow").hidden) $("reflow-settings").hidePopover();
   // Without outposts, there is nothing more than what is here.
@@ -2573,7 +2621,7 @@ function show() {
   $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $<HTMLInputElement>("fixed").checked = $<HTMLInputElement>("spread").disabled = reflowButton.parts[0].disabled = isFixed(plan, open);
-  $("tidy").hidden = cards.length < 2;
+  $("arrange").hidden = cards.length < 2;
   showDetails();
   graph.follow();
   showModel();
@@ -2624,6 +2672,16 @@ function showDetails() {
   const now = $("details").hidden ? "" : JSON.stringify([tabs.id(), summary, chosen, many, wires]);
   if (now && now !== about) $("details").scrollTop = 0;
   about = now;
+  $("stage").style.setProperty("--least", `${leastDetails()}px`);
+  // The next ones open as tall as the person made them.
+  if ($("details").hidden) sizeDetails();
+}
+
+/** The height of the title and the line below it. On a phone, the details are never smaller, and then the tabs do not show. */
+function leastDetails() {
+  const title = $("details").querySelector("h2"),
+    line = title?.nextElementSibling;
+  return (title?.offsetHeight ?? 0) + (line instanceof HTMLParagraphElement ? line.offsetHeight : 0) + 4;
 }
 
 selectFields();
@@ -2653,13 +2711,24 @@ function countText(places: Place[]) {
   return [...(blueprints || !machines ? [counted(blueprints, "blueprint")] : []), ...(machines ? [counted(machines, "machine")] : [])].join(", ");
 }
 const madeIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].makes, 0),
-  /** The power that some places need. With generators, what those make comes first: "+2,000 - 265.8 MW". */
-  powerText = (places: Place[]) => {
-    const [made, needed] = [madeIn(places), powerIn(places)];
-    if (!made) return `${numberFormat(needed)} MW`;
-    return `+${numberFormat(made)}${needed ? ` - ${numberFormat(needed)}` : ""} MW`;
+  /** The power that the generators of some places make, minus what the places need: "+1,734.2 MW", or "-265.8 MW" in red. */
+  netPower = (places: Place[]) => {
+    const net = madeIn(places) - powerIn(places),
+      size = numberFormat(Math.abs(net)),
+      sign = size === "0" ? "" : net < 0 ? "-" : "+";
+    return el("span", { className: sign === "-" ? "lacking" : "", title: "Production minus Consumption" }, `${sign}${size} MW`);
+  },
+  /** The power for the details: "+2,000 - 265.8 = +1,734.2 MW". If there is only one part, it stands alone: "+2,000 MW" or "-265.8 MW". */
+  powerSum = (places: Place[]) => {
+    const [made, needed] = [madeIn(places), powerIn(places)],
+      gained = (text: string) => el("span", { className: "gained" }, text),
+      lacking = (text: string) => el("span", { className: "lacking" }, text),
+      sum = () => [gained(`+${numberFormat(made)}`), " ", lacking(`- ${numberFormat(needed)}`), " = ", netPower(places)];
+    return el("span", { className: "power" }, ...(!made ? [netPower(places)] : !needed ? [gained(`+${numberFormat(made)} MW`)] : sum()));
   },
   powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].power, 0),
+  /** Parts of a text with commas between them. */
+  listed = (parts: Child[]): Child[] => parts.flatMap((part, i) => (i ? [", ", part] : [part])),
   counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
   /** One that is not in a blueprint: a machine, a miner, a pump, a sink or a splitter. */
   isSingle = (p: Place) => !!machineOf(p.source) || !!mineOf(p.source) || p.source === SINK || takesParts(p.source);
@@ -2822,7 +2891,7 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
   }, true);
   orderRows(cards, bundles);
   // The cards have all rates. How the machines share a belt is not known for each pair of them.
-  graph.show(cards, bundles.map((b): Wire => ({ id: b.id, from: b.from, to: b.to, item: b.item, text: "", idle: !speed })), part ? [part] : [], []); // prettier-ignore
+  graph.show(cards, bundles.map((b): Wire => ({ id: b.id, from: b.from, to: b.to, item: b.item, text: "", idle: !speed })), chosenCards(), []); // prettier-ignore
   $("bare-outpost").hidden = cards.length > 0;
   $("bare-outpost").textContent = "This blueprint has no machines.";
 }
@@ -2840,6 +2909,8 @@ const anyRows = (level: string | undefined, joined: (item: Item) => boolean): Si
     rate: [...new Set(to.map((p) => sourceOf(p).name))].join(", "),
     joined: joined(port),
   }));
+/** The cards of what is chosen. In an open blueprint, that is a machine. A blueprint can be in an outpost that does not show its content here. */
+const chosenCards = () => (inside ? (part ? [part] : []) : [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []));
 function showGraph() {
   const one = openBlueprint();
   if (one) return showInside(one);
@@ -3087,9 +3158,7 @@ function showGraph() {
     });
   }
   orderRows(cards, lines);
-  // A blueprint can be in an outpost that does not show its content here.
-  const on = [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []);
-  graph.show(cards, lines, on, wires);
+  graph.show(cards, lines, chosenCards(), wires);
   $("bare-outpost").hidden = !open || cards.length > 0;
   $("bare-outpost").textContent = "This outpost is empty. Double-click to add something.";
 }
@@ -3098,15 +3167,16 @@ for (const type of ["dblclick", "contextmenu"] as const)
     e.preventDefault();
     askAny([e.clientX, e.clientY], graph.middle());
   });
-$("tidy").onclick = () => {
-  const one = openBlueprint();
+$("arrange").onclick = () => {
+  const one = openBlueprint(),
+    kept = chosenCards();
+  // What is chosen stays where it is on the screen. Without it, all shows.
+  if (kept.length) graph.hold();
   if (one) {
-    layout(one.plan, one.sources, one.result, INSIDE);
+    layoutAround(one.plan, one.sources, one.result, INSIDE, kept);
     show();
-    return graph.fit();
-  }
-  change(() => delete (outpostOf(plan, open) ?? plan).drawn);
-  graph.fit();
+  } else change(() => layoutAround(plan, sources, result, open, kept));
+  if (!kept.length) graph.fit();
 };
 $("fit").onclick = graph.fit;
 
@@ -3188,6 +3258,78 @@ $("views").onclick = (e) => {
     if (!step) return;
     e.preventDefault();
     set(share + step * 0.05);
+    keep();
+  };
+}
+
+/** On a phone, the details can show only their title, or take the whole screen. Without either, they are as tall as the person made them. */
+function sizeDetails(size?: "least" | "most") {
+  const { dataset } = $("stage");
+  if (size) dataset.size = size;
+  else delete dataset.size;
+  for (const [id, name] of [
+    ["least", "Minimize"],
+    ["most", "Maximize"],
+  ] as const) {
+    $(id).ariaPressed = String(size === id);
+    $(id).ariaLabel = size === id ? "Restore" : name;
+  }
+  // Only the title and the line below it show then, whatever was in sight before.
+  if (size === "least") $("details").scrollTop = 0;
+}
+for (const id of ["least", "most"] as const) $(id).onclick = () => sizeDetails($("stage").dataset.size === id ? undefined : id);
+
+// On a phone, the handle above the details makes them taller, and the views smaller. How tall they are is a setting of the app.
+{
+  const TALL = KEY + " details",
+    USUAL = 0.6,
+    LEAST = 96,
+    grip = $("grip"),
+    box = $("details"),
+    panes = $("divide").parentElement!;
+  let tall = USUAL,
+    from: { y: number; height: number; tall: number } | undefined;
+  const set = (to: number) => {
+      tall = Math.max(0, Math.min(0.9, to));
+      $("stage").style.setProperty("--tall", String(tall));
+      grip.ariaValueNow = String(Math.round(tall * 100));
+    },
+    setHeight = (height: number, before = tall) => {
+      // At the end, they are minimized, and keep the height for later.
+      if (height <= leastDetails()) {
+        set(before);
+        return sizeDetails("least");
+      }
+      // The views keep some space too.
+      const to = Math.min(box.offsetHeight + panes.clientHeight - LEAST, height) / innerHeight;
+      sizeDetails();
+      set(to);
+    },
+    keep = () => keepSetting(TALL, String(tall));
+  set(+(setting(TALL) ?? "") || USUAL);
+  grip.onpointerdown = (e) => {
+    if (e.button) return;
+    grip.setPointerCapture(e.pointerId);
+    from = { y: e.clientY, height: box.offsetHeight, tall };
+  };
+  grip.onpointermove = (e) => {
+    if (!from || !grip.hasPointerCapture(e.pointerId)) return;
+    const up = from.y - e.clientY,
+      short = box.scrollHeight <= box.clientHeight;
+    if (!up) return;
+    setHeight(from.height + up, from.tall);
+    // Short details are never taller than what is in them. A pull up on those does not make the others smaller.
+    if (up > 0 && short && tall < from.tall) set(from.tall);
+  };
+  grip.onlostpointercapture = () => {
+    keep();
+    from = undefined;
+  };
+  grip.onkeydown = (e) => {
+    const step = { ArrowUp: 1, ArrowDown: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    setHeight(box.offsetHeight + step * 0.05 * innerHeight);
     keep();
   };
 }
@@ -3609,7 +3751,7 @@ function wayDetails(): Node[] {
     all = own.flatMap((l) => ways.get(l.id) ?? []),
     linesUsed = [...new Set(all.flatMap((w) => w.resourceLine ?? []))],
     parts: Node[] = [
-      el("h2", {}, itemsText(list)),
+      el("h2", {}, pictured(new Set(list.map((q) => q.item)).size > 1 ? undefined : b.item.key, itemsText(list))),
       el("p", { className: "soft" }, b.item.rateText(list.reduce((sum, q) => sum + flowOf(q), 0))),
       ...(list.length > 1
         ? [
@@ -3621,14 +3763,17 @@ function wayDetails(): Node[] {
                 el(
                   "li",
                   { className: "pair" },
-                  el(
-                    "span",
-                    { className: "stored" },
-                    q.item.name,
+                  pictured(
+                    q.item.key,
                     el(
-                      "small",
-                      {},
-                      button(`${title(q.from)} to ${title(q.to)}`, () => pressOn([], [q.id])),
+                      "span",
+                      { className: "stored" },
+                      q.item.name,
+                      el(
+                        "small",
+                        {},
+                        button(`${title(q.from)} to ${title(q.to)}`, () => pressOn([], [q.id])),
+                      ),
                     ),
                   ),
                   el("span", {}, q.item.rateText(flowOf(q))),
@@ -3947,6 +4092,8 @@ const unmetAt = (id: string, key: Key) => result.unmet.find((q) => q.id === id &
 /** A number that the person set, on a line of its own that says what it is for. */
 interface Row {
   label: string;
+  /** The item or the building of its icon. */
+  icon?: string;
   text: string;
   held: boolean;
 }
@@ -3964,7 +4111,7 @@ function ratesAt(p: Place): Row[] {
     const texts = [...(set ? [withMark(p, `asks ${item}`, item.rateText(set))] : []), ...(fill ? [`${withMark(p, `fills ${item}`, item.rateText(fill))} to fill`] : [])],
       // At most is never too little.
       [asks, fills] = [signOf(p, `asks ${item}`) === "<" ? 0 : (set ?? 0), fillsOf(p)?.get(item) ?? 0];
-    return [{ label: item.name, text: texts.join(", "), held: isLess(now, asks) || isLess(now - sentFrom(p.id, item), fills) }];
+    return [{ icon: item.key, label: item.name, text: texts.join(", "), held: isLess(now, asks) || isLess(now - sentFrom(p.id, item), fills) }];
   });
 }
 /** The shares of a custom mix, each with its source. */
@@ -3972,7 +4119,7 @@ const sharesAt = (p: Place): Row[] =>
   [...(p.mix?.values() ?? [])].flatMap((shares) =>
     Object.entries(shares).flatMap(([id, share]) => {
       const l = plan.links.find((q) => q.id === id);
-      return l ? [{ label: shortNameOf(byId(l.from)), text: percent(share), held: false }] : [];
+      return l ? [{ icon: iconAt(l.from), label: shortNameOf(byId(l.from)), text: percent(share), held: false }] : [];
     }),
   );
 const gateKey = (g: { item: Item; out: boolean }): Key => `${g.out ? "out" : "in"} ${g.item}`;
@@ -3987,10 +4134,12 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
     ordered = [...new Set(gates.map((g) => g.outpost))].flatMap((id) => [false, true].flatMap((out) => gates.filter((g) => g.outpost === id && g.out === out))),
     ofGates = ordered.map((g) => ({
       name: `${outpostOf(plan, g.outpost)!.name} ${g.out ? "output" : "input"}`,
+      icon: undefined,
       text: "",
       held: false,
       rows: [
         {
+          icon: g.item.key,
           label: g.item.name,
           text: withMark(outpostOf(plan, g.outpost)!, gateKey(g), g.item.rateText(g.rate)),
           held: tight.some((q) => q.id === g.id) || !!unmetAt(g.outpost, gateKey(g)),
@@ -4007,7 +4156,11 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       // One output needs no name. An input does, or it looks like the output.
       named = !!p.output?.input || [...tradeIn(sourceOf(p).piece).values()].filter((v) => v > 0).length > 1,
       rates = ratesAt(p),
-      rows = [...(goal && named ? [{ label: goal.item.name, text: withMark(p, "output", goal.item.rateText(goal.rate)), held }] : []), ...rates, ...sharesAt(p)];
+      rows = [
+        ...(goal && named ? [{ icon: goal.item.key, label: goal.item.name, text: withMark(p, "output", goal.item.rateText(goal.rate)), held }] : []),
+        ...rates,
+        ...sharesAt(p),
+      ];
     const texts = [
       ...(goal && !named ? [withMark(p, "output", goal.item.rateText(goal.rate))] : []),
       ...(p.limit !== undefined ? [withMark(p, "limit", `${numberFormat(p.limit)} ${copyWord(p, p.limit)}`)] : []),
@@ -4023,7 +4176,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
       ...(isFull(p) ? ["Full"] : []),
     ];
     if (!texts.length && !rows.length) return [];
-    return [{ name: sourceOf(p).name, text: texts.join(", "), held, rows, go: () => goTo(p.id), clear: built.lock ? undefined : () => free(byId(p.id)) }];
+    return [{ name: sourceOf(p).name, icon: iconAt(p.id), text: texts.join(", "), held, rows, go: () => goTo(p.id), clear: built.lock ? undefined : () => free(byId(p.id)) }];
   });
   const some = [...ofGates, ...ofPlaces];
   if (!some.length) return [];
@@ -4032,14 +4185,14 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
     el(
       "ul",
       { id: "constraints" },
-      ...some.map(({ name, text, held, rows, go, clear }) =>
+      ...some.map(({ name, icon, text, held, rows, go, clear }) =>
         el(
           "li",
           {},
           el(
             "div",
             { className: "pair" },
-            button(name, go),
+            pictured(icon, button(name, go)),
             el(
               "span",
               { className: held ? "held" : "set" },
@@ -4049,7 +4202,7 @@ function constraints(places: Place[], outposts: Outpost[]): Node[] {
                 : [button("×", () => change(clear), { className: "off", ariaLabel: `Clear ${name}${rows.length === 1 ? ` ${rows[0].label}` : ""}`, title: "Clear" })]),
             ),
           ),
-          ...rows.map((q) => el("div", { className: "pair rate" }, el("span", {}, q.label), el("span", { className: q.held ? "held" : "set" }, q.text))),
+          ...rows.map((q) => el("div", { className: "pair rate" }, pictured(q.icon, q.label), el("span", { className: q.held ? "held" : "set" }, q.text))),
         ),
       ),
     ),
@@ -4142,7 +4295,17 @@ function buildFor(places: Place[]): Node[] {
     changed = places.flatMap((p): [Child, string][] => {
       const { marks, list } = changesOf(p, sourceOf(p), result.copies[p.id].copies);
       const all = [...marks, ...(p.turned && list.length ? ["other end"] : [])];
-      return all.length ? [[button(sourceOf(p).name, () => goTo(p.id)), all.join(", ")]] : [];
+      return all.length
+        ? [
+            [
+              pictured(
+                iconAt(p.id),
+                button(sourceOf(p).name, () => goTo(p.id)),
+              ),
+              all.join(", "),
+            ],
+          ]
+        : [];
     });
   return [
     ...toBuild(places),
@@ -4184,7 +4347,7 @@ function rateFields(o: Outpost, out: boolean): Node[] {
     const ends = outpostEnds(o, item, out);
     const key: Key = `${way} ${item}`,
       bad = unmetAt(o.id, key);
-    fields.append(field(item.name, signed(withUnit(input, item.unit.trim()), o, key, now, put), true), ends);
+    fields.append(field(itemName(item), signed(withUnit(input, item.unit.trim()), o, key, now, put), true), ends);
     if (set === undefined) continue;
     const low = result.tight.find((g) => g.outpost === o.id && g.item === item && g.out === out);
     if (low) showError(input, heldRate(low));
@@ -4466,7 +4629,7 @@ function itemRow(p: Place, i: Item, out: boolean, rate: number) {
   return el(
     "li",
     {},
-    row([el("span", {}, i.name), ...(ends.length === 1 ? [ends[0].show] : ends.length ? [] : [connect])], i.rateText(rate)),
+    row([itemName(i), ...(ends.length === 1 ? [ends[0].show] : ends.length ? [] : [connect])], i.rateText(rate)),
     ...(ends.length > 1 ? ends.map((e) => row([e.show], i.rateText(e.rate))) : []),
     ...(out ? [] : firstNote(p, i)),
     ...(out ? [] : mixFields(p, i)),
@@ -4589,7 +4752,7 @@ const layoutPart = (p: Place, rows: Node[] = []) =>
 /** The title of a blueprint or a machine. As on the cards, a blueprint has a line around it. */
 const placeTitle = (p: Place) => {
   const { name } = sourceOf(p);
-  return el("h2", {}, isSingle(p) ? name : el("span", { className: "kind" }, name));
+  return el("h2", {}, isSingle(p) ? pictured(iconAt(p.id), name) : el("span", { className: "kind" }, pictured(iconAt(p.id), name)));
 };
 const missingDetails = (p: Place): Node[] => [
   placeTitle(p),
@@ -4755,7 +4918,7 @@ function sinkInputs(p: Place, items: Item[]): Node[] {
       });
     if (!links.length) for (const show of inputJoints(p, item)) ends.push({ show, rate: item.rateText(0), points: undefined });
     fields.append(
-      field(item.name, signed(withUnit(input, item.unit.trim()), p, `asks ${item}`, now, put), true),
+      field(itemName(item), signed(withUnit(input, item.unit.trim()), p, `asks ${item}`, now, put), true),
       ...(set !== undefined && !hand && sign !== "=" && !isMet(now, set, sign) && (sign === "<" || now > set) ? [staysNote(item, now, sign)] : []),
       ...(hand ? [el("p", { className: "note all" }, "Nothing brings it here, so put it in by hand.")] : []),
       endsBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, item, out: false }, false)]), ...(isElevator(p.source) ? [neededRow(p, item)] : [])),
@@ -4800,7 +4963,7 @@ function addFill(fields: Element, p: Place, item: Item) {
       },
     });
   const sign = signOf(p, `fills ${item}`);
-  fields.append(field(item.name, signed(withUnit(input, item.unit.trim()), p, `fills ${item}`, now, put), true));
+  fields.append(field(itemName(item), signed(withUnit(input, item.unit.trim()), p, `fills ${item}`, now, put), true));
   if (set !== undefined && !isMet(now, set, sign) && sign !== "=" && (sign === "<" || now > set)) fields.append(staysNote(item, now, sign));
   if (set !== undefined && sign !== "<" && !isOnStandby(plan, p) && isLess(now, set)) showError(input, `Only ${rateBeside(item, now, set)} is left after what goes on.`);
 }
@@ -4840,14 +5003,17 @@ function storageList(places: Place[]): Node[] {
         el(
           "li",
           { className: "pair" },
-          el(
-            "span",
-            { className: "stored" },
-            item.name,
+          pictured(
+            item.key,
             el(
-              "small",
-              {},
-              button(sourceOf(p).name, () => goTo(p.id)),
+              "span",
+              { className: "stored" },
+              item.name,
+              el(
+                "small",
+                {},
+                button(sourceOf(p).name, () => goTo(p.id)),
+              ),
             ),
           ),
           el("span", {}, item.rateText(rate)),
@@ -4943,7 +5109,7 @@ function priorityDetails(p: Place): Node[] {
       return [field(`${name} input`, select, true), ratesBelow(ends, ...(ends.length ? [] : [connectButton({ id: p.id, out: false, port }, false)]))];
     });
   return [
-    el("h2", {}, sourceOf(p).name),
+    placeTitle(p),
     el("p", { className: "soft" }, sinkText(p.id)),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     el("h3", {}, "Inputs"),
@@ -4983,7 +5149,7 @@ function smartDetails(p: Place): Node[] {
       ];
     });
   return [
-    el("h2", {}, sourceOf(p).name),
+    placeTitle(p),
     el("p", { className: "soft" }, sinkText(p.id)),
     ...warnings(result.problems.filter((q) => q.place === p.id)),
     ...(items.length ? [] : [el("p", { className: "soft" }, "Drag an output here, and then up to three inputs.")]),
@@ -5003,7 +5169,7 @@ function junctionDetails(p: Place): Node[] {
       el("ul", { className: "items", id }, ...items.map((item) => itemRow(p, item, out, out ? sentFrom(p.id, item) : sunk(p.id, item)))),
     ];
   return [
-    el("h2", {}, sourceOf(p).name),
+    placeTitle(p),
     el("p", { className: "soft" }, sinkText(p.id)),
     el(
       "p",
@@ -5022,7 +5188,7 @@ function junctionDetails(p: Place): Node[] {
 }
 /** What a Space Elevator needs for its phase, and from where that comes. */
 const elevatorDetails = (p: Place): Node[] => [
-  el("h2", {}, ELEVATOR_NAME),
+  placeTitle(p),
   ...standbyNote(p),
   ...warnings(result.problems.filter((q) => q.place === p.id)),
   phaseFields(p),
@@ -5033,18 +5199,17 @@ const elevatorDetails = (p: Place): Node[] => [
 ];
 /** What a sink takes, and from where. */
 function sinkDetails(p: Place): Node[] {
-  const s = sourceOf(p),
-    items = itemsAt(p),
+  const items = itemsAt(p),
     stores = isStorage(p.source),
     all = sunk(p.id),
     // The fields below have the points, and the rate of a single item.
-    size = [
+    size = listed([
       ...(isOnStandby(plan, p) ? ["Standby"] : isFull(p) ? [fullMark()] : items.length && all > 0.001 ? [] : [sinkText(p.id)]),
       ...(items.length > 1 ? [counted(items.length, "item"), ...(all > 0.001 ? [`${numberFormat(all)}/min`] : [])] : []),
-      ...(items.length && !stores ? [`${numberFormat(result.load[p.id].power)} MW`] : []),
-    ].flatMap((part, i) => (i ? [", ", part] : [part]));
+      ...(items.length && !stores ? [powerSum([p])] : []),
+    ]);
   return [
-    el("h2", {}, s.name),
+    placeTitle(p),
     ...(size.length ? [el("p", { className: "soft" }, ...size)] : []),
     ...standbyNote(p),
     ...(items.length ? [] : [el("p", { className: "soft" }, "Drag an output here. It takes what the other connections leave over, or a rate that you set.")]),
@@ -5183,7 +5348,10 @@ function inMachines(places: Place[]): [Child, string][] {
     shards += factory.analysis.powerShards(speed) * copies;
     sloops += factory.machines.reduce((sum, m) => sum + m.somersloops, 0) * copies;
   }
-  return [...(shards ? [["Power Shards", numberFormat(shards)] as [Child, string]] : []), ...(sloops ? [["Somersloops", numberFormat(sloops)] as [Child, string]] : [])];
+  return [
+    ...(shards ? [[pictured("Desc_CrystalShard", "Power Shards"), numberFormat(shards)] as [Child, string]] : []),
+    ...(sloops ? [[pictured("Desc_WAT1", "Somersloops"), numberFormat(sloops)] as [Child, string]] : []),
+  ];
 }
 /** What to place in the game, and the settings of its machines. */
 function toPlace(p: Place, s: Source): Node[] {
@@ -5272,15 +5440,14 @@ function placeDetails(p: Place): Node[] {
     made = [...tradeIn(s.piece).keys()].filter((i) => rateOf(s, i) > 0),
     fuels = raw.has(baseOf(p.source)) ? fuelsOf(raw.get(baseOf(p.source))!) : [],
     needed = [...s.piece.net.keys()].filter((i) => s.piece.net.get(i)! < 0),
-    { machines, power } = result.load[p.id],
-    // What generators make is at Outputs.
-    size = [...(m || single || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${numberFormat(power)} MW`] : [])].join(", "),
+    { machines, power, makes } = result.load[p.id],
+    size = listed([...(m || single || !machines ? [] : [counted(machines, "machine")]), ...(power || makes ? [powerSum([p])] : [])]),
     standby = isOnStandby(plan, p),
-    text = copies ? size : standby ? "Standby" : made.length ? "Not used" : "Makes nothing",
+    text = copies ? size : [standby ? "Standby" : made.length ? "Not used" : "Makes nothing"],
     head: Node[] = [
       placeTitle(p),
       // The count and the clock speed are in the fields.
-      ...(text ? [el("p", { className: "soft" }, text)] : []),
+      ...(text.length ? [el("p", { className: "soft" }, ...text)] : []),
       ...standbyNote(p),
       ...lockNote(p),
       // What a limit holds back shows at the fields.
@@ -5322,7 +5489,7 @@ function placeDetails(p: Place): Node[] {
     // One number sets them all, because a recipe ties them together.
     rateField = (i: Item, id: string, makes: boolean) =>
       field(
-        i.name,
+        itemName(i),
         withSign(
           withUnit(
             numberInput(
@@ -5661,7 +5828,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
     return el(
       "p",
       { className: "soft" },
-      [
+      ...listed([
         ...(copies || !places.some(isSingle) ? [counted(copies, "blueprint")] : []),
         ...(nodes ? [counted(nodes, "extractor")] : []),
         ...(sinks ? [counted(sinks, SINK_NAME)] : []),
@@ -5674,9 +5841,8 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(splitters ? [counted(splitters, storage(SPLITTER).name)] : []),
         ...(smart ? [counted(smart, storage(SMART).name)] : []),
         counted(machines, "machine"),
-        `${numberFormat(powerIn(places))} MW`,
-        ...(madeIn(places) ? [`makes ${numberFormat(madeIn(places))} MW`] : []),
-      ].join(", "),
+        powerSum(places),
+      ]),
     );
   };
 function tradeLists(t: ReturnType<typeof tradeOf>, places: Place[], { amounts = [], bring = [] }: { amounts?: Node[]; bring?: Node[] } = {}): Node[] {
@@ -5699,11 +5865,14 @@ function toBuild(places: Place[]): Node[] {
           "span",
           { className: "todo" },
           box,
-          el(
-            "span",
-            {},
-            button(sourceOf(p).name, () => goTo(p.id)),
-            ...(n ? [el("small", {}, `at ${percent(speed)}`)] : []),
+          pictured(
+            iconAt(p.id),
+            el(
+              "span",
+              {},
+              button(sourceOf(p).name, () => goTo(p.id)),
+              ...(n ? [el("small", {}, `at ${percent(speed)}`)] : []),
+            ),
           ),
         ),
         ...(count.length ? count : [el("span", {}, String(n))]),
@@ -5723,7 +5892,7 @@ function goneLists(places: Place[]): Node[] {
     if (mineOf(p.source)) for (const [item, v] of sourceOf(p).piece.net) add(mined, item, v * (result.runs[p.id] ?? 0));
   }
   return [
-    ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [i.name, `${numberFormat(v)}/min, ${points(i, v)}`]))] : []),
+    ...(gone.size ? [el("h3", {}, "To AWESOME Sinks"), ul([...gone].map(([i, v]) => [itemName(i), `${numberFormat(v)}/min, ${points(i, v)}`]))] : []),
     ...(mined.size ? [el("h3", {}, "Resources"), ul(rates(new ItemMap(mined)))] : []),
   ];
 }
@@ -5783,12 +5952,14 @@ $("more").onclick = () => {
   detailed = true;
   show();
 };
+$("paste").onclick = () => void pasteText(copied!);
 $("undo").onclick = () => {
   if (tabs.canUnclose()) return tabs.unclose();
   const last = past.pop();
   joining = undefined;
   if (!last) return;
   next.push(JSON.stringify(plan));
+  tabs.edited();
   change(() => (plan = planIn(last)), false);
 };
 $("redo").onclick = () => {
@@ -5796,6 +5967,7 @@ $("redo").onclick = () => {
   joining = undefined;
   if (!last) return;
   past.push(JSON.stringify(plan));
+  tabs.edited();
   change(() => (plan = planIn(last)), false);
 };
 /** If the open level has an outpost with something in it. */
@@ -5826,8 +5998,8 @@ const reflowButton = splitButton("Reflow", null, [
 reflowButton.main.id = "reflow-name";
 reflowButton.main.ariaLabel = "Reflow settings";
 hoverPanel(reflowButton.main, $("reflow-settings"));
-reflowButton.parts[0].id = "arrange";
-reflowButton.parts[1].id = "arrange-all";
+reflowButton.parts[0].id = "reflow-here";
+reflowButton.parts[1].id = "reflow-nested";
 $("reflow").append(reflowButton.whole);
 {
   const input = $<HTMLInputElement>("spread");

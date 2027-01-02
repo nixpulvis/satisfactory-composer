@@ -1,5 +1,6 @@
 // The list that opens where a person lets go of a connection: the blueprints and the machines that fit there.
 import { el, splitButton, svg } from "./dom";
+import { iconOf } from "./icons";
 import { search } from "./search";
 
 /** What a row says about its choice, in as few words as possible. */
@@ -14,6 +15,8 @@ export interface Choice {
   name: string;
   /** Only the choices that show ask for them, because it takes time to read a blueprint. */
   facts?: () => Facts;
+  /** The item or the building of its icon. Only the choices that show ask for it, as for the facts. */
+  icon?: () => string | undefined;
   /** More words to find it with, such as its items. */
   words?: string;
   run(): void;
@@ -23,6 +26,8 @@ export interface Group {
   part?: string;
   /** Without a title, the choices show without a heading. */
   title: string;
+  /** The building of its icon. */
+  icon?: string;
   choices: Choice[];
   /** It stands above the tabs, and shows whichever one is open. */
   above?: boolean;
@@ -128,14 +133,16 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     button = (c: Choice) => {
       const { power, needs, makes } = c.facts?.() ?? {},
         name = el("span", { className: "line" }, el("b", {}, c.name), ...(power ? [el("small", {}, power)] : [])),
-        b = el("button", { type: "button", onclick: () => (close(), c.run()) }, name);
+        icon = iconOf(c.icon?.()),
+        b = el("button", { type: "button", className: icon ? "pictured" : "", onclick: () => (close(), c.run()) }, ...(icon ? [icon] : []), name);
       if (needs || makes) b.append(el("small", {}, needs ?? "", ...(makes ? [needs ? " → " : "→ ", el("span", { className: "makes" }, makes)] : [])));
       return b;
     },
     /** A group that is all of its tab needs no heading with the name of that tab. */
     show = (g: Group, _: number, all: Group[]): Node[] => {
       const named = g.title && !(tabs && g.title === g.part && all.filter((o) => o.part === g.part).length === 1);
-      return [...(named ? [el("h3", {}, g.title)] : []), ...g.choices.map(button)];
+      const icon = iconOf(g.icon);
+      return [...(named ? [el("h3", {}, ...(icon ? [icon] : []), g.title)] : []), ...g.choices.map(button)];
     },
     fill = () => {
       const text = input.value.trim(),

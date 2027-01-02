@@ -118,7 +118,7 @@ const setSpread = async (page, v) => {
   await page.click("#reflow-name");
   await page.locator("#spread").fill(v);
   await page.keyboard.press("Escape");
-  await page.click("#arrange");
+  await page.click("#reflow-here");
 };
 /** While window.held is a list, the answers of the worker wait in it. Thus a test can look at the busy page, however fast the computer is. */
 const holdWorker = () => {
@@ -171,11 +171,17 @@ const flatExample = async (page) => {
   await placed(page);
   await page.locator(".card.outpost .name").click({ button: "right" });
   await page.getByRole("button", { name: "Take apart" }).click();
-  for (const id of ["#tidy", "#arrange"]) await page.click(id);
+  for (const id of ["#arrange", "#reflow-here"]) await page.click(id);
   await placed(page);
 };
 /** A click only chooses. A right click, or the button in the corner, opens the details. */
 const showsDetails = (page) => page.locator("#details").isVisible();
+/** The texts of some elements, each with its color if it is green or red: "+75 MW green". */
+const colored = (page, selector) =>
+  page.locator(selector).evaluateAll((l) => {
+    const names = { "rgb(127, 220, 146)": " green", "rgb(255, 129, 120)": " red" };
+    return l.map((e) => e.innerText + (names[getComputedStyle(e).color] ?? ""));
+  });
 /** Open the details of what is chosen, such as what the page just added, if they are not open already. */
 const openDetails = async (page) => (await showsDetails(page)) || page.click("#more");
 /** Remove all that is in the plan. The plan itself stays. */
@@ -252,6 +258,12 @@ const toolsOf = (page) => {
       await pull(from, q.x + 60, q.y + 10);
     };
   return { text, total, shut, add, clear, press, more, saved, card, pull, sums, drop };
+};
+/** Put the cards in order, with all of them in sight for a drag. Arrange alone keeps the view if something is chosen. */
+const spaced = async (page) => {
+  await page.click("#arrange");
+  if (await page.locator("#fit").isVisible()) await page.click("#fit");
+  await drawn(page, 100);
 };
 /** Copy and paste what is chosen, without the clipboard. All pages share that one, thus only the visit "app" uses it. */
 const copyHere = (page) =>
@@ -442,7 +454,8 @@ await Promise.all([
     for (let i = 0; i < 50 && (await far()) >= d; i++) await page.waitForTimeout(100);
     check("app: the wheel zooms", (await far()) < d);
     await page.locator("[data-a=reset]").dispatchEvent("click");
-    check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /^Plan 1\s+382\.7 MW$/.test(await text("#way")));
+    check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /^Plan 1\s+-382\.7 MW$/.test(await text("#way")));
+    check("app: a net power below 0 is red", (await colored(page, "#way span")).join() === "-382.7 MW red");
     const sum = await total();
     // The details take a part of the page, and the views get the rest.
     await press("Motor Assembler");
@@ -499,7 +512,7 @@ await Promise.all([
       `details: the buttons are in lines of two, and Remove is alone: ${tops}`,
       tops.length === 7 && [0, 2, 4].every((i) => tops[i] === tops[i + 1]) && tops[1] < tops[2] && tops[3] < tops[4] && tops[5] < tops[6],
     );
-    check("details: tell the machines and the power", (await sizeOf(page)) === "9 at 92.6%" && /54 machines, 158\.4 MW/.test(await text("#chosen")));
+    check("details: tell the machines and the power", (await sizeOf(page)) === "9 at 92.6%" && /54 machines, -158\.4 MW/.test(await text("#chosen")));
     // The keys on the buttons.
     await page.keyboard.press("b");
     check("keys: B opens Build", await page.isVisible("#place"));
@@ -792,7 +805,7 @@ await Promise.all([
     }
     // Each step has its power, and a press on the last one opens its details.
     const powers = (await way.locator("span").allInnerTexts()).map(parseFloat);
-    check(`outposts: the way back has the power of each level: ${powers}`, powers.length === 2 && powers[1] > 0 && powers[1] < powers[0]);
+    check(`outposts: the way back has the power of each level: ${powers}`, powers.length === 2 && powers[1] < 0 && powers[1] > powers[0]);
     await way.locator("[aria-current]").click();
     check("outposts: the last step opens the details of the outpost", (await titleOf(page)) === "Steel works");
     await page.click("#close");
@@ -865,10 +878,10 @@ await Promise.all([
     check("outposts: the slider of the factory keeps them as they are inside", shape(factory) === shape(before) && JSON.stringify(factory) !== JSON.stringify(before));
     const parts = async () => (await page.locator("#reflow .split").innerText()).replace(/\s+/g, " ");
     check(`outposts: Reflow has two parts: ${await parts()}`, (await parts()) === "Reflow Here + Nested");
-    await page.click("#arrange");
+    await page.click("#reflow-here");
     await placed(page);
     check("outposts: Reflow keeps them too", shape(await spots()) === shape(before));
-    await page.click("#arrange-all");
+    await page.click("#reflow-nested");
     await placed(page);
     check("outposts: Reflow all changes what is in them", shape(await spots()) !== shape(before));
     await page.click("#undo");
@@ -876,7 +889,7 @@ await Promise.all([
     check("outposts: Undo of Reflow all", JSON.stringify(await spots()) === JSON.stringify(factory));
     await works.locator(".name").dblclick();
     check(`outposts: a new one starts with the step of the factory: ${await step()}`, (await step()) === "2");
-    check(`outposts: without another one in it, Reflow has one part: ${await parts()}`, (await parts()) === "Reflow Here" && !(await page.locator("#arrange-all").isVisible()));
+    check(`outposts: without another one in it, Reflow has one part: ${await parts()}`, (await parts()) === "Reflow Here" && !(await page.locator("#reflow-nested").isVisible()));
     await slide("4");
     const wide = await spots();
     check("outposts: the slider in one moves nothing else", only(wide, factory, "o1"));
@@ -901,23 +914,23 @@ await Promise.all([
     await off();
     check(
       "outposts: Here and the slider wait while Reflow is off",
-      (await page.locator("#arrange").isDisabled()) && (await page.locator("#spread").isDisabled()) && (await saved()).outposts[0].fixed === true,
+      (await page.locator("#reflow-here").isDisabled()) && (await page.locator("#spread").isDisabled()) && (await saved()).outposts[0].fixed === true,
     );
     await page.reload();
     await page.waitForSelector(".card");
     check("outposts: a reload keeps that it is off", (await saved()).outposts[0].fixed === true);
     if ((await way.locator("button").count()) > 1) await way.locator("button").first().click();
     await works.locator(".name").waitFor();
-    check("outposts: only for that one", !(await page.locator("#arrange").isDisabled()) && !(await page.locator("#fixed").isChecked()));
+    check("outposts: only for that one", !(await page.locator("#reflow-here").isDisabled()) && !(await page.locator("#fixed").isChecked()));
     const own = shape(await spots());
-    await page.click("#arrange-all");
+    await page.click("#reflow-nested");
     await placed(page);
     check("outposts: + Nested leaves what is in it", shape(await spots()) === own);
     await works.locator(".name").dblclick();
     await off();
-    check("outposts: and on again", !(await page.locator("#arrange").isDisabled()) && !(await page.locator("#spread").isDisabled()) && !(await saved()).outposts[0].fixed);
+    check("outposts: and on again", !(await page.locator("#reflow-here").isDisabled()) && !(await page.locator("#spread").isDisabled()) && !(await saved()).outposts[0].fixed);
     await way.locator("button").first().click();
-    await page.click("#arrange-all");
+    await page.click("#reflow-nested");
     await placed(page);
     check("outposts: then + Nested changes it", shape(await spots()) !== shape(before) && (await saved()).outposts[0].spread === 4);
     await page.click('#views [value="graph"]');
@@ -1005,11 +1018,7 @@ await Promise.all([
       enter = (c) => c.getByRole("button", { name: "Open" }).click(),
       leave = () => page.locator("#way button").first().click(),
       gets = async () => (await saved()).places.map((p) => Object.keys(p.gets ?? {}).join()).filter(Boolean),
-      lines = () => page.locator("#graph .wire").count(),
-      spaced = async () => {
-        await page.click("#tidy");
-        await drawn(page, 100);
-      };
+      lines = () => page.locator("#graph .wire").count();
     // An outpost with a container and a depot.
     for (const name of ["Storage Container", "Dimensional Depot"]) {
       await add(name);
@@ -1020,7 +1029,7 @@ await Promise.all([
     await page.keyboard.press("Enter");
     await shut();
     await enter(outposts);
-    await spaced();
+    await spaced(page);
     check("inputs: an open outpost always has an input", /Drag an input here/.test(await gate.innerText()) && /Drag an output here/.test(await output.innerText()));
     await drop(dot(box, "out", "Any item"), card("Dimensional Depot"));
     await drop(dot(box, "in", "Any item"), gate);
@@ -1031,7 +1040,7 @@ await Promise.all([
     // Something outside gives it an item.
     await add("Modular Frame Assembler");
     await shut();
-    await spaced();
+    await spaced(page);
     const frames = card("Modular Frame Assembler");
     await drop(dot(frames, "out", "Modular Frame"), outposts);
     let plan = await saved();
@@ -1043,7 +1052,7 @@ await Promise.all([
     await outposts.locator(".name").click();
     await copyHere(page);
     await shut();
-    await spaced();
+    await spaced(page);
     plan = await saved();
     const [first, second] = plan.outposts,
       copy = page.locator(`.card.outpost[data-id="${second.id}"]`);
@@ -1060,7 +1069,7 @@ await Promise.all([
     await leave();
     await add("Rotor Assembler");
     await shut();
-    await spaced();
+    await spaced(page);
     await drop(dot(copy, "in", "Any item"), card("Rotor Assembler"));
     plan = await saved();
     check(`inputs: another item comes to the copy: ${plan.links.map((l) => l.item)}`, plan.links.filter((l) => l.item === "Desc_Rotor").length === 2);
@@ -1089,7 +1098,7 @@ await Promise.all([
     // In an outpost with nothing in it.
     await add("Outpost");
     await shut();
-    await spaced();
+    await spaced(page);
     const empty = page.locator(".card.outpost", { hasText: "Empty" });
     await drop(dot(plates, "out", "Rotor"), empty);
     await enter(empty);
@@ -1119,10 +1128,6 @@ await Promise.all([
         await page.locator(".choices button").first().click();
         await shut();
       },
-      spaced = async () => {
-        await page.click("#tidy");
-        await drawn(page, 100);
-      },
       group = async () => {
         await page.keyboard.press("ControlOrMeta+a");
         await page.keyboard.press("g");
@@ -1135,7 +1140,7 @@ await Promise.all([
     }
     await group();
     await enter(outposts);
-    await spaced();
+    await spaced(page);
     const plates = card("Iron Plate Constructor x4");
     // The list has the input too, for who does not drag.
     await dot(box, "in", "Any item").click();
@@ -1171,7 +1176,7 @@ await Promise.all([
     await page.selectOption("#where", "new");
     await shut();
     await enter(outposts);
-    await spaced();
+    await spaced(page);
     await drop(dot(outposts, "in", "Any item"), gate);
     const plan = await saved();
     check(
@@ -1191,7 +1196,7 @@ await Promise.all([
     // What the storage does not take.
     await add("Crude Oil Well");
     await shut();
-    await spaced();
+    await spaced(page);
     await drop(dot(card("Crude Oil Well"), "out", "Crude Oil"), dot(outposts, "in", "Any item"));
     check("more inputs: no fluid goes to a container", /takes no fluids/.test(await page.locator("#error").innerText()) && !(await saved()).links.length);
     await page.reload();
@@ -1763,7 +1768,7 @@ await Promise.all([
             cross = document.querySelector("#close").getBoundingClientRect();
           words.selectNodeContents(h);
           const title = h.getBoundingClientRect();
-          return { at: [title.top, cross.top].join(), free: words.getBoundingClientRect().right < cross.left && cross.bottom < title.bottom, high: title.height > 80 };
+          return { at: [title.top, cross.top].join(), free: words.getBoundingClientRect().right < cross.left && cross.bottom < title.bottom, high: title.height > 60 };
         }),
       first = await top();
     const scrolled = await page.evaluate(() => (document.querySelector("#details").scrollTop = 150) && document.querySelector("#details").scrollTop);
@@ -2054,6 +2059,105 @@ await Promise.all([
     check("choose on a phone: it fits", await fits(page));
     await more.tap();
     check("choose on a phone: a tap on it opens the details", await showsDetails(page));
+  }),
+  visit("paste on a phone", "", { width: 390, height: 844, isMobile: true, hasTouch: true }, async (page) => {
+    // The clipboard belongs to the visit "app". The button pastes the last copy of the page.
+    await page.evaluate(() => void (document.execCommand = () => false));
+    await page.tap("#example");
+    await placed(page);
+    const paste = page.locator("#paste"),
+      hint = () => page.locator("#hint").innerText(),
+      count = () => page.locator(".card").count(),
+      before = await count();
+    check("paste on a phone: no button before a copy", !(await paste.isVisible()));
+    await page.locator(".card .name").first().tap();
+    await page.tap("#more");
+    await page.tap("#copy");
+    check(`paste on a phone: the page says where Paste is: ${await hint()}`, /Close the details/.test(await hint()));
+    await page.tap("#close");
+    check("paste on a phone: the button is there, and the bar fits", (await paste.isVisible()) && (await fits(page)));
+    await paste.tap();
+    await page.waitForFunction((n) => document.querySelectorAll(".card").length > n, before);
+    check(`paste on a phone: one more card: ${before} to ${await count()}`, (await count()) === before + 1);
+    // To another plan, after a cut. The details of what is gone are closed, thus the bar shows.
+    await page.tap("#more");
+    await page.tap("#cut");
+    await page.waitForFunction((n) => document.querySelectorAll(".card").length === n, before);
+    check(`paste on a phone: a cut names the button: ${await hint()}`, /in the bar below/.test(await hint()) && (await paste.isVisible()));
+    await page.tap("#new-plan");
+    await paste.tap();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
+    check("paste on a phone: it goes to another plan too", await paste.isVisible());
+  }),
+  visit("taller details", "", { width: 382, height: 579, isMobile: true, hasTouch: true }, async (page) => {
+    await page.tap("#example");
+    await placed(page);
+    const grip = page.locator("#grip"),
+      client = await page.context().newCDPSession(page),
+      touch = (type, y) => client.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: 190, y }] }),
+      tall = async () => Math.round((await page.locator("#details").boundingBox()).height),
+      views = async () => Math.round((await page.locator(".panes").boundingBox()).height),
+      /** A finger pulls the handle up by so many pixels. */
+      pull = async (up) => {
+        const q = await grip.boundingBox(),
+          y = q.y + q.height / 2;
+        await Promise.all([touch("touchStart", y), ...[1, 2, 3, 4].map((k) => touch("touchMove", y - (up * k) / 4))]);
+        await touch("touchEnd");
+        await drawn(page, 200);
+        return tall();
+      },
+      openDetails = async () => {
+        await page.locator(".card .name", { hasText: "Motor Assembler" }).tap();
+        await page.locator("#more").tap();
+      };
+    check("taller details: no handle without the details", !(await grip.isVisible()));
+    await openDetails();
+    const usual = await tall(),
+      clock = await page.locator("#clock").boundingBox(),
+      bars = async () => [await page.locator(".head").isVisible(), await page.locator(".bar").isVisible()].join();
+    check(`taller details: Count and Clock show at the usual size: ${clock.y + clock.height}`, clock.y + clock.height <= 579);
+    check("taller details: the details take the space of the bars", (await bars()) === "false,false" && Math.abs((await views()) + 14 + usual - 579) < 2);
+    await page.locator("#close").tap();
+    check("taller details: the bars come back", (await bars()) === "true,true");
+    await openDetails();
+    const pulled = await pull(60);
+    check(`taller details: the handle follows the finger: ${usual} ${pulled}`, Math.abs(pulled - usual - 60) < 3 && (await fits(page)));
+    await page.reload();
+    await placed(page);
+    await openDetails();
+    check(`taller details: the browser remembers the size: ${await tall()}`, Math.abs((await tall()) - pulled) < 3);
+    const most = await pull(450);
+    check(`taller details: the views keep some space: ${await views()}`, most > pulled && (await views()) === 96 && (await fits(page)));
+    await grip.press("ArrowDown");
+    check(`taller details: the arrow keys work too: ${await tall()}`, (await tall()) < most - 20);
+    /** What shows of the details that are open. */
+    const smallest = async (what) => {
+      const seen = await page.evaluate(() => {
+        const q = [...document.querySelectorAll("#details :is(h2, h2 + p, .halves)")].map((e) => e.getBoundingClientRect());
+        return { words: q[1].bottom <= innerHeight, tabs: q[2].top < innerHeight };
+      });
+      check(`taller details: the smallest size has the title and the line below it, without the tabs: ${what} ${JSON.stringify(seen)}`, seen.words && !seen.tabs);
+    };
+    const chosen = await tall();
+    await pull(-450);
+    await smallest("a blueprint");
+    await page.locator("#least").tap();
+    check(`taller details: Restore brings the height back: ${await tall()}`, (await tall()) === chosen);
+    await page.locator("#least").tap();
+    await smallest("Minimize");
+    await page.locator("#most").tap();
+    const all = await page.locator("#details").boundingBox(),
+      over = await page.evaluate(() => [[20, 20], [190, 300], [360, 570]].every(([x, y]) => document.elementFromPoint(x, y).closest("#details"))); // prettier-ignore
+    check(`taller details: Maximize takes the whole screen: ${JSON.stringify(all)}`, over && all.y === 0 && all.height === 579 && all.width === 382);
+    await page.locator("#most").tap();
+    check(`taller details: Restore brings the height back from there too: ${await tall()}`, (await tall()) === chosen && (await grip.isVisible()));
+    await page.locator("#most").tap();
+    await page.locator("#close").tap();
+    await openDetails();
+    check(`taller details: the next ones open at the usual height: ${await tall()}`, (await tall()) === chosen);
+    await page.locator("#least").tap();
+    await page.locator("#way [aria-current]").tap();
+    await smallest("the plan");
   }),
   // A press before the page has loaded all of its parts still opens the example.
   visit("a slow start", "", { width: 1400, height: 900, late: 1500 }, async (page) => {
@@ -2659,7 +2763,7 @@ await Promise.all([
     await page.waitForSelector(".card");
     await placed(page);
     check(`stays: a reload moves nothing: ${await moved(more, 99)}`, !(await moved(more, 99)));
-    await page.click("#arrange");
+    await page.click("#reflow-here");
     await placed(page);
     const order = await saved();
     check(`stays: Reflow moves only the 3D view: ${await moved(more, 99)}`, (await moved(more, 99)) === "3D view");
@@ -2709,9 +2813,44 @@ await Promise.all([
     check(`stays: an older file keeps its layout: ${await moved(older, 99)}`, !(await moved(older, 99)));
     await closePlan(page);
     await placed(page);
-    await page.click("#tidy");
+    await page.keyboard.press("Escape");
+    const zoomIn = async () => {
+        await page.locator("#graph").hover();
+        await page.mouse.wheel(0, -300);
+      },
+      shows = () => page.evaluate(() => document.querySelector("[data-whole]").dataset.whole),
+      look = () => page.evaluate(() => document.querySelector("[data-look]").dataset.look),
+      chosen = page.locator(".card.on"),
+      where = async () =>
+        Object.values(await chosen.boundingBox())
+          .map(Math.round)
+          .join();
+    await zoomIn();
+    check("stays: nothing is chosen, and not all shows", !(await chosen.count()) && (await shows()) === "false");
+    await page.click("#arrange");
     await placed(page);
     check(`stays: Arrange moves only the graph: ${await moved(order, n)}`, (await moved(order, n)) === "graph");
+    check("stays: Arrange shows all if nothing is chosen", (await shows()) === "true");
+    // With a chosen card, that one stays where it is on the screen, and the others go around it.
+    const arranged = nodes(await saved(), 99),
+      last = page.locator(".card:not(.gate)").last(),
+      { x, y } = await last.locator(".name").boundingBox();
+    await page.mouse.move(x + 5, y + 5);
+    await page.mouse.down();
+    await page.mouse.move(x + 60, y + 90, { steps: 4 });
+    await page.mouse.up();
+    await last.locator(".name").click();
+    await zoomIn();
+    const [before, view] = [await where(), await look()];
+    check("stays: a card was dragged, and is chosen", (await chosen.count()) === 1 && nodes(await saved(), 99) !== arranged);
+    await page.click("#arrange");
+    await placed(page);
+    const around = (text) => {
+      const at = text.split("\n").map((t) => t.split(" ").map(Number));
+      return at.map(([a, b]) => [a - at[0][0], b - at[0][1]].join(" ")).join("\n");
+    };
+    check(`stays: Arrange keeps the chosen card in its place: ${before} ${await where()}`, (await where()) === before && (await look()) === view);
+    check("stays: the others are in order around it", around(nodes(await saved(), 99)) === around(arranged));
   }),
   visit("impossible", "", {}, async (page) => {
     const open = (name) => page.locator(".card .name", { hasText: name }).click({ button: "right" }),
@@ -2909,7 +3048,7 @@ await Promise.all([
     await page.fill("#rows", "1");
     await page.press("#rows", "Tab");
     await placed(page);
-    await page.click("#arrange");
+    await page.click("#reflow-here");
     await placed(page);
     check("reflow one: the rows of the person stay", (await saved()).places[0].stack.rows === 1 && !(await saved()).places[0].stack.auto);
   }),
@@ -3047,7 +3186,7 @@ await Promise.all([
     check("reflow settings: a change waits for no layout", (await page.locator("#model").getAttribute("aria-busy")) === "false");
     await page.keyboard.press("Escape");
     check("reflow settings: a change moves nothing", (await saved()).spread === 0 && (await places()) === still);
-    await page.click("#arrange");
+    await page.click("#reflow-here");
     await placed(page);
     check("reflow settings: Here uses them", (await places()) !== still);
     // A drag away and back is no change. The next one is still a step of its own for Undo.
@@ -3102,7 +3241,7 @@ await Promise.all([
             for (const v of list) {
               input.value = v;
               input.dispatchEvent(new Event("input"));
-              document.querySelector("#arrange").click();
+              document.querySelector("#reflow-here").click();
             }
           }, list);
       await flatExample(page);
@@ -3379,6 +3518,63 @@ await Promise.all([
       check("tabs: undo brings back the only plan", (await names()) === "Plan 1" && (await list()).tabs.length === 1);
     },
   ),
+  visit("two windows", "", { width: 1400, height: 900 }, async (page) => {
+    const other = await page.context().newPage(),
+      stored = () => page.evaluate(() => localStorage["satisfactory-composer"]),
+      count = (p) => p.locator(".card").count(),
+      cards = (p, n) => p.waitForFunction((n) => document.querySelectorAll(".card").length === n, n),
+      remove = async (p, name) => {
+        await p.locator(".card", { hasText: name }).locator(".name").first().click();
+        await p.keyboard.press("Delete");
+      };
+    await page.click("#example");
+    await placed(page);
+    const all = await count(page);
+    await other.goto("http://site.test/");
+    await cards(other, all);
+    await placed(other);
+
+    // What changes in one window comes to the other one, which keeps its view.
+    await page.locator(".card.outpost .name").click({ button: "right" });
+    await other.bringToFront();
+    await remove(other, "Motor Assembler");
+    await cards(page, all - 1);
+    check("two windows: a change comes to the other window", (await count(other)) === all - 1);
+    check("two windows: the details stay open", await showsDetails(page));
+    check("two windows: undo is only where the change was", !(await page.locator("#undo").isVisible()) && (await other.locator("#undo").isVisible()));
+    await placed(page);
+    await placed(other);
+    const text = await stored();
+    await page.waitForTimeout(600);
+    check("two windows: the other one does not write the plan again", (await stored()) === text);
+
+    // The other way round, nothing of the first change is lost.
+    await page.bringToFront();
+    await remove(page, "Rotor Assembler");
+    await cards(other, all - 2);
+    const names = JSON.parse(await stored()).places.map((p) => p.source);
+    check(`two windows: both changes are in the plan: ${names}`, !names.some((s) => /^example:(motor|rotor)/.test(s)) && names.length > 3);
+    // Two changes right after each other, and undo.
+    await other.bringToFront();
+    await remove(other, "Stator Assembler");
+    await remove(other, "Wire Constructor");
+    await cards(page, all - 4);
+    await other.keyboard.press("ControlOrMeta+z");
+    await cards(page, all - 3);
+    check("two windows: undo comes too", (await count(other)) === all - 3);
+
+    // Another plan in one window leaves the first one alone.
+    await page.bringToFront();
+    await page.click("#new-plan");
+    await other.bringToFront();
+    await remove(other, "Wire Constructor");
+    await cards(other, all - 4);
+    await page.waitForTimeout(400);
+    check("two windows: an empty plan stays empty", !(await count(page)));
+    await page.locator(".tab .plan-name", { hasText: "Plan 1" }).click();
+    await cards(page, all - 4);
+    await other.close();
+  }),
   visit("move tabs", "", { width: 600, height: 800, hasTouch: true }, async (page) => {
     const names = () => page.locator(".tab .plan-name").allInnerTexts().then(String),
       open = () => page.locator(".tab [aria-current]").innerText(),
@@ -3754,7 +3950,11 @@ await Promise.all([
     await drawn(page, 200);
     const d = await page.locator("#details").boundingBox();
     const views = await page.locator(".panes").boundingBox();
-    check("phone: the details are below the views", Math.abs(views.y + views.height - d.y) < 2 && views.height > 300);
+    const grip = await page.locator("#grip").boundingBox();
+    check(
+      "phone: the details are below the views, with the handle between them",
+      Math.abs(views.y + views.height - grip.y) < 2 && Math.abs(grip.y + grip.height - d.y) < 2 && views.height > 300,
+    );
     await page.click("#close");
     check("phone: shows the graph", (await page.locator(".card").count()) === 9 && (await page.locator("#graph").isVisible()));
     // The list to add from fills the width, and has a button to close it.
@@ -3919,19 +4119,83 @@ await Promise.all([
     const look = () => page.locator("#graph").evaluate((g) => g.dataset.look.split(",").map(Number)),
       frame = await page.locator("#graph").boundingBox(),
       under = ([X, Y, K], [px, py]) => [(px - frame.x - X) / K, (py - frame.y - Y) / K];
-    for (const [what, wider] of [
-      ["zooms and moves", 40],
-      ["only moves", 0],
-    ]) {
+    {
       const old = await look();
-      await pinch([x, y], [40, 70], wider);
+      await pinch([x, y], [20, 30], 65);
       const now = await look(),
-        [a, b] = [under(old, [x, y]), under(now, [x + 40, y + 70])],
+        [a, b] = [under(old, [x, y]), under(now, [x + 20, y + 30])],
         off = Math.hypot(a[0] - b[0], a[1] - b[1]) * now[2];
-      check(
-        `fingers: a pinch ${what} the graph at once: ${off.toFixed(1)} px off, ${(now[2] / old[2]).toFixed(2)} times the size`,
-        off < 12 && (wider ? now[2] > 2 * old[2] : Math.abs(now[2] / old[2] - 1) < 0.1),
-      );
+      check(`fingers: a pinch zooms and moves the graph at once: ${off.toFixed(1)} px off, ${(now[2] / old[2]).toFixed(2)} times the size`, off < 12 && now[2] > 2 * old[2]);
+    }
+    // One finger moves the view, until a second one drags. Then there is a box between the two.
+    await page.tap("#fit");
+    await drawn(page, 200);
+    {
+      const at = (id, x, y) => ({ id, x, y }),
+        on = () => page.evaluate(() => [...document.querySelectorAll(".card.on")].map((c) => c.dataset.id).join()),
+        // The middle of the first card that is a good way off, after one finger moved the view by 30 px.
+        [goal, tx, ty] = await page.evaluate(
+          ([x, y]) => {
+            for (const c of document.querySelectorAll(".card:not(.gate)")) {
+              const b = c.getBoundingClientRect(),
+                [tx, ty] = [b.x + b.width / 2, b.y + b.height / 2];
+              if (Math.hypot(tx - x, ty - y) > 60) return [c.dataset.id, tx + 30, ty];
+            }
+          },
+          [x, y],
+        ),
+        old = await look(),
+        // The second finger comes down beside the first one, and goes to the card. The first one can go along a part of the way.
+        two = (part, along = 0) => [at(0, x + along * part, y + along * part), at(1, x + 40 + (tx - x - 40) * part, y + (ty - y) * part)],
+        drag = async (along) => {
+          await touch("touchStart", at(0, x - 30, y));
+          for (let i = 1; i <= 3; i++) await touch("touchMove", at(0, x - 30 + 10 * i, y));
+          await page.waitForTimeout(50);
+          const panned = await look();
+          await touch("touchStart", ...two(0, along));
+          for (let i = 1; i <= 10; i++) {
+            await touch("touchMove", ...two(i / 10, along));
+            await page.waitForTimeout(16);
+          }
+          return panned;
+        },
+        /** How far the corners of the box are from the two fingers. */
+        off = async (along) => {
+          const b = await page.locator(".lasso").boundingBox(),
+            [p, q] = two(1, along);
+          return Math.max(
+            Math.abs(b.x - Math.min(p.x, q.x)),
+            Math.abs(b.y - Math.min(p.y, q.y)),
+            Math.abs(b.x + b.width - Math.max(p.x, q.x)),
+            Math.abs(b.y + b.height - Math.max(p.y, q.y)),
+          );
+        };
+      const panned = await drag(0);
+      check(`fingers: one finger moves the view before the second one: ${panned[0] - old[0]}`, panned[0] - old[0] > 20);
+      check(`fingers: the box is between the two fingers: ${await off(0)} px off`, (await off(0)) < 2);
+      // One finger goes up first. The other one no longer changes anything.
+      await touch("touchEnd", at(1, tx, ty));
+      await touch("touchMove", at(0, x, y));
+      await touch("touchEnd");
+      await page.waitForTimeout(100);
+      const ids = await on();
+      check(`fingers: the box chooses what is in it: ${goal} in ${ids}`, ids.split(",").includes(goal));
+      check("fingers: the box goes away, and the view stays", !(await page.locator(".lasso").count()) && (await look()).join() === panned.join());
+      check("fingers: a box opens no details", !(await showsDetails(page)));
+      // What a phone takes back chooses nothing.
+      await page.touchscreen.tap(x, y);
+      await page.waitForTimeout(100);
+      await drag(40);
+      check(`fingers: the box is between two fingers that go the same way too: ${await off(40)} px off`, (await off(40)) < 2);
+      await touch("touchCancel");
+      await page.waitForTimeout(100);
+      check("fingers: a box that the phone stops chooses nothing", !(await on()) && !(await page.locator(".lasso").count()));
+      const before = await look();
+      await touch("touchStart", at(0, x, y));
+      for (let i = 1; i <= 4; i++) await touch("touchMove", at(0, x + 10 * i, y));
+      await touch("touchEnd");
+      await page.waitForTimeout(100);
+      check("fingers: after a box, one finger moves the view", Math.abs((await look())[0] - before[0] - 40) < 6);
     }
     // While a card is held, the view stays still.
     await page.tap("#fit");
@@ -3968,7 +4232,7 @@ await Promise.all([
       [size, spots] = [(await look())[2], await cards()];
     await touch("touchStart", at(0, x, y));
     await touch("touchStart", at(0, x, y), at(1, bx, by));
-    for (let i = 1; i <= 6; i++) await touch("touchMove", at(0, x, y), at(1, bx + (bx - x) * 0.05 * i, by + (by - y) * 0.05 * i));
+    for (let i = 1; i <= 6; i++) await touch("touchMove", at(0, x - (bx - x) * 0.03 * i, y - (by - y) * 0.03 * i), at(1, bx + (bx - x) * 0.05 * i, by + (by - y) * 0.05 * i));
     await touch("touchEnd");
     await page.waitForTimeout(100);
     check(
@@ -4006,6 +4270,59 @@ await Promise.all([
       .evaluateAll((l) => l.map((e) => [e.textContent.slice(0, 9), getComputedStyle(e.querySelector(".swatch")).backgroundColor]));
     check(`pipes: each mark has a color of its own: ${JSON.stringify(pipes)}`, pipes.map(([name]) => name).join() === "Pipe Mk.1,Pipe Mk.2" && pipes[0][1] !== pipes[1][1]);
   }),
+  visit("icons", "", {}, async (page) => {
+    await page.click("#add");
+    for (const [tab, without] of [
+      ["Base", ""],
+      ["Alternate", ""],
+      ["Logistics", "Sinks and storage,Mergers and splitters,Project Assembly"],
+    ]) {
+      await page.locator(".halves button", { hasText: tab }).click();
+      const bare = await page
+        .locator(".choices:not(.rest) :is(h3, button)")
+        .evaluateAll((l) => l.filter((e) => !(e.querySelector(".item-icon")?.getBoundingClientRect().width > 20)).map((e) => (e.querySelector("b") ?? e).textContent));
+      check(`icons: each machine and each row of ${tab} has one: ${bare}`, bare.join() === without);
+    }
+    await page.fill(".chooser [type=search]", "Alumina Solution");
+    await page.waitForTimeout(100);
+    await page.locator('.choices button:not([data-part="Blueprints"] ~ *)', { hasText: "Alumina Solution" }).first().click();
+    await placed(page);
+    const ends = await page.locator(".card .end").evaluateAll((l) =>
+      l.map((e) => {
+        const icon = e.querySelector(".item-icon"),
+          [i, n] = [icon, e.querySelector("span")].map((q) => q?.getBoundingClientRect());
+        return { item: e.dataset.item, spot: icon?.style.backgroundPosition, beside: !!i && i.width > 5 && (e.dataset.out === "1" ? n.right <= i.left : i.right <= n.left) };
+      }),
+    );
+    check(
+      `icons: each item has one of its own beside its name: ${JSON.stringify(ends)}`,
+      ends.length === 4 && ends.every((e) => e.beside) && new Set(ends.map((e) => e.spot)).size === 4,
+    );
+    await page.click("#add");
+    await page.fill(".chooser [type=search]", "Bauxite Mine");
+    await page.waitForTimeout(100);
+    await page.locator(".choices button").first().click();
+    await page.waitForTimeout(500);
+    await page.locator('.card .out[data-item="Desc_OreBauxite"] .dot').click();
+    await page.locator(".halves button", { hasText: "Base" }).click();
+    const spots = await page
+      .locator(".choices button", { hasText: "Refinery: Alumina Solution" })
+      .evaluateAll((l) => l.map((e) => e.querySelector(".item-icon")?.style.backgroundPosition));
+    check(`icons: a card to connect to has the same one as the machine in the list: ${spots}`, spots.length === 2 && !!spots[0] && spots[0] === spots[1]);
+    await page.keyboard.press("Escape");
+    await page.locator(".card .name", { hasText: "Refinery: Alumina Solution" }).click({ button: "right" });
+    const shown = async (rows) =>
+      page.locator("#details").evaluate((d, rows) => [...d.querySelectorAll(rows)].map((e) => `${e.textContent}${e.querySelector(".item-icon") ? "" : " without"}`).join(), rows);
+    await half(page, "Plan");
+    const names = await shown("h2, .fields label.all > span:first-child");
+    check(
+      `icons: the title and each item of the details have one: ${names}`,
+      names.startsWith("Refinery: Alumina Solution,Recipe without,Bauxite,Water,Alumina Solution,Silica,") && !/(Solution|Bauxite|Water|Silica) without/.test(names),
+    );
+    await half(page, "Build");
+    const built = await shown("#all-buildings .pair > :first-child, #cost .pair > :first-child");
+    check(`icons: so do the buildings and the cost: ${built}`, built.startsWith("Refinery,") && !/(Refinery|Motor|Cable) without/.test(built));
+  }),
   visit("beside", "", {}, async (page) => {
     await page.click("#add");
     await page.fill(".chooser [type=search]", "Aluminum Ingot");
@@ -4034,8 +4351,8 @@ await Promise.all([
     await page.click("#way [aria-current]");
     check("loop: all that it needs has the pump too", !(await page.locator("#add-mines").count()));
     await page.click("#close");
-    // The cards stay where they are when new ones come, thus only the tidy graph has few lines that cross.
-    await page.click("#tidy");
+    // The cards stay where they are when new ones come, thus only the arranged graph has few lines that cross.
+    await page.click("#arrange");
     await page.waitForTimeout(200);
     const card = (name) => page.locator(".card", { hasText: name }).first().innerText();
     check("loop: the pump brings what does not come back", /180 m³\/min/.test(await card("Water Pump")));
@@ -5095,7 +5412,7 @@ await Promise.all([
     await page.mouse.up();
     check("sinks: a pull to the card adds an item", (await saved()).links.length === 4 && /600 points\/min/.test(await sink.innerText()));
     await sink.locator(".name").click({ button: "right" });
-    check("sinks: tell their power and their points", /140\/min, 30 MW[^]*Iron Plate\s[^/]*\/min[^/]*480 points/.test(await page.locator("#chosen").innerText()));
+    check("sinks: tell their power and their points", /140\/min, -30 MW[^]*Iron Plate\s[^/]*\/min[^/]*480 points/.test(await page.locator("#chosen").innerText()));
     await page.keyboard.press("Delete");
     check("sinks: the Delete key removes one", (await saved()).places.length === 3 && (await saved()).links.length === 2);
     await page.reload();
@@ -5323,6 +5640,8 @@ await Promise.all([
     check(`power: no minus if nothing needs power: ${await text(page.locator("#way"))}`, / \+75 MW$/.test(await text(page.locator("#way"))));
     check("power: nothing connects to it", (await card("Coal Generator: Coal").locator(".end.out .dot").count()) === 0);
     await openDetails(page);
+    const top = async () => (await colored(page, "#chosen .power span")).join();
+    check(`power: a generator has what it makes at the top, in green: ${await top()}`, (await top()) === "+75 MW green");
     await page.fill("#goal", "1500");
     await page.press("#goal", "Tab");
     // The page changes the plan a moment after the field loses the focus.
@@ -5335,8 +5654,25 @@ await Promise.all([
     await page.getByRole("button", { name: "Add automatically" }).click();
     await placed(page);
     check("power: brings the coal and the water", (await saved()).places.length === 3 && (await saved()).links.length === 2);
-    check(`power: the plan shows what it makes minus what it needs: ${await text(page.locator("#way"))}`, /\+1,500 - [\d.,]+ MW/.test(await text(page.locator("#way"))));
+    const [net] = await colored(page, "#way span");
+    await page.click("#way [aria-current]");
+    const sum = await colored(page, "#details .power span"),
+      [made, needed, left] = sum.map((s) => +s.replace(/[^\d.]/g, ""));
+    check(`power: the details have what is made, what is needed and the net of the button: ${sum}`, /^\+1,500 green,- [\d.]+ red,/.test(sum.join()) && sum[2] === net);
+    check(`power: the net is not red above 0: ${net}`, /^\+[\d.,]+ MW$/.test(net) && Math.abs(left - (made - needed)) < 0.6);
     check("power: draws the generators", await drawsModel(page));
+    // One generator is not enough for 20 miners.
+    await page.click("#new-plan");
+    await add("coal generator", /^Coal\s*15/);
+    await add("iron ore", /^Iron Ore Mine/);
+    await openDetails(page);
+    await page.fill("#limit", "20");
+    await page.press("#limit", "Tab");
+    await page.waitForFunction(() => document.querySelector("#way .lacking"));
+    check(`power: a machine has what it needs at the top, in red: ${await top()}`, (await top()) === "-100 MW red");
+    await page.click("#way [aria-current]");
+    const both = [await colored(page, "#way span"), await colored(page, "#details .power span")].join();
+    check(`power: a net below 0 is red on the button and in the details: ${both}`, both === "-25 MW red,+75 green,- 100 red,-25 MW red");
     // The blueprints of the example. Their files do not say what they burn.
     await page.click("#new-plan");
     const own = await add("fuel generator", /^Fuel Generator/);
