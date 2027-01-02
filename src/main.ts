@@ -98,8 +98,8 @@ import {
 import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
 import { tradeIn } from "./power";
-import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, groupsOf, type Offer } from "./offers";
-import { MACHINES, isAlternate, machineKey, machineOf, machineShape, machineSource, machinesFor, purposeOf, recipeName, shortName, usualMachine } from "./machines";
+import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, groupsOf, offersFor, type Offer } from "./offers";
+import { MACHINES, isAlternate, machineKey, machineOf, machineOrder, machineShape, machineSource, purposeOf, recipeName, shortName, usualMachine } from "./machines";
 import {
   BELOW,
   INDUSTRIAL,
@@ -191,6 +191,7 @@ import {
   layout,
   mainItem,
   mendLinks,
+  makerOrder,
   makersOf,
   newId,
   numberFormat,
@@ -519,11 +520,26 @@ const sourceFacts = (s: Source): Facts => {
     );
   },
   sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${new Building("ResourceSink").consumption} MW` });
-// What the lists offer. Each kind of thing has one function for its row, and groupsOf has the order for all lists.
-const mineOffer = (item: Item): Offer => {
+// What the lists offer. Each kind of thing has one function for its row, which also says what it is for one item. groupsOf has the order for all lists.
+/** Blueprints for an item. Those that need it go by name. */
+const blueprintFor = (s: Source, offer: (s: Source) => Offer, item: Item, out: boolean): Offer | undefined => {
+  if (out) s = withFuel(s, item) ?? s;
+  const rate = s.piece.net.get(item) ?? 0;
+  if (out ? rate < 0 : rate > 0) return { ...offer(s), order: out ? [s.name] : makerOrder(s, item) };
+};
+const mineOffer = (made: Item): Offer => {
     // On a normal node. The details can change that.
-    const source = () => mine(mineKey(item))!;
-    return { kind: "mine", name: mineName(mineOf(mineKey(item))!), words: item.name, facts: () => sourceFacts(source()), makes: [item], needs: [], source };
+    const source = () => mine(mineKey(made))!;
+    return {
+      kind: "mine",
+      name: mineName(mineOf(mineKey(made))!),
+      words: made.name,
+      facts: () => sourceFacts(source()),
+      makes: [made],
+      needs: [],
+      source,
+      forItem: (item, out) => (!out && item === made ? mineOffer(made) : undefined),
+    };
   },
   machineOffer = (m: Machine): Offer => ({
     kind: isAlternate(m) ? "alternate" : "machine",
@@ -533,25 +549,44 @@ const mineOffer = (item: Item): Offer => {
     makes: m.rates.out.map(([i]) => i),
     needs: m.rates.in.map(([i]) => i),
     source: () => machine(machineKey(m))!,
+    forItem(item, out) {
+      if (!m.rates[out ? "in" : "out"].some(([i]) => i === item)) return;
+      // It can make some of what it needs itself.
+      const rate = machine(machineKey(m))!.piece.net.get(item) ?? 0;
+      // Few of them fit, thus the machine is in the name and not in a heading.
+      if (out ? rate < 0 : rate > 0) return { ...machineOffer(m), name: `${m.name}: ${shortName(m)}`, order: machineOrder(m, item, !out) };
+    },
   }),
-  sinkOffer = (needs: string, gives: string): Offer => ({ kind: "sink", name: SINK_NAME, words: "", facts: () => sinkFacts(needs, gives), source: sink }),
-  storageOffers = (needs: string, keys = [STORAGE, DEPOT]): Offer[] =>
-    keys.map((key) => ({
-      kind: "sink",
-      name: key === DEPOT ? DEPOT_NAME : STORAGE_NAME,
-      words: "",
-      facts: () => ({ needs }),
-      source: () => storage(key),
-    })),
-  junctionOffers = (): Offer[] =>
-    [MERGER, PRIORITY, SPLITTER, SMART].map((key) => ({
-      kind: "sink",
-      title: "Mergers and splitters",
-      name: storage(key).name,
-      words: "",
-      facts: () => ({ needs: OFFER_TEXT[key] }),
-      source: () => storage(key),
-    })),
+  sinkOffer = (needs: string, gives: string): Offer => ({
+    kind: "sink",
+    name: SINK_NAME,
+    words: "",
+    facts: () => sinkFacts(needs, gives),
+    source: sink,
+    forItem: (item, out) => (out && item.sinkPoints ? sinkOffer("Leftover parts", `${points(item)} each`) : undefined),
+  }),
+  storageOffer = (key: string, needs = "Leftover parts, or a rate that you set"): Offer => ({
+    kind: "sink",
+    name: key === DEPOT ? DEPOT_NAME : STORAGE_NAME,
+    words: "",
+    facts: () => ({ needs }),
+    source: () => storage(key),
+    forItem(item, out) {
+      if (item.isFluid) return;
+      if (out) return storageOffer(key);
+      // A container can stand between what makes the item and what needs it.
+      if (key === STORAGE) return storageOffer(key, "Any parts");
+    },
+  }),
+  junctionOffer = (key: string): Offer => ({
+    kind: "sink",
+    title: "Mergers and splitters",
+    name: storage(key).name,
+    words: "",
+    facts: () => ({ needs: OFFER_TEXT[key] }),
+    source: () => storage(key),
+    forItem: (item) => (item.isFluid ? undefined : junctionOffer(key)),
+  }),
   /** A Space Elevator at the first phase that needs an item, or at Phase 1. The details can change that. */
   elevatorOffer = (item?: Item): Offer => {
     const key = elevatorKey((item && phaseFor(item)) || 1);
@@ -561,32 +596,39 @@ const mineOffer = (item: Item): Offer => {
       words: Phase.all.flatMap((q) => [q.name, ...q.needs.map(([i]) => i.name)]).join("\n"),
       facts: () => ({ needs: item ? `${numberFormat(neededOf(key, item))} for ${phaseName(phaseNumber(key))}` : "The Project Parts of a phase" }),
       source: () => storage(key),
+      forItem: (item, out) => (out && phaseFor(item) ? elevatorOffer(item) : undefined),
     };
   },
-  exampleOffer = (g: { id: string; name: string; alt?: unknown }): Offer => {
-    const source = () => fromExample(g.id)!;
-    return { kind: g.alt ? "exampleAlternate" : "example", name: g.name, words: "", facts: () => sourceFacts(source()), source };
-  },
-  /** The offer for a source that is there already: a mine, or a blueprint. */
-  offerOf = (s: Source): Offer => {
-    const m = mineOf(s.key),
-      g = example?.EXAMPLES.find((g) => "example:" + g.id === s.key);
-    return m ? mineOffer(m.item) : g ? exampleOffer(g) : { kind: "own", name: s.name, words: makes(s), facts: () => sourceFacts(s), source: () => s };
-  };
-/** All that a person can add. Without a search, the example only has its best blueprints. */
-const allOffers = (search: boolean): Offer[] => [
+  exampleOffer = (g: { id: string; name: string; alt?: unknown }, source = () => fromExample(g.id)!): Offer => ({
+    kind: g.alt ? "exampleAlternate" : "example",
+    name: g.name,
+    words: "",
+    facts: () => sourceFacts(source()),
+    source,
+    forItem: (item, out) => blueprintFor(source(), (s) => exampleOffer(g, () => s), item, out),
+  }),
+  ownOffer = (s: Source): Offer => ({
+    kind: "own",
+    name: s.name,
+    words: makes(s),
+    facts: () => sourceFacts(s),
+    source: () => s,
+    forItem: (item, out) => blueprintFor(s, ownOffer, item, out),
+  });
+/** All that a person can add, for all lists. Without a search, the example only has its best blueprints, and those with alternate recipes only if alternates is set. */
+const allOffers = (search: boolean, alternates = search): Offer[] => [
   ...RAW.map(mineOffer),
   // Add has a heading for each machine.
   ...MACHINES.flatMap(({ name, choices }) => choices.map((m) => ({ ...machineOffer(m), title: name }))),
   sinkOffer(`Up to ${numberFormat(mostOn(false, maxBelt(plan)))}/min leftover parts`, "points for coupons"),
-  ...storageOffers("Leftover parts, or a rate that you set"),
-  ...junctionOffers(),
+  ...[STORAGE, DEPOT].map((key) => storageOffer(key)),
+  ...[MERGER, PRIORITY, SPLITTER, SMART].map(junctionOffer),
   elevatorOffer(),
-  ...ownSources().map(offerOf),
+  ...ownSources().map(ownOffer),
   ...(example?.EXAMPLES ?? [])
-    .filter((g) => search || (g.full && !g.alt))
+    .filter((g) => search || (g.full && (alternates || !g.alt)))
     .sort((a, b) => +!!b.full - +!!a.full)
-    .map(exampleOffer),
+    .map((g) => exampleOffer(g)),
 ];
 /** The settings of the app are not in a plan. Without storage, they only last for this visit. */
 function setting(key: string) {
@@ -1502,6 +1544,8 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
     ...at,
     () => {
       const here: Choice[] = [],
+        // The few that fit can have alternate recipes too, without a search.
+        everything = allOffers(false, true),
         offers: (Offer & { end: End })[] = [];
       for (const e of named) {
         // A person can find these by all of their items, because the list has only what fits.
@@ -1512,19 +1556,7 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           if (all && offers.some((q) => q.end === all && q.name === o.name)) return;
           offers.push({ ...o, end: all ?? e, words: [o.words, ...[...o.source().piece.net.keys()].map((i) => i.name)].join("\n") });
         };
-        for (const s of out ? users(e.item, true) : candidates(e.item)) add(offerOf(s));
-        for (const m of machinesFor(e.item, !out)) {
-          const net = machine(machineKey(m))!.piece.net.get(e.item) ?? 0,
-            o = machineOffer(m);
-          // Few of them fit, thus the machine is in the name and not in a heading.
-          if (out ? net < 0 : net > 0) add({ ...o, name: `${m.name}: ${o.name}` });
-        }
-        if (out && e.item.sinkPoints) add(sinkOffer("Leftover parts", `${points(e.item)} each`));
-        if (out && !e.item.isFluid) storageOffers("Leftover parts, or a rate that you set").forEach(add);
-        // It can stand between what makes the item and what needs it.
-        if (!out && !e.item.isFluid) storageOffers("Any parts", [STORAGE]).forEach(add);
-        if (!e.item.isFluid) junctionOffers().forEach(add);
-        if (out && phaseFor(e.item)) add(elevatorOffer(e.item));
+        offersFor(everything, e.item, out).forEach(add);
         const self = shownAs(plan, e.id, open) ?? e.id;
         for (const card of cards) {
           if (
@@ -1691,15 +1723,6 @@ function candidates(item: Item): Source[] {
       examples.filter(({ g }) => g.alt).map(({ s }) => s),
     ),
   ];
-}
-/** The blueprints that need an item: those of the person, and then the example. */
-function users(item: Item, alternates = false) {
-  const needs = (l: Source[]) =>
-    l
-      .map((s) => withFuel(s, item) ?? s)
-      .filter((s) => s.piece.net.get(item)! < 0)
-      .sort((a, b) => a.name.localeCompare(b.name));
-  return [...needs(ownSources()), ...needs((example?.EXAMPLES ?? []).filter((g) => g.full && (alternates || !g.alt)).map((g) => fromExample(g.id)!))];
 }
 /** The best one that is not an alternate, because a person has to find those first. */
 const standardBlueprint = (item: Item) => {

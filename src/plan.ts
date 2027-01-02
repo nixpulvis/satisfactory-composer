@@ -8,6 +8,7 @@ import { isEnough, maxBelt, mostOn } from "./belts.ts";
 import { asksOut, gatesIn, hasMost, hasRate, solverGates, timesThrough, type Gate, type PlanNode } from "./gates.ts";
 import { INPUTS, inputFor, levelAt, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
 import { pastJunctions, setSides, splitterProblems, whyFull, type Flat, type Greedy } from "./junctions.ts";
+import { compare, type Order } from "./offers.ts";
 import { machineOf, purposeOf } from "./machines.ts";
 import { mendMixes, mixesOf } from "./mix.ts";
 import { HANDFUL, pastStorage, stepsOf, type Held, type Past } from "./through.ts";
@@ -2126,13 +2127,10 @@ export const spacesOf = (plan: Plan, sources: Sources, copies: Result["copies"])
 
 /** The blueprints that make an item, with the best one first: it makes that item and little else, and it is the largest. */
 export function makersOf(item: Item, sources: Iterable<Source>): Source[] {
-  return [...sources]
-    .filter((s) => s.piece.net.get(item)! > 0)
-    .sort((a, b) => {
-      const extra = (s: Source) => [...s.piece.net.values()].filter((v) => v > 0).length;
-      return extra(a) - extra(b) || b.piece.net.get(item)! - a.piece.net.get(item)!;
-    });
+  return [...sources].filter((s) => s.piece.net.get(item)! > 0).sort((a, b) => compare(makerOrder(a, item), makerOrder(b, item)));
 }
+/** What makes the fewest other items comes first, and then what makes the most of this one. */
+export const makerOrder = ({ piece: { net } }: Source, item: Item): Order => [[...net.values()].filter((v) => v > 0).length, -net.get(item)!];
 
 /** Add blueprints for all that a place needs, and for what those need, if there is one. A blueprint that is in the plan already is used again. */
 export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: Item) => Source | undefined) {

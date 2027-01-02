@@ -22,6 +22,7 @@ import {
 import { facing, floorOf, openingAt } from "./blocks.ts";
 import { pieceOf, type Port } from "./piece.ts";
 import { RAW, withoutLoneMergers } from "./mines.ts";
+import { compare, type Order } from "./offers.ts";
 import type { Source } from "./plan";
 
 type Vec3 = BuildingData["position"];
@@ -54,14 +55,17 @@ export const machineName = (m: Machine) => `${m.name}: ${recipeName(m)}`;
 
 /** The machines that make an item or need it. Those that are for this item come first, and those with an alternate recipe are last. */
 export function machinesFor(item: Item, out: boolean): Machine[] {
-  const side = out ? "out" : "in",
-    // To unpack something, somebody has to pack it first. And a Converter makes what usually comes out of the ground.
-    isOdd = (m: Machine) => +(m.type === "Converter" || recipeName(m).startsWith("Unpackage")),
-    order = (m: Machine) => [+isAlternate(m), isOdd(m), +(out && purposeOf(m) !== item), +(out && recipeName(m) !== item.name)];
+  const side = out ? "out" : "in";
   return CHOICES.filter((m) => m.rates[side].some(([i]) => i === item))
-    .map((machine) => ({ machine, by: order(machine) }))
-    .sort((a, b) => a.by.map((v, i) => v - b.by[i]).find((v) => v) ?? 0)
+    .map((machine) => ({ machine, by: machineOrder(machine, item, out) }))
+    .sort((a, b) => compare(a.by, b.by))
     .map(({ machine }) => machine);
+}
+/** The place of a machine between all that make an item, or that need it. */
+export function machineOrder(m: Machine, item: Item, out: boolean): Order {
+  // To unpack something, somebody has to pack it first. And a Converter makes what usually comes out of the ground.
+  const isOdd = m.type === "Converter" || recipeName(m).startsWith("Unpackage");
+  return [+isAlternate(m), +isOdd, +(out && purposeOf(m) !== item), +(out && recipeName(m) !== item.name)];
 }
 /** What a factory can make without a person who finds a part of it by hand, such as wood or a Power Slug. */
 const automatic = (() => {

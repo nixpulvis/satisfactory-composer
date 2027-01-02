@@ -5104,6 +5104,14 @@ await Promise.all([
     await page.reload();
     await placed(page);
     check("power: the fuel stays in the plan", /Turbofuel 30 m³/.test(await text(card("Fuel Generator").first())));
+    // With a fuel that is not its usual one, it is still a blueprint of the example.
+    await page.click("#new-plan");
+    await add("liquid biofuel", /^Liquid Biofuel/);
+    await card("Liquid Biofuel").locator(".end.out .dot").click();
+    await page.locator(".chooser .halves button", { hasText: "Blueprints" }).click();
+    const fueled = (await page.locator(".choices:not(.above) :is(h3, b)").allInnerTexts()).join();
+    check(`power: each list has it below the same heading: ${fueled}`, fueled === "Example: the blueprint guide,Fuel Generator");
+    await page.keyboard.press("Escape");
     // The same with a file of the person. The plan keeps the file, also if only the blueprint with another fuel uses it.
     await page.click("#new-plan");
     await page.setInputFiles("#file", fixture("My Plant.sbp"));
