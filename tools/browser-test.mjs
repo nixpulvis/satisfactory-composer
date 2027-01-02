@@ -2055,6 +2055,35 @@ await Promise.all([
     await more.tap();
     check("choose on a phone: a tap on it opens the details", await showsDetails(page));
   }),
+  visit("paste on a phone", "", { width: 390, height: 844, isMobile: true, hasTouch: true }, async (page) => {
+    // The clipboard belongs to the visit "app". The button pastes the last copy of the page.
+    await page.evaluate(() => void (document.execCommand = () => false));
+    await page.tap("#example");
+    await placed(page);
+    const paste = page.locator("#paste"),
+      hint = () => page.locator("#hint").innerText(),
+      count = () => page.locator(".card").count(),
+      before = await count();
+    check("paste on a phone: no button before a copy", !(await paste.isVisible()));
+    await page.locator(".card .name").first().tap();
+    await page.tap("#more");
+    await page.tap("#copy");
+    check(`paste on a phone: the page says where Paste is: ${await hint()}`, /Close the details/.test(await hint()));
+    await page.tap("#close");
+    check("paste on a phone: the button is there, and the bar fits", (await paste.isVisible()) && (await fits(page)));
+    await paste.tap();
+    await page.waitForFunction((n) => document.querySelectorAll(".card").length > n, before);
+    check(`paste on a phone: one more card: ${before} to ${await count()}`, (await count()) === before + 1);
+    // To another plan, after a cut. The details of what is gone are closed, thus the bar shows.
+    await page.tap("#more");
+    await page.tap("#cut");
+    await page.waitForFunction((n) => document.querySelectorAll(".card").length === n, before);
+    check(`paste on a phone: a cut names the button: ${await hint()}`, /in the bar below/.test(await hint()) && (await paste.isVisible()));
+    await page.tap("#new-plan");
+    await paste.tap();
+    await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
+    check("paste on a phone: it goes to another plan too", await paste.isVisible());
+  }),
   visit("taller details", "", { width: 382, height: 579, isMobile: true, hasTouch: true }, async (page) => {
     await page.tap("#example");
     await placed(page);
