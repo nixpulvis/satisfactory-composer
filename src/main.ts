@@ -1610,10 +1610,10 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
     addTabs(),
   );
 }
-/** The icon of a card to connect to. An outpost has none. */
+/** The icon of a card to connect to. A machine has the one of its building, as in the rows below. An outpost has none. */
 function iconAt(id: string) {
   const p = byId(id);
-  return p && iconIn(sourceOf(p));
+  return p && (machineOf(p.source)?.type ?? iconIn(sourceOf(p)));
 }
 /** What an offer makes that a sink takes, its main product first. */
 function feeds(o: Offer, to: Source) {

@@ -4017,6 +4017,17 @@ await Promise.all([
       `icons: each item has one of its own beside its name: ${JSON.stringify(ends)}`,
       ends.length === 4 && ends.every((e) => e.beside) && new Set(ends.map((e) => e.spot)).size === 4,
     );
+    await page.click("#add");
+    await page.fill(".chooser [type=search]", "Bauxite Mine");
+    await page.waitForTimeout(100);
+    await page.locator(".choices button").first().click();
+    await page.waitForTimeout(500);
+    await page.locator('.card .out[data-item="Desc_OreBauxite"] .dot').click();
+    await page.locator(".halves button", { hasText: "Base" }).click();
+    const spots = await page
+      .locator(".choices button", { hasText: "Refinery: Alumina Solution" })
+      .evaluateAll((l) => l.map((e) => e.querySelector(".item-icon")?.style.backgroundPosition));
+    check(`icons: a card to connect to has the same one as the machine in the list: ${spots}`, spots.length === 2 && !!spots[0] && spots[0] === spots[1]);
   }),
   visit("beside", "", {}, async (page) => {
     await page.click("#add");
