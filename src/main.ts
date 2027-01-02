@@ -1079,15 +1079,26 @@ const COPY = MAC ? "⌘C" : "Ctrl+C",
   CUT = MAC ? "⌘X" : "Ctrl+X",
   PASTE = MAC ? "⌘V" : "Ctrl+V";
 const chosenIds = () => (chosen ? [chosen] : many);
-const pasteHint = (word: string) => (matchMedia("(hover: none)").matches ? `${word}. Press Add to paste it.` : `${word}. ${PASTE} pastes it, also in another plan.`);
+/** A screen without keys has a button to paste, when there is something to paste. Nobody can add something to a blueprint. */
+function showPaste() {
+  $("paste").hidden = !copied || !matchMedia("(hover: none)").matches;
+  $<HTMLButtonElement>("paste").disabled = !!inside;
+}
+function pasteHint(word: string) {
+  if ($("paste").hidden) return `${word}. ${PASTE} pastes it, also in another plan.`;
+  // On a phone, the open details hide the bar with the button.
+  return $("paste").checkVisibility() ? `${word}. Press Paste in the bar below.` : `${word}. Close the details, then press Paste.`;
+}
 /** word is what the page says that it did. */
 function copyChosen(word = "Copied") {
   const ids = chosenIds();
   if (!ids.length) return;
   const clip = copyOf(plan, ids),
     text: Copied = { composer: 1, from: levelNow(), ...clip, files: filesFor(clip.places) };
+  copied = JSON.stringify(text);
+  showPaste();
   say(pasteHint(word));
-  return (copied = JSON.stringify(text));
+  return copied;
 }
 /** Tell something for a moment. */
 let told = 0;
@@ -2586,6 +2597,7 @@ function show() {
   showWay();
   showUndo();
   $("redo").hidden = !next.length;
+  showPaste();
   $("reflow").hidden = !!inside || !hasOrder();
   if ($("reflow").hidden) $("reflow-settings").hidePopover();
   // Without outposts, there is nothing more than what is here.
@@ -5931,6 +5943,7 @@ $("more").onclick = () => {
   detailed = true;
   show();
 };
+$("paste").onclick = () => void pasteText(copied!);
 $("undo").onclick = () => {
   if (tabs.canUnclose()) return tabs.unclose();
   const last = past.pop();
