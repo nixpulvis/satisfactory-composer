@@ -1387,8 +1387,6 @@ p > .set {
 }
 .chooser h3.part {
   margin-top: 14px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--line);
   font-size: 17px;
   color: inherit;
 }
@@ -1459,6 +1457,26 @@ p > .set {
 }
 .chooser .shut {
   display: none;
+}
+.find {
+  flex: none;
+  position: relative;
+}
+.find input {
+  padding-inline-end: 44px;
+}
+.find input::-webkit-search-cancel-button {
+  display: none;
+}
+.find .clear {
+  position: absolute;
+  inset: 0 0 0 auto;
+  min-height: 0;
+  color: var(--soft);
+  background: none;
+}
+.find .clear svg {
+  width: 16px;
 }
 /* Tabs that share one line */
 .halves {
@@ -2330,8 +2348,7 @@ kbd {
   .rest small {
     display: none;
   }
-  .chooser input[type="search"] {
-    flex: none;
+  .find {
     width: calc(100% - 44px);
   }
 }

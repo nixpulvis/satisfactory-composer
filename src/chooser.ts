@@ -74,6 +74,12 @@ export function openChooser(title: string, x: number, y: number, all: (searching
   const back = document.activeElement as HTMLElement | null,
     // Safari offers the contacts of the person in a field with the word "name" in its texts or its id, whatever autocomplete says.
     input = el("input", { type: "search", placeholder: "Search", ariaLabel: "Search", autocomplete: "off" }),
+    // Not each browser has one of its own in the field.
+    clear = el(
+      "button",
+      { type: "button", className: "icon clear", ariaLabel: "Clear the search", hidden: true, onclick: () => ((input.value = ""), again(), input.focus({ preventScroll: true })) },
+      cross(),
+    ),
     list = el("div", { className: "choices" }),
     above = el("div", { className: "choices above" }),
     rest = el("div", { className: "choices rest" }),
@@ -125,7 +131,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
       { className: "chooser" + (tabs ? " tabbed" : "") + (foot ? " joined" : ""), role: "dialog", onclick: () => {}, ariaLabel: title, tabIndex: -1 },
       el("h2", {}, title),
       el("button", { type: "button", className: "icon shut", ariaLabel: "Close", onclick: () => close() }, cross()),
-      input,
+      el("div", { className: "find" }, input, clear),
       ...(tabs ? [above, el("div", { className: "halves", role: "group", ariaLabel: "What to add" }, ...halves.map((h) => h.whole)), ...(head ? [head] : [])] : []),
       list,
       ...(tabs ? [rest] : []),
@@ -230,7 +236,12 @@ export function openChooser(title: string, x: number, y: number, all: (searching
   let open = tabs?.open,
     /** If a part has choices now. */
     full = (_part: string) => false;
-  input.oninput = () => (fill(), put(), (list.scrollTop = 0));
+  const again = (input.oninput = () => {
+    clear.hidden = !input.value;
+    fill();
+    put();
+    list.scrollTop = 0;
+  });
   box.onkeydown = (e) => {
     const buttons = [...box.querySelectorAll<HTMLElement>(".choices button")],
       i = buttons.indexOf(document.activeElement as HTMLElement);

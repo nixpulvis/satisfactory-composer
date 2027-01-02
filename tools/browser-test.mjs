@@ -6118,7 +6118,13 @@ await Promise.all([
         return [most.length, Math.max(...most)];
       });
     check(`machines: no name of a group stands on another one: ${names}`, names[0] > 20 && names[1] === 0);
-    await page.fill(".chooser [type=search]", "");
+    await page.click(".chooser .clear");
+    check(
+      "machines: the x clears the search, and the field keeps the keys",
+      (await page.evaluate(() => document.activeElement.type + document.activeElement.value)) === "search" &&
+        !(await page.locator(".choices .part").count()) &&
+        !(await page.locator(".chooser .clear").isVisible()),
+    );
     await tab("Blueprints").click();
     const [files, first] = [await page.locator("#load").boundingBox(), await choice(/^Iron Plate Constructor x4/).boundingBox()];
     check(
