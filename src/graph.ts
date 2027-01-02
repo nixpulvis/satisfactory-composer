@@ -307,11 +307,20 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   }
   /** Where a connection starts, or where it ends. */
   const endOf = (l: Wire, out: boolean): End => (out ? { id: l.from, item: l.item, out, port: l.port } : { id: l.to, item: l.item, out, port: l.toPort });
-  /** Highlight all connections of an input or an output while the pointer is on it. */
-  function near(end: End, on: boolean) {
-    const its = new Set(links.filter((l) => endOf(l, end.out).id === end.id && rowOf(endOf(l, end.out)) === rowOf(end)).map((l) => l.id));
-    for (const hit of wires.querySelectorAll<SVGElement>(".hit")) hit.previousElementSibling!.classList.toggle("near", on && its.has(hit.dataset.wire!));
+  /** All connections of an input or an output. */
+  const wiresAt = (end: End) => links.filter((l) => endOf(l, end.out).id === end.id && rowOf(endOf(l, end.out)) === rowOf(end));
+  /** Highlight these connections, with their rates and the inputs and outputs at both ends, and no others. */
+  function highlight(its: Wire[]) {
+    const ids = new Set(its.map((l) => l.id)),
+      ends = new Set(its.flatMap((l) => [true, false].map((out) => nodes.get(endOf(l, out).id)!.querySelectorAll(out ? ".end.out" : ".end.in")[rowOf(endOf(l, out))])));
+    for (const e of layer.querySelectorAll<HTMLElement | SVGElement>(".wire, .flow")) e.classList.toggle("near", ids.has(e.dataset.wire!));
+    for (const e of layer.querySelectorAll(".end")) e.classList.toggle("near", ends.has(e));
   }
+  /** Highlight them while the pointer is on this. */
+  const highlightAt = (e: HTMLElement | SVGElement, its: () => Wire[]) => {
+    e.onpointerenter = () => highlight(its());
+    e.onpointerleave = () => highlight([]);
+  };
   let chosenWires: string[] = [];
   let paths = new Map<string, [number, number][]>(),
     /** What the paths are for. */
@@ -343,17 +352,20 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     // Those with a mark come last, thus no other line hides them.
     for (const l of links.toSorted((a, b) => Number(!!marks.get(a.id)) - Number(!!marks.get(b.id)))) {
       const d = bent(paths.get(l.id)!),
-        hit = svg("path", { d, class: "hit" });
+        hit = svg("path", { d, class: "hit" }),
+        line = svg("path", { d, class: ["wire", marks.get(l.id), l.idle ? "idle" : ""].join(" ") });
+      highlightAt(hit, () => [l]);
       hit.onpointerdown = (e) => {
         if (isRight(e)) return rightClick(e, () => act.cut(l.id));
         if (e.button) return;
         e.stopPropagation();
         act.chooseWire(l.id);
       };
-      hit.dataset.wire = l.id;
-      wires.append(svg("path", { d, class: ["wire", marks.get(l.id), l.idle ? "idle" : ""].join(" ") }), hit);
+      hit.dataset.wire = line.dataset.wire = l.id;
+      wires.append(line, hit);
       if (l.text) {
         const t = el("span", { className: "flow" }, l.text);
+        t.dataset.wire = l.id;
         const [x, y] = labels.get(l.id)!;
         t.style.cssText = `left:${x}px;top:${y}px`;
         layer.append(t);
@@ -381,15 +393,17 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     e.stopPropagation();
     const q = box.getBoundingClientRect(),
       [x, y] = point(end);
-    let line: ReturnType<typeof pullLine> | undefined, over: HTMLElement | undefined;
+    let line: ReturnType<typeof pullLine> | undefined,
+      over: HTMLElement[] = [];
     const at = (p: PointerEvent, what: string) => document.elementFromPoint(p.clientX, p.clientY)?.closest<HTMLElement>(what) ?? undefined,
       under = (p: PointerEvent) => at(p, ".card")?.dataset.id,
       /** If the connection can go to this input or output of a card. */
       takesAt = (id: string, h: HTMLElement) =>
         takes(end, card(id)) && (h.dataset.out === "1") !== end.out && (fits(end, { item: itemOf(h) }) || (!h.dataset.item && (!!end.item || any(end, card(id))))),
-      /** What is connected to this sink or this container already. */
+      /** What is connected to this sink or this container already. An output or an input with a port of its own can still move, or go away. */
       has = (id: string, h: HTMLElement) =>
         !end.item &&
+        !end.port &&
         links.some(
           (l) =>
             l[end.out ? "to" : "from"] === id &&
@@ -404,6 +418,19 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         if (!id || id === end.id || !takes(end, card(id))) return;
         if (!h || !takesAt(id, h)) return at(p, ".card");
         return has(id, h) ? undefined : h;
+      },
+      /** What lights up for that: the card, and the input or output that the connection goes to, if that is clear. */
+      lit = (goal?: HTMLElement) => {
+        const c = goal?.closest<HTMLElement>(".card");
+        if (!goal || !c) return [];
+        const rows = [...c.querySelectorAll<HTMLElement>(".end")].filter((h) => !h.dataset.port && takesAt(c.dataset.id!, h) && !has(c.dataset.id!, h)),
+          all = rows.find((h) => !h.dataset.item),
+          same = rows.find((h) => end.item && h.dataset.item),
+          // An output for any item brings all that comes, thus it goes to the input for any item. Of a Smart Splitter, it does so on each row.
+          general = !end.item && end.out ? all : undefined;
+        if (goal !== c) return [c, (end.port && general) || goal];
+        const one = same ?? general ?? (rows.length === 1 ? rows[0] : undefined);
+        return one ? [c, one] : [c];
       };
     follow(
       e,
@@ -416,16 +443,14 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
           }
         }
         line.to(p.clientX, p.clientY);
-        const next = target(p);
-        if (next === over) return;
-        over?.classList.remove("over");
-        over = next;
-        over?.classList.add("over");
+        for (const e of over) e.classList.remove("over");
+        over = lit(target(p));
+        for (const e of over) e.classList.add("over");
       },
       (p, moved, stopped) => {
         line?.end();
         box.classList.remove("pulls");
-        over?.classList.remove("over");
+        for (const e of over) e.classList.remove("over");
         for (const n of nodes.values()) n.classList.remove("no");
         if (!moved || stopped) return;
         const id = under(p),
@@ -578,8 +603,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         if (s.port) b.dataset.port = s.port;
         b.dataset.out = out ? "1" : "0";
         dot.onpointerdown = (p) => pull(p, e);
-        dot.onpointerenter = () => near(e, true);
-        dot.onpointerleave = () => near(e, false);
+        highlightAt(dot, () => wiresAt(e));
         return b;
       },
       n = el(
