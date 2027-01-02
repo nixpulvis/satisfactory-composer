@@ -2158,8 +2158,7 @@ await Promise.all([
       await is("none when nothing is chosen", []);
       await card.click();
       await is("for a card", ["Copy", "Remove"]);
-      await page.locator("#copy-chosen").dblclick();
-      check(`actions ${width}: a second tap on Copy does not paste`, (await count()) === before);
+      await page.click("#copy-chosen");
       await is("after a copy", small ? ["Paste"] : ["Copy", "Remove", "Paste"]);
       await page.click("#paste");
       await page.waitForFunction((n) => document.querySelectorAll(".card").length > n, before);

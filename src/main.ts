@@ -1131,29 +1131,6 @@ function showActions() {
     $(id).ariaLabel = name;
     $(id).title = `${name} (${key})`;
   }
-  holdMoved();
-}
-/** What stands before each button of the bar, and itself. If that changes, the button has another place. */
-const placesBefore = new Map<Element, string>(),
-  held = new Map<Element, number>();
-/** A second tap on a button must not press another one that just came to its place. So a button that moved takes no press for a moment. */
-function holdMoved() {
-  let before = "";
-  for (const b of document.querySelectorAll<HTMLElement>(".bar > .tool")) {
-    if (b.hidden) {
-      placesBefore.delete(b);
-      continue;
-    }
-    before += ` ${b.id}`;
-    if (placesBefore.get(b) === before) continue;
-    placesBefore.set(b, before);
-    b.classList.add("moved");
-    clearTimeout(held.get(b));
-    held.set(
-      b,
-      window.setTimeout(() => b.classList.remove("moved"), 400),
-    );
-  }
 }
 /** What the person copies or cuts, in a few words. */
 const copiedName = () => (chosen ? chosenText() : `${many.length} items`);

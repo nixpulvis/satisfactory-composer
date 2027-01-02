@@ -375,9 +375,6 @@ button.tool {
   width: auto;
   padding: 0 10px;
 }
-.tool.moved {
-  pointer-events: none;
-}
 .icon svg {
   flex: none;
   width: 20px;
