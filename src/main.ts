@@ -6019,12 +6019,20 @@ $<HTMLInputElement>("fixed").onchange = (e) =>
     if ((e.target as HTMLInputElement).checked) o.fixed = true;
     else delete o.fixed;
   });
+/** The end of the name of a saved plan. Before there was one of its own, it was .json, and those files still open. */
+const EXTENSION = ".sfcpl",
+  PLAN_FILE = /\.(sfcpl|json)$/i;
 function savePlan(withFiles = true) {
-  const a = el("a", { href: URL.createObjectURL(new Blob([shared().write({ files: withFiles })], { type: "application/json" })), download: `${tabs.name()}.json` });
+  // With the type of JSON, some browsers put .json after the name.
+  const text = new Blob([shared().write({ files: withFiles })], { type: "application/octet-stream" }),
+    a = el("a", { href: URL.createObjectURL(text), download: tabs.name() + EXTENSION });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 $("save").onclick = () => savePlan();
+$("save").title += ` (${MAC ? "⌘S" : "Ctrl+S"})`;
+// An iPhone lets nobody choose a file with an end that it does not know.
+if (!matchMedia("(pointer: coarse)").matches) $<HTMLInputElement>("open").accept = `${EXTENSION},.json`;
 /** Longer links do not fit in a message of some chats, and link shorteners refuse them. */
 const LONG = 2000;
 $("share").onclick = () =>
@@ -6117,11 +6125,17 @@ async function openLink() {
   }
 }
 addEventListener("hashchange", openLink);
-$<HTMLInputElement>("open").onchange = async (e) => {
+/** Open files of plans, each in a tab of its own. */
+async function openPlans(files: File[]) {
+  const bad: string[] = [];
+  for (const file of files) if (!(await openShared(file.name.replace(PLAN_FILE, ""), await file.text()))) bad.push(file.name);
+  if (bad.length) fail(bad.map((name) => `${name} is not a plan of this page.`).join(" "));
+}
+$<HTMLInputElement>("open").onchange = (e) => {
   const input = e.target as HTMLInputElement,
-    file = input.files![0];
+    files = [...input.files!];
   input.value = "";
-  if (!(await openShared(file.name.replace(/\.json$/i, ""), await file.text()))) fail(`${file.name} is not a plan of this page.`);
+  openPlans(files);
 };
 /** When the plan from the last visit is there. It would replace what a person adds before that. */
 let started: Promise<unknown>;
@@ -6142,6 +6156,14 @@ $("example").onclick = async () => {
   whenPlaced(resetView);
 };
 addEventListener("keydown", (e) => {
+  // The browser would save the page. With a question open, nothing is saved.
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    if (e.repeat || document.querySelector("dialog[open]")) return;
+    // A number goes in the plan when its field loses the focus.
+    (document.activeElement as HTMLElement | null)?.blur();
+    return void setTimeout(() => savePlan());
+  }
   // A question has its own keys.
   if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") {
@@ -6204,7 +6226,15 @@ addEventListener("dragleave", (e) => e.relatedTarget || over(false));
 addEventListener("drop", async (e) => {
   e.preventDefault();
   over(false);
-  addFiles(await fromDrop(e.dataTransfer!));
+  // The browser forgets the files after the first wait.
+  const data = e.dataTransfer!,
+    plans = [...data.files].filter((f) => PLAN_FILE.test(f.name)),
+    others = data.files.length > plans.length,
+    added = fromDrop(data);
+  await started;
+  // Blueprints that come with a plan can be the ones that it lacks.
+  if (plans.length) await openPlans(plans);
+  if (others) addFiles((await added).filter(({ path }) => !PLAN_FILE.test(path)));
 });
 
 change(() => {}, false);
