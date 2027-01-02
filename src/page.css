@@ -449,7 +449,7 @@ button.icon {
   border-radius: 8px;
   box-shadow: 0 0 0 2px var(--tone, #4a78a8);
 }
-/* The name of an outpost is a field, with a pencil after it. */
+/* The name of an outpost or the plan is a field, with a pencil after it. */
 .details h2 input.kind {
   field-sizing: content;
   width: auto;

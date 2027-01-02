@@ -4370,32 +4370,36 @@ function rateFields(o: Outpost, out: boolean): Node[] {
   );
   return [el("h3", {}, out ? "Outputs" : "Inputs"), ...(list.length ? [fields] : []), ...rows];
 }
-function outpostDetails(o: Outpost): Node[] {
-  // The title is the field for the name. Its own texts and id leave out the word "name", see chooser.ts.
+/** A title that is the field for the name. Its own texts and id leave out the word "name", see chooser.ts. tone is the color of the line around it. */
+function titleField(id: string, ariaLabel: string, now: string, tone: string, put: (name: string) => void): Node {
   const name = el("input", {
-    id: "outpost-title",
+    id,
     className: "kind",
-    value: o.name,
-    ariaLabel: "Title of the outpost",
+    value: now,
+    maxLength: 60,
+    ariaLabel,
     autocomplete: "off",
     onchange() {
       const text = name.value.trim();
       // As with the numbers, the next field gets the focus first.
-      if (text && text !== o.name) setTimeout(() => change(() => (o.name = text)));
-      else name.value = o.name;
+      if (text && text !== now) setTimeout(() => put(text));
+      else name.value = now;
     },
     onkeydown(e: KeyboardEvent) {
       if (e.key !== "Enter" && e.key !== "Escape") return;
       // Esc keeps the old name, as in the tabs, and the details stay open.
       e.stopPropagation();
-      if (e.key === "Escape") name.value = o.name;
+      if (e.key === "Escape") name.value = now;
       name.blur();
     },
   });
-  name.style.setProperty("--tone", colorOf(plan, o.id));
+  name.style.setProperty("--tone", tone);
+  return el("h2", { title: "Rename" }, name);
+}
+function outpostDetails(o: Outpost): Node[] {
   const places = placesIn(plan, o.id);
   return [
-    el("h2", { title: "Rename" }, name),
+    titleField("outpost-title", "Title of the outpost", o.name, colorOf(plan, o.id), (name) => change(() => (o.name = name))),
     places.length ? sizeText(places) : el("p", { className: "soft" }, "It is empty. Drag cards onto it, or open it and add some."),
     ...standbyNote(o),
     ...tabbed(
@@ -6000,8 +6004,10 @@ function total(): Node[] {
       );
     return w;
   });
+  const id = tabs.id();
   return [
-    el("h2", {}, tabs.name()),
+    // A plan has no color of its own.
+    titleField("plan-title", "Title of the plan", tabs.name(), "transparent", (name) => tabs.rename(id, name)),
     sizeText(plan.places),
     ...tabbed(
       [

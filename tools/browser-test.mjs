@@ -3341,6 +3341,18 @@ await Promise.all([
       check("tabs: Enter ends the rename", !(await page.locator(".tab input").count()));
       await page.click("#way [aria-current]");
       check("tabs: the details have the name of the plan", (await titleOf(page)) === "Motors");
+      const typed = async (name, key) => {
+        await page.click("#plan-title");
+        await page.keyboard.type(name);
+        await page.keyboard.press(key);
+      };
+      await typed("Nothing", "Escape");
+      check("tabs: Esc in the title keeps the old name", (await titleOf(page)) === "Motors" && (await names()) === "Plan 1,Motors");
+      await typed("Engines", "Enter");
+      await page.locator(".tab", { hasText: "Engines" }).waitFor();
+      check("tabs: the title of the details renames the plan", (await titleOf(page)) === "Engines" && (await names()) === "Plan 1,Engines");
+      await typed("Motors", "Enter");
+      await page.locator(".tab", { hasText: "Motors" }).waitFor();
       await page.click("#close");
       await page.reload();
       await cards(9);
