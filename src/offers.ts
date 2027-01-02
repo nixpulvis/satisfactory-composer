@@ -7,9 +7,7 @@ import type { Unlockable } from "./unlocks";
 export const MACHINERY = "Machines",
   ALTERNATES = "Machines, with alternate recipes",
   LOGISTICS = "Logistics",
-  BLUEPRINTS = "Blueprints",
-  /** They are in no list for an item, because a new one is empty. */
-  OUTPOSTS = "Outposts";
+  BLUEPRINTS = "Blueprints";
 const EXAMPLE = "Example: the blueprint guide",
   /** All lists have this order, and these headings. The part is the tab in Add. */
   KINDS = {

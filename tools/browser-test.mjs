@@ -1096,7 +1096,8 @@ await Promise.all([
     await page.evaluate(() => dispatchEvent(new PointerEvent("pointerup", { button: 2, pointerId: 1, isPrimary: true })));
     check("inputs: a right click takes it away", !(await saved()).places.some((p) => p.brings) && !/Rotor/.test(await original.innerText()));
     // In an outpost with nothing in it.
-    await add("Outpost");
+    await page.click("#add");
+    await page.locator(".under button", { hasText: "New outpost" }).click();
     await shut();
     await spaced(page);
     const empty = page.locator(".card.outpost", { hasText: "Empty" });
@@ -4821,7 +4822,7 @@ await Promise.all([
     check("unlocks: one press locks all but Tier 0", (await counted()).startsWith("6 of") && (await saved()).unlocked.length === 0 && (await page.isDisabled("#unlock-none")));
     await page.click("#add");
     const early = await rows();
-    await page.click(".chooser .under button");
+    await page.locator(".chooser .under button", { hasText: "Unlocks" }).click();
     check("unlocks: a line below Add goes to the unlocks", !(await page.locator(".chooser").count()) && (await page.locator("#unlocks").isVisible()));
     await page.click("#add");
     await page.keyboard.type("Plastic");
@@ -5892,12 +5893,7 @@ await Promise.all([
     await page.dblclick("#add");
     check("machines: a double-click leaves it open", (await page.locator(".chooser").count()) === 1);
     check("machines: outposts are not between the machines", !(await choice(/^Outpost/).count()));
-    await tab("Outposts").click();
-    check(
-      "machines: they have a tab beside Blueprints, in one group",
-      (await choice(/^Outpost/).count()) === 1 && (await page.locator(".split.untitled.open button").allInnerTexts()).join() === "Blueprints,Outposts",
-    );
-    await tab("Base").click();
+    check("machines: a new one has a button below the list", (await page.locator(".under button").allInnerTexts()).join() === "New outpost");
     await page.fill(".chooser [type=search]", "iron plate");
     // The arrow keys bring no choice below a heading.
     const seen = () =>

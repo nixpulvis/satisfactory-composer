@@ -103,7 +103,7 @@ import { missingSource } from "./missing";
 import { tradeIn } from "./power";
 import { addCosts, costsOfFactory, costsOfLine, costsOfTube, costsOfType, noCosts, type Costs } from "./cost";
 import { hasIcon, pictured } from "./icons";
-import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, OUTPOSTS, groupsOf, offersFor, type Offer } from "./offers";
+import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, groupsOf, offersFor, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, machineOf, machineOrder, machineShape, machineSource, purposeOf, recipeName, shortName, usualMachine } from "./machines";
 import {
   BELOW,
@@ -1567,7 +1567,7 @@ function moveTo(ids: string[], where: string, choose = true) {
 }
 /** The tab of the list that was open last. The browser remembers it. */
 const ADD_TAB = KEY + " add";
-let addTab = [MACHINERY, ALTERNATES, LOGISTICS, BLUEPRINTS, OUTPOSTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
+let addTab = [MACHINERY, ALTERNATES, LOGISTICS, BLUEPRINTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
 /** The tabs of all lists with things to add. They open at the same one. */
 const addTabs = (): Tabs => ({
   list: [
@@ -1579,19 +1579,11 @@ const addTabs = (): Tabs => ({
       ],
     },
     { title: LOGISTICS, parts: [{ part: LOGISTICS, name: LOGISTICS }] },
-    {
-      title: "Blueprints and outposts",
-      // Both are one card with others in it.
-      hidden: true,
-      parts: [
-        { part: BLUEPRINTS, name: BLUEPRINTS },
-        { part: OUTPOSTS, name: OUTPOSTS },
-      ],
-    },
+    { title: BLUEPRINTS, parts: [{ part: BLUEPRINTS, name: BLUEPRINTS }] },
   ],
   open: addTab,
   opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
-  note: plan.unlocked && { text: "What is locked is not in this list.", button: "Unlocks", run: showUnlocks },
+  notes: plan.unlocked ? [{ text: "What is locked is not in this list.", button: "Unlocks", run: showUnlocks }] : [],
 });
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
@@ -1748,35 +1740,26 @@ const copiedText = (text: string) => {
 function askAny(at: [number, number], node?: [number, number], button?: HTMLElement) {
   // Nobody can add something to a blueprint.
   if (inside) enter(open);
+  const tabs = addTabs(),
+    corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)],
+    newOutpost = () =>
+      change(() => {
+        pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
+        if (node) drawn();
+      });
   openChooser(
     "Add to the plan",
     ...at,
     (searching) => {
-      const corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)];
       return [
         ...(copied ? [{ part: "Copied", title: "", choices: [{ name: "Paste", facts: () => ({ needs: copiedText(copied!) }), run: () => void pasteText(copied!, node) }] }] : []),
-        {
-          part: OUTPOSTS,
-          title: "",
-          choices: [
-            {
-              name: "Outpost",
-              facts: () => ({ needs: "A group with a name, for a part of the plan" }),
-              run() {
-                change(() => {
-                  pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
-                  if (node) drawn();
-                });
-              },
-            },
-          ],
-        },
         ...groupsOf(allOffers(searching), (o) => place(o.source(), corner(65))),
       ];
     },
     undefined,
     {
-      ...addTabs(),
+      ...tabs,
+      notes: [...tabs.notes!, { button: "New outpost", run: newOutpost }],
       head: { part: BLUEPRINTS, element: $("load") },
       button,
     },

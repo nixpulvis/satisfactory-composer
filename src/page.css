@@ -1415,7 +1415,7 @@ p > .set {
   margin-inline-start: 8px;
 }
 .chooser.tabbed {
-  width: min(520px, 100vw - 16px);
+  width: min(420px, 100vw - 16px);
   height: min(560px, 100dvh - 16px);
   max-height: none;
 }
@@ -1493,19 +1493,6 @@ p > .set {
   color: var(--dk);
   background: var(--or);
 }
-/* The ways stand alone, and the name of the group is only for a screen reader. */
-.split.untitled {
-  background: #0003;
-}
-.split.untitled.open {
-  background: #43454f;
-}
-.split.untitled > button:not([aria-pressed="true"]) {
-  color: inherit;
-}
-.split.untitled > span {
-  display: none;
-}
 /* Each tab of the list has the width of its text, so that all fit on a phone. */
 .chooser .halves :is(button, .split) {
   flex: 1 1 auto;
@@ -1535,7 +1522,10 @@ p > .set {
 /* What the list leaves out, with the way there */
 .chooser .under {
   flex: none;
-  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
   padding-top: 8px;
   border-top: 1px solid var(--line);
   font-size: 13px;
@@ -2250,13 +2240,11 @@ kbd {
     }
   }
 }
-/* On a phone, the tabs take two lines, so that their names have room. */
-@container (max-width: 480px) {
-  .chooser .halves {
-    flex-wrap: wrap;
-  }
-  .chooser .halves .untitled {
-    flex-basis: 100%;
+/* A narrow phone */
+@container (max-width: 345px) {
+  .chooser .halves button {
+    padding-inline: 4px;
+    font-size: 13px;
   }
 }
 /* A phone on its side has little space above the results. */
@@ -2272,7 +2260,8 @@ kbd {
 }
 /* With its keyboard open, it has space for the results only. */
 @container (max-height: 220px) {
-  .chooser .halves {
+  .chooser .halves,
+  .chooser .under {
     display: none;
   }
 }
