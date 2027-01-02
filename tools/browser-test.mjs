@@ -4157,6 +4157,8 @@ await Promise.all([
             await touch("touchMove", ...two(i / 10, along));
             await page.waitForTimeout(16);
           }
+          // The browser gives the page the last move only with its next frame, and a busy computer can need long for one.
+          await drawn(page, 50);
           return panned;
         },
         /** How far the corners of the box are from the two fingers. */
