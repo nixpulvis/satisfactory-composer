@@ -17,15 +17,18 @@ const page = new URL("../dist/index.html", import.meta.url),
   color = colorOf({ outposts: [{ id: "branch", hue }] }, "branch"),
   // The text is easy to read on the bright colors and on the dark ones.
   text = HUES[hue].light > 0.5 ? "#000" : "#fff",
-  // It takes no room in the page.
-  style =
-    "position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:99;max-width:90vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" +
-    `padding:2px 10px;border-radius:0 0 6px 6px;background:${color};color:${text};text-decoration:none;font:600 10px/12px system-ui,sans-serif`,
-  banner = `<a id="preview-branch" href="${address}" target="_blank" rel="noopener" title="Open the pull request" onclick="" style="${style}">${name} #${address.split("/").pop()}</a>\n`;
+  // A strip of its own above the top bar. The app is shorter by its height, so nothing is below it.
+  height = 16,
+  style = `display:block;height:${height}px;padding:0 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;background:${color};color:${text};text-decoration:none;font:600 10px/${height}px system-ui,sans-serif`,
+  // On a phone, the details can be as large as the page. They leave the strip free too.
+  css = `.stage{height:calc(100dvh - ${height}px)}@media(max-width:700px){[data-size="most"] .details{top:${height}px}}`,
+  // On an iPhone, a tap did not open a new tab, thus a finger opens the pull request in this one.
+  click = "if (matchMedia('(pointer: coarse)').matches) this.target = '_self'",
+  banner = `<a id="preview-branch" href="${address}" target="_blank" rel="noopener" title="Open the pull request" onclick="${click}" style="${style}">${name} #${address.split("/").pop()}</a>`;
 
-if (!html.includes("</body>")) throw new Error("dist/index.html has no </body>.");
-// A function, because $ has a meaning in the text of a replacement.
+for (const tag of ["</head>", "<body>"]) if (!html.includes(tag)) throw new Error(`dist/index.html has no ${tag}.`);
+// Functions, because $ has a meaning in the text of a replacement.
 fs.writeFileSync(
   page,
-  html.replace("</body>", () => `${banner}</body>`),
+  html.replace("</head>", () => `<style>${css}</style>\n</head>`).replace("<body>", () => `<body>\n${banner}`),
 );
