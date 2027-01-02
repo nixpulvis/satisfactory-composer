@@ -3,6 +3,7 @@
 import { Item } from "satisfactory-engine/factory";
 import { along } from "satisfactory-engine/model";
 import { bent, el, follow, isRight, noMenu, padlock, pullLine, svg } from "./dom";
+import { iconOf } from "./icons";
 import { CARD } from "./plan";
 import { labelsOf, wideOf, wiresOf } from "./wires";
 
@@ -587,11 +588,13 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
             },
             el("i"),
           ),
+          icon = iconOf(s.item),
           b = el(
             "div",
-            { className: ["end", out ? "out" : "in", s.fluid ? "fluid" : "", s.joined ? "joined" : ""].join(" ") },
+            { className: ["end", out ? "out" : "in", icon ? "pictured" : "", s.fluid ? "fluid" : "", s.joined ? "joined" : ""].join(" ") },
             ...(s.free ? [] : [dot]),
-            el("span", {}, s.name),
+            ...(icon ? [icon] : []),
+            el("span", { title: s.name }, s.name),
             el(
               "small",
               { className: s.held ? "held" : s.set === true ? "set" : "", title: s.held ?? "" },

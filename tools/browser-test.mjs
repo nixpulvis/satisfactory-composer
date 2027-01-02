@@ -3980,6 +3980,24 @@ await Promise.all([
       .evaluateAll((l) => l.map((e) => [e.textContent.slice(0, 9), getComputedStyle(e.querySelector(".swatch")).backgroundColor]));
     check(`pipes: each mark has a color of its own: ${JSON.stringify(pipes)}`, pipes.map(([name]) => name).join() === "Pipe Mk.1,Pipe Mk.2" && pipes[0][1] !== pipes[1][1]);
   }),
+  visit("icons", "", {}, async (page) => {
+    await page.click("#add");
+    await page.fill(".chooser [type=search]", "Alumina Solution");
+    await page.waitForTimeout(100);
+    await page.locator('.choices button:not([data-part="Blueprints"] ~ *)', { hasText: "Alumina Solution" }).first().click();
+    await placed(page);
+    const ends = await page.locator(".card .end").evaluateAll((l) =>
+      l.map((e) => {
+        const icon = e.querySelector(".item-icon"),
+          [i, n] = [icon, e.querySelector("span")].map((q) => q?.getBoundingClientRect());
+        return { item: e.dataset.item, spot: icon?.style.backgroundPosition, beside: !!i && i.width > 5 && (e.dataset.out === "1" ? n.right <= i.left : i.right <= n.left) };
+      }),
+    );
+    check(
+      `icons: each item has one of its own beside its name: ${JSON.stringify(ends)}`,
+      ends.length === 4 && ends.every((e) => e.beside) && new Set(ends.map((e) => e.spot)).size === 4,
+    );
+  }),
   visit("beside", "", {}, async (page) => {
     await page.click("#add");
     await page.fill(".chooser [type=search]", "Aluminum Ingot");

@@ -771,6 +771,10 @@ button.icon {
   /* A click opens the details. */
   cursor: pointer;
 }
+/* icons.ts chooses the part of the picture. */
+.item-icon {
+  background: url("./icons.webp");
+}
 /* The line around a card. graph.ts has its size and the widths. */
 .edge {
   position: absolute;
@@ -849,6 +853,13 @@ button.name > span {
   display: grid;
   grid-template-columns: 1fr 1fr;
 }
+/* With only inputs or only outputs, they have all of the width. */
+.ends:has(> :empty) {
+  grid-template-columns: 1fr;
+}
+.ends > :empty {
+  display: none;
+}
 .end {
   position: relative;
   display: flex;
@@ -869,6 +880,26 @@ button.dot:disabled {
 .end.out {
   align-items: end;
   padding: 0 14px 0 4px;
+}
+/* The icon of the item is between the square and the name. */
+.end.pictured {
+  padding-inline-start: 52px;
+}
+.end.out.pictured {
+  padding-inline: 4px 52px;
+}
+.end .item-icon {
+  position: absolute;
+  left: 12px;
+  width: 34px;
+  height: 34px;
+  /* Coal and steel are nearly as dark as the card. */
+  background-color: #4a4d59;
+  border-radius: 6px;
+}
+.end.out .item-icon {
+  left: auto;
+  right: 12px;
 }
 .end span {
   max-width: 100%;
@@ -989,15 +1020,9 @@ button.open {
 .card.gate:has(.out) .name {
   text-align: end;
 }
-.card.gate .ends {
-  grid-template-columns: 1fr;
-}
 .card.gate > .soft {
   margin: 8px 12px;
   white-space: nowrap;
-}
-.card.gate .ends > :empty {
-  display: none;
 }
 .card.moves {
   z-index: 1;

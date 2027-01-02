@@ -1,0 +1,60 @@
+// Makes src/icons.webp and src/icons.json: the icons of all items of the game in one picture, and the order that they have there. They come from
+// the official wiki. Run it again when the library has new items.
+//
+//   node tools/icons.mjs <folder>
+//
+// The folder keeps each icon as a file with the name of its item, such as "Iron Plate.png". Those that are there already are not loaded again, because
+// the wiki stops for some minutes after many requests.
+import fs from "node:fs";
+import path from "node:path";
+import { setTimeout } from "node:timers/promises";
+import { Recipe } from "satisfactory-engine/factory";
+import { COLUMNS, SIZE } from "../src/icons.ts";
+import { launch } from "./browser.mjs";
+
+const WIKI = "https://satisfactory.wiki.gg/api.php?format=json&formatversion=2&action=query&prop=imageinfo&iiprop=url&iiurlwidth=" + SIZE,
+  SRC = path.join(import.meta.dirname, "../src"),
+  items = [...new Set(Recipe.all.flatMap((r) => [...r.in, ...r.out].map(([item]) => item)))].sort((a, b) => (a.key < b.key ? -1 : 1)),
+  folder = process.argv[2],
+  fileOf = (item) => path.join(folder, item.name + ".png"),
+  get = async (url) => {
+    await setTimeout(500);
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${r.status} for ${url}`);
+    return r;
+  };
+if (!folder) throw new Error("Name a folder for the icons.");
+fs.mkdirSync(folder, { recursive: true });
+/** Some pictures are only there under another name, such as that of the Screw. */
+const urlOf = async ({ name }) => {
+  for (const more of ["", "&redirects=1"]) {
+    const { query } = await (await get(`${WIKI}&titles=${encodeURIComponent(`File:${name}.png`)}${more}`)).json(),
+      url = query.pages[0].imageinfo?.[0].thumburl;
+    if (url) return url;
+  }
+  throw new Error(`The wiki has no icon for ${name}.`);
+};
+for (const item of items) if (!fs.existsSync(fileOf(item))) fs.writeFileSync(fileOf(item), Buffer.from(await (await get(await urlOf(item))).arrayBuffer()));
+const pictures = items.map((item) => fs.readFileSync(fileOf(item)).toString("base64"));
+
+const browser = await launch(),
+  page = await browser.newPage(),
+  webp = await page.evaluate(
+    async ([pictures, SIZE, COLUMNS]) => {
+      const c = document.createElement("canvas");
+      c.width = SIZE * COLUMNS;
+      c.height = SIZE * Math.ceil(pictures.length / COLUMNS);
+      for (const [i, data] of pictures.entries()) {
+        const image = new Image();
+        image.src = "data:image/png;base64," + data;
+        await image.decode();
+        c.getContext("2d").drawImage(image, (i % COLUMNS) * SIZE, Math.floor(i / COLUMNS) * SIZE, SIZE, SIZE);
+      }
+      return c.toDataURL("image/webp", 0.85).split(",")[1];
+    },
+    [pictures, SIZE, COLUMNS],
+  );
+await browser.close();
+fs.writeFileSync(path.join(SRC, "icons.webp"), Buffer.from(webp, "base64"));
+fs.writeFileSync(path.join(SRC, "icons.json"), JSON.stringify(items, null, 2) + "\n");
+console.log(`${items.length} icons`);
