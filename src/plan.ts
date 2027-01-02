@@ -56,10 +56,12 @@ import {
   whyNotSunk,
   PRIORITY,
   SMART,
+  SINK,
 } from "./sinks.ts";
 import { disconnect, firstRule, OUTPUTS, lets, outputFor, portOf, sendOverflow, sideOf, smartProblems, sortSmart, whyClosed, type Output, type Rules } from "./smart.ts";
 import { pipesFor } from "./wells.ts";
 import { limitSinks } from "./uploads.ts";
+import { fullAfter, solveWithBelts, type FullBelt } from "./full-belts.ts";
 import { elevatorKey, isElevator, itemsOf, neededOf } from "./elevator.ts";
 import { tradeIn } from "./power.ts";
 import { isLess, numberBeside, ownSign, signOf, type Key, type Sign } from "./signs.ts";
@@ -215,6 +217,8 @@ export interface Plan {
   upload?: number;
   /** Only in the solver: the sinks have what the input rates of the outposts bring as rates of their own (withBroughtIn in sinks.ts). */
   asked?: boolean;
+  /** Only in the solver: the inputs whose belt is full. Their places have what it brings as the most that comes in (full-belts.ts). */
+  fullBelts?: FullBelt[];
   /** The mark of the fastest belt that the person has unlocked, from 1. Without it, that is the fastest one of the game. */
   belt?: number;
   /** The person started it with New. Then it shows as a plan while it is still empty, and not as the page to start one. */
@@ -286,6 +290,8 @@ export interface Result extends Solution {
    * false for those that make only what a depot uploads, or its part at a splitter.
    */
   more: Record<string, boolean>;
+  /** The inputs of containers, depots and sinks whose belt is full: more would come, but the belt can't bring it. */
+  fullBelts: FullBelt[];
 }
 export interface Short {
   id: string;
@@ -469,21 +475,25 @@ function mostAtEnds(plan: Plan, sources: Sources): Map<string, number> {
   const { runs } = work(free, sources);
   return new Map(ends.map((p) => [p.id, runs[p.id] ?? 0]));
 }
-export function work(whole: Plan, all: Sources): Result {
+export const work = (whole: Plan, all: Sources): Result => solveWithBelts(whole, all, (plan) => keepMost(whole, plan, workAtCounts(plan, all)));
+/** What the belts and the pipes of a place can carry is kept at the place itself, also if the plan that was solved has a copy of it. */
+function keepMost<T>(to: Plan, from: Plan, r: T): T {
+  for (const [i, p] of to.places.entries()) {
+    const q = from.places[i];
+    if (q === p) continue;
+    delete p.most;
+    delete p.pipes;
+    if (q.most) p.most = q.most;
+    if (q.pipes) p.pipes = q.pipes;
+  }
+  return r;
+}
+function workAtCounts(whole: Plan, all: Sources): Result {
   const r = workAsNeeded(whole, all),
     limits = countsAsShown(whole, all, r);
   if (!limits.size) return r;
-  const places = whole.places.map((p) => (limits.has(p.id) ? { ...p, limit: limits.get(p.id) } : p)),
-    grown = workAsNeeded({ ...whole, places }, all);
-  // What the belts and the pipes of a place can carry is kept at the place itself.
-  for (const [i, p] of whole.places.entries()) {
-    if (places[i] === p) continue;
-    delete p.most;
-    delete p.pipes;
-    if (places[i].most) p.most = places[i].most;
-    if (places[i].pipes) p.pipes = places[i].pipes;
-  }
-  return grown;
+  const grown = { ...whole, places: whole.places.map((p) => (limits.has(p.id) ? { ...p, limit: limits.get(p.id) } : p)) };
+  return keepMost(whole, grown, workAsNeeded(grown, all));
 }
 /**
  * The counts that hold a machine with at least as the sign of its count or its clock speed. It takes all that the mines before it can bring, and a mine
@@ -909,7 +919,7 @@ function solved(
         n = all.findIndex((q) => q.from === l.from && q.item === l.item);
       return share(Math.max(0, uploadOf(real) - asked), all.map((q) => most(q.item)))[n]; // prettier-ignore
     }
-    if (isStorage(to.source) && !isFull(to)) {
+    if (!isJunction(to.source) && isSink(sources.get(to.source)) && !isFull(to)) {
       const into = real.links.filter((q) => q.to === to.id && q.item === l.item);
       return !anyCase && most(l.item) < Infinity ? most(l.item) / into.length : 0;
     }
@@ -1239,7 +1249,9 @@ function solved(
       makers = makers.map((q) => {
         if (!feeders.has(q.id)) return q;
         const most = sizeFor(placeBy.get(q.id)!, runs[q.id]);
-        return { ...q, most: growers.has(q.id) && canGrow && endless[q.id] < Infinity ? Math.max(most, parts[q.id]) : most };
+        // One with a count that does not work in full makes enough for those after it that grow.
+        const grows = growers.has(q.id) || !feeders.get(q.id);
+        return { ...q, most: canGrow && grows && endless[q.id] < Infinity ? Math.max(most, parts[q.id]) : most };
       });
     }
     const /** A little more than the number, so that a rounding error holds nothing back. */
@@ -1625,17 +1637,22 @@ function solved(
       short: why.length > 0,
     });
   }
-  for (const { from, item, rate } of unsent)
-    if (!slow.has(from) && !least[from] && !real.places.find((p) => p.id === from)!.output?.auto)
-      problems.push({
-        place: from,
-        text:
-          `${of(from).name} has ${numberFormat(rate)}${item.unit} of ${item.name} left over, because ` +
-          (real.links.some((l) => l.from === from && l.item === item && real.places.find((p) => p.id === l.to)?.source === DEPOT)
+  for (const { from, item, rate } of unsent) {
+    if (slow.has(from) || least[from] || real.places.find((p) => p.id === from)!.output?.auto) continue;
+    const full = fullAfter(real, from, item),
+      speed = `${numberFormat(mostOn(false, fastest(real)))}/min`;
+    problems.push({
+      place: from,
+      text:
+        `${of(from).name} has ${numberFormat(rate)}${item.unit} of ${item.name} left over, because ` +
+        (full
+          ? `the belt into the ${of(full).name} carries only ${speed}.`
+          : real.links.some((l) => l.from === from && l.item === item && real.places.find((p) => p.id === l.to)?.source === DEPOT)
             ? `the ${DEPOT_NAME} uploads only ${numberFormat(uploadOf(real))}/min.`
             : "nothing takes it."),
-        ...(item.sinkPoints && { sink: item }),
-      });
+      ...(item.sinkPoints && real.places.find((p) => p.id === full)?.source !== SINK && { sink: item }),
+    });
+  }
   for (const g of tight) {
     if (g.need !== undefined) continue;
     const it = low.find((q) => q.id === g.id),
@@ -1900,6 +1917,7 @@ function solved(
     unmet,
     asBuilt,
     more,
+    fullBelts: [],
     full: flat.spread(whenFull(flat.plan, sources, flat.flows), { isFull: true }),
     copies,
     power,

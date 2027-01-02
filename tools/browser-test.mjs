@@ -18,10 +18,12 @@ import { elevatorKey } from "../src/elevator.ts";
 const ROOT = path.resolve(import.meta.dirname, ".."),
   files = folder(path.join(ROOT, "dist")),
   fixture = (f) => path.join(ROOT, "test/fixtures", f),
+  /** What failed, and when. */
+  // TODO: keep only the texts again, and take the time out with tools/touches.mjs, once https://github.com/nixpulvis/satisfactory-composer/issues/163 is solved.
   problems = [];
 const check = (what, ok) => {
   console.log(ok ? "ok:" : "PROBLEM:", what);
-  if (!ok) problems.push(what);
+  if (!ok) problems.push({ what, at: Date.now() });
 };
 /** The number of colors in the picture of a model. An empty one has one or two. */
 const colors = (page, q) =>
@@ -70,6 +72,8 @@ const visitNow = async (what, address, options, f) => {
     check(`${what}: the page loads: ${String(e).split("\n")[0]}`, false);
     return;
   }
+  // TODO: take this out with tools/touches.mjs, once https://github.com/nixpulvis/satisfactory-composer/issues/163 is solved.
+  const before = problems.length;
   try {
     await f(s.page);
   } catch (e) {
@@ -77,6 +81,10 @@ const visitNow = async (what, address, options, f) => {
     // What Playwright waited for.
     console.log(String(e));
   }
+  // TODO: take this out with tools/touches.mjs, once https://github.com/nixpulvis/satisfactory-composer/issues/163 is solved.
+  // Visits run at the same time, and the texts of most of them start with their name.
+  const failed = problems.slice(before).filter((p) => p.what.startsWith(what.split(" ")[0]) || p.what.startsWith(what.split(" ").at(-1)));
+  if (s.touches && failed.length) console.log((await s.touches(failed)).join("\n"));
   check(`${what}: no errors ${s.errors.join(" ")}`, !s.errors.length);
   check(`${what}: asks no other site for anything ${s.blocked.join(" ")}`, !s.blocked.length);
   await s.close();
@@ -1113,6 +1121,35 @@ await Promise.all([
     plan = await saved();
     check("inputs: a new container takes it", plan.links.some((l) => l.item === "Desc_Rotor") && /Rotor/.test(await box.innerText()));
   }),
+  visit(
+    "empty outpost",
+    "",
+    {
+      before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify({ composer: 1, drawn: true, manual: true, places: [], links: [], outposts: [{ id: "o", name: "Outpost 1", node: [0, 0], drawn: true }] }))}`,
+    },
+    async (page) => {
+      const { add, shut } = toolsOf(page),
+        text = page.locator("#bare-outpost"),
+        middle = async (l) => l.boundingBox().then((b) => b.x + b.width / 2),
+        // Its angle, and the point that it looks at.
+        camera = () => page.locator("#view canvas").evaluate((c) => c.dataset.cam);
+      await page.locator(".card.outpost").getByRole("button", { name: "Open" }).click();
+      check("empty outpost: says so", (await text.innerText()) === "This outpost is empty.");
+      await page.click("#views [value=both]");
+      await page.waitForFunction(() => document.querySelector("#view canvas")?.dataset.cam?.startsWith("3.14,"));
+      const first = await camera();
+      for (const view of ["graph", "both", "model", "both"]) {
+        await page.click(`#views [value=${view}]`);
+        if (view !== "model") check(`empty outpost: the text is in the middle of ${view}`, Math.abs((await middle(text)) - (await middle(page.locator("#graph")))) < 1);
+        check(`empty outpost: the grid stays straight in ${view}`, (await camera()) === first && / 0.00,0.00,0.00$|,0.00,0.00,0.00$/.test(first));
+      }
+      // The first thing in it shows from the usual angle.
+      await add("Iron Plate Constructor x4");
+      await shut();
+      await page.waitForFunction(() => document.querySelector("#view canvas").dataset.cam.startsWith("-2.85,"));
+      check("empty outpost: not with something in it", await text.isHidden());
+    },
+  ),
   visit("more inputs", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card, shut, pull, drop } = toolsOf(page),
       INGOT = "Desc_IronIngot",
@@ -1155,6 +1192,8 @@ await Promise.all([
     await undo();
     await drop(dot(plates, "in", "Iron Ingot"), gate);
     check(`more inputs: a machine gets its item from there: ${await gets()}`, (await gets()) === `any 1,${INGOT}` && /Iron Ingot/.test(await gate.innerText()));
+    const [needed, comes] = await Promise.all([plates, gate].map(async (c) => /Iron Ingot\s+([\d.]+\/min)/.exec(await c.innerText())?.[1]));
+    check(`more inputs: the Input has the rate of the machine: ${comes} and ${needed}`, parseFloat(needed) > 0 && comes === needed);
     await plates.locator(".name").click({ button: "right" });
     check("more inputs: the details say so", /Input of Outpost 1/.test(await page.locator("#chosen").innerText()));
     await shut();
@@ -5210,6 +5249,51 @@ await Promise.all([
     await page.click("#undo");
     await drawn(page, 50);
     check("even parts: one step back", (await saved()).places.length === 6 && /20\/min/.test(await box.innerText()));
+  }),
+  // A container takes in what its belt carries. What the screws then don't take goes to the other container.
+  visit("full belt", "", { width: 1600, height: 900 }, async (page) => {
+    const { card } = toolsOf(page),
+      place = (id, source, x, z, more) => ({ id, source, at: [x, 0, z], turns: 0, ...more }),
+      link = (from, to, item) => ({ id: from + to, from, fromPort: "", to, toPort: "", item: `Desc_${item}` }),
+      places = [
+        place("mine", "mine:Desc_OreIron normal MinerMk1", 0, 0, { limit: 3 }),
+        place("ingots", "machine:Recipe_IngotIron", 40, 0),
+        place("plates", "machine:Recipe_IronPlate", 80, 0),
+        place("rods", "machine:Recipe_IronRod", 80, 80),
+        place("screws", "machine:Recipe_Screw", 120, 120),
+        place("box1", "storage", 160, 0),
+        place("box2", "storage", 160, 60),
+        place("box3", "storage", 160, 120),
+      ],
+      links = [
+        link("mine", "ingots", "OreIron"),
+        link("ingots", "plates", "IronIngot"),
+        link("ingots", "rods", "IronIngot"),
+        link("rods", "screws", "IronRod"),
+        link("plates", "box1", "IronPlate"),
+        link("rods", "box2", "IronRod"),
+        link("screws", "box3", "IronScrew"),
+      ];
+    await page
+      .locator("input[type=file]")
+      .first()
+      .setInputFiles({ name: "belt.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ composer: 1, belt: 2, places, links })) });
+    await page.locator(".card").nth(7).waitFor({ state: "attached" });
+    await drawn(page, 50);
+    const boxes = card("Storage Container"),
+      rates = async () => (await boxes.allInnerTexts()).map((t) => t.trim().split("\n").at(-1)).sort().join(); // prettier-ignore
+    check("full belt: each container gets what its belt carries", (await rates()) === "120/min,60/min,60/min");
+    check("full belt: nothing is wrong", !(await page.locator(".card .wrong, .card .alert").count()));
+    await card("Constructor: Screw").locator(".name").click({ button: "right" });
+    await page.locator("#clock").fill("110");
+    await page.locator("#clock").press("Enter");
+    await page.locator("#unused").waitFor();
+    const why = await page.locator("#unused").innerText();
+    check(`full belt: the machines before it say why they make less: ${why}`, /because the belt into the Storage Container is full/.test(why));
+    await page.click("#undo");
+    await boxes.filter({ hasText: "Screw" }).locator(".name").click({ button: "right" });
+    const note = page.locator("#full-belt");
+    check("full belt: the details say so", /The belt is full\. Mk\.2 carries only 120\/min\./.test(await note.innerText()));
   }),
   visit("full storage", "", { width: 1600, height: 900 }, async (page) => {
     const { saved, card } = toolsOf(page),

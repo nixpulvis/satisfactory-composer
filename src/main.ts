@@ -45,6 +45,7 @@ import {
   tidyInputs,
   SPREAD,
   addOutpost,
+  bundleFlow,
   bundlesAt,
   colorOf,
   copyOf,
@@ -1250,9 +1251,8 @@ interface Drop {
   /** The opening in the 3D view where the connection started. */
   port?: Port;
 }
-/** How much a connection of the graph carries: what is left of an item also goes to the output of the outpost that the person sent it to. */
-const flowOf = (b: Bundle) =>
-  b.links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0) + [...new Set([...b.sends, ...b.brings])].reduce((sum, p) => sum + (result.spare[p.id]?.get(b.item) ?? 0), 0);
+/** How much a connection of the graph carries. */
+const flowOf = (b: Bundle) => bundleFlow(b, result);
 /** The blueprints that an end in the graph means. For the output of an outpost, it is what takes the item outside, and that can be nothing. */
 function meant({ id, item, out }: ItemEnd): Place[] {
   if (id !== GATE.in && id !== GATE.out) return endsFor(plan, sources, result, id, item, out);
@@ -2546,18 +2546,23 @@ function drawModel() {
   $("view").style.visibility = "";
   const name = inside ? sourceOf(byId(inside)).name : (outpostOf(plan, open)?.name ?? tabs.name()),
     piece = inside && sourceOf(byId(inside)).piece,
+    isBare = !inside && !bodies(placesIn(plan, open)).length,
     { min, max } = piece ? new THREE.Box3(new THREE.Vector3(...piece.space.min), new THREE.Vector3(...piece.space.max)) : all();
   viewer.show(
     { name, draw: build },
     {
-      key: `plan ${tabs.id()} ${open ?? ""} ${inside ?? ""}`,
+      // With the first thing in it, the camera starts again, at the usual angle.
+      key: `plan ${tabs.id()} ${open ?? ""} ${inside ?? ""}${isBare ? " bare" : ""}`,
       label: `3D model of ${name}${inside ? "" : `, ${countText(placesIn(plan, open))}`}`,
-      camera: {
-        azimuth: -2.85,
-        elevation: 0.8,
-        distance: Math.max(piece ? 45 : 70, Math.hypot(max.x - min.x, max.z - min.z) * 1.5),
-        target: [(min.x + max.x) / 2, 6, (min.z + max.z) / 2],
-      },
+      // From an angle, an empty grid looks skewed, and only a part of it fits. Thus it stands straight then, and all of it fits in a view of any shape.
+      camera: isBare
+        ? { azimuth: Math.PI, elevation: 0.8, distance: 245, target: [0, 0, 0] }
+        : {
+            azimuth: -2.85,
+            elevation: 0.8,
+            distance: Math.max(piece ? 45 : 70, Math.hypot(max.x - min.x, max.z - min.z) * 1.5),
+            target: [(min.x + max.x) / 2, 6, (min.z + max.z) / 2],
+          },
       focus: chosenBox,
     },
   );
@@ -3175,7 +3180,7 @@ function showGraph() {
   orderRows(cards, lines);
   graph.show(cards, lines, chosenCards(), wires);
   $("bare-outpost").hidden = !open || cards.length > 0;
-  $("bare-outpost").textContent = "This outpost is empty. Double-click to add something.";
+  $("bare-outpost").textContent = "This outpost is empty.";
 }
 for (const type of ["dblclick", "contextmenu"] as const)
   $("empty").addEventListener(type, (e) => {
@@ -4967,6 +4972,11 @@ function sinkInputs(p: Place, items: Item[]): Node[] {
           : `Only ${rateBeside(item, now, set)} is possible.`,
       );
   }
+  // More would come, but the belt can't bring it. That is no fault, as in the game: what comes before it makes less.
+  if (result.fullBelts.some((b) => b.place === p.id)) {
+    const max = fastest(plan);
+    fields.append(el("p", { className: "note all", id: "full-belt" }, `The belt is full. Mk.${max.belt} carries only ${numberFormat(mostOn(false, max))}/min.`));
+  }
   return [el("h3", {}, "Inputs"), fields];
 }
 /** What stays in a container, in a section of its own, so that each input has only its rate and where it comes from, as the outputs do. */
@@ -5712,32 +5722,37 @@ function placeDetails(p: Place): Node[] {
     built = plan.places.find((q) => q !== p && (result.asBuilt.includes(q.id) || q.id in result.more) && comesAfter(running(), p.id, q.id)),
     // A sink or a storage without a number of its own gets what the input rate of its outpost asks for. That rate is the number of the person.
     rated = why && !why.asks && !why.points && !why.minutes ? (plan.outposts ?? []).find((o) => broughtIn(plan, why, o.id).size) : undefined,
-    because = built
-      ? [", because ", button(sourceOf(built).name, () => goTo(built.id)), built.lock ? " is locked." : " fills what is after it."]
-      : rated && asks.length
-        ? [", because ", button(rated.name, () => goTo(rated.id)), ` asks for ${asks.join(" and ")} at its Input.`]
-        : why
-          ? [
-              ", because ",
-              button(sourceOf(why).name, () => goTo(why.id)),
-              makesAll(why)
-                ? ` has an ${why.output!.input ? "input" : "output"} of ${setText(why)}.`
-                : byClock
-                  ? ` at ${percent(why.clock!)} sets the size of the plan. `
-                  : asked.length
-                    ? ` ${asked.join(" and ")}.`
-                    : why.lock
-                      ? " is locked."
-                      : why.limit !== undefined
-                        ? ` has a count of ${numberFormat(why.limit)}.`
-                        : " needs no more.",
-            ]
-          : ["."],
+    // All that it makes goes to a container or a sink whose belt is full.
+    sends = plan.links.filter((l) => l.from === p.id && result.flows[l.id] > 1e-6),
+    fullAt = sends.length > 0 && result.fullBelts.map((b) => b.place).find((id) => sends.every((l) => l.to === id || comesAfter(running(), l.to, id))),
+    because = fullAt
+      ? [", because the belt into the ", button(sourceOf(byId(fullAt)).name, () => goTo(fullAt)), " is full."]
+      : built
+        ? [", because ", button(sourceOf(built).name, () => goTo(built.id)), built.lock ? " is locked." : " fills what is after it."]
+        : rated && asks.length
+          ? [", because ", button(rated.name, () => goTo(rated.id)), ` asks for ${asks.join(" and ")} at its Input.`]
+          : why
+            ? [
+                ", because ",
+                button(sourceOf(why).name, () => goTo(why.id)),
+                makesAll(why)
+                  ? ` has an ${why.output!.input ? "input" : "output"} of ${setText(why)}.`
+                  : byClock
+                    ? ` at ${percent(why.clock!)} sets the size of the plan. `
+                    : asked.length
+                      ? ` ${asked.join(" and ")}.`
+                      : why.lock
+                        ? " is locked."
+                        : why.limit !== undefined
+                          ? ` has a count of ${numberFormat(why.limit)}.`
+                          : " needs no more.",
+              ]
+            : ["."],
     slow = p.clock !== undefined && copies > 0 && isLess(speed, p.clock),
     asBuilt = result.asBuilt.includes(p.id) || result.more[p.id],
     // It makes less than the output that is set, and that is no error, because the others do not need more.
     less = !!goal && !standby && !short && !low && !badOutput && outputRun(p, s) !== undefined && !makesAll(p),
-    stop = (slow || less) && !makesAll(p) ? heldBefore(p, !!asBuilt) : undefined,
+    stop = (slow || less) && !makesAll(p) && !fullAt ? heldBefore(p, !!asBuilt) : undefined,
     stopText = stop ? [button(sourceOf(stop).name, () => goTo(stop.id)), ` is limited to ${limitText(stop)}.`] : [],
     full = p.limit !== undefined && !isLess(speed, p.clock ?? 1);
   if (less)
@@ -5747,7 +5762,7 @@ function placeDetails(p: Place): Node[] {
         { className: "note all", id: "less" },
         ...(full
           ? [`Only ${rateBeside(own, amount, rateSet(p, s)!.rate)} is possible with ${limitText(p)}.`]
-          : [`Only ${rateBeside(own, amount, rateSet(p, s)!.rate)} is ${stop ? "possible. " : "needed"}`, ...(stop ? stopText : slow ? ["."] : because)]),
+          : [`Only ${rateBeside(own, amount, rateSet(p, s)!.rate)} is ${stop ? "possible. " : fullAt ? "possible" : "needed"}`, ...(stop ? stopText : slow ? ["."] : because)]),
       ),
     );
   if (slow) {
@@ -5756,8 +5771,20 @@ function placeDetails(p: Place): Node[] {
         "p",
         { className: "note all", id: "unused" },
         // What fills a container does that as fast as it can, as in the game, and so does all that is locked. That has room, thus only its inputs hold it back.
-        asBuilt || stop ? `Only ${percent(speed, p.clock)} is possible. ${stop ? "" : "Not enough comes in."}` : `Only ${percent(speed, p.clock)} is needed`,
-        ...(stop ? [button(sourceOf(stop).name, () => goTo(stop.id)), ` is limited to ${limitText(stop)}.`] : asBuilt ? [] : makesAll(p) ? [` for ${setText(p)}.`] : because),
+        fullAt
+          ? `Only ${percent(speed, p.clock)} is possible`
+          : asBuilt || stop
+            ? `Only ${percent(speed, p.clock)} is possible. ${stop ? "" : "Not enough comes in."}`
+            : `Only ${percent(speed, p.clock)} is needed`,
+        ...(stop
+          ? [button(sourceOf(stop).name, () => goTo(stop.id)), ` is limited to ${limitText(stop)}.`]
+          : fullAt
+            ? because
+            : asBuilt
+              ? []
+              : makesAll(p)
+                ? [` for ${setText(p)}.`]
+                : because),
         ...(byClock && !stop && !p.lock && p.limit === undefined && copies <= MOST_COUNT && !makesAll(p)
           ? [
               button(`Use ${percent(p.clock!)} here instead`, () => change(() => (p.limit = copies)), {

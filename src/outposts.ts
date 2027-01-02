@@ -363,6 +363,15 @@ export function bundlesAt(plan: Plan, level: Level): Bundle[] {
   return [...all.values()];
 }
 
+/**
+ * How much a connection of the graph carries. What is left of an item also goes to the output of the outpost that the person sent it to, and what a
+ * place still needs comes from the input that the person took it from. Thus an outpost has the same rates inside as on its card.
+ */
+export function bundleFlow({ links, sends, gets, brings, item }: Bundle, result: Result) {
+  const rest = (of: Result["spare"], places: Place[]) => [...new Set(places)].reduce((sum, p) => sum + (of[p.id]?.get(item) ?? 0), 0);
+  return links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0) + rest(result.spare, [...sends, ...brings]) + rest(result.needs, gets);
+}
+
 const newName = (plan: Plan) => {
   let n = 1;
   while (plan.outposts?.some((o) => o.name === `Outpost ${n}`)) n++;

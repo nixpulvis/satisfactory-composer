@@ -382,8 +382,10 @@ for (let n = 0; n < COUNT; n++) {
         !plan.places.some((p) => p.asks && plan.links.some((l) => l.from === p.id)) &&
         !plan.links.some((l) => (r.spare[l.from].get(l.item) ?? 0) > 0.05 && !plan.places.find((p) => p.id === l.from).in),
       ends = plan.places.filter((p) => !plan.links.some((l) => l.from === p.id)),
-      comes = (o, p) => plan.links.reduce((sum, l) => sum + (l.to === p.id ? (o.flows[l.id] ?? 0) : 0), 0);
-    for (const p of fine ? ends : [])
+      comes = (o, p) => plan.links.reduce((sum, l) => sum + (l.to === p.id ? (o.flows[l.id] ?? 0) : 0), 0),
+      // One that takes at most a rate asks for nothing before the lock, and then the locked machines fill it up to that. The others get less, if there is no more.
+      fillsUp = plan.places.some((p) => p.asks && [...p.asks.keys()].some((i) => signOf(p, `asks ${i}`) === "<") && comes(held, p) > comes(r, p) + 0.01);
+    for (const p of fine && !fillsUp ? ends : [])
       if (![SINK, STORAGE, DEPOT].includes(p.source) && Math.abs(comes(r, p) - comes(held, p)) > 0.01 + 0.0005 * comes(r, p))
         faults.add(`a lock changes what comes to a ${p.source}`);
     plan.places.forEach(unlock);
