@@ -6101,7 +6101,7 @@ await Promise.all([
         list.scrollTop = h.offsetTop + 600;
         return h.getBoundingClientRect().top - list.getBoundingClientRect().top;
       });
-    check(`machines: the name of the machine stays in view: ${top}`, Math.abs(top) < 2);
+    check(`machines: the name of the machine stays in view, and nothing shows above it: ${top}`, top <= -0.5 && top > -2);
     await tab("Blueprints").click();
     const [files, first] = [await page.locator("#load").boundingBox(), await choice(/^Iron Plate Constructor x4/).boundingBox()];
     check(
