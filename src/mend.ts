@@ -4,6 +4,7 @@ import { jointFrom, outpostFrom, placeFrom } from "./saved.ts";
 import { isElevator, neededOf } from "./elevator.ts";
 import { DEPOT, STACK, STORAGE, UPLOADS, passesOn, sunkAt } from "./sinks.ts";
 import { HUES, SPREAD } from "./outposts.ts";
+import { canLock } from "./lock.ts";
 import { isSign } from "./signs.ts";
 import { CARD, MOST_COUNT, newId, type Belt, type Joint, type Outpost, type Place, type Plan } from "./plan.ts";
 
@@ -27,6 +28,7 @@ function mendPlace(p: Record<string, unknown>) {
   const good: Record<string, (v: unknown) => boolean> = {
     limit: (v) => isNumber(v, 0),
     standby: (v) => v === true,
+    full: (v) => v === true,
     clock: (v) => isNumber(v) && v > 0,
     built: (v) => isNumber(v, 0),
     output: isOutput,
@@ -49,7 +51,19 @@ function mendPlace(p: Record<string, unknown>) {
   };
   // Plans from before have another name for the output.
   const signs = isRecord(p.signs) && "goal" in p.signs ? Object.fromEntries(Object.entries(p.signs).map(([k, v]) => [k === "goal" ? "output" : k, v])) : p.signs,
-    kept = Object.entries({ ...p, ...("goal" in p && { output: p.output ?? p.goal, goal: undefined }), signs }).filter(([k, v]) => v !== undefined && (!(k in good) || good[k](v))),
+    // The numbers behind a lock are the same kind as those of a node.
+    isOwn = ([k, v]: [string, unknown]) => ["limit", "clock", "signs"].includes(k) && good[k](v),
+    kept = Object.entries({ ...p, ...("goal" in p && { output: p.output ?? p.goal, goal: undefined }), signs }).flatMap(([k, v]): [string, unknown][] =>
+      v === undefined
+        ? []
+        : k === "lock"
+          ? isRecord(v) && canLock({ source: p.source as string })
+            ? [[k, Object.fromEntries(Object.entries(v).filter(isOwn))]]
+            : []
+          : !(k in good) || good[k](v)
+            ? [[k, v]]
+            : [],
+    ),
     // Plans from before have the place as x, y and z, and the turns as turn.
     [x, y, z] = Array.isArray(p.at) ? p.at : [p.x, p.y, p.z],
     turns = p.turns ?? p.turn;

@@ -97,6 +97,8 @@ export function limitSinks(plan: Plan, sources: Sources, s: Solution): { from: s
   const takeBack = () => {
     const more: Parameters<typeof give>[] = [];
     for (const p of plan.places) {
+      // What came back to it in this round goes to others after it first.
+      if (more.some(([from]) => from === p.id)) continue;
       for (const limit of limitsOf(p.id)) {
         const { items, most, worth = () => 1, strict } = limit;
         if (!(comesIn(p.id, limit) - most > 1e-6)) continue;

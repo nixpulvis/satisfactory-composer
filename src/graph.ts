@@ -2,7 +2,7 @@
 // It knows only what it draws. The page says what a drop or a press does.
 import { Item } from "satisfactory-engine/factory";
 import { along } from "satisfactory-engine/model";
-import { bent, el, follow, isRight, noMenu, pullLine, svg } from "./dom";
+import { bent, el, follow, isRight, noMenu, padlock, pullLine, svg } from "./dom";
 import { CARD } from "./plan";
 import { labelsOf, wideOf, wiresOf } from "./wires";
 
@@ -55,6 +55,10 @@ export interface Card {
   fixed?: boolean;
   /** It makes nothing, because the person put it on standby. */
   standby?: boolean;
+  /** It is locked at the numbers that it has. */
+  locked?: boolean;
+  /** The part of the time that its copies work, if they have to wait, and why. */
+  efficiency?: { text: string; why: string };
   /** The plan has only its name, thus there is nothing to open. */
   missing?: boolean;
   /** What shows in place of the inputs and outputs while there are none. */
@@ -564,9 +568,14 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       },
       n = el(
         "div",
-        { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : "") + (c.standby ? " standby" : ""), title: c.warn ?? "" },
+        { className: `card ${c.kind}` + (on ? " on" : "") + (c.warn ? " warned" : "") + (c.standby ? " standby" : "") + (c.locked ? " locked" : ""), title: c.warn ?? "" },
         edge(opens(c)),
-        el("button", { type: "button", className: "name", title: c.title, onclick: (e: MouseEvent) => e.detail || pick(c.id, e) }, c.title),
+        el(
+          "button",
+          { type: "button", className: "name", title: c.title, onclick: (e: MouseEvent) => e.detail || pick(c.id, e) },
+          el("span", {}, c.title),
+          ...(c.locked ? [padlock()] : []),
+        ),
         ...(c.empty ? [el("p", { className: "soft" }, c.empty)] : []),
         el("div", { className: "ends" }, el("div", {}, ...c.inputs.map((s) => end(s, false))), el("div", {}, ...c.outputs.map((s) => end(s, true)))),
         ...(c.kind === "gate"
@@ -599,8 +608,9 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
                       ),
                     ]
                   : []),
+                ...(c.efficiency ? [el("span", { className: "held", title: `Efficiency. ${c.efficiency.why}` }, c.efficiency.text)] : []),
                 // A blueprint has Open in its details too, for when there is no space here.
-                ...(c.kind === "outpost" || (c.kind === "blueprint" && !c.missing && !c.built && typeof c.set?.speed !== "string")
+                ...(c.kind === "outpost" || (c.kind === "blueprint" && !c.missing && !c.built && !c.efficiency && typeof c.set?.speed !== "string")
                   ? [el("button", { type: "button", className: "open", ariaLabel: `Open ${c.title}`, onclick: () => act.open(c.id) }, "Open")]
                   : []),
               ),

@@ -184,10 +184,19 @@ function holds(plan: Pick<Plan, "outposts">, outpost: string, level: Place["in"]
   for (let at = level; at; at = plan.outposts?.find((o) => o.id === at)?.in) if (at === outpost) return true;
   return false;
 }
-/** If a person can put it on standby. What has no power in the game, such as a container or a merger, always works. */
-export const canStandBy = ({ source }: Pick<Place, "source">) => !takesParts(source);
+/** If a person can put it on standby by itself. Containers, depots, mergers and splitters stop only with an outpost around them. */
+export const canStandBy = ({ source }: Pick<Place, "source">) => !takesParts(source) || isElevator(source);
 /** If a place is on standby, by itself or with an outpost around it. */
-export const isOnStandby = (plan: Pick<Plan, "outposts">, p: Place) => canStandBy(p) && (!!p.standby || !!plan.outposts?.some((o) => o.standby && holds(plan, o.id, p.in)));
+export const isOnStandby = (plan: Pick<Plan, "outposts">, p: Place) => (canStandBy(p) && !!p.standby) || !!plan.outposts?.some((o) => o.standby && holds(plan, o.id, p.in));
+/** What stores items can be full: a container, a depot and a Space Elevator. */
+export const canBeFull = ({ source }: Pick<Place, "source">) => isStorage(source);
+/** If the person said that it is full. Then it takes in only what goes on from it. */
+export const isFull = (p: Pick<Place, "source" | "full">) => canBeFull(p) && !!p.full;
+/** If an item of a place waits at the inputs of outposts, where nothing is connected to it yet, and all of them are on standby. */
+export const waitsOnStandby = (plan: Pick<Plan, "outposts">, p: Place, item: Item) => {
+  const ids = p.brings?.get(item) ?? [];
+  return ids.length > 0 && ids.every((id) => plan.outposts?.some((o) => o.standby && holds(plan, o.id, id)));
+};
 /**
  * What the input rates of outposts bring to a sink. Where all that comes in of an item goes to sinks, also past containers, mergers and splitters, they
  * ask for the rate, as a machine there would use all of it, and those without a rate of their own share it. Nothing for an item that a machine takes too.
@@ -292,7 +301,8 @@ function askSign(p: Place, item: Item): Sign {
 export const takesMore = (plan: Plan, p: Place, item: Item) => askSign(p, item) === ">" && !!asksOf(plan, p)?.get(item);
 /** What a container keeps of each item to fill up. At most is no reason to bring anything. */
 export function fillsOf(p: Place): ItemMap | undefined {
-  const some = [...(p.fills ?? [])].filter(([i]) => signOf(p, `fills ${i}`) !== "<");
+  // What is full keeps nothing more.
+  const some = isFull(p) ? [] : [...(p.fills ?? [])].filter(([i]) => signOf(p, `fills ${i}`) !== "<");
   return some.length ? new ItemMap(some) : undefined;
 }
 /** If a sink or a storage asks for a rate of something, in any way. */

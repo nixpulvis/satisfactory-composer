@@ -816,20 +816,27 @@ button.icon {
 .card.no {
   opacity: 0.35;
 }
+/* Its parts stand in a row. None of them has a place of its own, because that would draw the title over the line around the card. */
 button.name {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   flex: none;
   height: 40px;
   min-height: 0;
   padding: 0 14px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   text-align: start;
   font-size: 17px;
   background: #363943;
   border: 0;
   border-radius: 8px 8px 0 0;
+}
+button.name > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ends {
   flex: 1;
@@ -1101,7 +1108,9 @@ button.open {
   margin-inline-end: auto;
 }
 .card .set,
-.mix .set {
+.mix .set,
+#phases .set,
+p > .set {
   color: var(--set);
 }
 .card .held {
@@ -1534,6 +1543,10 @@ button.open {
   color: var(--notice);
   border-color: currentColor;
 }
+/* It decides how much comes in, as a number of the person does. */
+.actions > #full[aria-pressed="true"] {
+  color: var(--set);
+}
 .halves.small {
   margin: 6px 0 4px;
 }
@@ -1576,11 +1589,15 @@ input[aria-invalid="true"] {
   outline-color: var(--bad);
   box-shadow: 0 0 0 1px var(--bad);
 }
-.error {
+/* A text about a field. It stands in the grid of the fields, thus the gap of that is its space. */
+:is(.error, .note) {
   max-width: none;
-  margin: 0 0 4px;
+  margin: 0;
   font-size: 14px;
   line-height: 1.35;
+  color: var(--soft);
+}
+.error {
   color: var(--bad);
 }
 :is(.error, .note) button {
@@ -1592,25 +1609,12 @@ input[aria-invalid="true"] {
   font: inherit;
   text-decoration: underline;
 }
-.note {
-  max-width: none;
-  margin: -2px 0 2px;
-  font-size: 14px;
-  line-height: 1.35;
-  color: var(--soft);
-}
 :is(#unused, #less) {
   color: var(--notice);
-}
-#unused {
-  margin: 8px 0;
 }
 /* What the page chose is less bright than what the person did. */
 .fields ::placeholder {
   color: #8d909b;
-}
-#shards {
-  margin: 6px 0 0;
 }
 .unit {
   position: relative;
@@ -1640,8 +1644,38 @@ input[aria-invalid="true"] {
   pointer-events: auto;
 }
 /* Without a number, it says what one would mean. */
+.unit.locked input {
+  padding-inline-start: 48px;
+}
+.unit.locked > .sign {
+  grid-auto-flow: column;
+  justify-content: center;
+  gap: 3px;
+  width: 38px;
+  font-size: 15px;
+}
 .unit > .sign.unset {
   color: var(--soft);
+}
+/* A lock. The numbers of it are not green, because the person did not set them. */
+.padlock {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.12em;
+  fill: none;
+  stroke: #ffc94d;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.name .padlock {
+  flex: none;
+}
+fieldset.fields {
+  min-width: 0;
+  margin-inline: 0;
+  padding: 0;
+  border: 0;
 }
 /* The list of the browser, which fits on each screen, below our own sign. */
 .sign select {

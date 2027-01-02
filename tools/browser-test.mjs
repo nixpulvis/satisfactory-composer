@@ -8,7 +8,8 @@ import { Factory, Plan, Item } from "satisfactory-engine/factory";
 import { folder, launch, open } from "./browser.mjs";
 import { machineKey, usualMachine } from "../src/machines.ts";
 import { mineKey } from "../src/mines.ts";
-import { STORAGE } from "../src/sinks.ts";
+import { DEPOT, SINK, STORAGE } from "../src/sinks.ts";
+import { elevatorKey } from "../src/elevator.ts";
 
 const ROOT = path.resolve(import.meta.dirname, ".."),
   files = folder(path.join(ROOT, "dist")),
@@ -249,6 +250,143 @@ const signsPlan = {
   ],
   links: ["smelter", "container"].map((to) => ({ id: to, from: "mine", fromPort: "", to, toPort: "", item: "Desc_OreCopper" })),
 };
+/** Two smelters for a container in an outpost, whose input takes at least 1/min. */
+const ratePlan = {
+  composer: 1,
+  drawn: true,
+  outposts: [{ id: "store", name: "Store", node: [330, 0], rates: { in: { Desc_IronIngot: 1 } }, signs: { "in Desc_IronIngot": ">" } }],
+  places: [
+    { id: "smelter", source: "machine:Recipe_IngotIron", x: 0, y: 0, z: 0, turn: 0, node: [0, 0], limit: 2, clock: 1 },
+    { id: "box", source: "storage", x: 60, y: 0, z: 0, turn: 0, node: [0, 0], in: "store" },
+    { id: "depot", source: "depot", x: 90, y: 0, z: 0, turn: 0, node: [330, 0], in: "store" },
+  ],
+  links: [
+    ["smelter", "box"],
+    ["box", "depot"],
+  ].map(([from, to]) => ({ id: to, from, fromPort: "", to, toPort: "", item: "Desc_IronIngot" })),
+};
+/** A smelter for plates, and for rods that are on standby. */
+const lockPlan = {
+  composer: 1,
+  drawn: true,
+  places: [
+    { id: "smelter", source: "machine:Recipe_IngotIron", x: 0, y: 0, z: 0, turn: 0, node: [0, 0], clock: 1 },
+    { id: "plates", source: "machine:Recipe_IronPlate", x: 60, y: 0, z: 0, turn: 0, node: [330, 0], goal: { item: "Desc_IronPlate", rate: 50 } },
+    { id: "rods", source: "machine:Recipe_IronRod", x: 60, y: 0, z: 60, turn: 0, node: [330, 230], limit: 3, standby: true },
+  ],
+  links: ["plates", "rods"].map((to) => ({ id: to, from: "smelter", fromPort: "", to, toPort: "", item: "Desc_IronIngot" })),
+};
+/** One of each kind that has details: machines with and without numbers, mines, storage with rates, a sink, a Space Elevator, and outposts with rates. */
+const everyPlan = (() => {
+  const place = (id, source, x, y, more) => ({ id, source, x: x * 60, y: 0, z: y * 60, turn: 0, node: [x * 330, y * 230], ...more }),
+    link = (from, to, item) => ({ id: `${from} ${to}`, from, fromPort: "", to, toPort: "", item }),
+    [COPPER_ORE, IRON_ORE, COPPER, IRON] = ["Desc_OreCopper", "Desc_OreIron", "Desc_CopperIngot", "Desc_IronIngot"];
+  return {
+    composer: 1,
+    drawn: true,
+    outposts: [
+      { id: "works", name: "Copper Works", node: [660, 230], rates: { in: { [COPPER_ORE]: 120 }, out: { [COPPER]: 45 } } },
+      { id: "store", name: "Store", node: [990, 690], rates: { in: { [IRON]: 1 } }, signs: { [`in ${IRON}`]: ">" } },
+      { id: "later", name: "Later", node: [990, 920], standby: true },
+    ],
+    places: [
+      place("copper", mineKey(COPPER_ORE), 0, 0),
+      place("ingots", "machine:Recipe_IngotCopper", 1, 0, { in: "works" }),
+      place("box", STORAGE, 2, 0, { fills: { [COPPER]: 15 }, asks: { [COPPER]: 45 } }),
+      place("sink", SINK, 3, 0, { points: 180 }),
+      place("iron", mineKey(IRON_ORE), 0, 2),
+      place("smelter", "machine:Recipe_IngotIron", 1, 2, { goal: { item: IRON, rate: 120 }, limit: 4, clock: 2.5 }),
+      place("plates", "machine:Recipe_IronPlate", 2, 2, { clock: 1, signs: { clock: "=" } }),
+      place("rods", "machine:Recipe_IronRod", 2, 3, { limit: 2, signs: { limit: "<" } }),
+      place("elevator", elevatorKey(1), 3, 2, { minutes: 480 }),
+      place("plating", "machine:Recipe_SpaceElevatorPart_1", 2, 4),
+      place("kept", STORAGE, 0, 0, { in: "store" }),
+      place("depot", DEPOT, 1, 0, { in: "store" }),
+      place("spare", STORAGE, 0, 0, { in: "later" }),
+    ],
+    links: [
+      link("copper", "ingots", COPPER_ORE),
+      link("ingots", "box", COPPER),
+      link("box", "sink", COPPER),
+      link("iron", "smelter", IRON_ORE),
+      link("smelter", "plates", IRON),
+      link("smelter", "rods", IRON),
+      link("smelter", "kept", IRON),
+      link("kept", "depot", IRON),
+      link("smelter", "spare", IRON),
+      link("plates", "plating", "Desc_IronPlate"),
+      link("plating", "elevator", "Desc_SpaceElevatorPart_1"),
+    ],
+  };
+})();
+/** Smelters for the plates of one outpost, and a container in another one, which is on standby. */
+const builtPlan = {
+  composer: 1,
+  drawn: true,
+  places: [
+    { id: "mine", source: mineKey(Item.of("Desc_OreIron")), x: 0, y: 0, z: 0, turn: 0, node: [0, 0], clock: 1 },
+    { id: "smelter", source: "machine:Recipe_IngotIron", x: 60, y: 0, z: 0, turn: 0, node: [330, 0] },
+    { id: "plates", source: "machine:Recipe_IronPlate", x: 120, y: 0, z: 0, turn: 0, node: [0, 0], in: "one", goal: { item: "Desc_IronPlate", rate: 50 } },
+    { id: "store", source: STORAGE, x: 120, y: 0, z: 60, turn: 0, node: [0, 0], in: "two" },
+  ],
+  links: [
+    { id: "ore", from: "mine", fromPort: "", to: "smelter", toPort: "", item: "Desc_OreIron" },
+    ...["plates", "store"].map((to) => ({ id: to, from: "smelter", fromPort: "", to, toPort: "", item: "Desc_IronIngot" })),
+  ],
+  outposts: [
+    { id: "one", name: "One", node: [660, 0], drawn: true },
+    { id: "two", name: "Two", node: [660, 300], drawn: true, standby: true },
+  ],
+};
+/** A mine feeds a smelter that needs 30/min and a container. A Dimensional Depot and a Space Elevator are not connected. */
+const fullPlan = {
+  composer: 1,
+  drawn: true,
+  places: [
+    { id: "mine", source: mineKey(Item.of("Desc_OreIron")), x: 0, y: 0, z: 0, turn: 0, node: [0, 0] },
+    { id: "smelter", source: "machine:Recipe_IngotIron", x: 60, y: 0, z: 0, turn: 0, node: [330, 0], goal: { item: "Desc_IronIngot", rate: 30 } },
+    { id: "store", source: STORAGE, x: 60, y: 0, z: 60, turn: 0, node: [330, 230] },
+    { id: "depot", source: DEPOT, x: 0, y: 0, z: 120, turn: 0, node: [0, 460] },
+    { id: "tower", source: elevatorKey(1), x: 120, y: 0, z: 60, turn: 0, node: [660, 0] },
+  ],
+  links: ["smelter", "store"].map((to) => ({ id: to, from: "mine", fromPort: "", to, toPort: "", item: "Desc_OreIron" })),
+};
+/** Two smelters make 60/min of ingots. The constructors for plates and those for rods could each take all of it, and each has a container. */
+const evenPlan = {
+  composer: 1,
+  drawn: true,
+  places: [
+    { id: "smelter", source: "machine:Recipe_IngotIron", x: 0, y: 0, z: 0, turn: 0, node: [0, 0], limit: 2, clock: 1 },
+    { id: "plates", source: "machine:Recipe_IronPlate", x: 60, y: 0, z: 0, turn: 0, node: [330, 0], limit: 2, clock: 1 },
+    { id: "rods", source: "machine:Recipe_IronRod", x: 60, y: 0, z: 60, turn: 0, node: [330, 230], limit: 4, clock: 1 },
+    { id: "one", source: STORAGE, x: 120, y: 0, z: 0, turn: 0, node: [660, 0] },
+    { id: "two", source: STORAGE, x: 120, y: 0, z: 60, turn: 0, node: [660, 230] },
+  ],
+  links: [
+    ["smelter", "plates", "Desc_IronIngot"],
+    ["smelter", "rods", "Desc_IronIngot"],
+    ["plates", "one", "Desc_IronPlate"],
+    ["rods", "two", "Desc_IronRod"],
+  ].map(([from, to, item]) => ({ id: to + from, from, fromPort: "", to, toPort: "", item })),
+};
+/** Two smelters whose ingots wait: those of iron at the input of an outpost, and those of copper at an outpost in it, whose container takes them from its input already. */
+const waitingPlan = {
+  composer: 1,
+  drawn: true,
+  manual: true,
+  places: [
+    { id: "iron", source: "machine:Recipe_IngotIron", x: 0, y: 0, z: 0, turn: 0, node: [0, 0], brings: { Desc_IronIngot: ["extra"] } },
+    { id: "copper", source: "machine:Recipe_IngotCopper", x: 0, y: 0, z: 60, turn: 0, node: [0, 230], brings: { Desc_CopperIngot: ["stuck"] } },
+    { id: "one", source: STORAGE, x: 60, y: 0, z: 0, turn: 0, node: [0, 0], in: "store", gets: { "any 1": "store" } },
+    { id: "two", source: STORAGE, x: 60, y: 0, z: 60, turn: 0, node: [0, 0], in: "stuck", gets: { Desc_CopperIngot: "extra" } },
+  ],
+  links: [],
+  outposts: [
+    { id: "extra", name: "Extra", node: [390, 0], drawn: true },
+    { id: "store", name: "Iron Storage", in: "extra", node: [0, 0], drawn: true },
+    { id: "stuck", name: "Copper Storage", in: "extra", node: [0, 230], drawn: true },
+  ],
+};
 await Promise.all([
   visit("app", "", {}, async (page) => {
     const { text, total, shut, add, clear, press, more } = toolsOf(page);
@@ -324,8 +462,8 @@ await Promise.all([
     await half(page, "Plan");
     const tops = await page.locator(".actions button").evaluateAll((l) => l.map((b) => b.offsetTop));
     check(
-      `details: the buttons are in three lines of two: ${tops}`,
-      tops.length === 6 && [0, 2, 4].every((i) => tops[i] === tops[i + 1]) && tops[1] < tops[2] && tops[3] < tops[4],
+      `details: the buttons are in lines of two, and Remove is alone: ${tops}`,
+      tops.length === 7 && [0, 2, 4].every((i) => tops[i] === tops[i + 1]) && tops[1] < tops[2] && tops[3] < tops[4] && tops[5] < tops[6],
     );
     check("details: tell the machines and the power", (await sizeOf(page)) === "9 at 92.6%" && /54 machines, 158\.4 MW/.test(await text("#chosen")));
     // The keys on the buttons.
@@ -498,7 +636,7 @@ await Promise.all([
     await pull(smelter.locator(".end.out i"), graph.x + graph.width / 2, graph.y + graph.height - 70);
     await page.keyboard.type("iron rod constructor x4");
     await page.keyboard.press("Enter");
-    // Neither end has a rate, so both grow with a limit on the first blueprint, until they use all ingots.
+    // Neither end has a rate, so both grow with a limit on the first blueprint, until they use all ingots. Each belt gets the same, 180/min.
     await smelter.locator(".name").click({ button: "right" });
     await page.fill("#limit", "3");
     await page.press("#limit", "Tab");
@@ -506,7 +644,7 @@ await Promise.all([
     const made = await total();
     check(
       `graph: the ends use all that a limit permits: ${made}`,
-      /at 100%/.test(await smelter.innerText()) && /Iron Rod\s+120\/min/.test(made) && /Iron Plate\s+160\/min/.test(made),
+      /at 100%/.test(await smelter.innerText()) && /Iron Rod\s+180\/min/.test(made) && /Iron Plate\s+120\/min/.test(made),
     );
     check("graph: a card has nothing to type in", !(await page.locator(".card input").count()));
     // Connect and disconnect two cards that are there.
@@ -1164,6 +1302,20 @@ await Promise.all([
       `elevator: a set time decides the rates: ${await time()}, ${await text()}`,
       (await time()) === "2:30" && /Smart Plating 6\.67\/min.*Phase 2: 2 h 30 min/.test(await text()),
     );
+    // On standby, all that is only for it stops, and its time stays.
+    await page.click("#standby");
+    await placed(page);
+    check(
+      `elevator: on standby, what feeds it stops: ${await text()}`,
+      /Smart Plating 0\/min.*Standby$/.test((await text()).trim()) && /Not used/.test(await page.locator(".card", { hasText: "Assembler: Smart Plating" }).innerText()),
+    );
+    check(
+      "elevator: its details have no error then",
+      (await page.locator("#phase-note").innerText()) === "Standby" && !(await page.locator("#details .error").count()) && (await time()) === "2:30",
+    );
+    await page.keyboard.press("s");
+    await placed(page);
+    check(`elevator: S turns it on again: ${await text()}`, /Smart Plating 6\.67\/min.*Phase 2: 2 h 30 min/.test(await text()));
     // A count that is too low for it.
     const plating = page.locator(".card", { hasText: "Assembler: Smart Plating" });
     await plating.locator(".name").click({ button: "right" });
@@ -1978,6 +2130,255 @@ await Promise.all([
     await undo();
     check("standby: Undo brings it back", (await foot("Rotor Assembler")) === "Standby");
   }),
+  visit("waiting", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(waitingPlan))}` }, async (page) => {
+    const { saved, drop } = toolsOf(page),
+      card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
+      dot = (c, side, item) => c.locator(`.end.${side}`, { hasText: item }).locator(".dot"),
+      foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " "),
+      links = async () => (await saved()).links.map((l) => `${l.from} ${l.to}`).sort().join(); // prettier-ignore
+    await placed(page);
+    await card("Extra").getByRole("button", { name: "Open" }).click();
+    // The input for any item is then for this one, and the item goes on to the container behind it.
+    await drop(dot(card(/^Input$/), "out", "Iron Ingot"), dot(card("Iron Storage"), "in", "Any item"));
+    check(`waiting: from the Input to an input for any item: ${await links()}`, (await links()) === "copper two,iron one" && !(await saved()).places.some((p) => p.brings));
+    await page.locator("#way button").first().click();
+    const made = await foot("Smelter: Iron Ingot");
+    await card("Extra").locator(".name").click();
+    await page.keyboard.press("s");
+    check(
+      `waiting: nothing runs for containers on standby: ${made}, ${await foot("Smelter: Iron Ingot")}`,
+      made !== "Not used" && (await foot("Smelter: Iron Ingot")) === "Not used" && (await foot("Smelter: Copper Ingot")) === "Not used",
+    );
+    await page.keyboard.press("s");
+    check("waiting: and it runs again after it", (await foot("Smelter: Iron Ingot")) === made);
+  }),
+  // What asks for the items is the rate of the outpost, and nothing in it has a number.
+  visit("rate", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(ratePlan))}` }, async (page) => {
+    const smelter = page.locator(".card .name", { hasText: "Smelter" }),
+      comes = async () => (await page.locator(".card", { has: page.locator(".name", { hasText: "Store" }) }).locator(".end.in small").innerText()).replace(/\s+/g, " ").trim(); // prettier-ignore
+    await page.waitForSelector(".card .end.in small");
+    // The rate is at least, thus the container takes all that the smelters make, with a lock and without one.
+    check(`rate: the card says how much comes in: ${await comes()}`, (await comes()) === "60 of ≥ 1/min");
+    await smelter.click({ button: "right" });
+    await page.keyboard.press("l");
+    await page.waitForSelector("#locked");
+    check(`rate: a lock changes nothing: ${await comes()}`, (await comes()) === "60 of ≥ 1/min" && !(await page.locator("#unused").count()));
+    await page.keyboard.press("l");
+    check(`rate: and it unlocks: ${await comes()}`, !(await page.locator("#locked").count()) && (await comes()) === "60 of ≥ 1/min");
+  }),
+  visit(
+    "rate, exactly",
+    "",
+    { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(ratePlan).replace('">"', '"="'))}` },
+    async (page) => {
+      await page.locator(".card .name", { hasText: "Smelter" }).click({ button: "right" });
+      check("rate: the details say who needs it", (await page.locator("#details").innerText()).includes("Store asks for 1/min of Iron Ingot at its Input."));
+    },
+  ),
+  // The details of each node open, whatever is locked or on standby. A number that one of them can't show would stop the page.
+  visit("every", "", { width: 1500, height: 1100, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(everyPlan))}` }, async (page) => {
+    const names = () => page.locator(".card .name").allInnerTexts(),
+      /** The title of the details. An outpost has its own in a field. */
+      title = async () => [(await page.locator("#details").innerText()).split("\n")[0], await page.locator("#details input").first().inputValue()],
+      /** Open the details of each card that shows, and say which of them did not come. Input and Output are those of the outpost. */
+      openAll = async () => {
+        const missed = [];
+        for (const [i, name] of (await names()).entries()) {
+          // A press first, because a right click on one of several that are chosen is for all of them.
+          await page.locator(".card .name").nth(i).click();
+          await page.locator(".card .name").nth(i).click({ button: "right" });
+          if (!["Input", "Output"].includes(name) && !(await title()).includes(name)) missed.push(name);
+        }
+        return missed;
+      },
+      /** The same for all that is in an outpost, too. */
+      sweep = async () => {
+        const missed = await openAll();
+        for (const o of everyPlan.outposts) {
+          await page.locator(".card .name", { hasText: o.name }).click();
+          await page.keyboard.press("o");
+          missed.push(...(await openAll()));
+          await page.keyboard.press("Escape");
+          await page.keyboard.press("Escape");
+        }
+        return missed;
+      },
+      all = async (key) => {
+        await page.locator(".card .name").first().click();
+        await page.keyboard.press("Control+a");
+        await page.keyboard.press(key);
+      },
+      standby = async (name) => {
+        await page.locator(".card .name", { hasText: name }).click();
+        await page.keyboard.press("s");
+      };
+    await page.waitForSelector(".card");
+    const fine = async (name, also = true) => {
+      const missed = await sweep();
+      check(`every: ${name}: ${missed}`, !missed.length && also);
+    };
+    await all("l");
+    await fine("all details open with a lock", (await names()).length === 12 && (await page.locator(".card .padlock").count()) > 5);
+    await standby("Later");
+    await standby("Store");
+    await fine("and with other outposts on standby");
+    await standby("Copper Works");
+    await standby("Space Elevator");
+    await fine("and with more of them");
+  }),
+  visit("built", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(builtPlan))}` }, async (page) => {
+    const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
+      foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " ").trim(),
+      press = async (name, key) => {
+        await card(name).locator(".name").click();
+        await page.keyboard.press(key);
+      },
+      note = async (name) => {
+        await card(name).locator(".name").click({ button: "right" });
+        return (await page.locator("#unused").innerText()).replace(/\s+/g, " ").trim();
+      };
+    await page.waitForSelector(".card");
+    const sized = [await foot("Mine"), await foot("Smelter")];
+    check(`built: three smelters for the plates: ${sized}`, sized.join() === "1 × at 62.5% of 100%,3 × at 83.3%");
+    await press("Mine", "l");
+    await press("Smelter", "l");
+    check("built: the press changes no number", [await foot("Mine"), await foot("Smelter")].join() === sized.join());
+    const swap = async () => {
+      await press("One", "s");
+      await press("Two", "s");
+    };
+    // The plates stop, and the container of the other outpost takes what the smelters make. They stay at the 83.3% that showed at the lock.
+    await swap();
+    const kept = [await foot("Mine"), await foot("Smelter")];
+    check(`built: the clock speed that shows stays: ${kept}`, kept.join() === sized.join() && (await card("Two").innerText()).includes("75/min"));
+    // With 100% set first, the lock builds them at 100%, and the container takes all of it, as in the game.
+    await swap();
+    await press("Smelter", "l");
+    await card("Smelter").locator(".name").click({ button: "right" });
+    await page.locator("#clock").evaluate((e) => ((e.value = "100"), e.dispatchEvent(new Event("change"))));
+    // The card follows a moment after the field.
+    await card("Smelter")
+      .locator(".foot", { hasText: "of 100%" })
+      .waitFor({ timeout: 5000 })
+      .catch(() => {});
+    check(`built: 100% is set: ${await foot("Smelter")}`, (await foot("Smelter")) === "3 × at 83.3% of 100%");
+    await press("Smelter", "l");
+    await swap();
+    const full = [await foot("Mine"), await foot("Smelter"), await foot("Two")];
+    check(`built: the smelters fill the container: ${full}`, full.slice(0, 2).join() === "1 × at 75% of 100%,3 × at 100%" && (await card("Two").innerText()).includes("90/min"));
+    const why = await note("Mine");
+    check(`built: the details of the mine say why: ${why}`, why === "Only 75% is needed, because Smelter: Iron Ingot is locked.");
+    // Without the lock, there are only as many as the plan needs.
+    await press("Smelter", "l");
+    check(`built: without the lock, the smelters are not there: ${await foot("Smelter")}`, !(await foot("Smelter")).startsWith("3 ×"));
+  }),
+  visit("full", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(fullPlan))}` }, async (page) => {
+    const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
+      foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " ").trim(),
+      now = async () => `${await foot("Storage Container")}, ${await foot("Mine")}`;
+    await page.waitForSelector(".card");
+    check(`full: a container fills, and the mine works in full: ${await now()}`, (await now()) === "90/min, 1 × at 100%");
+    await card("Mine").locator(".name").click({ button: "right" });
+    check("full: a mine can't be full", (await page.locator("#full").count()) === 0);
+    await card("Storage Container").locator(".name").click({ button: "right" });
+    check("full: the button in the details", (await page.locator("#full").getAttribute("aria-pressed")) === "false");
+    await page.locator("#full").click();
+    check(`full: it takes in nothing more: ${await now()}`, (await now()) === "Full, 1 × at 25%" && (await page.locator("#full").getAttribute("aria-pressed")) === "true");
+    // The person set it, so it is green, as each number of the person.
+    const greens = [card("Storage Container").locator(".foot b"), page.locator("#details .set", { hasText: "Full" }), page.locator("#full")],
+      colors = await Promise.all([...greens, card("Smelter").locator(".set").first()].map((q) => q.evaluate((e) => getComputedStyle(e).color)));
+    check(`full: it is green: ${colors}`, new Set(colors).size === 1);
+    await page.keyboard.press("f");
+    check(`full: the key F: ${await now()}`, (await now()) === "90/min, 1 × at 100%");
+    // For all that is chosen, and it stays with the plan.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("f");
+    await page.reload();
+    await page.waitForSelector(".card");
+    check(`full: it stays with the plan: ${await now()}`, (await now()) === "Full, 1 × at 25%");
+    await page.click("#way button");
+    const list = page.locator("#constraints li", { hasText: "Storage Container" });
+    check("full: it is a constraint of the plan", (await list.locator(".set").innerText()).startsWith("Full"));
+    await list.getByRole("button", { name: "Clear" }).click();
+    check(`full: the list can clear it: ${await now()}`, (await now()) === "90/min, 1 × at 100%");
+    for (const [name, text] of [
+      ["Dimensional Depot", "Full"],
+      ["Space Elevator", "Phase 1: Full"],
+    ]) {
+      check(`full: ${name}: ${await foot(name)}`, (await foot(name)) === text);
+      await card(name).locator(".name").click({ button: "right" });
+      await page.locator("#full[aria-pressed=true]").click();
+      check(`full: ${name}, and not full: ${await foot(name)}`, !(await foot(name)).includes("Full"));
+    }
+  }),
+  visit("evenly", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(evenPlan))}` }, async (page) => {
+    const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
+      foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " ").trim();
+    await page.waitForSelector(".card");
+    for (const name of ["Smelter", "Iron Plate", "Iron Rod"]) {
+      await card(name).locator(".name").click();
+      await page.keyboard.press("l");
+    }
+    // As at a splitter in the game, each gets the same: 30/min, which is half of what its machines can take.
+    const now = [await foot("Iron Plate"), await foot("Iron Rod")];
+    check(`evenly: two that want more get the same: ${now}`, now.join() === "2 × at 50% of 100%,4 × at 50% of 100%");
+    await card("Iron Plate").locator(".name").click({ button: "right" });
+    const why = (await page.locator("#unused").innerText()).replace(/\s+/g, " ").trim();
+    check(`evenly: the details say why: ${why}`, why === "Only 50% is possible. Not enough comes in.");
+  }),
+  visit("lock", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(lockPlan))}` }, async (page) => {
+    const card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
+      foot = async (name) => (await card(name).locator(".foot").innerText()).replace(/\s+/g, " ").trim(),
+      press = async (name, key) => {
+        await card(name).locator(".name").click();
+        await page.keyboard.press(key);
+      },
+      green = (name) => card(name).locator(".foot .set").count();
+    await page.waitForSelector(".card");
+    check("lock: the clock speed is the one of the person", (await foot("Smelter")) === "3 × at 83.3% of 100%" && (await green("Smelter")) === 1);
+    await press("Smelter", "l");
+    check("lock: only the clock speed of the person is green", (await foot("Smelter")) === "3 × at 83.3% of 100%" && (await green("Smelter")) === 1);
+    await card("Smelter").locator(".name").click({ button: "right" });
+    check("lock: nothing can change", (await page.locator("#goal, #limit, #clock, #recipe").evaluateAll((l) => l.length === 4 && l.every((e) => e.matches(":disabled")))) === true);
+    check(
+      "lock: it comes to the sign",
+      (await page.locator(".unit:has(#clock) .sign").innerText()) === "≤" && (await page.locator(".unit:has(#clock) .sign .padlock").count()) === 1,
+    );
+    check(
+      "lock: the output is not locked, thus it has no padlock",
+      (await page.locator(".unit:has(#goal) .padlock").count()) === 0 && (await page.locator(".unit:has(#limit) .padlock").count()) === 1,
+    );
+    check("lock: the fields show the numbers", (await page.locator("#limit").getAttribute("placeholder")) === "3" && (await page.locator("#clock").inputValue()) === "100");
+    // The title stays below the line around the card: nothing in it has a place of its own, and the padlock is inside it.
+    const title = await page
+      .locator(".card:has(.padlock) .name")
+      .first()
+      .evaluate((name) => {
+        const [box, lock] = [name, name.querySelector(".padlock")].map((e) => e.getBoundingClientRect());
+        return (
+          [name, ...name.children].every((e) => getComputedStyle(e).position === "static") && lock.top > box.top + 4 && lock.bottom < box.bottom - 4 && lock.right < box.right - 4
+        );
+      });
+    check("lock: the padlock is a part of the title, and nothing covers the line around the card", title);
+    await press("Plate", "s");
+    await press("Rod", "s");
+    check(`lock: it goes slower: ${await foot("Smelter")}`, (await foot("Smelter")) === "3 × at 50% of 100%" && (await foot("Rod")).startsWith("3 ×"));
+    await placed(page);
+    await page.reload();
+    await page.waitForSelector(".card .padlock");
+    await press("Smelter", "l");
+    check("lock: the number of the person is back", (await foot("Smelter")) === "2 × at 75% of 100%" && !(await page.locator(".padlock").count()));
+    // What is on standby has no numbers to lock.
+    await card("Plate").locator(".name").click({ button: "right" });
+    check("lock: what has no numbers shows the button, but it does nothing", await page.locator("#lock").isDisabled());
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("l");
+    check("lock: all that works", (await page.locator(".card .padlock").count()) === 2);
+    await page.keyboard.press("l");
+    check("lock: and back", !(await page.locator(".card .padlock").count()) && (await green("Smelter")) === 1);
+  }),
   visit("signs", "", { width: 1400, height: 1000, before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify(signsPlan))}` }, async (page) => {
     const { saved } = toolsOf(page),
       card = (name) => page.locator(".card", { has: page.locator(".name", { hasText: name }) }),
@@ -1988,7 +2389,7 @@ await Promise.all([
     await placed(page);
     await open("Copper Ore Mine");
     check("signs: an empty field has the one that its number would have", (await shown("goal")) === "=" && (await shown("limit")) === "=");
-    check("signs: a clock speed is at most", (await sign("clock").inputValue()) === "<" && (await foot("Storage Container")).startsWith("Nothing"));
+    check("signs: a clock speed is at most", (await sign("clock").inputValue()) === "<" && (await foot("Storage Container")) === "90/min");
     await sign("clock").selectOption("=");
     check(
       `signs: a mine in full fills the container: ${await foot("Storage Container")}`,
@@ -1999,7 +2400,8 @@ await Promise.all([
     await page.fill("#ask-Desc_OreCopper", "15");
     await page.press("#ask-Desc_OreCopper", "Enter");
     await open("Copper Ore Mine");
-    check("signs: the field says what has no place", /75\/min of Copper Ore has nowhere to go/.test(await page.locator("#details .error").innerText()));
+    check("signs: the field says what has no place", /75\/min of Copper Ore has nowhere to go/.test(await page.locator("#efficiency.error").innerText()));
+    check("signs: the card shows the efficiency", /\b37\.5% efficiency$/.test(await foot("Copper Ore Mine")));
     await open("Storage Container");
     await sign("ask-Desc_OreCopper").selectOption(">");
     check("signs: at least takes the rest", (await foot("Storage Container")) === "90/min" && /left over, it is 90\/min/.test(await page.locator("#details").innerText()));

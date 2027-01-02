@@ -6,7 +6,7 @@ import { hasMost, hasRate, timesThrough, type Gate } from "./gates.ts";
 import { isOpen, outOf, shownAs } from "./outposts.ts";
 import { isOverflow, storageFirst, takesRest, toSink, type Joint, type Place, type Plan, type Source, type Sources } from "./plan.ts";
 import { ownSign, signOf, type Sign } from "./signs.ts";
-import { isJoined, asksOf, fillsOf, DEPOT, passesOn, STORAGE, storageSource, takesParts, uploadOf } from "./sinks.ts";
+import { isJoined, asksOf, fillsOf, isFull, DEPOT, passesOn, STORAGE, storageSource, takesParts, uploadOf } from "./sinks.ts";
 
 /** A connection past one container or more. */
 export interface Via extends Joint {
@@ -197,6 +197,11 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
       );
       return sends.length ? { ...p, sends: new ItemMap([...new ItemMap(sends), ...(p.sends ?? [])]) } : p;
     }),
+    /** If it goes to a container that is full, and nothing after that takes what is left over. Then only the ways through it carry something. */
+    isShut = (l: Joint, seen: string[] = []): boolean => {
+      const to = plan.places.find((p) => p.id === l.to);
+      return !!to && isFull(to) && !to.sends?.get(l.item) && !outFrom(to.id, l.item).some((q) => takers.has(q.id) || (isStore.has(q.to) && !seen.includes(q.to) && !isShut(q, [...seen, to.id]))); // prettier-ignore
+    },
     past: Plan = {
       ...plan,
       places: [
@@ -206,7 +211,9 @@ export function pastStorage(real: Plan, sources: Sources, flows?: Record<string,
           return { id, source: `hand ${item}`, at, turns, ...(level && { in: level }) };
         }),
       ],
-      links: [...plan.links.filter((l) => !isStore.has(l.from)), ...vias, ...handIn].filter((l) => !full.some((h) => h.sign === "=" && h.place === l.to && h.item === l.item)),
+      links: [...plan.links.filter((l) => !isStore.has(l.from) && !isShut(l)), ...vias, ...handIn].filter(
+        (l) => !full.some((h) => h.sign === "=" && h.place === l.to && h.item === l.item),
+      ),
     },
     /** The ones of an outpost with a rate for this item, that a connection or an output goes out of. */
     limited = (item: Item, leaves: (outpost: string) => boolean) =>
