@@ -502,7 +502,7 @@ await Promise.all([
       `details: the buttons are in lines of two, and Remove is alone: ${tops}`,
       tops.length === 7 && [0, 2, 4].every((i) => tops[i] === tops[i + 1]) && tops[1] < tops[2] && tops[3] < tops[4] && tops[5] < tops[6],
     );
-    check("details: tell the machines and the power", (await sizeOf(page)) === "9 at 92.6%" && /54 machines, 158\.4 MW/.test(await text("#chosen")));
+    check("details: tell the machines and the power", (await sizeOf(page)) === "9 at 92.6%" && /54 machines, -158\.4 MW/.test(await text("#chosen")));
     // The keys on the buttons.
     await page.keyboard.press("b");
     check("keys: B opens Build", await page.isVisible("#place"));
@@ -5208,7 +5208,7 @@ await Promise.all([
     await page.mouse.up();
     check("sinks: a pull to the card adds an item", (await saved()).links.length === 4 && /600 points\/min/.test(await sink.innerText()));
     await sink.locator(".name").click({ button: "right" });
-    check("sinks: tell their power and their points", /140\/min, 30 MW[^]*Iron Plate\s[^/]*\/min[^/]*480 points/.test(await page.locator("#chosen").innerText()));
+    check("sinks: tell their power and their points", /140\/min, -30 MW[^]*Iron Plate\s[^/]*\/min[^/]*480 points/.test(await page.locator("#chosen").innerText()));
     await page.keyboard.press("Delete");
     check("sinks: the Delete key removes one", (await saved()).places.length === 3 && (await saved()).links.length === 2);
     await page.reload();
@@ -5436,6 +5436,8 @@ await Promise.all([
     check(`power: no minus if nothing needs power: ${await text(page.locator("#way"))}`, / \+75 MW$/.test(await text(page.locator("#way"))));
     check("power: nothing connects to it", (await card("Coal Generator: Coal").locator(".end.out .dot").count()) === 0);
     await openDetails(page);
+    const top = () => page.locator("#chosen .power").evaluate((e) => `${e.innerText} ${getComputedStyle(e.firstElementChild).color}`);
+    check(`power: a generator has what it makes at the top, in green: ${await top()}`, (await top()) === "+75 MW rgb(127, 220, 146)");
     await page.fill("#goal", "1500");
     await page.press("#goal", "Tab");
     // The page changes the plan a moment after the field loses the focus.
@@ -5468,6 +5470,7 @@ await Promise.all([
     await page.fill("#limit", "20");
     await page.press("#limit", "Tab");
     await page.waitForFunction(() => document.querySelector("#way .lacking"));
+    check(`power: a machine has what it needs at the top, in red: ${await top()}`, (await top()) === "-100 MW rgb(255, 129, 120)");
     await page.click("#way [aria-current]");
     const nets = await page.locator("#way span, #details .power > :last-child").evaluateAll((l) => l.map((e) => `${e.innerText} ${getComputedStyle(e).color}`));
     check(`power: a net below 0 is red on the button and in the details: ${nets}`, nets.join() === Array(2).fill("-25 MW rgb(255, 129, 120)").join());

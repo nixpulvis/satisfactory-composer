@@ -2696,11 +2696,15 @@ const madeIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id
       sign = size === "0" ? "" : net < 0 ? "-" : "+";
     return el("span", { className: sign === "-" ? "lacking" : "", title: "Production minus Consumption" }, `${sign}${size} MW`);
   },
-  /** The net with its two parts, if it has both: "+2,000 - 265.8 = +1,734.2 MW". */
+  /** The net with its two parts, if it has both: "+2,000 - 265.8 = +1,734.2 MW". One part alone has the same color: "+2,000 MW" in green or "-265.8 MW" in red. */
   powerSum = (places: Place[]) => {
     const [made, needed] = [madeIn(places), powerIn(places)],
-      parts = [el("span", { className: "gained" }, `+${numberFormat(made)}`), " ", el("span", { className: "lacking" }, `- ${numberFormat(needed)}`), " = "];
-    return el("span", { className: "power" }, ...(made && needed ? parts : []), netPower(places));
+      gained = (text: string) => el("span", { className: "gained" }, `+${numberFormat(made)}${text}`);
+    return el(
+      "span",
+      { className: "power" },
+      ...(made && !needed ? [gained(" MW")] : [...(made ? [gained(""), " ", el("span", { className: "lacking" }, `- ${numberFormat(needed)}`), " = "] : []), netPower(places)]),
+    );
   },
   powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].power, 0),
   counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
@@ -5179,7 +5183,7 @@ function sinkDetails(p: Place): Node[] {
     size = [
       ...(isOnStandby(plan, p) ? ["Standby"] : isFull(p) ? [fullMark()] : items.length && all > 0.001 ? [] : [sinkText(p.id)]),
       ...(items.length > 1 ? [counted(items.length, "item"), ...(all > 0.001 ? [`${numberFormat(all)}/min`] : [])] : []),
-      ...(items.length && !stores ? [`${numberFormat(result.load[p.id].power)} MW`] : []),
+      ...(items.length && !stores ? [powerSum([p])] : []),
     ].flatMap((part, i) => (i ? [", ", part] : [part]));
   return [
     placeTitle(p),
@@ -5413,15 +5417,14 @@ function placeDetails(p: Place): Node[] {
     made = [...tradeIn(s.piece).keys()].filter((i) => rateOf(s, i) > 0),
     fuels = raw.has(baseOf(p.source)) ? fuelsOf(raw.get(baseOf(p.source))!) : [],
     needed = [...s.piece.net.keys()].filter((i) => s.piece.net.get(i)! < 0),
-    { machines, power } = result.load[p.id],
-    // What generators make is at Outputs.
-    size = [...(m || single || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${numberFormat(power)} MW`] : [])].join(", "),
+    { machines, power, makes } = result.load[p.id],
+    size = [...(m || single || !machines ? [] : [counted(machines, "machine")]), ...(power || makes ? [powerSum([p])] : [])].flatMap((part, i) => (i ? [", ", part] : [part])),
     standby = isOnStandby(plan, p),
-    text = copies ? size : standby ? "Standby" : made.length ? "Not used" : "Makes nothing",
+    text = copies ? size : [standby ? "Standby" : made.length ? "Not used" : "Makes nothing"],
     head: Node[] = [
       placeTitle(p),
       // The count and the clock speed are in the fields.
-      ...(text ? [el("p", { className: "soft" }, text)] : []),
+      ...(text.length ? [el("p", { className: "soft" }, ...text)] : []),
       ...standbyNote(p),
       ...lockNote(p),
       // What a limit holds back shows at the fields.
