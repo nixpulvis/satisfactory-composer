@@ -53,7 +53,7 @@ for (const [start, rate, belts] of [
         stack = stackOf(p, own, copies);
       for (let i = 0; i < copies; i++)
         for (const port of own.piece.ports.filter((q) => !q.pipe)) {
-          const each = Math.abs(own.piece.net[port.items[0]] ?? 0) * speed;
+          const each = Math.abs(own.piece.net.get(port.items[0]) ?? 0) * speed;
           check(each * stack.carries(port, i) <= most + 0.1, `${name}: ${own.name} has too much on a row`);
         }
       check(

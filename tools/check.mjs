@@ -5,7 +5,7 @@ import path from "node:path";
 
 const DIR = path.resolve(import.meta.dirname, "../checks"),
   /** These have only what the checks share. */
-  SHARED = ["lines.mjs", "looks.mjs"],
+  SHARED = ["lines.mjs", "looks.mjs", "maps.mjs"],
   files = fs.readdirSync(DIR).filter((f) => f.endsWith(".mjs") && !SHARED.includes(f));
 
 const codes = await Promise.all(

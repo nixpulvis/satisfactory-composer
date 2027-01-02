@@ -13,6 +13,7 @@
     "test": "npm run check && npm run build && node tools/browser-test.mjs",
     "example": "node tools/example.mjs",
     "update-library": "node tools/update-library.mjs",
+    "benchmark": "node tools/benchmark.mjs",
     "one-file": "node tools/one-file.mjs",
     "format": "prettier --write src tools checks vite.config.js"
   },

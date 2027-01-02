@@ -199,6 +199,7 @@ import {
   itemAt,
   knownItems,
   layout,
+  layoutAround,
   mainItem,
   mendLinks,
   makerOrder,
@@ -976,11 +977,14 @@ async function withSources({ places, links, files: own = [] }: Pick<Plan, "place
     else mine(p.source) ?? machine(p.source);
   return places.filter((p) => sources.has(p.source));
 }
-async function fromFile(text: string) {
+/** stale says that something else happened while the blueprints came. Then the plan that shows stays. */
+async function fromFile(text: string, stale = () => false) {
   const data = readPlan(text);
   mendOutposts(data);
   const places = await withSources(data),
     has = new Set(places.map((p) => p.id));
+  if (stale()) return false;
+  later.length = 0;
   change(() => {
     plan = {
       places,
@@ -1002,7 +1006,9 @@ async function fromFile(text: string) {
     // Older files do not say that the blueprints have their places. If they stand free, they stay there.
     giveWork(plan, sources);
     plan.manual = !work(plan, sources).problems.some((q) => q.tight);
-  });
+  }, false);
+  past.length = next.length = 0;
+  return true;
 }
 
 /** All that belongs to one plan while another one shows. */
@@ -1074,6 +1080,10 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
       show();
       graph.fit();
     },
+    // The views, and what is chosen and open, stay as they are.
+    async renew(text, stale) {
+      if (await fromFile(text, stale)) show();
+    },
   });
 
 // ---- Copy and paste ----
@@ -1091,15 +1101,26 @@ const COPY = MAC ? "⌘C" : "Ctrl+C",
   CUT = MAC ? "⌘X" : "Ctrl+X",
   PASTE = MAC ? "⌘V" : "Ctrl+V";
 const chosenIds = () => (chosen ? [chosen] : many);
-const pasteHint = (word: string) => (matchMedia("(hover: none)").matches ? `${word}. Press Add to paste it.` : `${word}. ${PASTE} pastes it, also in another plan.`);
+/** A screen without keys has a button to paste, when there is something to paste. Nobody can add something to a blueprint. */
+function showPaste() {
+  $("paste").hidden = !copied || !matchMedia("(hover: none)").matches;
+  $<HTMLButtonElement>("paste").disabled = !!inside;
+}
+function pasteHint(word: string) {
+  if ($("paste").hidden) return `${word}. ${PASTE} pastes it, also in another plan.`;
+  // On a phone, the open details hide the bar with the button.
+  return $("paste").checkVisibility() ? `${word}. Press Paste in the bar below.` : `${word}. Close the details, then press Paste.`;
+}
 /** word is what the page says that it did. */
 function copyChosen(word = "Copied") {
   const ids = chosenIds();
   if (!ids.length) return;
   const clip = copyOf(plan, ids),
     text: Copied = { composer: 1, from: levelNow(), ...clip, files: filesFor(clip.places) };
+  copied = JSON.stringify(text);
+  showPaste();
   say(pasteHint(word));
-  return (copied = JSON.stringify(text));
+  return copied;
 }
 /** Tell something for a moment. */
 let told = 0;
@@ -2593,7 +2614,7 @@ function showWay() {
             onclick: () => (left ? enter(id) : showNumbers()),
           },
           el("b", {}, name),
-          el("span", { title: madeIn(places) ? "The power that its generators make, minus the power that it needs" : "" }, powerText(places)),
+          netPower(places),
           ...(n && !i ? [el("i", { title: `${n} thing${n === 1 ? "" : "s"} to look at` }, String(n))] : []),
         );
       if (className === "outpost") b.style.setProperty("--tone", colorOf(plan, id!));
@@ -2615,6 +2636,7 @@ function show() {
   showWay();
   showUndo();
   $("redo").hidden = !next.length;
+  showPaste();
   $("reflow").hidden = !!inside || !hasOrder();
   if ($("reflow").hidden) $("reflow-settings").hidePopover();
   // Without outposts, there is nothing more than what is here.
@@ -2629,7 +2651,7 @@ function show() {
   $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $<HTMLInputElement>("fixed").checked = $<HTMLInputElement>("spread").disabled = reflowButton.parts[0].disabled = isFixed(plan, open);
-  $("tidy").hidden = cards.length < 2;
+  $("arrange").hidden = cards.length < 2;
   $("fit").hidden = isEmpty();
   showDetails();
   graph.follow();
@@ -2724,13 +2746,24 @@ function countText(places: Place[]) {
   return [...(blueprints || !machines ? [counted(blueprints, "blueprint")] : []), ...(machines ? [counted(machines, "machine")] : [])].join(", ");
 }
 const madeIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].makes, 0),
-  /** The power that some places need. With generators, what those make comes first: "+2,000 - 265.8 MW". */
-  powerText = (places: Place[]) => {
-    const [made, needed] = [madeIn(places), powerIn(places)];
-    if (!made) return `${numberFormat(needed)} MW`;
-    return `+${numberFormat(made)}${needed ? ` - ${numberFormat(needed)}` : ""} MW`;
+  /** The power that the generators of some places make, minus what the places need: "+1,734.2 MW", or "-265.8 MW" in red. */
+  netPower = (places: Place[]) => {
+    const net = madeIn(places) - powerIn(places),
+      size = numberFormat(Math.abs(net)),
+      sign = size === "0" ? "" : net < 0 ? "-" : "+";
+    return el("span", { className: sign === "-" ? "lacking" : "", title: "Production minus Consumption" }, `${sign}${size} MW`);
+  },
+  /** The power for the details: "+2,000 - 265.8 = +1,734.2 MW". If there is only one part, it stands alone: "+2,000 MW" or "-265.8 MW". */
+  powerSum = (places: Place[]) => {
+    const [made, needed] = [madeIn(places), powerIn(places)],
+      gained = (text: string) => el("span", { className: "gained" }, text),
+      lacking = (text: string) => el("span", { className: "lacking" }, text),
+      sum = () => [gained(`+${numberFormat(made)}`), " ", lacking(`- ${numberFormat(needed)}`), " = ", netPower(places)];
+    return el("span", { className: "power" }, ...(!made ? [netPower(places)] : !needed ? [gained(`+${numberFormat(made)} MW`)] : sum()));
   },
   powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].power, 0),
+  /** Parts of a text with commas between them. */
+  listed = (parts: Child[]): Child[] => parts.flatMap((part, i) => (i ? [", ", part] : [part])),
   counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
   /** One that is not in a blueprint: a machine, a miner, a pump, a sink or a splitter. */
   isSingle = (p: Place) => !!machineOf(p.source) || !!mineOf(p.source) || p.source === SINK || takesParts(p.source);
@@ -2893,7 +2926,7 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
   }, true);
   orderRows(cards, bundles);
   // The cards have all rates. How the machines share a belt is not known for each pair of them.
-  graph.show(cards, bundles.map((b): Wire => ({ id: b.id, from: b.from, to: b.to, item: b.item, text: "", idle: !speed })), part ? [part] : [], []); // prettier-ignore
+  graph.show(cards, bundles.map((b): Wire => ({ id: b.id, from: b.from, to: b.to, item: b.item, text: "", idle: !speed })), chosenCards(), []); // prettier-ignore
   $("bare-outpost").hidden = cards.length > 0;
   $("bare-outpost").textContent = "This blueprint has no machines.";
 }
@@ -2911,6 +2944,8 @@ const anyRows = (level: string | undefined, joined: (item: Item) => boolean): Si
     rate: [...new Set(to.map((p) => sourceOf(p).name))].join(", "),
     joined: joined(port),
   }));
+/** The cards of what is chosen. In an open blueprint, that is a machine. A blueprint can be in an outpost that does not show its content here. */
+const chosenCards = () => (inside ? (part ? [part] : []) : [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []));
 function showGraph() {
   const one = openBlueprint();
   if (one) return showInside(one);
@@ -3158,9 +3193,7 @@ function showGraph() {
     });
   }
   orderRows(cards, lines);
-  // A blueprint can be in an outpost that does not show its content here.
-  const on = [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []);
-  graph.show(cards, lines, on, wires);
+  graph.show(cards, lines, chosenCards(), wires);
   $("bare-outpost").hidden = !open || cards.length > 0;
   $("bare-outpost").textContent = "This outpost is empty. Double-click to add something.";
 }
@@ -3169,15 +3202,16 @@ for (const type of ["dblclick", "contextmenu"] as const)
     e.preventDefault();
     askAny([e.clientX, e.clientY], graph.middle());
   });
-$("tidy").onclick = () => {
-  const one = openBlueprint();
+$("arrange").onclick = () => {
+  const one = openBlueprint(),
+    kept = chosenCards();
+  // What is chosen stays where it is on the screen. Without it, all shows.
+  if (kept.length) graph.hold();
   if (one) {
-    layout(one.plan, one.sources, one.result, INSIDE);
+    layoutAround(one.plan, one.sources, one.result, INSIDE, kept);
     show();
-    return graph.fit();
-  }
-  change(() => delete (outpostOf(plan, open) ?? plan).drawn);
-  graph.fit();
+  } else change(() => layoutAround(plan, sources, result, open, kept));
+  if (!kept.length) graph.fit();
 };
 $("fit").onclick = graph.fit;
 
@@ -5222,11 +5256,11 @@ function sinkDetails(p: Place): Node[] {
     stores = isStorage(p.source),
     all = sunk(p.id),
     // The fields below have the points, and the rate of a single item.
-    size = [
+    size = listed([
       ...(isOnStandby(plan, p) ? ["Standby"] : isFull(p) ? [fullMark()] : items.length && all > 0.001 ? [] : [sinkText(p.id)]),
       ...(items.length > 1 ? [counted(items.length, "item"), ...(all > 0.001 ? [`${numberFormat(all)}/min`] : [])] : []),
-      ...(items.length && !stores ? [`${numberFormat(result.load[p.id].power)} MW`] : []),
-    ].flatMap((part, i) => (i ? [", ", part] : [part]));
+      ...(items.length && !stores ? [powerSum([p])] : []),
+    ]);
   return [
     placeTitle(p),
     ...(size.length ? [el("p", { className: "soft" }, ...size)] : []),
@@ -5459,15 +5493,14 @@ function placeDetails(p: Place): Node[] {
     made = [...tradeIn(s.piece).keys()].filter((i) => rateOf(s, i) > 0),
     fuels = raw.has(baseOf(p.source)) ? fuelsOf(raw.get(baseOf(p.source))!) : [],
     needed = [...s.piece.net.keys()].filter((i) => s.piece.net.get(i)! < 0),
-    { machines, power } = result.load[p.id],
-    // What generators make is at Outputs.
-    size = [...(m || single || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${numberFormat(power)} MW`] : [])].join(", "),
+    { machines, power, makes } = result.load[p.id],
+    size = listed([...(m || single || !machines ? [] : [counted(machines, "machine")]), ...(power || makes ? [powerSum([p])] : [])]),
     standby = isOnStandby(plan, p),
-    text = copies ? size : standby ? "Standby" : made.length ? "Not used" : "Makes nothing",
+    text = copies ? size : [standby ? "Standby" : made.length ? "Not used" : "Makes nothing"],
     head: Node[] = [
       placeTitle(p),
       // The count and the clock speed are in the fields.
-      ...(text ? [el("p", { className: "soft" }, text)] : []),
+      ...(text.length ? [el("p", { className: "soft" }, ...text)] : []),
       ...standbyNote(p),
       ...lockNote(p),
       // What a limit holds back shows at the fields.
@@ -5848,7 +5881,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
     return el(
       "p",
       { className: "soft" },
-      [
+      ...listed([
         ...(copies || !places.some(isSingle) ? [counted(copies, "blueprint")] : []),
         ...(nodes ? [counted(nodes, "extractor")] : []),
         ...(sinks ? [counted(sinks, SINK_NAME)] : []),
@@ -5861,9 +5894,8 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(splitters ? [counted(splitters, storage(SPLITTER).name)] : []),
         ...(smart ? [counted(smart, storage(SMART).name)] : []),
         counted(machines, "machine"),
-        `${numberFormat(powerIn(places))} MW`,
-        ...(madeIn(places) ? [`makes ${numberFormat(madeIn(places))} MW`] : []),
-      ].join(", "),
+        powerSum(places),
+      ]),
     );
   };
 function tradeLists(t: ReturnType<typeof tradeOf>, places: Place[], { amounts = [], bring = [] }: { amounts?: Node[]; bring?: Node[] } = {}): Node[] {
@@ -6069,12 +6101,14 @@ $("more").onclick = () => {
   detailed = true;
   show();
 };
+$("paste").onclick = () => void pasteText(copied!);
 $("undo").onclick = () => {
   if (tabs.canUnclose()) return tabs.unclose();
   const last = past.pop();
   joining = undefined;
   if (!last) return;
   next.push(JSON.stringify(plan));
+  tabs.edited();
   change(() => (plan = planIn(last)), false);
 };
 $("redo").onclick = () => {
@@ -6082,6 +6116,7 @@ $("redo").onclick = () => {
   joining = undefined;
   if (!last) return;
   past.push(JSON.stringify(plan));
+  tabs.edited();
   change(() => (plan = planIn(last)), false);
 };
 /** If the open level has an outpost with something in it. */
@@ -6111,8 +6146,8 @@ const reflowButton = splitButton(reflowName, [
   { name: "+ Nested", label: "Reflow here and in nested outposts", run: () => reflowNow("all") },
 ]);
 hoverPanel(reflowName, $("reflow-settings"));
-reflowButton.parts[0].id = "arrange";
-reflowButton.parts[1].id = "arrange-all";
+reflowButton.parts[0].id = "reflow-here";
+reflowButton.parts[1].id = "reflow-nested";
 $("reflow").append(reflowButton.whole);
 {
   const input = $<HTMLInputElement>("spread");
@@ -6132,12 +6167,20 @@ $<HTMLInputElement>("fixed").onchange = (e) =>
     if ((e.target as HTMLInputElement).checked) o.fixed = true;
     else delete o.fixed;
   });
+/** The end of the name of a saved plan. Before there was one of its own, it was .json, and those files still open. */
+const EXTENSION = ".sfcpl",
+  PLAN_FILE = /\.(sfcpl|json)$/i;
 function savePlan(withFiles = true) {
-  const a = el("a", { href: URL.createObjectURL(new Blob([shared().write({ files: withFiles })], { type: "application/json" })), download: `${tabs.name()}.json` });
+  // With the type of JSON, some browsers put .json after the name.
+  const text = new Blob([shared().write({ files: withFiles })], { type: "application/octet-stream" }),
+    a = el("a", { href: URL.createObjectURL(text), download: tabs.name() + EXTENSION });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 $("save").onclick = () => savePlan();
+$("save").title += ` (${MAC ? "⌘S" : "Ctrl+S"})`;
+// An iPhone lets nobody choose a file with an end that it does not know.
+if (!matchMedia("(pointer: coarse)").matches) $<HTMLInputElement>("open").accept = `${EXTENSION},.json`;
 /** Longer links do not fit in a message of some chats, and link shorteners refuse them. */
 const LONG = 2000;
 $("share").onclick = () =>
@@ -6230,11 +6273,17 @@ async function openLink() {
   }
 }
 addEventListener("hashchange", openLink);
-$<HTMLInputElement>("open").onchange = async (e) => {
+/** Open files of plans, each in a tab of its own. */
+async function openPlans(files: File[]) {
+  const bad: string[] = [];
+  for (const file of files) if (!(await openShared(file.name.replace(PLAN_FILE, ""), await file.text()))) bad.push(file.name);
+  if (bad.length) fail(bad.map((name) => `${name} is not a plan of this page.`).join(" "));
+}
+$<HTMLInputElement>("open").onchange = (e) => {
   const input = e.target as HTMLInputElement,
-    file = input.files![0];
+    files = [...input.files!];
   input.value = "";
-  if (!(await openShared(file.name.replace(/\.json$/i, ""), await file.text()))) fail(`${file.name} is not a plan of this page.`);
+  openPlans(files);
 };
 /** When the plan from the last visit is there. It would replace what a person adds before that. */
 let started: Promise<unknown>;
@@ -6255,6 +6304,14 @@ $("example").onclick = async () => {
   whenPlaced(resetView);
 };
 addEventListener("keydown", (e) => {
+  // The browser would save the page. With a question open, nothing is saved.
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    if (e.repeat || document.querySelector("dialog[open]")) return;
+    // A number goes in the plan when its field loses the focus.
+    (document.activeElement as HTMLElement | null)?.blur();
+    return void setTimeout(() => savePlan());
+  }
   // A question has its own keys.
   if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") {
@@ -6317,7 +6374,15 @@ addEventListener("dragleave", (e) => e.relatedTarget || over(false));
 addEventListener("drop", async (e) => {
   e.preventDefault();
   over(false);
-  addFiles(await fromDrop(e.dataTransfer!));
+  // The browser forgets the files after the first wait.
+  const data = e.dataTransfer!,
+    plans = [...data.files].filter((f) => PLAN_FILE.test(f.name)),
+    others = data.files.length > plans.length,
+    added = fromDrop(data);
+  await started;
+  // Blueprints that come with a plan can be the ones that it lacks.
+  if (plans.length) await openPlans(plans);
+  if (others) addFiles((await added).filter(({ path }) => !PLAN_FILE.test(path)));
 });
 
 change(() => {}, false);
