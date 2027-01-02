@@ -4,6 +4,7 @@ import { sendOut, tradeOf } from "../src/outposts.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { machineKey, machineSource, usualMachine } from "../src/machines.ts";
 import { readPlan } from "../src/mend.ts";
+import { setApart } from "../src/apart.ts";
 import { connect, fill, giveWork, makeRoom, toSink, work } from "../src/plan.ts";
 import { askOf, reflow } from "../src/reflow.ts";
 import { rulesText, sortersOf } from "../src/mixed.ts";
@@ -401,17 +402,14 @@ const COPPER = Item.of("Desc_CopperIngot"),
           );
         }
     };
-  // What has no place to go stops the others on the belt, and a sink helps.
+  // What has no place to go stops the others on the belt, and a container for each item helps.
   for (const [lines, want] of [
-    [["c > u"], [[COPPER, 30]]],
-    [["c > u", `c > s of ${COPPER}`], []],
+    [["c > u"], 1],
+    [["c > u", `c > s of ${COPPER}`], 0],
   ]) {
     const p = plan({ ...ingots, c: { of: STORAGE }, u: u(20), s: { of: SINK } }, [...into, ...lines]),
       have = work(p, sources).problems.filter((q) => q.place === "c");
-    check(
-      have.length === want.length && have.every((q, i) => q.sink === want[i][0] && Math.abs(q.rate - want[i][1]) < 0.01),
-      `what stops a mixed belt: ${have.map((q) => q.text)}`,
-    );
+    check(have.length === want && have.every((q) => q.apart?.length === 2 && !q.sink), `what stops a mixed belt: ${have.map((q) => q.text)}`);
   }
   rules("two items", { u: u(20), w: w(30) }, ["c > u", `c > w of ${COPPER}`], ["Smart: Copper Ingot > w, Iron Ingot > u"]);
   rules("an item to a depot", { u: u(20), d: { of: DEPOT } }, ["c > u", `c > d of ${COPPER}`], ["Smart: Copper Ingot > d, Iron Ingot > u"]);
@@ -496,30 +494,27 @@ const COPPER = Item.of("Desc_CopperIngot"),
     if (far) check(answer.resourceLines.map((l) => l.lines).join() === "1", `${own.length} to one far place, ${n}: ${answer.resourceLines.map((l) => l.lines)} belts`);
   }
 }
-// A full storage stops the other items on its belt, unless a sink takes the rest.
+// A full storage stops the other items on its belt, unless a sink takes the rest. With a container for each item, nothing stops.
 {
   const notes = (places, lines) =>
       work(plan({ ...{ m: { of: INGOT }, n: { of: COPPER }, c: { of: STORAGE, full: true }, ...places } }, ["m > c", `n > c of ${COPPER}`, ...lines]), sources).problems,
     d = { of: DEPOT },
-    say = (name, places, lines, want, sinks) => {
+    say = (name, places, lines, want) => {
       const have = notes(places, lines);
-      check(have.map((q) => q.text).join("\n") === want && JSON.stringify(have[0]?.sink) === JSON.stringify(sinks), `${name}: ${JSON.stringify(have)}`);
+      check(have.map((q) => q.text).join("\n") === want && have.every((q) => !q.text.startsWith("When") || q.apart?.length === 2), `${name}: ${JSON.stringify(have)}`);
     },
     both = ["c > d", `c > e of ${COPPER}`],
     stops = (what) => `When the storage is full of ${what}, that stops the other items on the belt from the Storage Container.`;
-  say("two depots", { d, e: d }, both, stops("Iron Ingot and Copper Ingot"), [INGOT, COPPER]);
+  say("two depots", { d, e: d }, both, stops("Iron Ingot and Copper Ingot"));
   say("two depots and a sink", { d, e: d, s: { of: SINK } }, [...both, "c > s", `c > s of ${COPPER}`], "");
-  say("a depot and a machine", { d, u: { of: WIRE, output: { item: WIRE, rate: 30 } } }, ["c > d", `c > u of ${COPPER}`], stops("Iron Ingot"), [INGOT]);
+  say("a depot and a machine", { d, u: { of: WIRE, output: { item: WIRE, rate: 30 } } }, ["c > d", `c > u of ${COPPER}`], stops("Iron Ingot"));
   say(
     "a depot with a rate",
     { d: { ...d, asks: new ItemMap([[INGOT, 20]]) }, u: { of: WIRE, output: { item: WIRE, rate: 30 } } },
     ["c > d", `c > u of ${COPPER}`],
     stops("Iron Ingot"),
-    [INGOT],
   );
-  say("through one more container", { b: { of: STORAGE }, d, u: { of: WIRE, output: { item: WIRE, rate: 30 } } }, ["c > b", "b > d", `c > u of ${COPPER}`], stops("Iron Ingot"), [
-    INGOT,
-  ]);
+  say("through one more container", { b: { of: STORAGE }, d, u: { of: WIRE, output: { item: WIRE, rate: 30 } } }, ["c > b", "b > d", `c > u of ${COPPER}`], stops("Iron Ingot"));
   // A container with a rate to fill it gets more than goes on.
   {
     // All copper that comes in goes on.
@@ -527,14 +522,14 @@ const COPPER = Item.of("Desc_CopperIngot"),
       u = plates(40),
       v = { of: WIRE, output: { item: WIRE, rate: 30 } },
       lines = ["c > u", `c > v of ${COPPER}`];
-    say("a container that fills", { c, u, v }, lines, stops("Iron Ingot"), [INGOT]);
+    say("a container that fills", { c, u, v }, lines, stops("Iron Ingot"));
     say(
       "a container that fills, and a sink",
       { c, u, v, s: { of: SINK } },
       [...lines, "c > s"],
       "Storage Container can't fill with Iron Ingot, because all that is left goes on from it.",
     );
-    say("a container that fills after another one", { b: c, u, v }, ["c > b", "b > u", lines[1]], stops("Iron Ingot"), [INGOT]);
+    say("a container that fills after another one", { b: c, u, v }, ["c > b", "b > u", lines[1]], stops("Iron Ingot"));
   }
   say("all in one container", {}, [], "");
   say("all in one more container", { b: { of: STORAGE } }, ["c > b", `c > b of ${COPPER}`], "");
@@ -544,6 +539,41 @@ const COPPER = Item.of("Desc_CopperIngot"),
     ["c > d", `c > d of ${COPPER}`],
     "When the Dimensional Depot is full of one item, that item stops the others on its belt. Give each item a depot of its own.",
   );
+}
+// A container for each item has the connections and the numbers of that item, and then both fill.
+{
+  const p = plan(
+      {
+        m: { of: INGOT },
+        n: { of: COPPER },
+        c: { of: STORAGE, fills: new ItemMap([[INGOT, 10], [COPPER, 15]]), signs: { [`fills ${INGOT}`]: ">", [`fills ${COPPER}`]: ">" } }, // prettier-ignore
+        u: plates(20),
+        v: { of: WIRE, output: { item: WIRE, rate: 30 } },
+      },
+      ["m > c", `n > c of ${COPPER}`, "c > u", `c > v of ${COPPER}`],
+    ),
+    flowsOf = () => {
+      const { flows } = work(p, sources);
+      return p.links.map((l) => `${l.item.name} ${flows[l.id].toFixed(1)}`).join();
+    },
+    before = flowsOf(),
+    c = p.places.find((q) => q.id === "c"),
+    apart = work(p, sources).problems.find((q) => q.apart)?.apart ?? [],
+    [q, ...more] = setApart(p, c, apart);
+  check(
+    !more.length &&
+      JSON.stringify([c, q].map(({ fills, signs }) => [[...fills], signs])) ===
+        JSON.stringify([
+          [[[INGOT, 10]], { [`fills ${INGOT}`]: ">" }],
+          [[[COPPER, 15]], { [`fills ${COPPER}`]: ">" }],
+        ]),
+    "each container has the numbers of its item",
+  );
+  check(
+    p.links.every((l) => [l.from, l.to].includes(l.item === COPPER ? q.id : "c")),
+    "each container has the connections of its item",
+  );
+  check(flowsOf() === before && !work(p, sources).problems.some((q) => !q.tight), `a container for each item changes no number: ${before} to ${flowsOf()}`);
 }
 // Many plans of containers, each with what a random choice gives: no container gives more than it gets, and each splitter lets each item go where it must.
 {
