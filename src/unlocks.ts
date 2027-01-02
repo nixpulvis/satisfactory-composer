@@ -127,8 +127,8 @@ export function lockedFor(plan: Setting, parts: Unlockable[]): Unlock[] {
 }
 /** What an unlock is and where it comes from, such as "Oil Processing (Tier 5)". */
 export const unlockText = ({ kind, name, group }: Unlock) => `${name} (${kind === "alternate" ? "alternate recipe" : group})`;
-/** The phases that are complete before a milestone. Before Tier 3, there is none. */
-export const phasesBefore = ({ phase }: Unlock) => phase ?? 0;
+/** The phase in which a player can get a milestone: Tiers 0 to 2 in Phase 1, and the next two tiers after each phase that is complete. */
+export const phaseOf = ({ phase }: Unlock) => (phase ?? 0) + 1;
 /**
  * Unlock some more in a plan, or lock it. A milestone also unlocks all milestones of the phases before it, because a player can't get it without them: the
  * Space Elevator opens the tiers in order. Research unlocks the MAM too, and without the MAM, all research is locked. If all is unlocked, the plan needs no list.
@@ -140,8 +140,8 @@ export function setUnlocked(plan: Setting, some: Unlock[], on: boolean) {
   if (!on && some.includes(mam)) for (const u of allUnlocks()) if (u.kind === "mam") set.delete(u);
   if (on) {
     if (some.some((u) => u.kind === "mam")) set.add(mam);
-    const last = Math.max(0, ...[...some].map(phasesBefore));
-    for (const u of allUnlocks()) if (u.kind === "milestone" && phasesBefore(u) < last) set.add(u);
+    const last = Math.max(0, ...[...some].map(phaseOf));
+    for (const u of allUnlocks()) if (u.kind === "milestone" && phaseOf(u) < last) set.add(u);
   }
   if (set.size === allUnlocks().length) delete plan.unlocked;
   // A new list each time: what the page knows about the old one stays right.

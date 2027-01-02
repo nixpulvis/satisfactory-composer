@@ -164,7 +164,7 @@ import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { orderRows } from "./rows";
 import { beltMark, fastest, maxBelt, mostOn } from "./belts";
-import { allUnlocks, beltOf, canUse, isAlways, isLater, ofMachine, phasesBefore, setUnlocked, toUnlock, unlockedIn } from "./unlocks";
+import { allUnlocks, beltOf, canUse, isAlways, isLater, ofMachine, phaseOf, setUnlocked, toUnlock, unlockedIn } from "./unlocks";
 import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf } from "./stack";
 import { setApart } from "./apart";
 import { ABOVE, DECK, stretches, type Join, type ResourceLine, type Split, type Way } from "./ways";
@@ -5940,7 +5940,7 @@ function unlockList(): Node {
     ],
     all = (on: boolean) => () => change(() => setUnlocked(plan, allUnlocks(), on)),
     groupText = ({ kind, group }: Unlock) => (kind === "alternate" ? kindOf(group).name : group),
-    phaseText = (u: Unlock) => (phasesBefore(u) ? `After Phase ${phasesBefore(u)}` : "Before Phase 1"),
+    phaseText = (u: Unlock) => `Phase ${phaseOf(u)}`,
     /** Some unlocks in groups, in their order. */
     grouped = (some: Unlock[], text: (u: Unlock) => string) => [...new Set(some.map(text))].map((name) => ({ name, list: some.filter((u) => text(u) === name) })),
     groupBox = (id: string, name: string, list: Unlock[], ...parts: Node[]) =>
@@ -5969,7 +5969,7 @@ function unlockList(): Node {
         [title, el("small", {}, `${some.filter((u) => set.has(u)).length} of ${some.length}`)],
         unlockBox(kind, `All ${kind === "mam" ? "research" : title.toLowerCase()}`, some),
         // The phases open the tiers.
-        ...(kind === "milestone" ? grouped(some, phaseText).map(({ name, list }) => groupBox(`phase-${phasesBefore(list[0])}`, name, list, ...groupsIn(list))) : groupsIn(some)),
+        ...(kind === "milestone" ? grouped(some, phaseText).map(({ name, list }) => groupBox(`phase-${phaseOf(list[0])}`, name, list, ...groupsIn(list))) : groupsIn(some)),
       );
     }),
     el(

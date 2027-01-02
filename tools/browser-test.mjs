@@ -4621,7 +4621,7 @@ await Promise.all([
     // One of a later phase brings those of the phases before it.
     await page.locator(`[id="unlock-Tier 5 - Oil Processing"]`).check();
     const isOn = (id) => page.locator(`[id="unlock-${id}"]`).isChecked();
-    check("unlocks: a milestone unlocks the phases before it", (await isOn("phase-0")) && (await isOn("phase-1")) && !(await isOn("phase-2")) && !(await isOn("phase-3")));
+    check("unlocks: a milestone unlocks the phases before it", (await isOn("phase-1")) && (await isOn("phase-2")) && !(await isOn("phase-3")) && !(await isOn("phase-4")));
     // What is there already stays, and one press unlocks it.
     await page.click("#unlock-none");
     await shut();
