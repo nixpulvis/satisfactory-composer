@@ -765,6 +765,10 @@ function change(f: () => void, undo = true) {
   if (inside && !byId(inside)) inside = part = undefined;
   if (!there(chosen)) chosen = undefined;
   if (!many.every(there)) many = [];
+  if (wires.length) {
+    const left = new Set([...bundlesAt(plan, open).map((b) => b.id), ...(plan.belts ?? []).map((l) => ALL + l.id)]);
+    wires = wires.filter((id) => left.has(id));
+  }
   result = work(plan, sources);
   if (plan === old && plan.manual && sizes && result.problems.some((q) => q.tight)) {
     // A blueprint that needs more copies takes more space. The others make room, and only what the person put in the same space stays there.
@@ -1109,8 +1113,8 @@ const COPY = MAC ? "⌘C" : "Ctrl+C",
 const chosenIds = () => (chosen ? [chosen] : many);
 /** The buttons beside Add: what the person can do with what they chose in the view, and Paste when there is something to paste. */
 function showActions() {
-  // The open outpost or blueprint is not in the view.
-  const some = chosenIds().some((id) => id !== open && id !== inside),
+  // Only what is in the view: not the open outpost or blueprint, and not what went into another outpost.
+  const some = chosenIds().some((id) => id !== inside && (byId(id) ?? outpostOf(plan, id))?.in === open),
     word = wires.length ? "Disconnect" : "Remove";
   $("copy-chosen").hidden = !some;
   $("remove-chosen").hidden = !some && !wires.length;
@@ -1126,6 +1130,29 @@ function showActions() {
   ]) {
     $(id).ariaLabel = name;
     $(id).title = `${name} (${key})`;
+  }
+  holdMoved();
+}
+/** What stands before each button of the bar, and itself. If that changes, the button has another place. */
+const placesBefore = new Map<Element, string>(),
+  held = new Map<Element, number>();
+/** A second tap on a button must not press another one that just came to its place. So a button that moved takes no press for a moment. */
+function holdMoved() {
+  let before = "";
+  for (const b of document.querySelectorAll<HTMLElement>(".bar > .tool")) {
+    if (b.hidden) {
+      placesBefore.delete(b);
+      continue;
+    }
+    before += ` ${b.id}`;
+    if (placesBefore.get(b) === before) continue;
+    placesBefore.set(b, before);
+    b.classList.add("moved");
+    clearTimeout(held.get(b));
+    held.set(
+      b,
+      window.setTimeout(() => b.classList.remove("moved"), 400),
+    );
   }
 }
 /** What the person copies or cuts, in a few words. */

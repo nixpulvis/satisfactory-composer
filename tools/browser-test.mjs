@@ -2158,7 +2158,8 @@ await Promise.all([
       await is("none when nothing is chosen", []);
       await card.click();
       await is("for a card", ["Copy", "Remove"]);
-      await page.click("#copy-chosen");
+      await page.locator("#copy-chosen").dblclick();
+      check(`actions ${width}: a second tap on Copy does not paste`, (await count()) === before);
       await is("after a copy", small ? ["Paste"] : ["Copy", "Remove", "Paste"]);
       await page.click("#paste");
       await page.waitForFunction((n) => document.querySelectorAll(".card").length > n, before);
@@ -2187,6 +2188,33 @@ await Promise.all([
         (await showsDetails(page)) && (await page.locator("#copy-chosen, #remove-chosen").evaluateAll((l) => l.every((b) => b.hidden))),
       );
       if (width < 1280) return;
+      // What is gone from the view has no buttons.
+      await page.locator("#way button").first().click();
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      const middle = async (name) => {
+          const { x, y, width: w } = await page.locator(".card .name", { hasText: name }).first().boundingBox();
+          return [x + w / 2, y + 8];
+        },
+        gone = () => page.locator("#copy-chosen, #remove-chosen").evaluateAll((l) => l.every((b) => b.hidden)),
+        cards = await count();
+      await page.mouse.click(...(await middle("Copper Ore Mine")));
+      check(`actions ${width}: a card is chosen`, !(await gone()));
+      await page.mouse.move(...(await middle("Copper Ore Mine")));
+      await page.mouse.down();
+      await page.mouse.move(...(await middle("Steel Works")), { steps: 8 });
+      await page.mouse.up();
+      await page.waitForFunction((n) => document.querySelectorAll(".card").length < n, cards);
+      check(`actions ${width}: no buttons for what went into an outpost`, await gone());
+      // Undo of a new connection while it is chosen.
+      await page.click("#undo");
+      await page.locator(".hit").first().dispatchEvent("pointerdown", { button: 0, isPrimary: true, pointerId: 9 });
+      await page.click("#remove-chosen");
+      await page.click("#undo");
+      await page.locator(".hit").first().dispatchEvent("pointerdown", { button: 0, isPrimary: true, pointerId: 9 });
+      check(`actions ${width}: a connection is chosen`, !(await gone()));
+      await page.click("#redo");
+      check(`actions ${width}: no button for a connection that Redo took away`, await gone());
       // The button pastes what was copied last, as Ctrl+V does, also if that was in another window.
       const other = await page.context().newPage();
       await other.goto(page.url());
@@ -2195,7 +2223,6 @@ await Promise.all([
       await other.locator(".card .name", { hasText: "Iron Ore Mine" }).click();
       await other.click("#copy-chosen");
       await other.close();
-      await page.locator("#way button").first().click();
       const mines = page.locator(".card .name", { hasText: "Iron Ore Mine" }),
         had = await mines.count();
       await page.click("#paste");
