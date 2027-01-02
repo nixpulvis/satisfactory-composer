@@ -4150,14 +4150,14 @@ await Promise.all([
         drag = async (along) => {
           await touch("touchStart", at(0, x - 30, y));
           for (let i = 1; i <= 3; i++) await touch("touchMove", at(0, x - 30 + 10 * i, y));
-          await page.waitForTimeout(50);
+          // The browser answers before the page gets the move, and a busy computer can need long for that.
+          await drawn(page, 50);
           const panned = await look();
           await touch("touchStart", ...two(0, along));
           for (let i = 1; i <= 10; i++) {
             await touch("touchMove", ...two(i / 10, along));
             await page.waitForTimeout(16);
           }
-          // The browser gives the page the last move only with its next frame, and a busy computer can need long for one.
           await drawn(page, 50);
           return panned;
         },
