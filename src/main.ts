@@ -2355,7 +2355,9 @@ function showModel() {
   const isSeen = $("stage").dataset.views !== "graph",
     stale = isStale(),
     comes = isSeen && stale && !waiting;
-  $("model").ariaBusy = String(!!waiting || comes);
+  $("model").ariaBusy = String(!!waiting);
+  // The layout is there, and only the model is not. The tests wait for this too.
+  $("model").toggleAttribute("data-coming", comes);
   // The old model can stay, but not the one of another plan.
   $("view").style.visibility = stale && shownTab !== tabs.id() ? "hidden" : "";
   if (!comes) {
@@ -2377,7 +2379,7 @@ function drawModel() {
   coming = 0;
   shown = modelNow();
   shownTab = tabs.id();
-  $("model").ariaBusy = "false";
+  $("model").removeAttribute("data-coming");
   $("view").style.visibility = "";
   const name = inside ? sourceOf(byId(inside)).name : (outpostOf(plan, open)?.name ?? tabs.name()),
     piece = inside && sourceOf(byId(inside)).piece,

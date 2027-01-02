@@ -105,7 +105,7 @@ const ballOf = async (page, rgb) => {
 const placed = async (page) => {
   // A number that a person typed goes in the plan a moment after the field loses the focus.
   await page.evaluate(() => new Promise((done) => setTimeout(done)));
-  await page.waitForSelector("#model:not([aria-busy=true])", { state: "attached", timeout: 60000 });
+  await page.waitForSelector("#model:not([aria-busy=true], [data-coming])", { state: "attached", timeout: 60000 });
 };
 /** Set the slider in the settings of Reflow, close them, and press Here. */
 const setSpread = async (page, v) => {
@@ -3575,9 +3575,13 @@ await Promise.all([
     // The layout for the plan before is known, thus only the picture is between the two.
     const now = await page.evaluate(() => {
       document.getElementById("undo").click();
-      return [document.querySelector(".card[data-id=p1]").innerText, document.querySelector("#view canvas").ariaLabel, document.getElementById("model").ariaBusy];
+      return [
+        document.querySelector(".card[data-id=p1]").innerText,
+        document.querySelector("#view canvas").ariaLabel,
+        document.getElementById("model").hasAttribute("data-coming"),
+      ];
     });
-    check(`graph first: with both, the graph changes before the model: ${now.slice(1)}`, now[0] !== seven && now[1] === second && now[2] === "true");
+    check(`graph first: with both, the graph changes before the model: ${now.slice(1)}`, now[0] !== seven && now[1] === second && now[2]);
     await placed(page);
     check("graph first: and the model follows", (await model()) === first);
   }),
