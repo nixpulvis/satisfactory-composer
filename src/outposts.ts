@@ -78,25 +78,34 @@ export function pathTo(plan: Plan, level: Level): Outpost[] {
 }
 
 /**
- * The hues of the outposts in the factory: violet, green, pink and yellow. They leave out blue, which means a blueprint, and orange, which means
- * what is chosen. After each hue there is room for the outposts in it.
+ * The colors of the outposts in the factory: violet, green, magenta, yellow, teal and red, each one bright and then dark. They leave out blue,
+ * which means an input or a blueprint, and orange, which means an output or what is chosen. After each hue there is room for the outposts in it.
  */
-export const HUES = [298, 138, 355, 95];
+export const HUES = [0.62, 0.45].flatMap((light) => [290, 138, 330, 92, 184, 10].map((hue) => ({ light, hue })));
 /** Each level turns the hue by one step more, and makes it clearly lighter. The steps go there and back, thus an outpost never has the color of the one around it. */
 const STEPS = [0, 1, 2, 1],
-  TURN = 14;
-/** Each outpost in the factory keeps its hue. A new one gets the hue that the fewest others have. */
+  TURN = 10;
+/** Each outpost in the factory keeps its color. A new one gets the first color that the fewest others have, and so does one with the color of another while a color is free. */
 export function giveHues(plan: Plan) {
   const top = (plan.outposts ?? []).filter((o) => !o.in),
-    used = (hue: number) => top.filter((o) => o.hue === hue).length;
+    used = HUES.map(() => 0),
+    free = () => used.indexOf(Math.min(...used));
   for (const o of plan.outposts ?? []) if (o.in) delete o.hue;
-  for (const o of top) o.hue ??= HUES.map((_, i) => i).reduce((a, b) => (used(b) < used(a) ? b : a));
+  for (const o of top) if (o.hue !== undefined) used[o.hue]++;
+  for (const [i, o] of top.entries()) {
+    const taken = o.hue !== undefined && !used[free()] && top.slice(0, i).some((q) => q.hue === o.hue);
+    if (o.hue !== undefined && !taken) continue;
+    if (taken) used[o.hue!]--;
+    o.hue = free();
+    used[o.hue]++;
+  }
 }
 /** The color of an outpost, such as #a67be8. It is the same one in the graph, in the 3D view and in the way back. */
 export function colorOf(plan: Plan, id: string) {
   const path = pathTo(plan, id),
-    step = STEPS[(path.length - 1) % STEPS.length];
-  return fromOklch(0.6 + 0.1 * step, 0.17, HUES[path[0].hue ?? 0] + TURN * step);
+    step = STEPS[(path.length - 1) % STEPS.length],
+    { light, hue } = HUES[path[0].hue ?? 0];
+  return fromOklch(light + 0.1 * step, 0.16, hue + TURN * step);
 }
 /** In OKLCH, colors with the same lightness look equally bright. The 3D view can't read that notation. */
 function fromOklch(light: number, chroma: number, hue: number) {
