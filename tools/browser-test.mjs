@@ -1008,6 +1008,8 @@ await Promise.all([
       lines = () => page.locator("#graph .wire").count(),
       spaced = async () => {
         await page.click("#tidy");
+        // All cards must be in sight for the drags.
+        if (await page.locator("#fit").isVisible()) await page.click("#fit");
         await drawn(page, 100);
       };
     // An outpost with a container and a depot.
@@ -1121,6 +1123,8 @@ await Promise.all([
       },
       spaced = async () => {
         await page.click("#tidy");
+        // All cards must be in sight for the drags.
+        if (await page.locator("#fit").isVisible()) await page.click("#fit");
         await drawn(page, 100);
       },
       group = async () => {
