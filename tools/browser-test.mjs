@@ -1,11 +1,15 @@
 // Opens the built app in a real browser. With words after the command, only the visits with one of them in their name run.
+// With --group, only the visits of one group in groups.mjs run.
 //
 //   npm run build && node tools/browser-test.mjs phone
+//   npm run build && node tools/browser-test.mjs --group storage
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseArgs } from "node:util";
 import { Factory, Plan, Item } from "satisfactory-engine/factory";
 import { folder, launch, open } from "./browser.mjs";
+import { groupOf, names } from "./groups.mjs";
 import { machineKey, usualMachine } from "../src/machines.ts";
 import { mineKey } from "../src/mines.ts";
 import { DEPOT, SINK, STORAGE } from "../src/sinks.ts";
@@ -36,14 +40,16 @@ const drawsModel = async (page) => {
   return false;
 };
 // The keys for copy, paste, undo and choose all use ControlOrMeta, which is Cmd on a Mac. There, Ctrl+V pastes nothing and Ctrl+A goes to the start of a field.
+const { values, positionals: only } = parseArgs({ options: { group: { type: "string" } }, allowPositionals: true });
+if (values.group !== undefined && !names.includes(values.group)) throw new Error(`There is no group "${values.group}". The groups are ${names.join(", ")}.`);
 const browser = await launch();
-const only = process.argv.slice(2);
 /** Without a graphics card, each page draws 3D with the processor. If too many are open at the same time, one of them can wait so long that its test gives up. */
 const MOST = Math.max(2, os.availableParallelism());
 let free = MOST;
 const waiting = [];
 const visit = async (what, address, options, f) => {
   if (only.length && !only.some((w) => what.includes(w))) return;
+  if (values.group && groupOf(what) !== values.group) return;
   if (free) free--;
   else await new Promise((go) => waiting.push(go));
   try {
