@@ -6102,6 +6102,23 @@ await Promise.all([
         return [h, list].map((e) => e.getBoundingClientRect().top);
       });
     check(`machines: the name of the machine stays in view, on a whole pixel, so that nothing shows above it: ${top}`, top[0] === top[1] && Number.isInteger(top[1]));
+    // At any place of the results of a search, only one name of a group is below the name of its part.
+    await page.fill(".chooser [type=search]", "iron");
+    const names = await page
+      .locator(".choices:not(.above)")
+      .first()
+      .evaluate((list) => {
+        const all = [...list.querySelectorAll("h3:not(.part)")],
+          most = [];
+        for (let at = 0; at < list.scrollHeight - list.clientHeight; at += 15) {
+          list.scrollTop = at;
+          const boxes = all.map((h) => h.getBoundingClientRect());
+          most.push(boxes.filter((a, i) => boxes.some((b, j) => j !== i && a.top < b.bottom - 1 && b.top < a.bottom - 1)).length);
+        }
+        return [most.length, Math.max(...most)];
+      });
+    check(`machines: no name of a group stands on another one: ${names}`, names[0] > 20 && names[1] === 0);
+    await page.fill(".chooser [type=search]", "");
     await tab("Blueprints").click();
     const [files, first] = [await page.locator("#load").boundingBox(), await choice(/^Iron Plate Constructor x4/).boundingBox()];
     check(

@@ -165,7 +165,8 @@ export function openChooser(title: string, x: number, y: number, all: (searching
         rows[i].style.setProperty("--next", tone ?? "");
         rows[i + 1].classList.add("up");
       });
-      return [...(named ? [el("h3", {}, ...(icon ? [icon] : []), g.title)] : []), ...rows];
+      // The name leaves with the last choice of its group, so that no two names stand on each other.
+      return [el("section", {}, ...(named ? [el("h3", {}, ...(icon ? [icon] : []), g.title)] : []), ...rows)];
     },
     fill = () => {
       const text = input.value.trim(),

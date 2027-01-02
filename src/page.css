@@ -1393,6 +1393,9 @@ p > .set {
   color: inherit;
 }
 /* The name of a group stays in view while its choices scroll, below the name of its part. */
+.choices section {
+  background: inherit;
+}
 .choices h3 {
   position: sticky;
   z-index: 1;
@@ -1422,7 +1425,7 @@ p > .set {
   border-radius: 6px;
   background: color-mix(in srgb, currentColor 14%, transparent);
 }
-.choices .part ~ h3:not(.part) {
+.choices .part ~ section h3 {
   top: 36px;
 }
 .choices .part ~ .part {
