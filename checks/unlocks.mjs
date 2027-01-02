@@ -78,6 +78,20 @@ check(unlockedIn(all).size === allUnlocks().length && [...unlockedIn(none)].ever
   check(allUnlocks().filter((u) => u.kind === "alternate").length === Unlock.all.filter((u) => u.kind === "alternate").length, "unlocks: an alternate recipe is missing");
 }
 
+// A generator also needs a way to make its fuel, if nobody finds that in the world.
+{
+  const fuels = (type, plan) =>
+      MACHINES.find((m) => m.type === type)
+        .choices.filter((m) => canUse(plan, ...ofMachine(m)))
+        .map((m) => m.fuel.name)
+        .join(),
+    burner = "GeneratorBiomass_Automated";
+  check(fuels(burner, none) === "Biomass,Leaves,Mycelia,Wood", `unlocks: fuel at first: ${fuels(burner, none)}`);
+  check(fuels(burner, tier(2)) === "Biomass,Leaves,Mycelia,Solid Biofuel,Wood", `unlocks: fuel with Tier 2: ${fuels(burner, tier(2))}`);
+  check(fuels("GeneratorCoal", tier(3)) === "Coal", `unlocks: fuel with Tier 3: ${fuels("GeneratorCoal", tier(3))}`);
+  check(fuels(burner, all).includes("Packaged Liquid Biofuel"), "unlocks: all fuel");
+}
+
 // Each kind of source.
 for (const [s, plan, text] of [
   [of(SINK), none, "Resource Sink Bonus Program (Tier 2)"],
