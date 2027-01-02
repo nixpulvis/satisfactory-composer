@@ -141,7 +141,7 @@ for (const { id, name } of EXAMPLES) {
 // A mine at many places around a smelter, turned to each side.
 {
   const id = EXAMPLES.find((g) => g.name === "Iron Ingot Smelter").id,
-    mine = mineKey(Item.of("Desc_OreIron")),
+    mine = mineKey(Item.of("Desc_OreIron"), "normal", "MinerMk2"),
     sources = new Map([
       [id, { key: id, name: id, factory: exampleFactory(id), piece: pieceOf(exampleFactory(id)) }],
       [mine, mineSource(mine)],
@@ -657,7 +657,7 @@ for (const item of RAW.filter((i) => !mineOf(mineKey(i)).nodes))
   check(one.plan.places[0].output?.item === Item.power && near(one.r.load.p1.makes, 75) && one.r.copies.p1.copies === 1, `one coal generator makes ${one.r.load.p1.makes} MW`);
   const big = plant(coal, { output: { item: Item.power, rate: 1000 } });
   check(near(big.r.load.p1.makes, 1000) && big.r.copies.p1.copies === 14, `${big.r.copies.p1.copies} coal generators make ${big.r.load.p1.makes} MW`);
-  check(near(big.r.runs[of(big, Item.of("Desc_Coal"))] * 120, 200) && near(big.r.runs[of(big, Item.of("Desc_Water"))] * 120, 600), "1,000 MW need 200 coal and 600 m³ of water");
+  check(near(big.r.runs[of(big, Item.of("Desc_Coal"))] * 60, 200) && near(big.r.runs[of(big, Item.of("Desc_Water"))] * 120, 600), "1,000 MW need 200 coal and 600 m³ of water");
   check(!big.r.problems.some((q) => !q.tight), `1,000 MW: ${big.r.problems.map((q) => q.text)}`);
   const fast = plant(coal, { output: { item: Item.power, rate: 1000 }, clock: 2.5 });
   check(fast.r.copies.p1.copies === 6 && near(fast.r.load.p1.makes, 1000), `${fast.r.copies.p1.copies} fast coal generators make ${fast.r.load.p1.makes} MW`);
@@ -964,7 +964,7 @@ for (const g of EXAMPLES.filter((g) => g.full && !g.alt)) {
       [Item.of("Desc_SteelPipe"), Item.of("Desc_SteelPlate"), Item.of("Desc_SteelIngot")].map((i) => machineSource(machineKey(usualMachine(i)))).map((s) => [s.key, s]),
     ),
     key = (item) => machineKey(usualMachine(item)),
-    coal = mineSource(mineKey(Item.of("Desc_Coal"))),
+    coal = mineSource(mineKey(Item.of("Desc_Coal"), "normal", "MinerMk2")),
     at = (id, source, more) => ({ id, source, at: [0, 0, 0], turns: 0, ...more }),
     plan = { places: [at("coal", coal.key), at("steel", key(Item.of("Desc_SteelIngot"))), at("pipe", key(Item.of("Desc_SteelPipe")), { output: { item: Item.of("Desc_SteelPipe"), rate: 160 } }), at("beam", key(Item.of("Desc_SteelPlate")), { output: { item: Item.of("Desc_SteelPlate"), rate: 15 } })], links: [] }, // prettier-ignore
     of = (id) => plan.places.find((p) => p.id === id),

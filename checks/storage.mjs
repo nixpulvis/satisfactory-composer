@@ -650,7 +650,7 @@ const COPPER = Item.of("Desc_CopperIngot"),
     make = (output, { asks, rates } = {}) => {
       const g = machineSource(machineKey(new Generator("GeneratorCoal", { fuel: COAL })));
       sources.set("generator", { ...g, key: "generator" });
-      for (const i of [COAL, WATER]) sources.set(i.key, { ...mineSource(mineKey(i)), key: i.key });
+      for (const i of [COAL, WATER]) sources.set(i.key, { ...mineSource(mineKey(i, "normal", "MinerMk2")), key: i.key });
       return plan(
         {
           m: { of: COAL },

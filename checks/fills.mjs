@@ -14,7 +14,7 @@ import { check, finish } from "./looks.mjs";
 const ORE = Item.of("Desc_OreIron"),
   INGOT = Item.of("Desc_IronIngot"),
   PLATE = Item.of("Desc_IronPlate"),
-  MINE = mineKey(ORE),
+  MINE = mineKey(ORE, "normal", "MinerMk2"),
   SMELTER = "machine:Recipe_IngotIron",
   PLATES = "machine:Recipe_IronPlate",
   sources = new Map([

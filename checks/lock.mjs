@@ -22,7 +22,7 @@ const ORE = Item.of("Desc_OreIron"),
   ROD = Item.of("Desc_IronRod"),
   SCREW = Item.of("Desc_IronScrew"),
   REINFORCED = Item.of("Desc_IronPlateReinforced"),
-  MINE = mineKey(ORE),
+  MINE = mineKey(ORE, "normal", "MinerMk2"),
   [SMELTER, PLATES, RODS, PLATINGS, SCREWS, REINFORCERS] = ["IngotIron", "IronPlate", "IronRod", "SpaceElevatorPart_1", "Screw", "IronPlateReinforced"].map((r) => "machine:Recipe_" + r), // prettier-ignore
   ELEVATOR = elevatorKey(1),
   sources = new Map([
