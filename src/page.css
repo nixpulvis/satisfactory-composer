@@ -2306,6 +2306,13 @@ kbd {
     }
   }
 }
+/* From side to side of the screen, it has no corners. */
+@media (max-width: 700px) {
+  .chooser,
+  .chooser.tabbed {
+    border-radius: 0;
+  }
+}
 /* On a phone, the tabs take two lines, so that their names have room. */
 @container (max-width: 480px) {
   .chooser .halves {
