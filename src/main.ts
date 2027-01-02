@@ -99,6 +99,7 @@ import { baseOf, fuelIn, fuelKey, fuelled, fuelsOf } from "./fuels";
 import { missingSource } from "./missing";
 import { tradeIn } from "./power";
 import { addCosts, costsOfFactory, costsOfLine, costsOfTube, costsOfType, noCosts, type Costs } from "./cost";
+import { hasIcon } from "./icons";
 import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, groupsOf, offersFor, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, machineOf, machineOrder, machineShape, machineSource, purposeOf, recipeName, shortName, usualMachine } from "./machines";
 import {
@@ -527,6 +528,11 @@ const sourceFacts = (s: Source): Facts => {
     );
   },
   sinkFacts = (needs: string, makes: string): Facts => ({ needs, makes, power: `${new Building("ResourceSink").consumption} MW` });
+/** The icon of what a source makes. What makes nothing, or only power, has the one of its building. */
+const iconIn = (s: Source) => {
+  const made = mainItem(s)?.key;
+  return made && hasIcon(made) ? made : s.factory.buildings.find((b) => hasIcon(b.type))?.type;
+};
 // What the lists offer. Each kind of thing has one function for its row, which also says what it is for one item. groupsOf has the order for all lists.
 /** Blueprints for an item. Those that need it go by name. */
 const blueprintFor = (s: Source, offer: (s: Source) => Offer, item: Item, out: boolean): Offer | undefined => {
@@ -540,6 +546,7 @@ const mineOffer = (made: Item): Offer => {
     return {
       kind: "mine",
       name: mineName(mineOf(mineKey(made))!),
+      icon: () => made.key,
       words: made.name,
       facts: () => sourceFacts(source()),
       makes: [made],
@@ -551,6 +558,8 @@ const mineOffer = (made: Item): Offer => {
   machineOffer = (m: Machine): Offer => ({
     kind: isAlternate(m) ? "alternate" : "machine",
     name: shortName(m),
+    // A generator has one row for each fuel.
+    icon: () => (m instanceof Generator ? m.rates.in : m.rates.out)[0]?.[0].key,
     words: [m.name, recipeName(m), purposeOf(m)!.name, ...m.rates.out.map(([i]) => i.name)].join("\n"),
     facts: () => machineFacts(m),
     makes: m.rates.out.map(([i]) => i),
@@ -567,6 +576,7 @@ const mineOffer = (made: Item): Offer => {
   sinkOffer = (needs: string, gives: string): Offer => ({
     kind: "sink",
     name: SINK_NAME,
+    icon: () => iconIn(sink()),
     words: "",
     facts: () => sinkFacts(needs, gives),
     source: sink,
@@ -575,6 +585,7 @@ const mineOffer = (made: Item): Offer => {
   storageOffer = (key: string, needs = "Leftover parts, or a rate that you set"): Offer => ({
     kind: "sink",
     name: key === DEPOT ? DEPOT_NAME : STORAGE_NAME,
+    icon: () => iconIn(storage(key)),
     words: "",
     facts: () => ({ needs }),
     source: () => storage(key),
@@ -589,6 +600,7 @@ const mineOffer = (made: Item): Offer => {
     kind: "sink",
     title: "Mergers and splitters",
     name: storage(key).name,
+    icon: () => iconIn(storage(key)),
     words: "",
     facts: () => ({ needs: OFFER_TEXT[key] }),
     source: () => storage(key),
@@ -600,6 +612,7 @@ const mineOffer = (made: Item): Offer => {
     return {
       kind: "elevator",
       name: ELEVATOR_NAME,
+      icon: () => iconIn(storage(key)),
       words: Phase.all.flatMap((q) => [q.name, ...q.needs.map(([i]) => i.name)]).join("\n"),
       facts: () => ({ needs: item ? `${numberFormat(neededOf(key, item))} for ${phaseName(phaseNumber(key))}` : "The Project Parts of a phase" }),
       source: () => storage(key),
@@ -609,6 +622,7 @@ const mineOffer = (made: Item): Offer => {
   exampleOffer = (g: { id: string; name: string; alt?: unknown }, source = () => fromExample(g.id)!): Offer => ({
     kind: g.alt ? "exampleAlternate" : "example",
     name: g.name,
+    icon: () => iconIn(source()),
     words: "",
     facts: () => sourceFacts(source()),
     source,
@@ -617,6 +631,7 @@ const mineOffer = (made: Item): Offer => {
   ownOffer = (s: Source): Offer => ({
     kind: "own",
     name: s.name,
+    icon: () => iconIn(s),
     words: makes(s),
     facts: () => sourceFacts(s),
     source: () => s,
@@ -626,7 +641,7 @@ const mineOffer = (made: Item): Offer => {
 const allOffers = (search: boolean, alternates = search): Offer[] => [
   ...RAW.map(mineOffer),
   // Add has a heading for each machine.
-  ...MACHINES.flatMap(({ name, choices }) => choices.map((m) => ({ ...machineOffer(m), title: name }))),
+  ...MACHINES.flatMap(({ type, name, choices }) => choices.map((m) => ({ ...machineOffer(m), title: name, building: type }))),
   sinkOffer(`Up to ${numberFormat(mostOn(false, maxBelt(plan)))}/min leftover parts`, "points for coupons"),
   ...[STORAGE, DEPOT].map((key) => storageOffer(key)),
   ...[MERGER, PRIORITY, SPLITTER, SMART].map(junctionOffer),
@@ -1585,8 +1600,8 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           if (bundles.some((l) => l.item === e.item && l[out ? "from" : "to"] === self && l[out ? "to" : "from"] === card.id)) continue;
           if (whole && card.kind === "sink") {
             if (e === named[0] || !named.slice(0, named.indexOf(e)).some((q) => card.accepts?.(q.item)))
-              here.push({ name: card.title, facts: () => ({ needs: GENERAL.any }), run: () => void joinAll(whole, card.id) });
-          } else here.push({ name: card.title, facts: () => ({ needs: many ? e.item.name : undefined }), run: () => joinCards(e, card.id) });
+              here.push({ name: card.title, icon: () => iconAt(card.id), facts: () => ({ needs: GENERAL.any }), run: () => void joinAll(whole, card.id) });
+          } else here.push({ name: card.title, icon: () => iconAt(card.id), facts: () => ({ needs: many ? e.item.name : undefined }), run: () => joinCards(e, card.id) });
         }
       }
       return [{ title: "Connect to", choices: here, above: true }, ...groupsOf(offers, (o) => addAt(o.source(), o.end, drop))];
@@ -1594,6 +1609,11 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
     closed,
     addTabs(),
   );
+}
+/** The icon of a card to connect to. An outpost has none. */
+function iconAt(id: string) {
+  const p = byId(id);
+  return p && iconIn(sourceOf(p));
 }
 /** What an offer makes that a sink takes, its main product first. */
 function feeds(o: Offer, to: Source) {
@@ -1615,11 +1635,12 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
           from && card.id !== from
             ? []
             : isBare(card.id) && card.id !== id && !from
-              ? [{ name: card.title, facts: () => ({ makes: ANY.name }), run: () => void joinAll({ id, out: false, port: into }, card.id) }]
+              ? [{ name: card.title, icon: () => iconAt(card.id), facts: () => ({ makes: ANY.name }), run: () => void joinAll({ id, out: false, port: into }, card.id) }]
               : outputsOf(card)
                   .filter(({ item }) => item && sinksIt(to, item) && !bundles.some((l) => l.item === item && l.from === card.id && l.to === id))
                   .map(({ item, name, port }): Choice => ({
                     name: card.title,
+                    icon: () => iconAt(card.id),
                     words: name,
                     facts: () => ({ makes: name }),
                     run: () => joinCards({ id, item, out: false, port: into }, card.id, undefined, undefined, port),

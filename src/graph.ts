@@ -588,7 +588,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
             },
             el("i"),
           ),
-          icon = iconOf(s.item),
+          icon = iconOf(s.item?.key),
           b = el(
             "div",
             { className: ["end", out ? "out" : "in", icon ? "pictured" : "", s.fluid ? "fluid" : "", s.joined ? "joined" : ""].join(" ") },

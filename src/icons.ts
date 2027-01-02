@@ -1,5 +1,4 @@
-// The icons of the items, as the game shows them. They are all in one picture, which tools/icons.mjs makes.
-import type { Item } from "satisfactory-engine/factory";
+// The icons of the items and the buildings, as the game shows them. They are all in one picture, which tools/icons.mjs makes.
 import { el } from "./dom.ts";
 import order from "./icons.json" with { type: "json" };
 
@@ -9,9 +8,11 @@ export const SIZE = 64,
 const spots = new Map(order.map((key, i): [string, [number, number]] => [key, [i % COLUMNS, Math.floor(i / COLUMNS)]])),
   rows = Math.ceil(order.length / COLUMNS);
 
-/** The icon of an item, or nothing for what has none, such as power. Its name is always beside it, thus a screen reader does not need it. */
-export function iconOf(item?: Item): HTMLElement | undefined {
-  const spot = item && spots.get(item.key);
+/** If there is an icon for the key of an item, or for the type of a building. */
+export const hasIcon = (key: string) => spots.has(key);
+/** The icon of an item or a building, or nothing for what has none, such as power. Its name is always beside it, thus a screen reader does not need it. */
+export function iconOf(key?: string): HTMLElement | undefined {
+  const spot = key && spots.get(key);
   if (!spot) return;
   const icon = el("div", { className: "item-icon", ariaHidden: "true" });
   icon.style.backgroundPosition = `${(spot[0] / (COLUMNS - 1)) * 100}% ${(spot[1] / (rows - 1)) * 100}%`;

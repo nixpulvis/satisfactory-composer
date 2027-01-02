@@ -1,22 +1,38 @@
-// Makes src/icons.webp and src/icons.json: the icons of all items of the game in one picture, and the order that they have there. They come from
+// Makes src/icons.webp and src/icons.json: the icons of all items and of the buildings in the lists, in one picture, and the order that they have there. They come from
 // the official wiki. Run it again when the library has new items.
 //
 //   node tools/icons.mjs <folder>
 //
-// The folder keeps each icon as a file with the name of its item, such as "Iron Plate.png". Those that are there already are not loaded again, because
+// The folder keeps each icon as a file with the name of its item or building, such as "Iron Plate.png". Those that are there already are not loaded again, because
 // the wiki stops for some minutes after many requests.
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { Recipe } from "satisfactory-engine/factory";
+import { Recipe, kindOf } from "satisfactory-engine/factory";
 import { COLUMNS, SIZE } from "../src/icons.ts";
+import { MACHINES } from "../src/machines.ts";
 import { launch } from "./browser.mjs";
 
 const WIKI = "https://satisfactory.wiki.gg/api.php?format=json&formatversion=2&action=query&prop=imageinfo&iiprop=url&iiurlwidth=" + SIZE,
   SRC = path.join(import.meta.dirname, "../src"),
   items = [...new Set(Recipe.all.flatMap((r) => [...r.in, ...r.out].map(([item]) => item)))].sort((a, b) => (a.key < b.key ? -1 : 1)),
+  /** What a row or a heading of a list can be. */
+  buildings = [
+    ...MACHINES.map(({ type }) => type),
+    "MinerMk1",
+    "ResourceSink",
+    "StorageContainerMk1",
+    "StorageContainerMk2",
+    "CentralStorage",
+    "ConveyorAttachmentMerger",
+    "ConveyorAttachmentMergerPriority",
+    "ConveyorAttachmentSplitter",
+    "ConveyorAttachmentSplitterSmart",
+    "SpaceElevator",
+  ],
+  all = [...items.map(({ key, name }) => ({ key, name })), ...buildings.map((key) => ({ key, name: kindOf(key).name }))],
   folder = process.argv[2],
-  fileOf = (item) => path.join(folder, item.name + ".png"),
+  fileOf = ({ name }) => path.join(folder, name + ".png"),
   get = async (url) => {
     await setTimeout(500);
     const r = await fetch(url);
@@ -34,8 +50,8 @@ const urlOf = async ({ name }) => {
   }
   throw new Error(`The wiki has no icon for ${name}.`);
 };
-for (const item of items) if (!fs.existsSync(fileOf(item))) fs.writeFileSync(fileOf(item), Buffer.from(await (await get(await urlOf(item))).arrayBuffer()));
-const pictures = items.map((item) => fs.readFileSync(fileOf(item)).toString("base64"));
+for (const one of all) if (!fs.existsSync(fileOf(one))) fs.writeFileSync(fileOf(one), Buffer.from(await (await get(await urlOf(one))).arrayBuffer()));
+const pictures = all.map((one) => fs.readFileSync(fileOf(item)).toString("base64"));
 
 const browser = await launch(),
   page = await browser.newPage(),
@@ -56,5 +72,12 @@ const browser = await launch(),
   );
 await browser.close();
 fs.writeFileSync(path.join(SRC, "icons.webp"), Buffer.from(webp, "base64"));
-fs.writeFileSync(path.join(SRC, "icons.json"), JSON.stringify(items, null, 2) + "\n");
-console.log(`${items.length} icons`);
+fs.writeFileSync(
+  path.join(SRC, "icons.json"),
+  JSON.stringify(
+    all.map(({ key }) => key),
+    null,
+    2,
+  ) + "\n",
+);
+console.log(`${all.length} icons`);

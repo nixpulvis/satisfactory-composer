@@ -772,7 +772,9 @@ button.icon {
 }
 /* icons.ts chooses the part of the picture. */
 .item-icon {
-  background: url("./icons.webp");
+  /* Coal and steel are nearly as dark as the page. */
+  background: #4a4d59 url("./icons.webp");
+  border-radius: 6px;
 }
 /* The line around a card. graph.ts has its size and the widths. */
 .edge {
@@ -892,9 +894,6 @@ button.dot:disabled {
   left: 12px;
   width: 34px;
   height: 34px;
-  /* Coal and steel are nearly as dark as the card. */
-  background-color: #4a4d59;
-  border-radius: 6px;
 }
 .end.out .item-icon {
   left: auto;
@@ -1463,6 +1462,29 @@ p > .set {
   flex: none;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+/* The icon stands beside both lines. */
+.choices button.pictured {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  column-gap: 10px;
+  align-content: center;
+  padding-inline-start: 4px;
+}
+.choices .item-icon {
+  grid-row: span 2;
+  align-self: center;
+  width: 38px;
+  height: 38px;
+}
+.choices h3:has(.item-icon) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.choices h3 .item-icon {
+  width: 28px;
+  height: 28px;
 }
 .choices .makes {
   color: var(--ink);
