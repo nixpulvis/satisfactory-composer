@@ -3976,19 +3976,64 @@ await Promise.all([
     const look = () => page.locator("#graph").evaluate((g) => g.dataset.look.split(",").map(Number)),
       frame = await page.locator("#graph").boundingBox(),
       under = ([X, Y, K], [px, py]) => [(px - frame.x - X) / K, (py - frame.y - Y) / K];
-    for (const [what, wider] of [
-      ["zooms and moves", 40],
-      ["only moves", 0],
-    ]) {
+    {
       const old = await look();
-      await pinch([x, y], [40, 70], wider);
+      await pinch([x, y], [40, 70], 40);
       const now = await look(),
         [a, b] = [under(old, [x, y]), under(now, [x + 40, y + 70])],
         off = Math.hypot(a[0] - b[0], a[1] - b[1]) * now[2];
-      check(
-        `fingers: a pinch ${what} the graph at once: ${off.toFixed(1)} px off, ${(now[2] / old[2]).toFixed(2)} times the size`,
-        off < 12 && (wider ? now[2] > 2 * old[2] : Math.abs(now[2] / old[2] - 1) < 0.1),
-      );
+      check(`fingers: a pinch zooms and moves the graph at once: ${off.toFixed(1)} px off, ${(now[2] / old[2]).toFixed(2)} times the size`, off < 12 && now[2] > 2 * old[2]);
+    }
+    // Two fingers that go the same way pull a box.
+    await page.tap("#fit");
+    await drawn(page, 200);
+    {
+      const at = (id, x, y) => ({ id, x, y }),
+        on = () => page.evaluate(() => [...document.querySelectorAll(".card.on")].map((c) => c.dataset.id).join()),
+        // From the free place to the middle of the first card that is a good way off.
+        [goal, tx, ty] = await page.evaluate(
+          ([x, y]) => {
+            for (const c of document.querySelectorAll(".card:not(.gate)")) {
+              const b = c.getBoundingClientRect(),
+                [tx, ty] = [b.x + b.width / 2, b.y + b.height / 2];
+              if (Math.hypot(tx - x, ty - y) > 60) return [c.dataset.id, tx, ty];
+            }
+          },
+          [x, y],
+        ),
+        old = await look(),
+        two = (part) => [-25, 25].map((d, id) => at(id, x + d + (tx - x) * part, y + (ty - y) * part)),
+        drag = async () => {
+          await touch("touchStart", two(0)[0]);
+          await touch("touchStart", ...two(0));
+          for (let i = 1; i <= 10; i++) {
+            await touch("touchMove", ...two(i / 10));
+            await page.waitForTimeout(16);
+          }
+        };
+      await drag();
+      check("fingers: two fingers that go the same way show a box", (await page.locator(".lasso").count()) === 1);
+      // One finger goes up first. The other one no longer changes anything.
+      await touch("touchEnd", two(1)[1]);
+      await touch("touchMove", at(0, x, y));
+      await touch("touchEnd");
+      await page.waitForTimeout(100);
+      const ids = await on();
+      check(`fingers: the box chooses what is in it: ${goal} in ${ids}`, ids.split(",").includes(goal));
+      check("fingers: the box goes away, and the view stays", !(await page.locator(".lasso").count()) && (await look()).join() === old.join());
+      check("fingers: a box opens no details", !(await showsDetails(page)));
+      // What a phone takes back chooses nothing.
+      await page.touchscreen.tap(x, y);
+      await page.waitForTimeout(100);
+      await drag();
+      await touch("touchCancel");
+      await page.waitForTimeout(100);
+      check("fingers: a box that the phone stops chooses nothing", !(await on()) && !(await page.locator(".lasso").count()));
+      await touch("touchStart", at(0, x, y));
+      for (let i = 1; i <= 4; i++) await touch("touchMove", at(0, x + 10 * i, y));
+      await touch("touchEnd");
+      await page.waitForTimeout(100);
+      check("fingers: after a box, one finger moves the view", Math.abs((await look())[0] - old[0] - 40) < 6);
     }
     // While a card is held, the view stays still.
     await page.tap("#fit");

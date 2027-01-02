@@ -532,28 +532,36 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
       },
     );
   }
-  /** Pull a box around the cards to choose. */
-  function lasso(e: PointerEvent) {
-    if (e.button === 2) noMenu();
+  /** A box around the cards to choose, from a place on the page. */
+  function lassoFrom(x: number, y: number) {
     const box = el("div", { className: "lasso" }),
-      a = spot(e.clientX, e.clientY).to,
-      sides = (p: PointerEvent) => {
-        const b = spot(p.clientX, p.clientY).to;
-        return { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) };
-      };
-    follow(
-      e,
-      (p) => {
-        const { x0, y0, x1, y1 } = sides(p);
+      a = spot(x, y).to;
+    let [x0, y0, x1, y1] = [...a, ...a];
+    return {
+      to(x: number, y: number) {
+        const b = spot(x, y).to;
+        [x0, y0, x1, y1] = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
         layer.append(box);
         box.style.cssText = `left:${x0}px;top:${y0}px;width:${x1 - x0}px;height:${y1 - y0}px`;
       },
+      remove: () => box.remove(),
+      choose: () => act.choose(cards.filter((c) => c.kind !== "gate" && c.x < x1 && c.x + CARD.w > x0 && c.y < y1 && c.y + c.h > y0).map((c) => c.id)),
+    };
+  }
+  /** Pull a box with the mouse. */
+  function lasso(e: PointerEvent) {
+    if (e.button === 2) noMenu();
+    const area = lassoFrom(e.clientX, e.clientY);
+    follow(
+      e,
+      (p) => area.to(p.clientX, p.clientY),
       (p, moved, stopped) => {
-        box.remove();
+        if (moved && !stopped) area.to(p.clientX, p.clientY);
+        area.remove();
         if (stopped) return;
-        if (!moved) return e.button ? act.add(spot(p.clientX, p.clientY)) : act.choose([]);
-        const { x0, y0, x1, y1 } = sides(p);
-        act.choose(cards.filter((c) => c.kind !== "gate" && c.x < x1 && c.x + CARD.w > x0 && c.y < y1 && c.y + c.h > y0).map((c) => c.id));
+        if (moved) area.choose();
+        else if (e.button) act.add(spot(p.clientX, p.clientY));
+        else act.choose([]);
       },
     );
   }
@@ -689,34 +697,66 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     true,
   );
 
-  // The background: one pointer moves the view, two change its size. While a card is held, the view stays still.
+  /** What two fingers do. They pull a box if they go the same way, and change the size of the view if they go apart or together. */
+  let two: { from: [number, number][]; does?: "box" | "pinch"; area?: ReturnType<typeof lassoFrom>; stopped?: boolean } | undefined;
+  const middle = ([a, b]: [number, number][]): [number, number] => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
+    between = ([a, b]: [number, number][]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  function twoFingers() {
+    // The browser tells the moves of the two one after the other, thus this waits for both.
+    if (!two || down.size < 2) return;
+    const now = [...down.values()],
+      [a, b] = [middle(two.from), middle(now)],
+      [far, old] = [between(now), between(two.from)],
+      moved = Math.hypot(b[0] - a[0], b[1] - a[1]),
+      wider = Math.abs(far - old);
+    if (!two.does) {
+      if (Math.max(moved, wider) < 12) return;
+      // A finger that stays while the other one goes away from it is a pinch. It moves the middle by half of that.
+      two.does = moved > 2 * wider ? "box" : "pinch";
+      if (two.does === "box") two.area = lassoFrom(...a);
+    }
+    if (two.does === "box") return two.area!.to(...b);
+    // The view goes along with the middle of the two fingers, and changes its size around it.
+    X += b[0] - a[0];
+    Y += b[1] - a[1];
+    zoom(far / Math.max(1, old), ...b);
+    two.from = now;
+  }
+
+  // The background: one pointer moves the view, two change its size or pull a box. While a card is held, the view stays still.
   box.addEventListener("pointerdown", (e) => {
-    if (held || e.button === 1 || !(down.size || e.target === box || e.target === wires || e.target === layer)) return;
+    if (held || e.button === 1 || down.size > 1 || !(down.size || e.target === box || e.target === wires || e.target === layer)) return;
     (document.activeElement as HTMLElement | null)?.blur();
     if (e.button === 2 || e.shiftKey) return lasso(e);
     down.set(e.pointerId, [e.clientX, e.clientY]);
+    if (down.size === 2) {
+      two?.area?.remove();
+      two = { from: [...down.values()] };
+    }
     follow(
       e,
       (q) => {
-        const old = down.get(q.pointerId)!,
-          other = [...down].find(([id]) => id !== q.pointerId)?.[1];
-        if (other) {
-          // The view goes along with the middle of the two fingers, and changes its size around it.
-          const far = (a: [number, number]) => Math.hypot(a[0] - other[0], a[1] - other[1]);
-          X += (q.clientX - old[0]) / 2;
-          Y += (q.clientY - old[1]) / 2;
-          zoom(far([q.clientX, q.clientY]) / Math.max(1, far(old)), (q.clientX + other[0]) / 2, (q.clientY + other[1]) / 2);
-        } else {
-          X += q.clientX - old[0];
-          Y += q.clientY - old[1];
-          whole = false;
-          look();
-        }
+        const old = down.get(q.pointerId)!;
         down.set(q.pointerId, [q.clientX, q.clientY]);
+        if (down.size > 1) return void requestAnimationFrame(twoFingers);
+        // One finger is up, and the box waits for the other one.
+        if (two?.area) return;
+        X += q.clientX - old[0];
+        Y += q.clientY - old[1];
+        whole = false;
+        look();
       },
-      (_, moved) => {
+      (_, moved, stopped) => {
+        // The last moves can still wait for their frame.
+        twoFingers();
         down.delete(e.pointerId);
-        if (!moved) act.choose([]);
+        if (two && stopped) two.stopped = true;
+        if (down.size) return;
+        const last = two;
+        two = undefined;
+        last?.area?.remove();
+        if (last?.area && !last.stopped) last.area.choose();
+        else if (!moved && !last?.does) act.choose([]);
       },
     );
   });
