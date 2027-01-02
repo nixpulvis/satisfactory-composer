@@ -1475,8 +1475,16 @@ p > .set {
   color: var(--soft);
   background: none;
 }
+/* A disc, so that it does not look like the button that closes the list. */
 .find .clear svg {
-  width: 16px;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  padding: 3px;
+  border-radius: 50%;
+  stroke: #202126;
+  stroke-width: 3.5;
+  background: var(--soft);
 }
 /* Tabs that share one line */
 .halves {
