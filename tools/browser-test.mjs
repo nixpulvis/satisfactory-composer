@@ -4181,7 +4181,7 @@ await Promise.all([
         off = Math.hypot(a[0] - b[0], a[1] - b[1]) * now[2];
       check(`fingers: a pinch zooms and moves the graph at once: ${off.toFixed(1)} px off, ${(now[2] / old[2]).toFixed(2)} times the size`, off < 12 && now[2] > 2 * old[2]);
     }
-    // One finger moves the view, until a second one drags. Then there is a box between the two.
+    // One finger moves the view, until a second one comes. If both stay still, there is a box between the two.
     await page.tap("#fit");
     await drawn(page, 200);
     {
@@ -4207,9 +4207,11 @@ await Promise.all([
           // The browser answers before the page gets the move, and a busy computer can need long for that.
           await drawn(page, 50);
           const panned = await look();
-          // Two fingers that come down together are a pinch.
-          await page.waitForTimeout(300);
           await touch("touchStart", ...two(0, along));
+          check("fingers: there is no box at once", !(await page.locator(".lasso").count()));
+          // A finger that rests is never quite still.
+          await touch("touchMove", ...two(0, along).map((p) => ({ ...p, y: p.y + 3 })));
+          await page.waitForSelector(".lasso", { timeout: 20000 });
           for (let i = 1; i <= 10; i++) {
             await touch("touchMove", ...two(i / 10, along));
             await page.waitForTimeout(16);
@@ -4248,6 +4250,24 @@ await Promise.all([
       await touch("touchCancel");
       await page.waitForTimeout(100);
       check("fingers: a box that the phone stops chooses nothing", !(await on()) && !(await page.locator(".lasso").count()));
+      // Two fingers that rest on a card start a box too, and the card stays.
+      await page.tap("#fit");
+      await drawn(page, 200);
+      {
+        const [px, py] = await middle(".card .name"),
+          spots = await page.evaluate(() => [...document.querySelectorAll(".card")].map((c) => c.style.cssText).join());
+        await touch("touchStart", at(0, px, py));
+        await touch("touchStart", at(0, px, py), at(1, px + 40, py + 10));
+        await page.waitForSelector(".lasso", { timeout: 20000 });
+        await touch("touchMove", at(0, px, py), at(1, px + 60, py + 20));
+        await drawn(page, 50);
+        await touch("touchEnd");
+        await page.waitForTimeout(100);
+        check("fingers: a box can start on a card", !!(await on()) && !(await page.locator(".lasso").count()));
+        check("fingers: that card stays", (await page.evaluate(() => [...document.querySelectorAll(".card")].map((c) => c.style.cssText).join())) === spots);
+        await page.touchscreen.tap(x, y);
+        await page.waitForTimeout(100);
+      }
       const before = await look();
       await touch("touchStart", at(0, x, y));
       for (let i = 1; i <= 4; i++) await touch("touchMove", at(0, x + 10 * i, y));
@@ -4302,10 +4322,11 @@ await Promise.all([
     await page.tap("#fit");
     await drawn(page, 200);
     check("fingers: no card has moved", (await cards()) === spots);
-    // Two fingers that come down together zoom, wherever they are, also if one of them stays still or has moved a card a little.
+    // Two fingers zoom wherever they are, also if one of them stays still or has moved a card a little.
     const wire = await page.evaluate(() => {
         for (const h of document.querySelectorAll(".hit"))
-          for (let i = 1; i < 20; i++) {
+          // Not near its ends, where a tap goes to the output or the input.
+          for (let i = 8; i <= 12; i++) {
             const p = h.getPointAtLength((h.getTotalLength() * i) / 20).matrixTransform(h.getScreenCTM());
             if (document.elementFromPoint(p.x, p.y) === h) return [p.x, p.y];
           }
@@ -4335,6 +4356,14 @@ await Promise.all([
         await page.tap("#fit");
         await drawn(page, 200);
       }
+    // From nearby, because the browser gives a tap to a button close to it.
+    await page.locator("#graph").evaluate((g, [clientX, clientY]) => {
+      for (let i = 0; i < 12; i++) g.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, clientX, clientY, bubbles: true, cancelable: true }));
+    }, wire);
+    await drawn(page, 200);
+    await page.touchscreen.tap(...wire);
+    await drawn(page, 100);
+    check("fingers: a tap on a connection chooses it", (await page.locator(".wire.on").count()) === 1);
     await page.tap("#add");
     await page.waitForSelector(".chooser");
     await pinch(await middle(".chooser"));

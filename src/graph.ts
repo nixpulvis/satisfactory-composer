@@ -360,6 +360,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         if (isRight(e)) return rightClick(e, () => act.cut(l.id));
         if (e.button) return;
         e.stopPropagation();
+        if (e.pointerType !== "touch") return act.chooseWire(l.id);
+        // A second finger can still make a pinch of it.
         hold(
           e,
           () => {},
@@ -711,8 +713,12 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     true,
   );
 
-  /** Two fingers that come down within this time, in milliseconds, are a pinch. */
-  const TOGETHER = 250;
+  /** A second finger that comes down within this time, in milliseconds, makes a pinch also of a card that the first one has moved a little. */
+  const TOGETHER = 250,
+    /** Two fingers that stay still for this time, in milliseconds, start a box. */
+    HOLD = 800,
+    /** A finger that rests is never quite still. From this many pixels on it moves. */
+    STILL = 10;
   /** The first finger on the graph, also on a card: where it is, and how to stop what it does there. */
   type Finger = { e: PointerEvent; at: [number, number]; moved: boolean; stop?: () => void };
   let first: Finger | undefined;
@@ -740,25 +746,21 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         );
         return;
       }
-      const soon = !!first && e.timeStamp - first.e.timeStamp < TOGETHER,
-        onView = down.size > 0;
+      const onView = down.size > 0;
       // The person moves a card, or pulls a connection, and another finger does not stop that.
-      if (!onView && first!.moved && !soon) return;
+      if (!onView && first!.moved && e.timeStamp - first!.e.timeStamp >= TOGETHER) return;
       e.stopImmediatePropagation();
       if (down.size > 1) return;
       if (!onView) {
         first!.stop?.();
         move(first!.e, first!.at);
       }
-      move(e, [e.clientX, e.clientY], soon || !onView || two?.does === "pinch");
+      move(e, [e.clientX, e.clientY]);
     },
     true,
   );
 
-  /**
-   * What two fingers do. They change the size of the view if they came down together, or one of them on a card. If the second one came later, they do so only if
-   * both move, apart or together. Else there is a box between them.
-   */
+  /** What two fingers do. They move the view and change its size, wherever they are. If both stay still at the start, there is a box between them. */
   let two: { from: [number, number][]; does?: "box" | "pinch"; area?: ReturnType<typeof area>; stopped?: boolean } | undefined;
   const middle = ([a, b]: [number, number][]): [number, number] => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
     between = ([a, b]: [number, number][]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -768,12 +770,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     const { from } = two,
       now = [...down.values()];
     if (!two.does) {
-      const [a, b] = now.map(([x, y], i) => [x - from[i][0], y - from[i][1]]),
-        [less, more] = [Math.hypot(a[0], a[1]), Math.hypot(b[0], b[1])].sort((p, q) => p - q);
-      if (more < 12) return;
-      // A finger that rests is never quite still.
-      two.does = less > more / 4 && a[0] * b[0] + a[1] * b[1] < 0 ? "pinch" : "box";
-      if (two.does === "box") two.area = area();
+      if (now.every(([x, y], i) => Math.hypot(x - from[i][0], y - from[i][1]) < STILL)) return;
+      two.does = "pinch";
     }
     if (two.area) return two.area.span(spot(...now[0]).to, spot(...now[1]).to);
     const [a, b] = [middle(from), middle(now)];
@@ -791,12 +789,18 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     if (e.button === 2 || e.shiftKey) return lasso(e);
     move(e, [e.clientX, e.clientY]);
   });
-  /** Let a pointer move the view from here on. With a second one, pinch says that the two change the size of the view, whatever they do. */
-  function move(e: PointerEvent, at: [number, number], pinch = false) {
+  /** Let a pointer move the view from here on. */
+  function move(e: PointerEvent, at: [number, number]) {
     down.set(e.pointerId, at);
     if (down.size === 2) {
       two?.area?.remove();
-      two = { from: [...down.values()], ...(pinch && { does: "pinch" }) };
+      const both: typeof two = (two = { from: [...down.values()] });
+      setTimeout(() => {
+        if (two !== both || both.does || down.size < 2) return;
+        both.does = "box";
+        both.area = area();
+        twoFingers();
+      }, HOLD);
     }
     follow(
       e,
@@ -821,7 +825,7 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         two = undefined;
         last?.area?.remove();
         if (last?.area && !last.stopped) last.area.choose();
-        else if (!moved && !last?.does) act.choose([]);
+        else if (!moved && !last) act.choose([]);
       },
     );
   }
@@ -829,7 +833,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
   box.addEventListener("dblclick", (e) => !opened && free(e) && act.add(spot(e.clientX, e.clientY)));
   box.addEventListener("contextmenu", (e) => {
     // The press itself did the work: a right click adds, and a pull chooses.
-    if (free(e)) e.preventDefault();
+    // The phone's own menu would stop two fingers that rest.
+    if (free(e) || two) e.preventDefault();
   });
   box.addEventListener(
     "wheel",
