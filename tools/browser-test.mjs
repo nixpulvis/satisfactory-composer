@@ -3797,11 +3797,13 @@ await Promise.all([
       page.evaluate(() =>
         [...document.querySelectorAll("body *")]
           .filter((e) => {
-            const scrolls = (q) => /auto|scroll/.test(getComputedStyle(q).overflow),
+            // The empty onclick can also be on what the part is in.
+            const pressed = (q) => q && (q.onclick || pressed(q.parentElement)),
+              scrolls = (q) => /auto|scroll/.test(getComputedStyle(q).overflow),
               touch = getComputedStyle(e).touchAction;
             let part = e;
             while (part && !scrolls(part)) part = part.parentElement;
-            return part && part.id !== "plans" ? touch !== "pan-x pan-y" || !part.onclick : touch !== "none";
+            return part && part.id !== "plans" ? touch !== "pan-x pan-y" || !pressed(part) : touch !== "none" || (e.closest(".panes") && !pressed(e));
           })
           .map((e) => e.id || e.className || e.tagName),
       );

@@ -14,14 +14,14 @@
 <main class="stage" id="stage">
 <header class="head"><div class="files-of-plan" role="group" aria-label="This plan"><label class="choose" title="Open a plan from a file"><input type="file" id="open" accept=".json" aria-label="Open plan"><span class="icon"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 16V4h6l2 2.5h6V9M2 16l3-7h13.5l-3 7z"/></svg></span></label><button class="icon" id="save" aria-label="Save plan" title="Save the plan as a file"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10M5.5 8.5L10 13l4.5-4.5M3 13v4h14v-4"/></svg></button><button class="icon" id="share" aria-label="Share plan" title="Share the plan with a link"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.2 8.8l5.6-3.1M7.2 11.2l5.6 3.1M7.5 10a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0M17.5 4.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0M17.5 15.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0"/></svg></button></div>
 <nav class="plans" id="plans" onclick="" aria-label="Plans"></nav></header>
-<section class="panes" aria-label="Plan">
+<section class="panes" onclick="" aria-label="Plan">
 <div class="pane graph-pane"><div id="graph"></div>
 <p class="bare-outpost" id="bare-outpost" hidden></p>
-<div class="tools" onclick=""><button id="tidy" title="Put all cards in order">Arrange</button><button id="fit">Show all</button></div></div>
+<div class="tools"><button id="tidy" title="Put all cards in order">Arrange</button><button id="fit">Show all</button></div></div>
 <div id="divide" role="separator" tabindex="0" aria-label="Size of the graph" title="Drag to resize. Double-click for the usual size."></div>
 <div class="pane model-pane" id="model"><div id="view"></div>
 <div class="working" id="working" role="status" hidden><i></i>Arranging</div>
-<div class="tools" onclick="" id="controls"><div id="reflow"></div><button data-a="top" title="Look at it from the top">Top</button><button data-a="labels" data-show="Labels" data-hide="Labels" aria-pressed="false" title="The names in the 3D view">Labels</button><button data-a="reset" hidden></button></div></div>
+<div class="tools" id="controls"><div id="reflow"></div><button data-a="top" title="Look at it from the top">Top</button><button data-a="labels" data-show="Labels" data-hide="Labels" aria-pressed="false" title="The names in the 3D view">Labels</button><button data-a="reset" hidden></button></div></div>
 <div class="empty" id="empty"><h1>Start a plan</h1>
 <p>Add a blueprint or a machine, then drag from its inputs and outputs to add the next.</p>
 <div class="row"><button id="first" class="primary">Add</button><button id="example">Open the example</button></div>
