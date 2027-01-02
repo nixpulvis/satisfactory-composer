@@ -25,7 +25,7 @@ import {
 import { MATERIALS, Model, beltParts, cssColor, box, Viewer, frame, merge, pathLength, repeat, groupAt, type PortLine, type Vec3 } from "satisfactory-engine/model";
 import { pieceOf, type Port } from "./piece.ts";
 import { createBackground } from "./background";
-import { closeChooser, openChooser, type Choice, type Facts } from "./chooser";
+import { closeChooser, openChooser, type Choice, type Facts, type Tabs } from "./chooser";
 import { $, el, follow, hoverPanel, isRight, MAC, openDialog, padlock, pullLine, selectFields, splitButton, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
@@ -1431,6 +1431,25 @@ function moveTo(ids: string[], where: string, choose = true) {
     if (where && choose) pick(to!);
   });
 }
+/** The tab of the list that was open last. The browser remembers it. */
+const ADD_TAB = KEY + " add";
+let addTab = [MACHINERY, ALTERNATES, LOGISTICS, BLUEPRINTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
+/** The tabs of all lists with things to add. They open at the same one. */
+const addTabs = (): Tabs => ({
+  list: [
+    {
+      title: MACHINERY,
+      parts: [
+        { part: MACHINERY, name: "Base" },
+        { part: ALTERNATES, name: "Alternate" },
+      ],
+    },
+    { title: LOGISTICS, parts: [{ part: LOGISTICS, name: LOGISTICS }] },
+    { title: BLUEPRINTS, parts: [{ part: BLUEPRINTS, name: BLUEPRINTS }] },
+  ],
+  open: addTab,
+  opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
+});
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
   if (!ends[0].item) {
@@ -1497,9 +1516,10 @@ function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => vo
           } else here.push({ name: card.title, facts: () => ({ needs: many ? e.item.name : undefined }), run: () => joinCards(e, card.id) });
         }
       }
-      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, (o) => addAt(o.source(), o.end, drop))];
+      return [{ title: "Connect to", choices: here, above: true }, ...groupsOf(offers, (o) => addAt(o.source(), o.end, drop))];
     },
     closed,
+    addTabs(),
   );
 }
 /** What an offer makes that a sink takes, its main product first. */
@@ -1545,13 +1565,14 @@ function askForAny(id: string, at: [number, number], drop: Drop, closed?: () => 
               // A person can find a blueprint by all of its items too.
               .map((o) => (o.makes || o.kind === "sink" ? o : { ...o, words: [o.words, ...[...o.source().piece.net.keys()].map((i) => i.name)].join("\n") }));
       return [
-        { title: "Connect to", choices: here },
+        { title: "Connect to", choices: here, above: true },
         ...groupsOf(offers, (o) => {
           addAt(o.source(), { id, item: o.kind === "sink" ? undefined : feeds(o, to), out: false, port: into }, drop);
         }),
       ];
     },
     closed,
+    from ? undefined : addTabs(),
   );
 }
 /** The first item of an offer that a container can bring to it. */
@@ -1573,9 +1594,10 @@ function askForUser(end: End, at: [number, number], drop: Drop, closed?: () => v
                   .map(({ item, name }): Choice => ({ name: card.title, words: name, facts: () => ({ needs: name }), run: () => joinCards({ ...end, item }, card.id) })),
         ),
         offers = to ? [] : allOffers(searching).filter((o) => (o.kind === "sink" ? isAnything : wants(o)));
-      return [{ title: "Connect to", choices: here }, ...groupsOf(offers, (o) => addAt(o.source(), { ...end, item: o.kind === "sink" ? undefined : wants(o) }, drop))];
+      return [{ title: "Connect to", choices: here, above: true }, ...groupsOf(offers, (o) => addAt(o.source(), { ...end, item: o.kind === "sink" ? undefined : wants(o) }, drop))];
     },
     closed,
+    to ? undefined : addTabs(),
   );
 }
 /** The names of what the person copied. */
@@ -1583,9 +1605,6 @@ const copiedText = (text: string) => {
   const { places, outposts } = JSON.parse(text) as Copied;
   return [...outposts, ...places].filter((q) => !q.in).map((q) => ("name" in q ? q.name : (sources.get(q.source)?.name ?? ""))).filter(Boolean).join(", "); // prettier-ignore
 };
-/** The tab of the list that was open last. The browser remembers it. */
-const ADD_TAB = KEY + " add";
-let addTab = [MACHINERY, ALTERNATES, LOGISTICS, BLUEPRINTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
 /** Ask what to add where the person pressed, or with no place for its card. */
 function askAny(at: [number, number], node?: [number, number], button?: HTMLElement) {
   // Nobody can add something to a blueprint.
@@ -1618,19 +1637,7 @@ function askAny(at: [number, number], node?: [number, number], button?: HTMLElem
     },
     undefined,
     {
-      list: [
-        {
-          title: MACHINERY,
-          parts: [
-            { part: MACHINERY, name: "Base" },
-            { part: ALTERNATES, name: "Alternate" },
-          ],
-        },
-        { title: LOGISTICS, parts: [{ part: LOGISTICS, name: LOGISTICS }] },
-        { title: BLUEPRINTS, parts: [{ part: BLUEPRINTS, name: BLUEPRINTS }] },
-      ],
-      open: addTab,
-      opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
+      ...addTabs(),
       head: { part: BLUEPRINTS, element: $("load") },
       button,
     },
