@@ -44,8 +44,8 @@ export const MINERS = ["MinerMk1", "MinerMk2", "MinerMk3"];
 export const purities = ({ item }: Pick<Mine, "item">) => (item === WATER ? (["normal"] as Purity[]) : (Object.keys(Extractor.purities) as Purity[]));
 
 export const wellKey = (item: Item, nodes: Nodes = USUAL) => ["mine:" + item, nodes.join("-"), PRESSURIZER].join(" ");
-/** The key of a mine as a list offers it. */
-export const mineKey = (item: Item, purity: Purity = "normal", machine = "MinerMk2") =>
+/** The key of a mine as a list offers it: with the first miner, Mk.1. */
+export const mineKey = (item: Item, purity: Purity = "normal", machine = "MinerMk1") =>
   item === GAS ? wellKey(item) : ["mine:" + item, purity, item === OIL ? "OilPump" : item === WATER ? "WaterPump" : machine].join(" ");
 /** What the key of a source says, if it is a mine. */
 export function mineOf(key: string): Mine | undefined {
