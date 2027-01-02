@@ -33,8 +33,9 @@ export async function open(browser, files, { address = "http://site.test/", widt
     blocked = [];
   let scripts = 0;
   if (before) await page.addInitScript(before);
-  page.on("pageerror", (e) => errors.push(String(e.stack || e)));
-  await page.route("**/*", async (r) => {
+  // A test can open more windows of the same browser.
+  ctx.on("weberror", (e) => errors.push(String(e.error()?.stack || e.error())));
+  await ctx.route("**/*", async (r) => {
     const url = new URL(r.request().url()),
       file = files(url);
     if (!file || !fs.existsSync(file)) {

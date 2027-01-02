@@ -3355,6 +3355,63 @@ await Promise.all([
       check("tabs: undo brings back the only plan", (await names()) === "Plan 1" && (await list()).tabs.length === 1);
     },
   ),
+  visit("two windows", "", { width: 1400, height: 900 }, async (page) => {
+    const other = await page.context().newPage(),
+      stored = () => page.evaluate(() => localStorage["satisfactory-composer"]),
+      count = (p) => p.locator(".card").count(),
+      cards = (p, n) => p.waitForFunction((n) => document.querySelectorAll(".card").length === n, n),
+      remove = async (p, name) => {
+        await p.locator(".card", { hasText: name }).locator(".name").first().click();
+        await p.keyboard.press("Delete");
+      };
+    await page.click("#example");
+    await placed(page);
+    const all = await count(page);
+    await other.goto("http://site.test/");
+    await cards(other, all);
+    await placed(other);
+
+    // What changes in one window comes to the other one, which keeps its view.
+    await page.locator(".card.outpost .name").click({ button: "right" });
+    await other.bringToFront();
+    await remove(other, "Motor Assembler");
+    await cards(page, all - 1);
+    check("two windows: a change comes to the other window", (await count(other)) === all - 1);
+    check("two windows: the details stay open", await showsDetails(page));
+    check("two windows: undo is only where the change was", !(await page.locator("#undo").isVisible()) && (await other.locator("#undo").isVisible()));
+    await placed(page);
+    await placed(other);
+    const text = await stored();
+    await page.waitForTimeout(600);
+    check("two windows: the other one does not write the plan again", (await stored()) === text);
+
+    // The other way round, nothing of the first change is lost.
+    await page.bringToFront();
+    await remove(page, "Rotor Assembler");
+    await cards(other, all - 2);
+    const names = JSON.parse(await stored()).places.map((p) => p.source);
+    check(`two windows: both changes are in the plan: ${names}`, !names.some((s) => /^example:(motor|rotor)/.test(s)) && names.length > 3);
+    // Two changes right after each other, and undo.
+    await other.bringToFront();
+    await remove(other, "Stator Assembler");
+    await remove(other, "Wire Constructor");
+    await cards(page, all - 4);
+    await other.keyboard.press("ControlOrMeta+z");
+    await cards(page, all - 3);
+    check("two windows: undo comes too", (await count(other)) === all - 3);
+
+    // Another plan in one window leaves the first one alone.
+    await page.bringToFront();
+    await page.click("#new-plan");
+    await other.bringToFront();
+    await remove(other, "Wire Constructor");
+    await cards(other, all - 4);
+    await page.waitForTimeout(400);
+    check("two windows: an empty plan stays empty", !(await count(page)));
+    await page.locator(".tab .plan-name", { hasText: "Plan 1" }).click();
+    await cards(page, all - 4);
+    await other.close();
+  }),
   visit("move tabs", "", { width: 600, height: 800, hasTouch: true }, async (page) => {
     const names = () => page.locator(".tab .plan-name").allInnerTexts().then(String),
       open = () => page.locator(".tab [aria-current]").innerText(),

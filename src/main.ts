@@ -949,11 +949,14 @@ async function withSources({ places, links, files: own = [] }: Pick<Plan, "place
     else mine(p.source) ?? machine(p.source);
   return places.filter((p) => sources.has(p.source));
 }
-async function fromFile(text: string) {
+/** stale says that something else happened while the blueprints came. Then the plan that shows stays. */
+async function fromFile(text: string, stale = () => false) {
   const data = readPlan(text);
   mendOutposts(data);
   const places = await withSources(data),
     has = new Set(places.map((p) => p.id));
+  if (stale()) return false;
+  later.length = 0;
   change(() => {
     plan = {
       places,
@@ -973,7 +976,9 @@ async function fromFile(text: string) {
     // Older files do not say that the blueprints have their places. If they stand free, they stay there.
     giveWork(plan, sources);
     plan.manual = !work(plan, sources).problems.some((q) => q.tight);
-  });
+  }, false);
+  past.length = next.length = 0;
+  return true;
 }
 
 /** All that belongs to one plan while another one shows. */
@@ -1042,6 +1047,10 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
       past.length = next.length = 0;
       show();
       graph.fit();
+    },
+    // The views, and what is chosen and open, stay as they are.
+    async renew(text, stale) {
+      if (await fromFile(text, stale)) show();
     },
   });
 
@@ -5757,6 +5766,7 @@ $("undo").onclick = () => {
   joining = undefined;
   if (!last) return;
   next.push(JSON.stringify(plan));
+  tabs.edited();
   change(() => (plan = planIn(last)), false);
 };
 $("redo").onclick = () => {
@@ -5764,6 +5774,7 @@ $("redo").onclick = () => {
   joining = undefined;
   if (!last) return;
   past.push(JSON.stringify(plan));
+  tabs.edited();
   change(() => (plan = planIn(last)), false);
 };
 /** If the open level has an outpost with something in it. */
