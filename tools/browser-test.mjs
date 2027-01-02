@@ -1712,6 +1712,15 @@ await Promise.all([
       "details: shows one group of buildings",
       (await page.isVisible("#other-buildings")) && !(await page.isVisible("#all-buildings")) && !(await page.isVisible("#in-blueprints")),
     );
+    const costOf = async (name) => {
+        await page.getByRole("button", { name, exact: true }).click();
+        return list("#cost");
+      },
+      [cost, costInside, costAdded] = [await costOf("All"), await costOf("Blueprints"), await costOf("Other")];
+    check(
+      `details: the cost of all, and of each group: ${JSON.stringify([cost, costInside, costAdded])}`,
+      count(costInside, "Rotor") >= 16 && !costAdded.Rotor && Object.keys(cost).every((key) => Math.abs(count(costInside, key) + count(costAdded, key) - count(cost, key)) <= 1),
+    );
     await page.getByRole("button", { name: "All", exact: true }).click();
     await page.getByLabel("Stator Assembler x2: built").check();
     check("details: the card shows what is built", (await card("Stator Assembler").locator(".is-built").count()) === 1);
