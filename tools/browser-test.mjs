@@ -545,16 +545,16 @@ await Promise.all([
       };
     await page.keyboard.press("c");
     await page.keyboard.press("ControlOrMeta+c");
-    check("paste: a copy adds nothing", (await count()) === 11 && /Copied/.test(await text("#hint")));
+    check("paste: a copy adds nothing", (await count()) === 11 && (await text("#hint")) === "Copied Rotor Assembler");
     await page.keyboard.press("ControlOrMeta+v");
     check("paste: Ctrl+V adds the copy", (await reach(12)) && (await count()) === 12 && /Rotor Assembler/.test(await text("#chosen h2")));
     await page.keyboard.press("ControlOrMeta+x");
-    check("cut: Ctrl+X removes it", (await reach(11)) && (await count()) === 11 && /^Cut/.test(await text("#hint")));
+    check("cut: Ctrl+X removes it", (await reach(11)) && (await count()) === 11 && (await text("#hint")) === "Cut Rotor Assembler");
     await page.keyboard.press("ControlOrMeta+v");
     check("cut: and Ctrl+V brings it back", (await reach(12)) && /Rotor Assembler/.test(await text("#chosen h2")));
     await page.click("#more");
     await page.click("#cut");
-    check("cut: the button does the same", (await reach(11)) && /^Cut/.test(await text("#hint")));
+    check("cut: the button does the same", (await reach(11)) && (await text("#hint")) === "Cut Rotor Assembler");
     await page.click("#undo");
     check("cut: Undo brings it back", await reach(12));
     for (let i = 0; i < 3; i++) await page.click("#undo");
@@ -563,7 +563,7 @@ await Promise.all([
     await press("Coal Mine");
     await page.locator(".card .name", { hasText: "Steel Ingot Foundry" }).click({ modifiers: ["Shift"] });
     await page.click("#copy");
-    check("paste: the button adds nothing", (await count()) === 11);
+    check("paste: the button adds nothing, and the page says how many it copied", (await count()) === 11 && (await text("#hint")) === "Copied 2 nodes");
     await page.click("#new-plan");
     await page.waitForFunction(() => !document.querySelector(".card"));
     await page.keyboard.press("ControlOrMeta+v");
@@ -2113,7 +2113,7 @@ await Promise.all([
     await page.locator(".card .name").first().tap();
     await page.tap("#more");
     await page.tap("#copy");
-    check(`paste on a phone: Copy closes the details, and the page says where Paste is: ${await hint()}`, !(await showsDetails(page)) && /in the bar below/.test(await hint()));
+    check(`paste on a phone: Copy closes the details, and the page says what it copied: ${await hint()}`, !(await showsDetails(page)) && /^Copied \S/.test(await hint()));
     check("paste on a phone: the button is there, and the bar fits", (await paste.isVisible()) && (await fits(page)));
     await paste.tap();
     await page.waitForFunction((n) => document.querySelectorAll(".card").length > n, before);
@@ -2122,14 +2122,14 @@ await Promise.all([
     await page.tap("#more");
     await page.tap("#cut");
     await page.waitForFunction((n) => document.querySelectorAll(".card").length === n, before);
-    check(`paste on a phone: a cut names the button: ${await hint()}`, /in the bar below/.test(await hint()) && (await paste.isVisible()));
+    check(`paste on a phone: the page says what it cut: ${await hint()}`, /^Cut \S/.test(await hint()) && (await paste.isVisible()));
     await page.tap("#new-plan");
     await paste.tap();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
     check("paste on a phone: it goes to another plan too", (await count()) === 1);
   }),
   // The README says that a screen has at least 360 px.
-  ...[360, 382, 701, 1280].map((width) =>
+  ...[360, 382, 701, 761, 1280].map((width) =>
     visit(`actions ${width}`, "", { width, height: 579, ...(width < 701 && { isMobile: true, hasTouch: true }) }, async (page) => {
       await page.evaluate(() => void (document.execCommand = () => false));
       await page.click("#example");
@@ -2149,7 +2149,7 @@ await Promise.all([
         },
         is = async (what, names) => {
           const now = await shows(),
-            good = names.map((n) => (small ? n : `${n}:${n}`)).join(" ");
+            good = names.map((n) => (width < 761 ? n : `${n}:${n}`)).join(" ");
           check(`actions ${width}: ${what}: ${now}`, now === good && (await fits(page)) && (await room()));
         },
         count = () => page.locator(".card").count(),

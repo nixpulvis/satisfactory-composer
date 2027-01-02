@@ -1123,11 +1123,8 @@ function showActions() {
     $(id).title = `${name} (${key})`;
   }
 }
-function pasteHint(word: string) {
-  if (!matchMedia("(hover: none)").matches) return `${word}. ${PASTE} pastes it, also in another plan.`;
-  // On a phone, the open details hide the bar with the button.
-  return $("paste").checkVisibility() ? `${word}. Press Paste in the bar below.` : `${word}. Close the details, then press Paste.`;
-}
+/** What the person copies or cuts, in a few words. */
+const copiedName = () => (chosen ? chosenText() : `${many.length} nodes`);
 /** word is what the page says that it did. */
 function copyChosen(word = "Copied") {
   const ids = chosenIds();
@@ -1136,16 +1133,16 @@ function copyChosen(word = "Copied") {
     text: Copied = { composer: 1, from: levelNow(), ...clip, files: filesFor(clip.places) };
   copied = JSON.stringify(text);
   showActions();
-  say(pasteHint(word));
+  say(`${word} ${copiedName()}`, 2000);
   return copied;
 }
 /** Tell something for a moment. */
 let told = 0;
-function say(text: string) {
+function say(text: string, time = 4000) {
   $("hint").textContent = text;
   $("hint").hidden = false;
   clearTimeout(told);
-  told = window.setTimeout(() => ($("hint").hidden = true), 4000);
+  told = window.setTimeout(() => ($("hint").hidden = true), time);
 }
 /** node is the middle of the new cards, if the person chose a place for them. */
 async function pasteText(text: string, node?: [number, number]) {
@@ -1215,9 +1212,7 @@ function copyByButton() {
 /** On a phone, Paste shows only when nothing is chosen, and not below open details. */
 function copyForPaste() {
   copyByButton();
-  if ($("paste").checkVisibility()) return;
-  pressOn([]);
-  say(pasteHint("Copied"));
+  if (!$("paste").checkVisibility()) pressOn([]);
 }
 /** Remove what is chosen. */
 function removeChosen() {
@@ -1231,10 +1226,11 @@ const copyButtons = () => [
     "Cut",
     CUT,
     () => {
+      const name = copiedName();
       copyByButton();
       if (!copied) return;
       removeAll(chosenIds());
-      say(pasteHint("Cut"));
+      say(`Cut ${name}`, 2000);
     },
     { id: "cut" },
   ),
