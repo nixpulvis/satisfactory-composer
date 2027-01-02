@@ -718,7 +718,7 @@ button.icon {
   stroke-dasharray: 5 6;
 }
 /* A connection under the pointer, or all of the input or output under it. A drag goes past the other connections, and not to them. */
-#graph:not(.pulls) .wires .wire:is(.near, :has(+ .hit:hover)) {
+#graph:not(.pulls) .wires .wire.near {
   stroke: #fff;
 }
 .wires .on,
@@ -756,6 +756,10 @@ button.icon {
   border-radius: 9px;
   background: #34363f;
   pointer-events: none;
+}
+/* Only the rates of the highlighted connections show. A drag over the graph can cross many connections, thus it hides nothing. */
+#graph:not(.pulls):is(:not(:active), :has(.hit:active, .dot:active)) .layer:has(.wire.near) .flow:not(.near) {
+  visibility: hidden;
 }
 .card {
   position: absolute;
@@ -921,8 +925,9 @@ button.dot {
 .end.out.joined i {
   background: var(--or);
 }
-/* During a drag, only the square that the connection goes to is white. */
+/* During a drag, only the square that the connection goes to is white, and its card has a white line. */
 #graph:not(.pulls) .dot:not(:disabled):hover i,
+#graph:not(.pulls) .end.near i,
 .end.over i {
   border-color: #fff;
   scale: 1.35;

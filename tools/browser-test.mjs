@@ -1828,6 +1828,27 @@ await Promise.all([
           .sort()
           .join(),
       );
+    /** What is wrong with the highlight of these connections: their rates show and no others, and so do the squares at both ends. */
+    const wrong = (want) =>
+      page.evaluate((want) => {
+        const seen = (s, f) =>
+            [...document.querySelectorAll(s)]
+              .filter(f)
+              .map((e) => e.dataset.wire ?? `${e.dataset.out} ${e.closest(".card").dataset.id} ${e.dataset.item}`)
+              .sort()
+              .join(),
+          texts = [...document.querySelectorAll(".flow")].map((e) => e.dataset.wire),
+          ends = want.map((w) => w.split(" ")).flatMap(([from, to, item]) => [`1 ${from} ${item}`, `0 ${to} ${item}`]);
+        return [
+          seen(".flow", (e) => getComputedStyle(e).visibility === "visible") !==
+            texts
+              .filter((w) => !want.length || want.includes(w))
+              .sort()
+              .join() && "rates",
+          seen(".end", (e) => e.querySelector("i") && getComputedStyle(e.querySelector("i")).borderColor === "rgb(255, 255, 255)") !== [...new Set(ends)].sort().join() && "ends",
+        ].filter(Boolean);
+      }, want);
+    check("choose: there are rates to hide", (await page.locator(".flow").count()) > 1);
     for (const side of ["in", "out"]) {
       // The one with the most connections.
       const { item, id, want } = await page.evaluate((side) => {
@@ -1842,9 +1863,46 @@ await Promise.all([
         end = page.locator(`.card[data-id="${id}"] .end.${side}[data-item="${item}"]`);
       await end.locator(".dot").hover();
       check(`choose: the pointer on an ${side}put highlights its connections: ${want}`, want.length > (side === "out") && (await white()) === want.join());
+      check(`choose: with both ends, and only their rates: ${await wrong(want)}`, !(await wrong(want)).length);
       await page.mouse.move(5, 5);
-      check(`choose: and not after it left the ${side}put`, !(await white()));
+      check(`choose: and not after it left the ${side}put`, !(await white()) && !(await wrong([])).length);
     }
+    // A drag lights up the card and the input that it goes to, wherever on the card the pointer is.
+    const [mine, smelter] = await page.evaluate(() => {
+        const [from, to] = [...document.querySelectorAll(".wires .hit")].map((h) => h.dataset.wire.split(" ")).find((w) => w[2] === "Desc_OreIron");
+        return [from, to];
+      }),
+      goal = page.locator(`.card[data-id="${smelter}"]`),
+      ore = page.locator(`.card[data-id="${mine}"] .end.out .dot`);
+    await ore.hover();
+    await page.mouse.down();
+    for (const on of [".name", ".end.in span", ".foot b"]) {
+      const q = await goal.locator(on).first().boundingBox();
+      await page.mouse.move(q.x + q.width / 2, q.y + q.height / 2, { steps: 4 });
+      const lit = await page.locator("#graph .over").evaluateAll((l) => l.map((e) => (e.matches(".end") ? e.dataset.item : e.dataset.id)).join());
+      check(`choose: a drag on ${on} lights up the card and its input: ${lit}`, lit === `${smelter},Desc_OreIron`);
+    }
+    await ore.hover();
+    await page.mouse.up();
+    check("choose: and nothing after it", !(await page.locator("#graph .over").count()));
+    await page.mouse.move(5, 5);
+    // The highlight of one connection, also after the click that chooses it, which draws the graph again.
+    const wireAt = await page.evaluate(() => {
+      const hits = [...document.querySelectorAll(".wires .hit")];
+      for (const h of hits)
+        for (let i = 1; i < 20; i++) {
+          const p = h.getPointAtLength((h.getTotalLength() * i) / 20).matrixTransform(h.getScreenCTM());
+          if (document.elementFromPoint(p.x, p.y) === h) return { id: h.dataset.wire, x: p.x, y: p.y };
+        }
+    });
+    await page.mouse.move(wireAt.x, wireAt.y);
+    check(`choose: the pointer on a connection highlights it: ${wireAt.id}`, (await white()) === wireAt.id && !(await wrong([wireAt.id])).length);
+    await page.mouse.click(wireAt.x, wireAt.y);
+    await page.waitForTimeout(300);
+    check("choose: a click on it keeps that", (await white()) === wireAt.id && !(await wrong([wireAt.id])).length);
+    await page.mouse.move(5, 5);
+    await click("Rotor Assembler");
+    await page.mouse.move(5, 5);
     const at = await more.boundingBox(),
       panes = await page.locator(".panes").boundingBox();
     check("choose: the button is in the top right corner", panes.x + panes.width - at.x - at.width < 12 && at.y - panes.y < 12);
@@ -4110,7 +4168,25 @@ await Promise.all([
       await page.mouse.up();
       await placed(page);
     };
-    await drag(out(1).locator(".dot"), card("AWESOME Sink").locator(".name"));
+    // Another output goes there already. All of the card still takes this one.
+    const ends = card("AWESOME Sink").locator(".end.in"),
+      [there, free] = [await out(1).locator(".dot").boundingBox(), await ends.count()];
+    await page.mouse.move(there.x + 9, there.y + 9);
+    await page.mouse.down();
+    const dark = [],
+      lit = new Set();
+    for (const part of [card("AWESOME Sink").locator(".name"), ...(await ends.all()), card("AWESOME Sink").locator(".foot b")]) {
+      const q = await part.boundingBox();
+      await page.mouse.move(q.x + q.width / 2, q.y + q.height / 2, { steps: 4 });
+      if (!(await page.locator(".card.over", { hasText: "AWESOME Sink" }).count())) dark.push(await part.innerText());
+      for (const name of await page.locator(".end.over span").allInnerTexts()) lit.add(name);
+    }
+    await page.mouse.move(there.x + 9, there.y + 9);
+    await page.mouse.up();
+    check(`smart: the whole sink lights up for another output: ${free} inputs, dark: ${dark}`, free > 1 && !dark.length);
+    check(`smart: and always its input for any item, because all items come: ${[...lit]}`, [...lit].join() === "Any item");
+    // The row of one item takes all items too.
+    await drag(out(1).locator(".dot"), ends.first());
     // It is a belt, and thus needs no setting.
     check("smart: any item goes to a sink without a question", !(await page.locator(".chooser").isVisible()) && (await state()).rules.center === "any");
     await smart.locator(".name").click({ button: "right" });
@@ -4887,7 +4963,7 @@ await Promise.all([
         return [q.x + q.width / 2, q.y + q.height / 2];
       },
       links = async () => (await saved()).links.map((l) => l.item).join();
-    // What has the outline while the person drags to a place, and then lets go there. Only what the connection goes to has it.
+    // What has the outline while the person drags to a place, and then lets go there. Only what the connection goes to has it, with its card.
     let white;
     const over = async (o) => {
       const [from, to] = [await middle(any), await middle(o)];
@@ -4908,7 +4984,7 @@ await Promise.all([
     check("any item: on the name of a card, the card has the outline", (await over(outpost.locator(".name"))) === "card" && white === "");
     check("any item: a drop on the name of a card with two outputs asks", (await titles()).length === 2 && (await links()) === "");
     await page.keyboard.press("Escape");
-    check("any item: on an output, only its square is white", (await over(copper)) === "Desc_CopperIngot" && white === "Desc_CopperIngot");
+    check("any item: on an output, its card has the outline too, and only its square is white", (await over(copper)) === "card,Desc_CopperIngot" && white === "Desc_CopperIngot");
     check("any item: a drop on an output connects it, and asks nothing", (await links()) === "Desc_CopperIngot" && !(await titles()).length);
     check("any item: an output that goes there already is not white", (await over(copper)) === "" && white === "");
     check("any item: a second drop there changes nothing", (await links()) === "Desc_CopperIngot" && !(await titles()).length);
