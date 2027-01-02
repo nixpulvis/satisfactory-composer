@@ -457,11 +457,13 @@ const COPPER = Item.of("Desc_CopperIngot"),
   );
   carries("a sink after a depot with a rate", plan({ m: { of: INGOT, output: { item: INGOT, rate: 90 } }, c: { of: STORAGE }, d: { of: DEPOT, asks: new ItemMap([[INGOT, 20]]) }, s: { of: SINK } }, all), [90, 20, 70]); // prettier-ignore
   const texts = (kind, lines) =>
-    work(plan({ m: { of: INGOT, output: { item: INGOT, rate: 700 } }, n: { of: COPPER, output: { item: COPPER, rate: 700 } }, c: { of: kind } }, lines), sources).problems.map(
-      (q) => q.text,
+    work(plan({ m: { of: INGOT, output: { item: INGOT, rate: 700 } }, n: { of: COPPER, output: { item: COPPER, rate: 700 } }, c: { of: kind } }, lines), sources).problems.flatMap(
+      (q) => (q.tight ? [] : [q.text]),
     );
   check(
-    texts(STORAGE, ["m > c", `n > c of ${COPPER}`]).some((t) => t.startsWith("1,400/min of Iron Ingot and Copper Ingot go into one Storage Container.")),
+    texts(STORAGE, ["m > c", `n > c of ${COPPER}`]).every(
+      (t, _, all) => all.length === 2 && /has 100\/min of (Iron|Copper) Ingot left over, because the belt into the Storage Container carries only 1,200\/min\.$/.test(t),
+    ),
     `too much for one belt: ${texts(STORAGE, ["m > c", `n > c of ${COPPER}`])}`,
   );
 }
@@ -634,7 +636,8 @@ const COPPER = Item.of("Desc_CopperIngot"),
         return s;
       },
       end = get(usualMachine(item)),
-      p = { places: [{ id: "p1", source: end.key, at: [0, 0, 0], turns: 0, output: { item, rate: 7 } }], links: [] };
+      // No item needs more than one belt, because that is all that a container takes in.
+      p = { places: [{ id: "p1", source: end.key, at: [0, 0, 0], turns: 0, output: { item, rate: 2 } }], links: [] };
     fill(p, all, p.places[0], (i) => (usualMachine(i) ? get(usualMachine(i)) : undefined));
     giveWork(p, all);
     const usual = work(p, all);
