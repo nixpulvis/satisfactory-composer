@@ -1,0 +1,44 @@
+# The tests, for test.yml and deploy.yml. Each job runs on a computer of its own, all at the same time.
+name: Tests
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run check
+
+  browser:
+    name: browser (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    strategy:
+      # Show the problems of all groups.
+      fail-fast: false
+      matrix:
+        # The groups in tools/groups.mjs. checks/groups.mjs compares them.
+        group: [outposts, numbers, storage, machines, layout, page]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: node tools/browser-test.mjs --group ${{ matrix.group }}

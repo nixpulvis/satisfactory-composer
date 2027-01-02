@@ -7,17 +7,11 @@ on:
 permissions:
   contents: read
 
+# A new push stops the tests of the one before it, so that their computers are free.
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm test
+  tests:
+    uses: ./.github/workflows/tests.yml
