@@ -10,7 +10,7 @@ export const MACHINERY = "Machines",
 const EXAMPLE = "Example: the blueprint guide",
   /** All lists have this order, and these headings. The part is the tab in Add. */
   KINDS = {
-    mine: { part: MACHINERY, title: "Extractors" },
+    mine: { part: MACHINERY, title: "Extractors", icon: "MinerMk1" },
     machine: { part: MACHINERY, title: MACHINERY },
     alternate: { part: ALTERNATES, title: ALTERNATES },
     // All that has no recipe.
@@ -25,7 +25,11 @@ export interface Offer {
   kind: keyof typeof KINDS;
   /** A heading in place of the one of its kind. */
   title?: string;
+  /** The building of that heading. */
+  building?: string;
   name: string;
+  /** The item or the building of its icon. Only when it is necessary, as source. */
+  icon(): string | undefined;
   /** More words to find it with, such as its products. */
   words: string;
   facts(): Facts;
@@ -59,13 +63,14 @@ export const offersFor = (offers: Offer[], item: Item, out: boolean) =>
 
 /** The groups of a list. */
 export function groupsOf<O extends Offer>(offers: O[], run: (offer: O) => void): Group[] {
-  return Object.entries(KINDS).flatMap(([kind, { part, title }]) => {
+  return Object.entries<{ part: string; title: string; icon?: string }>(KINDS).flatMap(([kind, { part, title, icon }]) => {
     const all = offers.filter((o) => o.kind === kind),
       titleOf = (o: O) => o.title ?? title;
     return [...new Set(all.map(titleOf))].map((title) => ({
       part,
       title,
-      choices: all.filter((o) => titleOf(o) === title).map((o) => ({ name: o.name, words: o.words, facts: () => o.facts(), run: () => run(o) })),
+      icon: all.find((o) => titleOf(o) === title)!.building ?? icon,
+      choices: all.filter((o) => titleOf(o) === title).map((o) => ({ name: o.name, icon: () => o.icon(), words: o.words, facts: () => o.facts(), run: () => run(o) })),
     }));
   });
 }

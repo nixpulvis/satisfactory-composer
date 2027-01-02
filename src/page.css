@@ -770,6 +770,12 @@ button.icon {
   /* A click opens the details. */
   cursor: pointer;
 }
+/* icons.ts chooses the part of the picture. */
+.item-icon {
+  /* Coal and steel are nearly as dark as the page. */
+  background: #4a4d59 url("./icons.webp");
+  border-radius: 6px;
+}
 /* The line around a card. graph.ts has its size and the widths. */
 .edge {
   position: absolute;
@@ -848,6 +854,13 @@ button.name > span {
   display: grid;
   grid-template-columns: 1fr 1fr;
 }
+/* With only inputs or only outputs, they have all of the width. */
+.ends:has(> :empty) {
+  grid-template-columns: 1fr;
+}
+.ends > :empty {
+  display: none;
+}
 .end {
   position: relative;
   display: flex;
@@ -868,6 +881,23 @@ button.dot:disabled {
 .end.out {
   align-items: end;
   padding: 0 14px 0 4px;
+}
+/* The icon of the item is between the square and the name. */
+.end.pictured {
+  padding-inline-start: 52px;
+}
+.end.out.pictured {
+  padding-inline: 4px 52px;
+}
+.end .item-icon {
+  position: absolute;
+  left: 12px;
+  width: 34px;
+  height: 34px;
+}
+.end.out .item-icon {
+  left: auto;
+  right: 12px;
 }
 .end span {
   max-width: 100%;
@@ -988,15 +1018,9 @@ button.open {
 .card.gate:has(.out) .name {
   text-align: end;
 }
-.card.gate .ends {
-  grid-template-columns: 1fr;
-}
 .card.gate > .soft {
   margin: 8px 12px;
   white-space: nowrap;
-}
-.card.gate .ends > :empty {
-  display: none;
 }
 .card.moves {
   z-index: 1;
@@ -1439,6 +1463,29 @@ p > .set {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+/* The icon stands beside both lines. */
+.choices button.pictured {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  column-gap: 10px;
+  align-content: center;
+  padding-inline-start: 4px;
+}
+.choices .item-icon {
+  grid-row: span 2;
+  align-self: center;
+  width: 38px;
+  height: 38px;
+}
+.choices h3:has(.item-icon) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.choices h3 .item-icon {
+  width: 28px;
+  height: 28px;
+}
 .choices .makes {
   color: var(--ink);
 }
@@ -1483,6 +1530,46 @@ p > .set {
   text-align: start;
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+/* A name with its icon in the details */
+.named {
+  display: inline-flex;
+  vertical-align: top;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.named .item-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+}
+.pair:has(.named),
+.goes:has(.named) {
+  align-items: center;
+}
+.fields label .named {
+  margin-bottom: 4px;
+}
+/* Beside an item with its container below it. The list of machines has less room. */
+.named:has(> .stored) .item-icon {
+  width: 30px;
+  height: 30px;
+}
+h2 .named .item-icon {
+  width: 28px;
+  height: 28px;
+}
+/* All names of a list of buildings start at the same place, also those without an icon. */
+.lines:has(.named) .pair > span:first-child:not(.named, :has(.named)) {
+  padding-inline-start: 29px;
+}
+.lines:has(.named) .swatch {
+  width: 14px;
+  height: 14px;
+  margin-inline: -25px 11px;
+  vertical-align: -2px;
 }
 /* The items that go in and out: one line for each, if its connection fits beside it. */
 .details .items li {

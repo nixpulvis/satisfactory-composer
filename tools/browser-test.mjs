@@ -3989,6 +3989,59 @@ await Promise.all([
       .evaluateAll((l) => l.map((e) => [e.textContent.slice(0, 9), getComputedStyle(e.querySelector(".swatch")).backgroundColor]));
     check(`pipes: each mark has a color of its own: ${JSON.stringify(pipes)}`, pipes.map(([name]) => name).join() === "Pipe Mk.1,Pipe Mk.2" && pipes[0][1] !== pipes[1][1]);
   }),
+  visit("icons", "", {}, async (page) => {
+    await page.click("#add");
+    for (const [tab, without] of [
+      ["Base", ""],
+      ["Alternate", ""],
+      ["Logistics", "Sinks and storage,Mergers and splitters,Project Assembly"],
+    ]) {
+      await page.locator(".halves button", { hasText: tab }).click();
+      const bare = await page
+        .locator(".choices:not(.rest) :is(h3, button)")
+        .evaluateAll((l) => l.filter((e) => !(e.querySelector(".item-icon")?.getBoundingClientRect().width > 20)).map((e) => (e.querySelector("b") ?? e).textContent));
+      check(`icons: each machine and each row of ${tab} has one: ${bare}`, bare.join() === without);
+    }
+    await page.fill(".chooser [type=search]", "Alumina Solution");
+    await page.waitForTimeout(100);
+    await page.locator('.choices button:not([data-part="Blueprints"] ~ *)', { hasText: "Alumina Solution" }).first().click();
+    await placed(page);
+    const ends = await page.locator(".card .end").evaluateAll((l) =>
+      l.map((e) => {
+        const icon = e.querySelector(".item-icon"),
+          [i, n] = [icon, e.querySelector("span")].map((q) => q?.getBoundingClientRect());
+        return { item: e.dataset.item, spot: icon?.style.backgroundPosition, beside: !!i && i.width > 5 && (e.dataset.out === "1" ? n.right <= i.left : i.right <= n.left) };
+      }),
+    );
+    check(
+      `icons: each item has one of its own beside its name: ${JSON.stringify(ends)}`,
+      ends.length === 4 && ends.every((e) => e.beside) && new Set(ends.map((e) => e.spot)).size === 4,
+    );
+    await page.click("#add");
+    await page.fill(".chooser [type=search]", "Bauxite Mine");
+    await page.waitForTimeout(100);
+    await page.locator(".choices button").first().click();
+    await page.waitForTimeout(500);
+    await page.locator('.card .out[data-item="Desc_OreBauxite"] .dot').click();
+    await page.locator(".halves button", { hasText: "Base" }).click();
+    const spots = await page
+      .locator(".choices button", { hasText: "Refinery: Alumina Solution" })
+      .evaluateAll((l) => l.map((e) => e.querySelector(".item-icon")?.style.backgroundPosition));
+    check(`icons: a card to connect to has the same one as the machine in the list: ${spots}`, spots.length === 2 && !!spots[0] && spots[0] === spots[1]);
+    await page.keyboard.press("Escape");
+    await page.locator(".card .name", { hasText: "Refinery: Alumina Solution" }).click({ button: "right" });
+    const shown = async (rows) =>
+      page.locator("#details").evaluate((d, rows) => [...d.querySelectorAll(rows)].map((e) => `${e.textContent}${e.querySelector(".item-icon") ? "" : " without"}`).join(), rows);
+    await half(page, "Plan");
+    const names = await shown("h2, .fields label.all > span:first-child");
+    check(
+      `icons: the title and each item of the details have one: ${names}`,
+      names.startsWith("Refinery: Alumina Solution,Recipe without,Bauxite,Water,Alumina Solution,Silica,") && !/(Solution|Bauxite|Water|Silica) without/.test(names),
+    );
+    await half(page, "Build");
+    const built = await shown("#all-buildings .pair > :first-child, #cost .pair > :first-child");
+    check(`icons: so do the buildings and the cost: ${built}`, built.startsWith("Refinery,") && !/(Refinery|Motor|Cable) without/.test(built));
+  }),
   visit("beside", "", {}, async (page) => {
     await page.click("#add");
     await page.fill(".chooser [type=search]", "Aluminum Ingot");
