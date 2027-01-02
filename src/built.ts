@@ -127,8 +127,8 @@ export function settle(makers: Maker[], belts: Belt[], all: Rest[], start = Infi
         return v > 0 && belts.length + rest.length ? [{ item, rate: v, belts, rest, turns: [...belts.map((l) => +!!l.overflow), ...rest.map((r) => +!r.evenly)] }] : [];
       }),
     })),
-    /** What each belt is asked to carry, and what each maker can do with its inputs. */
-    wants = new Map(known.map((l) => [l.id, start])),
+    /** What each belt is asked to carry, and what each maker can do with its inputs. Nobody asks for an item that the end of its belt does not take. */
+    wants = new Map(known.map((l) => [l.id, parts.some((q) => q.id === l.to && q.inputs.some((i) => i.item === l.item)) ? start : 0])),
     can = new Map(makers.map((q) => [q.id, q.most])),
     flows = new Map<string, number>(),
     offers = new Map<string, number>(),
