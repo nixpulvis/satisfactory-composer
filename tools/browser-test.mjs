@@ -2055,6 +2055,50 @@ await Promise.all([
     await more.tap();
     check("choose on a phone: a tap on it opens the details", await showsDetails(page));
   }),
+  visit("taller details", "", { width: 382, height: 579, isMobile: true, hasTouch: true }, async (page) => {
+    await page.tap("#example");
+    await placed(page);
+    const grip = page.locator("#grip"),
+      client = await page.context().newCDPSession(page),
+      touch = (type, y) => client.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: 190, y }] }),
+      tall = async () => Math.round((await page.locator("#details").boundingBox()).height),
+      views = async () => Math.round((await page.locator(".panes").boundingBox()).height),
+      /** A finger pulls the handle up by so many pixels. */
+      pull = async (up) => {
+        const q = await grip.boundingBox(),
+          y = q.y + q.height / 2;
+        await Promise.all([touch("touchStart", y), ...[1, 2, 3, 4].map((k) => touch("touchMove", y - (up * k) / 4))]);
+        await touch("touchEnd");
+        await drawn(page, 200);
+        return tall();
+      },
+      openDetails = async () => {
+        await page.locator(".card .name", { hasText: "Motor Assembler" }).tap();
+        await page.locator("#more").tap();
+      };
+    check("taller details: no handle without the details", !(await grip.isVisible()));
+    await openDetails();
+    const usual = await tall(),
+      clock = await page.locator("#clock").boundingBox(),
+      bar = await page.locator(".bar").boundingBox();
+    check(`taller details: Count and Clock show at the usual size: ${clock.y + clock.height} ${bar.y}`, clock.y + clock.height <= bar.y);
+    const pulled = await pull(60);
+    check(`taller details: the handle follows the finger: ${usual} ${pulled}`, Math.abs(pulled - usual - 60) < 3 && (await fits(page)));
+    await page.reload();
+    await placed(page);
+    await openDetails();
+    check(`taller details: the browser remembers the size: ${await tall()}`, Math.abs((await tall()) - pulled) < 3);
+    const most = await pull(450);
+    check(`taller details: the views keep some space: ${await views()}`, most > pulled && (await views()) === 96 && (await fits(page)));
+    await grip.tap();
+    check(`taller details: a tap brings the usual size back: ${await tall()}`, (await tall()) === usual);
+    await grip.tap();
+    check(`taller details: a tap gives the largest size: ${await tall()}`, Math.abs((await tall()) - most) < 3);
+    await grip.press("ArrowDown");
+    check(`taller details: the arrow keys work too: ${await tall()}`, (await tall()) < most - 20);
+    const least = await pull(-450);
+    check(`taller details: they keep some space: ${least}`, Math.abs(least - 96) < 3);
+  }),
   // A press before the page has loaded all of its parts still opens the example.
   visit("a slow start", "", { width: 1400, height: 900, late: 1500 }, async (page) => {
     await page.click("#example");
@@ -3737,7 +3781,11 @@ await Promise.all([
     await drawn(page, 200);
     const d = await page.locator("#details").boundingBox();
     const views = await page.locator(".panes").boundingBox();
-    check("phone: the details are below the views", Math.abs(views.y + views.height - d.y) < 2 && views.height > 300);
+    const grip = await page.locator("#grip").boundingBox();
+    check(
+      "phone: the details are below the views, with the handle between them",
+      Math.abs(views.y + views.height - grip.y) < 2 && Math.abs(grip.y + grip.height - d.y) < 2 && views.height > 300,
+    );
     await page.click("#close");
     check("phone: shows the graph", (await page.locator(".card").count()) === 9 && (await page.locator("#graph").isVisible()));
     // The list to add from fills the width, and has a button to close it.

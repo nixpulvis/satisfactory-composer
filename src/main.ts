@@ -3192,6 +3192,64 @@ $("views").onclick = (e) => {
   };
 }
 
+// On a phone, the handle above the details makes them taller, and the views smaller. How tall they are is a setting of the app.
+{
+  const TALL = KEY + " details",
+    USUAL = 0.45,
+    LEAST = 96,
+    grip = $("grip"),
+    box = $("details"),
+    panes = $("divide").parentElement!,
+    /** The most that the details can have, because the views keep some space too. */
+    most = () => box.offsetHeight + panes.clientHeight - LEAST;
+  let tall = USUAL,
+    from: { y: number; height: number; tall: number; moved: boolean } | undefined;
+  const set = (to: number) => {
+      tall = Math.max(0.1, Math.min(0.9, to));
+      $("stage").style.setProperty("--tall", String(tall));
+      grip.ariaValueNow = String(Math.round(tall * 100));
+    },
+    setHeight = (height: number) => set(Math.max(LEAST, Math.min(most(), height)) / innerHeight),
+    keep = () => keepSetting(TALL, String(tall)),
+    /** The largest size, or from there the usual one. */
+    toggle = () => {
+      const largest = most() / innerHeight;
+      set(tall < largest - 0.01 ? largest : USUAL);
+      keep();
+    };
+  set(+(setting(TALL) ?? "") || USUAL);
+  grip.onpointerdown = (e) => {
+    if (e.button) return;
+    grip.setPointerCapture(e.pointerId);
+    from = { y: e.clientY, height: box.offsetHeight, tall, moved: false };
+  };
+  grip.onpointermove = (e) => {
+    if (!from || !grip.hasPointerCapture(e.pointerId)) return;
+    const up = from.y - e.clientY;
+    from.moved ||= Math.abs(up) > 4;
+    if (!from.moved) return;
+    setHeight(from.height + up);
+    // Short details are never taller than what is in them. A pull up on those does not make the others smaller.
+    if (up > 0 && tall < from.tall) set(from.tall);
+  };
+  grip.onpointerup = () => {
+    if (from && !from.moved) toggle();
+  };
+  grip.onlostpointercapture = () => {
+    if (from?.moved) keep();
+    from = undefined;
+  };
+  grip.onkeydown = (e) => {
+    const step = { ArrowUp: 1, ArrowDown: -1 }[e.key];
+    if (e.key === "Enter") toggle();
+    else if (step) {
+      setHeight((tall + step * 0.05) * innerHeight);
+      keep();
+    } else return;
+    e.preventDefault();
+  };
+}
+
 /** What is below the pointer: an opening, or a blueprint and the point on it. */
 function below(ray: THREE.Ray) {
   const ball = balls.filter((b) => ray.distanceToPoint(b.at) < Math.max(b.r, 1.5) * 1.3).sort((a, b) => a.at.distanceTo(ray.origin) - b.at.distanceTo(ray.origin))[0];
