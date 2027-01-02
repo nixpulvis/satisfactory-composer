@@ -19,7 +19,7 @@ const FAR = 100_000,
   isPoint = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every((n) => isNumber(n, -1e6, 1e6)),
   distance = (v: unknown) => (isNumber(v, -FAR, FAR) ? v : 0),
   isWhole = (v: unknown) => isNumber(v, 1, 1000) && Number.isInteger(v),
-  isOutput = (v: unknown) => isRecord(v) && isItem(v.item) && isNumber(v.rate, 0),
+  isOutput = (v: unknown) => isRecord(v) && isItem(v.item) && isNumber(v.rate, 0) && (v.input === undefined || isItem(v.input)),
   isStack = (v: unknown) => isRecord(v) && isWhole(v.rows) && isWhole(v.floors);
 
 const isSigns = (v: unknown) => isRecord(v) && Object.values(v).every(isSign);

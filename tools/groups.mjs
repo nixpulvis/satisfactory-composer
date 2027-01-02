@@ -6,7 +6,7 @@ const GROUPS = {
   /** Outposts, with their inputs and outputs. */
   outposts: ["outposts", "outputs", "inputs", "more inputs", "inside", "waiting", "rate", "rate, exactly"],
   /** The numbers that a person sets, and the details that show them. */
-  numbers: ["details", "details open at the top", "sections", "every", "impossible", "signs", "lock", "built", "standby", "mix", "sloops"],
+  numbers: ["machine inputs", "details", "details open at the top", "sections", "every", "impossible", "signs", "lock", "built", "standby", "mix", "sloops"],
   /** Containers, depots, sinks and the Space Elevator. */
   storage: ["storage", "more", "mixed", "any item", "empty", "full", "full storage", "even parts", "evenly", "use up", "sinks", "points", "constraints of a sink", "elevator"],
   /** Mines and machines, and the belts and pipes between them. */
