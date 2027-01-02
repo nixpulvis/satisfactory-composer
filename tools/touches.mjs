@@ -2,7 +2,7 @@
 // for the page and repeats nothing: if a check fails, its log then shows where the touch was last seen.
 
 /** The time that the log goes back before a check that failed, in milliseconds. */
-const BEFORE = 4000,
+const BEFORE = 15000,
   /** And how long it goes on after it: a touch that comes late is not lost. */
   AFTER = 1000;
 
