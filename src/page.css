@@ -359,13 +359,24 @@ select {
   padding: 8px 10px;
   border-top: 1px solid #34363f;
 }
+/* No button gets smaller when another one shows. */
+.bar > * {
+  flex: none;
+}
 button.icon {
   justify-content: center;
   width: 44px;
   padding: 0;
   border-color: transparent;
 }
+/* With its name beside the picture. */
+button.tool {
+  gap: 7px;
+  width: auto;
+  padding: 0 10px;
+}
 .icon svg {
+  flex: none;
   width: 20px;
   fill: none;
   stroke: currentColor;
@@ -2094,6 +2105,16 @@ kbd {
   outline: 4px dashed var(--or);
   outline-offset: -4px;
 }
+/* All buttons of the bar with their names need this much. Below that, only the pictures show. */
+@media (max-width: 760px) {
+  button.tool {
+    width: 44px;
+    padding: 0;
+  }
+  .tool span {
+    display: none;
+  }
+}
 /* On a phone, the details are below the views. */
 @media (max-width: 700px) {
   .stage {
@@ -2176,8 +2197,18 @@ kbd {
   .details .halves:not(.small) button {
     min-height: 36px;
   }
+  /* Add, four of these and the views fit in 360 px. They have no border, thus they need no gap. */
+  .bar > button.icon {
+    width: 40px;
+    padding: 0;
+  }
+  .bar > .icon + .icon {
+    margin-inline-start: -6px;
+  }
+  /* Paste has the place of Copy when nothing is chosen. */
   #views [value="both"],
-  .more span {
+  .more span,
+  #copy-chosen:not([hidden]) ~ #paste {
     display: none;
   }
 }

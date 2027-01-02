@@ -765,6 +765,10 @@ function change(f: () => void, undo = true) {
   if (inside && !byId(inside)) inside = part = undefined;
   if (!there(chosen)) chosen = undefined;
   if (!many.every(there)) many = [];
+  if (wires.length) {
+    const left = new Set([...bundlesAt(plan, open).map((b) => b.id), ...(plan.belts ?? []).map((l) => ALL + l.id)]);
+    wires = wires.filter((id) => left.has(id));
+  }
   result = work(plan, sources);
   if (plan === old && plan.manual && sizes && result.problems.some((q) => q.tight)) {
     // A blueprint that needs more copies takes more space. The others make room, and only what the person put in the same space stays there.
@@ -1044,7 +1048,7 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
       showWay();
       showDetails();
     },
-    undoes: () => showUndo(),
+    undoes: () => showActions(),
     leave() {
       const all = [JSON.stringify(plan), ...past, ...next];
       return {
@@ -1096,22 +1100,42 @@ interface Copied extends Clip {
   from: string;
 }
 const levelNow = () => `${tabs.id()} ${open ?? ""}`;
-/** The last copy of this page, for screens without keys. */
+/** The last copy, for the Paste button. A copy in one window goes to the others too, as with the keys. A preview of a pull request has its own. */
 let copied: string | undefined;
+const copies = new BroadcastChannel(`copies ${location.pathname}`);
+copies.onmessage = ({ data }: MessageEvent<string>) => {
+  copied = data;
+  showActions();
+};
 const COPY = MAC ? "⌘C" : "Ctrl+C",
   CUT = MAC ? "⌘X" : "Ctrl+X",
   PASTE = MAC ? "⌘V" : "Ctrl+V";
 const chosenIds = () => (chosen ? [chosen] : many);
-/** A screen without keys has a button to paste, when there is something to paste. Nobody can add something to a blueprint. */
-function showPaste() {
-  $("paste").hidden = !copied || !matchMedia("(hover: none)").matches;
+/** All buttons beside Add, from the state of the page alone: Undo and Redo, what the person can do with what they chose in the view, and Paste. */
+function showActions() {
+  // The open outpost or blueprint is not in the view.
+  const some = chosenIds().some((id) => id !== open && id !== inside),
+    word = wires.length ? "Disconnect" : "Remove";
+  $("undo").hidden = !past.length && !tabs.canUnclose();
+  $("redo").hidden = !next.length;
+  $("copy-chosen").hidden = !some;
+  $("remove-chosen").hidden = !some && !wires.length;
+  $("remove-chosen").lastElementChild!.textContent = word;
+  $("paste").hidden = !copied;
+  // Nobody can add something to a blueprint.
   $<HTMLButtonElement>("paste").disabled = !!inside;
+  // On a phone, only the picture shows.
+  for (const [id, name, key] of [
+    ["copy-chosen", "Copy", COPY],
+    ["remove-chosen", word, "Del"],
+    ["paste", "Paste", PASTE],
+  ]) {
+    $(id).ariaLabel = name;
+    $(id).title = `${name} (${key})`;
+  }
 }
-function pasteHint(word: string) {
-  if ($("paste").hidden) return `${word}. ${PASTE} pastes it, also in another plan.`;
-  // On a phone, the open details hide the bar with the button.
-  return $("paste").checkVisibility() ? `${word}. Press Paste in the bar below.` : `${word}. Close the details, then press Paste.`;
-}
+/** What the person copies or cuts, in a few words. */
+const copiedName = () => (chosen ? chosenText() : `${many.length} items`);
 /** word is what the page says that it did. */
 function copyChosen(word = "Copied") {
   const ids = chosenIds();
@@ -1119,17 +1143,18 @@ function copyChosen(word = "Copied") {
   const clip = copyOf(plan, ids),
     text: Copied = { composer: 1, from: levelNow(), ...clip, files: filesFor(clip.places) };
   copied = JSON.stringify(text);
-  showPaste();
-  say(pasteHint(word));
+  copies.postMessage(copied);
+  showActions();
+  say(`${word} ${copiedName()}`, 2000);
   return copied;
 }
 /** Tell something for a moment. */
 let told = 0;
-function say(text: string) {
+function say(text: string, time = 4000) {
   $("hint").textContent = text;
   $("hint").hidden = false;
   clearTimeout(told);
-  told = window.setTimeout(() => ($("hint").hidden = true), 4000);
+  told = window.setTimeout(() => ($("hint").hidden = true), time);
 }
 /** node is the middle of the new cards, if the person chose a place for them. */
 async function pasteText(text: string, node?: [number, number]) {
@@ -1196,17 +1221,28 @@ function copyByButton() {
   const text = copied ? undefined : copyChosen();
   if (text) navigator.clipboard?.writeText(text).catch(() => {});
 }
+/** On a phone, Paste shows only when nothing is chosen, and not below open details. */
+function copyForPaste() {
+  copyByButton();
+  if (!$("paste").checkVisibility()) pressOn([]);
+}
+/** Remove what is chosen. */
+function removeChosen() {
+  if (wires.length) cut(wires);
+  else removeAll(chosenIds());
+}
 /** The buttons do the same as the keys. */
 const copyButtons = () => [
-  keyed("Copy", COPY, () => copyByButton(), { id: "copy" }),
+  keyed("Copy", COPY, copyForPaste, { id: "copy" }),
   keyed(
     "Cut",
     CUT,
     () => {
+      const name = copiedName();
       copyByButton();
       if (!copied) return;
       removeAll(chosenIds());
-      say(pasteHint("Cut"));
+      say(`Cut ${name}`, 2000);
     },
     { id: "cut" },
   ),
@@ -1563,6 +1599,8 @@ function moveTo(ids: string[], where: string, choose = true) {
     }
     moveInto(plan, ids, to);
     if (where && choose) pick(to!);
+    // It is not in the view any more. Only open details still show it.
+    else if (!detailed && chosenIds().some((id) => ids.includes(id))) pick();
   });
 }
 /** The tab of the list that was open last. The browser remembers it. */
@@ -2575,7 +2613,6 @@ function chosenBox() {
     .filter(({ id }) => (inside ? id === part : ids.includes(id)))
     .reduce((b, q) => b.union(q.box), new THREE.Box3());
 }
-const showUndo = () => ($("undo").hidden = !past.length && !tabs.canUnclose());
 /** The way back: the plan, and each outpost or blueprint that is open, with its power. The last one is what the views show, and a press opens its details. */
 function showWay() {
   $("way").hidden = isNew();
@@ -2619,9 +2656,7 @@ function show() {
   showGraph();
   $("empty").hidden = !isNew();
   showWay();
-  showUndo();
-  $("redo").hidden = !next.length;
-  showPaste();
+  showActions();
   $("reflow").hidden = !!inside || !hasOrder();
   if ($("reflow").hidden) $("reflow-settings").hidePopover();
   // Without outposts, there is nothing more than what is here.
@@ -2929,8 +2964,8 @@ const anyRows = (level: string | undefined, joined: (item: Item) => boolean): Si
     rate: [...new Set(to.map((p) => sourceOf(p).name))].join(", "),
     joined: joined(port),
   }));
-/** The cards of what is chosen. In an open blueprint, that is a machine. A blueprint can be in an outpost that does not show its content here. */
-const chosenCards = () => (inside ? (part ? [part] : []) : [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []));
+/** The cards of what is chosen. In an open blueprint, that is a machine. What a person chose in 3D can be in an outpost that is closed here, and then it has no card. */
+const chosenCards = () => (inside ? (part ? [part] : []) : chosenIds().filter((id) => shownAs(plan, id, open) === id));
 function showGraph() {
   const one = openBlueprint();
   if (one) return showInside(one);
@@ -6104,6 +6139,8 @@ $("more").onclick = () => {
   detailed = true;
   show();
 };
+$("copy-chosen").onclick = copyForPaste;
+$("remove-chosen").onclick = removeChosen;
 $("paste").onclick = () => void pasteText(copied!);
 $("undo").onclick = () => {
   if (tabs.canUnclose()) return tabs.unclose();
@@ -6350,9 +6387,7 @@ addEventListener("keydown", (e) => {
   if ((e.target as Element).closest?.(FIELDS)) return;
   if ((e.key === "Delete" || e.key === "Backspace") && (chosen || many.length || wires.length)) {
     e.preventDefault();
-    if (chosen) removeAll([chosen]);
-    else if (many.length) removeAll(many);
-    else cut(wires);
+    removeChosen();
   }
   const key = e.key.toLowerCase();
   // The letters on the buttons of the details. They wait while a list is open.
