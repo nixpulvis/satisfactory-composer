@@ -2553,6 +2553,7 @@ function showWay() {
     ...steps.map(({ id, name, className = "" }, i) => {
       const left = steps.length - 1 - i,
         places = id && id === inside ? [byId(id)] : placesIn(plan, id),
+        net = netText(places),
         b = el(
           "button",
           {
@@ -2563,7 +2564,7 @@ function showWay() {
             onclick: () => (left ? enter(id) : showNumbers()),
           },
           el("b", {}, name),
-          el("span", { title: madeIn(places) ? "The power that its generators make, minus the power that it needs" : "" }, powerText(places)),
+          el("span", { className: net.startsWith("-") ? "lacking" : "", title: "Production minus Consumption" }, net),
           ...(n && !i ? [el("i", { title: `${n} thing${n === 1 ? "" : "s"} to look at` }, String(n))] : []),
         );
       if (className === "outpost") b.style.setProperty("--tone", colorOf(plan, id!));
@@ -2689,11 +2690,16 @@ function countText(places: Place[]) {
   return [...(blueprints || !machines ? [counted(blueprints, "blueprint")] : []), ...(machines ? [counted(machines, "machine")] : [])].join(", ");
 }
 const madeIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].makes, 0),
-  /** The power that some places need. With generators, what those make comes first: "+2,000 - 265.8 MW". */
+  /** The power that the generators of some places make, minus what the places need: "+1,734.2 MW" or "-265.8 MW". */
+  netText = (places: Place[]) => {
+    const net = madeIn(places) - powerIn(places),
+      size = numberFormat(Math.abs(net));
+    return `${size === "0" ? "" : net < 0 ? "-" : "+"}${size} MW`;
+  },
+  /** The two parts of the net: "+2,000 - 265.8 MW". */
   powerText = (places: Place[]) => {
     const [made, needed] = [madeIn(places), powerIn(places)];
-    if (!made) return `${numberFormat(needed)} MW`;
-    return `+${numberFormat(made)}${needed ? ` - ${numberFormat(needed)}` : ""} MW`;
+    return made && needed ? `+${numberFormat(made)} - ${numberFormat(needed)} MW` : netText(places);
   },
   powerIn = (places: Place[]) => places.reduce((a, p) => a + result.load[p.id].power, 0),
   counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`,
@@ -5808,8 +5814,7 @@ const ul = (l: [Child, string][]) => el("ul", {}, ...l.map(([a, b]) => el("li", 
         ...(splitters ? [counted(splitters, storage(SPLITTER).name)] : []),
         ...(smart ? [counted(smart, storage(SMART).name)] : []),
         counted(machines, "machine"),
-        `${numberFormat(powerIn(places))} MW`,
-        ...(madeIn(places) ? [`makes ${numberFormat(madeIn(places))} MW`] : []),
+        powerText(places),
       ].join(", "),
     );
   };

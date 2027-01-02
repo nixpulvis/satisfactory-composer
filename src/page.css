@@ -1115,6 +1115,18 @@ button.open {
 .way .outpost span {
   color: inherit;
 }
+/* It needs more power than its generators make. */
+.way button .lacking {
+  color: var(--bad);
+}
+/* Red is hard to read on some colors of outposts. */
+.way .outpost .lacking {
+  justify-self: start;
+  margin-inline: -4px;
+  padding-inline: 4px;
+  border-radius: 4px;
+  background: #26272d;
+}
 .way .outpost {
   background: color-mix(in srgb, var(--tone) 58%, #2a2c33);
 }

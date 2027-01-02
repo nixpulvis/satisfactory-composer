@@ -176,6 +176,8 @@ const flatExample = async (page) => {
 };
 /** A click only chooses. A right click, or the button in the corner, opens the details. */
 const showsDetails = (page) => page.locator("#details").isVisible();
+/** If the net power of the plan is red. */
+const isRed = (page) => page.locator("#way span").evaluate((e) => getComputedStyle(e).color === "rgb(255, 129, 120)");
 /** Open the details of what is chosen, such as what the page just added, if they are not open already. */
 const openDetails = async (page) => (await showsDetails(page)) || page.click("#more");
 /** Remove all that is in the plan. The plan itself stays. */
@@ -442,7 +444,8 @@ await Promise.all([
     for (let i = 0; i < 50 && (await far()) >= d; i++) await page.waitForTimeout(100);
     check("app: the wheel zooms", (await far()) < d);
     await page.locator("[data-a=reset]").dispatchEvent("click");
-    check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /^Plan 1\s+382\.7 MW$/.test(await text("#way")));
+    check("app: nothing covers the views at first", !(await page.locator("#details").isVisible()) && /^Plan 1\s+-382\.7 MW$/.test(await text("#way")));
+    check("app: a net power below 0 is red", await isRed(page));
     const sum = await total();
     // The details take a part of the page, and the views get the rest.
     await press("Motor Assembler");
@@ -792,7 +795,7 @@ await Promise.all([
     }
     // Each step has its power, and a press on the last one opens its details.
     const powers = (await way.locator("span").allInnerTexts()).map(parseFloat);
-    check(`outposts: the way back has the power of each level: ${powers}`, powers.length === 2 && powers[1] > 0 && powers[1] < powers[0]);
+    check(`outposts: the way back has the power of each level: ${powers}`, powers.length === 2 && powers[1] < 0 && powers[1] > powers[0]);
     await way.locator("[aria-current]").click();
     check("outposts: the last step opens the details of the outpost", (await titleOf(page)) === "Steel works");
     await page.click("#close");
@@ -5445,7 +5448,12 @@ await Promise.all([
     await page.getByRole("button", { name: "Add automatically" }).click();
     await placed(page);
     check("power: brings the coal and the water", (await saved()).places.length === 3 && (await saved()).links.length === 2);
-    check(`power: the plan shows what it makes minus what it needs: ${await text(page.locator("#way"))}`, /\+1,500 - [\d.,]+ MW/.test(await text(page.locator("#way"))));
+    const net = await text(page.locator("#way span"));
+    await page.click("#way [aria-current]");
+    const [, made, needed] = (/\+([\d.,]+) - ([\d.,]+) MW/.exec(await text(page.locator("#details"))) ?? []).map((n) => +n.replaceAll(",", ""));
+    check(`power: the details have both numbers: ${made} and ${needed}`, made === 1500 && needed > 0);
+    check(`power: the way back shows the net: ${net}`, /^\+/.test(net) && Math.abs(+net.replace(/[+,]| MW/g, "") - (made - needed)) < 0.6);
+    check("power: a net above 0 is not red", !(await isRed(page)));
     check("power: draws the generators", await drawsModel(page));
     // The blueprints of the example. Their files do not say what they burn.
     await page.click("#new-plan");
