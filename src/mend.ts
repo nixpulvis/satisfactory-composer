@@ -176,6 +176,6 @@ export function readPlan(text: string): Plan & Parts {
     ...(UPLOADS.includes(data.upload as number) && { upload: data.upload as number }),
     ...(ConveyorBelt.speeds[(data.belt as number) - 1] && { belt: data.belt as number }),
     ...(data.started === true && { started: true }),
-    ...(Array.isArray(data.unlocked) && { unlocked: readUnlocked(data.unlocked) }),
+    ...(Array.isArray(data.unlocked) && { unlocked: readUnlocked(data.unlocked as string[]) }),
   };
 }

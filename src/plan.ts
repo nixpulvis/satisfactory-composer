@@ -9,6 +9,7 @@ import {
   type Output as OutputRate,
   Pipe,
   type Unlock,
+  type Unlocks,
   ItemMap,
   Item,
   numberFormat,
@@ -218,8 +219,8 @@ export interface Plan {
   belt?: number;
   /** The person started it with New. Then it shows as a plan while it is still empty, and not as the page to start one. */
   started?: boolean;
-  /** What the person has unlocked in the game: the keys of the library's Unlock. Without it, that is all. */
-  unlocked?: string[];
+  /** What the person has unlocked in the game. Without it, that is all. */
+  unlocked?: Unlocks;
 }
 export type Sources = Map<string, Source>;
 

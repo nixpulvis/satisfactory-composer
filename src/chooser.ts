@@ -41,9 +41,7 @@ function cross() {
 
 /** Tabs above the list. A search looks in all of them. Nobody can open one without choices. */
 export interface Tabs {
-  /**
-   * A tab with more than one part has a button for each, with a short name. A press on its title opens the one that was open last.
-   */
+  /** A tab with more than one part has a button for each, with a short name. A press on its title opens the one that was open last. */
   list: { title: string; parts: { part: string; name: string }[] }[];
   open: string;
   /** The person opened another one. */

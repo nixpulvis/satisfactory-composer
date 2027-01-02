@@ -1,14 +1,20 @@
 // The fastest belt and the fastest pipe that the person has. The settings are for the whole plan, and nothing in it gets a faster one.
 import { Belt, Pipe } from "satisfactory-engine/factory";
 import type { Plan } from "./plan";
-import { fastestIn, type Fastest } from "./unlocks.ts";
+import { BELTS, PIPES, canUse } from "./unlocks.ts";
 
-export type { Fastest };
+/** The marks of the fastest belt and the fastest pipe. */
+export interface Fastest {
+  belt: number;
+  pipe: number;
+}
 const GAME: Fastest = { belt: Belt.speeds.length, pipe: Pipe.speeds.length };
 /** The fastest ones of a plan: what is unlocked, and for belts no more than what the person set. Without a word of the person, they are those of the game. */
 export function fastest(plan: Pick<Plan, "belt" | "unlocked">): Fastest {
-  const { belt, pipe } = fastestIn(plan);
-  return { belt: Math.min(plan.belt ?? belt, belt), pipe };
+  // Without a belt or a pipe, the page still needs one to draw: the first one.
+  const last = (types: string[]) => Math.max(1, types.findLastIndex((type) => canUse(plan, type)) + 1),
+    belt = last(BELTS);
+  return { belt: Math.min(plan.belt ?? belt, belt), pipe: last(PIPES) };
 }
 /** The mark of the fastest belt in a plan. */
 export const maxBelt = (plan: Pick<Plan, "belt" | "unlocked">) => fastest(plan).belt;

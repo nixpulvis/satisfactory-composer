@@ -164,7 +164,7 @@ import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { orderRows } from "./rows";
 import { beltMark, fastest, maxBelt, mostOn } from "./belts";
-import { allUnlocks, beltOf, canUse, isAlways, isLater, ofMachine, phaseOf, setUnlocked, toUnlock, unlockedIn } from "./unlocks";
+import { BELTS, allUnlocks, canUse, isAlways, isLater, setUnlocked, toUnlock, unlockedIn } from "./unlocks";
 import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf } from "./stack";
 import { setApart } from "./apart";
 import { ABOVE, DECK, stretches, type Join, type ResourceLine, type Split, type Way } from "./ways";
@@ -572,7 +572,7 @@ const mineOffer = (made: Item): Offer => {
     facts: () => machineFacts(m),
     makes: m.rates.out.map(([i]) => i),
     needs: m.rates.in.map(([i]) => i),
-    parts: ofMachine(m),
+    parts: [m],
     source: () => machine(machineKey(m))!,
     forItem(item, out) {
       if (!m.rates[out ? "in" : "out"].some(([i]) => i === item)) return;
@@ -1800,7 +1800,7 @@ const standardBlueprint = (item: Item) => {
   return s && example?.EXAMPLES.find((g) => "example:" + g.id === s.key)?.alt ? undefined : s;
 };
 const standardMachine = (item: Item) => {
-  const usual = usualMachine(item, (m) => canUse(plan, ...ofMachine(m)));
+  const usual = usualMachine(item, (m) => canUse(plan, m));
   if (!RAW.includes(item)) return usual && machine(machineKey(usual));
   return canUse(plan, mineOf(mineKey(item))!.machine) ? mine(mineKey(item)) : undefined;
 };
@@ -3987,7 +3987,7 @@ function mineFields(p: Place, m: Mine): Node[] {
 /** The recipe of a machine. The connections stay for the items that the new recipe has too. */
 function recipeField(p: Place, now: Machine) {
   // What is locked is not a choice, but the recipe that the machine has stays.
-  const choices = MACHINES.find((m) => m.type === now.type)!.choices.filter((m) => m === now || canUse(plan, ...ofMachine(m))),
+  const choices = MACHINES.find((m) => m.type === now.type)!.choices.filter((m) => m === now || canUse(plan, m)),
     select = el(
       "select",
       {
@@ -4823,7 +4823,7 @@ const beltField = (): Node =>
         const mark = i + 1,
           isMax = mark === maxBelt(plan);
         // The first belt is always there.
-        return isMax || mark === 1 || canUse(plan, beltOf(mark)) ? [el("option", { value: String(mark), selected: isMax }, `Mk.${mark} (${numberFormat(rate)}/min)`)] : [];
+        return isMax || mark === 1 || canUse(plan, BELTS[i]) ? [el("option", { value: String(mark), selected: isMax }, `Mk.${mark} (${numberFormat(rate)}/min)`)] : [];
       }),
     ),
     true,
@@ -5951,18 +5951,16 @@ function unlockList(): Node {
   const set = unlockedIn(plan),
     kinds: { kind: UnlockKind; title: string }[] = [
       { kind: "milestone", title: "Milestones" },
-      { kind: "mam", title: "MAM" },
+      { kind: "research", title: "MAM" },
       { kind: "alternate", title: "Alternate recipes" },
     ],
     all = (on: boolean) => () => change(() => setUnlocked(plan, allUnlocks(), on)),
-    groupText = ({ kind, group }: Unlock) => (kind === "alternate" ? kindOf(group).name : group),
-    phaseText = (u: Unlock) => `Phase ${phaseOf(u)}`,
     /** Some unlocks in groups, in their order. */
     grouped = (some: Unlock[], text: (u: Unlock) => string) => [...new Set(some.map(text))].map((name) => ({ name, list: some.filter((u) => text(u) === name) })),
     groupBox = (id: string, name: string, list: Unlock[], ...parts: Node[]) =>
       el("div", { className: "unlock-group", role: "group", ariaLabel: name }, unlockBox(id, name, list), ...parts),
     groupsIn = (some: Unlock[]) =>
-      grouped(some, groupText).map(({ name, list }) => groupBox(`${list[0].kind} ${list[0].group}`, name, list, ...list.map((u) => unlockBox(u.key, u.name, [u], given(u))))),
+      grouped(some, (u) => u.group).map(({ name, list }) => groupBox(`${list[0].kind} ${list[0].group}`, name, list, ...list.map((u) => unlockBox(u.key, u.name, [u], given(u))))),
     given = (u: Unlock) => {
       if (u.kind === "alternate" && !set.has(u) && Unlock.waysTo(u.recipes[0]).some((way) => way.every((o) => set.has(o)))) return "Research in the MAM gives it too";
     };
@@ -5982,9 +5980,9 @@ function unlockList(): Node {
       return foldWith(
         title,
         [title, el("small", {}, `${some.filter((u) => set.has(u)).length} of ${some.length}`)],
-        unlockBox(kind, `All ${kind === "mam" ? "research" : title.toLowerCase()}`, some),
+        unlockBox(kind, `All ${kind === "research" ? "research" : title.toLowerCase()}`, some),
         // The phases open the tiers.
-        ...(kind === "milestone" ? grouped(some, phaseText).map(({ name, list }) => groupBox(`phase-${phaseOf(list[0])}`, name, list, ...groupsIn(list))) : groupsIn(some)),
+        ...(kind === "milestone" ? grouped(some, (u) => `Phase ${u.phase!.number}`).map(({ name, list }) => groupBox(name, name, list, ...groupsIn(list))) : groupsIn(some)),
       );
     }),
   );

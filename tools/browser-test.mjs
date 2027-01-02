@@ -4800,7 +4800,7 @@ await Promise.all([
       (await text("#new .split")).split(/\s+/).join() === "New,Start,Unlocked" && (await page.locator("#new .split button").count()) === 2 && (await isNew()),
     );
     await page.click("#new-start");
-    check("unlocks: Start locks all but Tier 0, and shows the unlocks", !(await isNew()) && (await saved()).unlocked.length === 0 && (await page.locator("#unlocks").isVisible()));
+    check("unlocks: Start locks all but Tier 0, and shows the unlocks", !(await isNew()) && (await saved()).unlocked.length === 6 && (await page.locator("#unlocks").isVisible()));
     check("unlocks: its details open at the top", (await page.locator("#details").evaluate((d) => d.scrollTop)) === 0);
     await page.click("#undo");
     check("unlocks: Undo goes back to the start", await isNew());
@@ -4817,9 +4817,9 @@ await Promise.all([
     await page.click("#info");
     check("unlocks: the app info has the version of the game", /game version \d+(\.\d+)+, checked on \w+ \d+, \d{4}\.$/.test(await text("#game-version")));
     await page.locator("dialog button").click();
-    check("unlocks: and closes again", !(await page.locator("dialog").count()));
+    check("unlocks: and closes again", !(await page.locator("dialog[open]").count()));
     await page.click("#unlock-none");
-    check("unlocks: one press locks all but Tier 0", (await counted()).startsWith("6 of") && (await saved()).unlocked.length === 0 && (await page.isDisabled("#unlock-none")));
+    check("unlocks: one press locks all but Tier 0", (await counted()).startsWith("6 of") && (await saved()).unlocked.length === 6 && (await page.isDisabled("#unlock-none")));
     await page.click("#add");
     const early = await rows();
     await page.locator(".chooser .under button", { hasText: "Unlocks" }).click();
@@ -4854,7 +4854,7 @@ await Promise.all([
     // One of a later phase brings those of the phases before it.
     await page.locator(`[id="unlock-Tier 5 - Oil Processing"]`).check();
     const isOn = (id) => page.locator(`[id="unlock-${id}"]`).isChecked();
-    check("unlocks: a milestone unlocks the phases before it", (await isOn("phase-1")) && (await isOn("phase-2")) && !(await isOn("phase-3")) && !(await isOn("phase-4")));
+    check("unlocks: a milestone unlocks the phases before it", (await isOn("Phase 1")) && (await isOn("Phase 2")) && !(await isOn("Phase 3")) && !(await isOn("Phase 4")));
     // What is there already stays, and one press unlocks it.
     await shut();
     await add("Reinforced Iron Plate");
@@ -4866,9 +4866,9 @@ await Promise.all([
     const warning = page.locator("#chosen .warn", { hasText: "is locked" });
     check("unlocks: what is there says what it needs", /It needs Part Assembly \(Tier 2\)\./.test(await warning.innerText()), await warning.innerText());
     await warning.getByRole("button", { name: "Unlock", exact: true }).click();
-    check("unlocks: a press unlocks it", (await warning.count()) === 0 && (await saved()).unlocked.join() === "Tier 2 - Part Assembly");
+    check("unlocks: a press unlocks it", (await warning.count()) === 0 && (await saved()).unlocked.includes("Tier 2 - Part Assembly"));
     await page.click("#undo");
-    check("unlocks: Undo takes it back", (await saved()).unlocked.length === 0);
+    check("unlocks: Undo takes it back", (await saved()).unlocked.length === 6);
     await shut();
     await page.click("#way [aria-current]");
     await page.click("#unlock-all");

@@ -1,8 +1,7 @@
 // What a person can add, and the order in which each list shows it: the one of Add, and the one at the end of a connection.
-import { Item } from "satisfactory-engine/factory";
+import { Item, type Unlockable } from "satisfactory-engine/factory";
 import type { Facts, Group } from "./chooser";
 import type { Source } from "./plan";
-import type { Unlockable } from "./unlocks";
 
 export const MACHINERY = "Machines",
   ALTERNATES = "Machines, with alternate recipes",
