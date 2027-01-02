@@ -9,7 +9,7 @@ import { machineSource } from "../src/machines.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { connect, giveWork, work } from "../src/plan.ts";
 import { outpostFrom, placeFrom } from "../src/saved.ts";
-import { signOf } from "../src/signs.ts";
+import { numberBeside, signOf } from "../src/signs.ts";
 import { DEPOT, MERGER, SINK, SPLITTER, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { junctionSource } from "../src/junctions.ts";
 import { check, finish } from "./looks.mjs";
@@ -208,9 +208,10 @@ same("nothing is wrong with at most", run({ m: [MINE, output(60, "<")], s: [SMEL
   const f = run({ m: [MINE, FULL], j: [SPLITTER], s: [SMELTER, { limit: 1 }], c: [STORAGE] }, [`m j ${ORE}`, `j s ${ORE}`, `j c ${ORE}`]);
   same("past a splitter", both(f), [30, 90]);
 }
-// Just over what is possible is too much too, and the limit says so. What the page shows as the same number is no fault.
+// Just over what is possible is too much too, and the limit says so.
 for (const [rate, short] of [
   [1200, 0],
+  [1200.1, 1],
   [1201, 1],
   [1202, 1],
 ]) {
@@ -218,12 +219,13 @@ for (const [rate, short] of [
   same(`${rate} of 1,200`, [r.short.length, r.short[0]?.by.map((b) => b.id) ?? [], r.problems.filter((q) => q.place === "s").length], short ? [1, ["m"], 1] : [0, [], 0]);
 }
 for (const [rate, short] of [
-  [4.17, 0],
-  [4.18, 1],
+  [25 / 6, 0],
+  [4.17, 1],
 ]) {
   const { r } = run({ m: [MINE, output(25 / 6)], c: [STORAGE, { asks: new ItemMap([[ORE, rate]]) }] }, [`m c ${ORE}`]);
   same(`${rate} of 25/6`, r.problems.length, short);
 }
+same("numbers that look the same get more digits", [[25 / 6, 4.17], [4.17, 25 / 6], [1200, 1200.1], [1200.1, 1200], [20, 30], [99.99, 100]].map((q) => numberBeside(...q)), ["4.166", "4.17", "1,200", "1,200.1", "20", "99.99"]); // prettier-ignore
 // Found in a review.
 same("at most 4 nodes, and 2 are enough", count(4, "<", 240), "2 at 100%");
 same("at most 1 node, and it must go faster", count(1, "<", 240), "1 at 200%");

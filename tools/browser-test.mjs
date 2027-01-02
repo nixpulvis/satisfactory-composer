@@ -2215,6 +2215,7 @@ await Promise.all([
     await page.locator(".card .name", { hasText: "Smelter" }).click({ button: "right" });
     for (const [rate, text] of [
       [1200, ""],
+      [1200.1, "Only 1,200/min is possible. Copper Ore Mine is limited to 10 nodes at 100%."],
       [1201, "Only 1,200/min is possible. Copper Ore Mine is limited to 10 nodes at 100%."],
     ]) {
       await page.fill("#goal", `${rate}`);
