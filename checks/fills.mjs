@@ -8,6 +8,7 @@ import { elevatorKey, elevatorSource } from "../src/elevator.ts";
 import { mineKey, mineSource } from "../src/mines.ts";
 import { connect, giveWork, work } from "../src/plan.ts";
 import { junctionSource } from "../src/junctions.ts";
+import { sendOverflow } from "../src/smart.ts";
 import { canBeFull, DEPOT, INDUSTRIAL, MERGER, SINK, SPLITTER, STORAGE, sinkSource, storageSource } from "../src/sinks.ts";
 import { check, finish } from "./looks.mjs";
 
@@ -67,6 +68,31 @@ function gives(name, p, wanted, runs = {}, text) {
   look(", locked", work(p, sources));
 }
 
+// A sink that gets only the overflow behind a container is no reason to make more, however many containers are before it.
+for (const chain of [["c"], ["c", "e"]])
+  for (const from of chain) {
+    const last = chain.at(-1),
+      places = { m: [MINE], s: [SMELTER], ...Object.fromEntries(chain.map((id) => [id, [STORAGE]])), u: [PLATES, { output: { item: PLATE, rate: 20 } }], k: [SINK] },
+      p = plan(places, ["m s", "s c", ...(chain.length > 1 ? ["c e"] : []), `${last} u`]),
+      at = (id) => p.places.find((q) => q.id === id),
+      wrong = sendOverflow(p, sources, at(from), at("k"), [INGOT]);
+    check(!wrong, `overflow behind ${from} of ${chain}: ${wrong}`);
+    giveWork(p, sources);
+    gives(`overflow behind ${from} of ${chain}`, p, { s: 30, c: 30, u: 30, k: 0 });
+  }
+// When the storage is full, the sink behind the Smart Splitter gets all.
+{
+  const p = plan({ s: [SMELTER, ingots(30)], d: [DEPOT], k: [SINK] }, ["s d"], { upload: 240 }),
+    at = (id) => p.places.find((q) => q.id === id);
+  sendOverflow(p, sources, at("s"), at("k"), [INGOT]);
+  giveWork(p, sources);
+  const r = work(p, sources),
+    into = (flows, id) => sum(p.links.filter((l) => l.to === id).map((l) => flows[l.id]));
+  check(
+    [into(r.flows, "d"), into(r.flows, "k"), into(r.full, "d"), into(r.full, "k")].map(Math.round).join() === "30,0,0,30",
+    `a full depot before the overflow: ${JSON.stringify([r.flows, r.full])}`,
+  );
+}
 // A mine makes 120/min.
 const beside = (m, s, c, kind = STORAGE) => plan({ m: [MINE, m], s: [SMELTER, s], c: [kind, c] }, ["m s", "m c"]);
 gives("a mine alone", plan({ m: [MINE], c: [STORAGE] }, ["m c"]), { c: 120 }, { m: 1 });

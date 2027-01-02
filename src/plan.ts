@@ -1057,7 +1057,7 @@ function solved(
         leavesFor(free).map((r) => {
           const own = links.filter((l) => leaving.get(r.base)!.links.includes(l.id));
           if (r.takes < Infinity || !own.some((l) => fromFeeder.has(l.id))) return r;
-          if (r.id !== r.base) return { ...r, takes: 0, isBeside: true };
+          if (r.id !== r.base) return { ...r, takes: 0, isBeside: r.evenly };
           return { ...r, takes: own.reduce((sum, l) => sum + (placeBy.has(l.to) ? 0 : (s.flows[l.id] ?? 0)), 0), isBeside: r.evenly };
         }),
       /** As many as the person permits. */
@@ -1084,11 +1084,12 @@ function solved(
         filling = leavesFor(ends).map((r, i) => (r.takes === Infinity && leaving.get(r.base)!.first.some((q) => hasRoom(q, canFill)) ? r : leaves[i])),
         solve = (some: Maker[], rests: Rest[], first?: Record<string, number>, all: Carried[] = into) =>
           settle([...some, ...passers.values()], first ? all.map((b) => ({ ...b, first: first[b.id] })) : all, rests).runs,
-        /** If a merger or a splitter brings something to what takes all that comes. Then its belt takes as much as the largest one beside it. */
+        /** If a merger or a splitter brings something to what takes all that comes, not only the overflow. Then its belt takes as much as the largest one beside it. */
         isGreedy = (id: string, seen: string[] = []): boolean =>
           passers.has(id) &&
           !seen.includes(id) &&
-          (leaves.some((r) => r.from === id && (r.isBeside !== undefined || r.takes === Infinity)) || into.some((b) => b.from === id && isGreedy(b.to, [...seen, id]))),
+          (leaves.some((r) => r.from === id && r.evenly && (r.isBeside !== undefined || r.takes === Infinity)) ||
+            into.some((b) => b.from === id && !b.overflow && isGreedy(b.to, [...seen, id]))),
         // Without a count, one that fills a container is as an end without a number: it gets its part of what there is, if that is more than the
         // others need from it. So nothing changes before it when what is beside the container goes on standby.
         growers = new Set(places.flatMap((p) => (feeders.get(p.id) && !p.output && (p.limit === undefined || signOf(p, "limit") === "<") ? [p.id] : []))),
