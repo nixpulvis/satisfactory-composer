@@ -4627,33 +4627,36 @@ await Promise.all([
     const { saved, card } = toolsOf(page),
       place = (id, source, x, z, more) => ({ id, source, at: [x, 0, z], turns: 0, ...more }),
       link = (id, from, to, item) => ({ id, from, fromPort: "", to, toPort: "", item }),
-      [iron, copper] = ["Desc_IronIngot", "Desc_CopperIngot"],
+      [iron, bauxite] = ["Desc_IronIngot", "Desc_OreBauxite"],
       places = [
-        place("m", "machine:Recipe_IngotIron", 0, 0, { output: { item: iron, rate: 30 } }),
-        place("n", "machine:Recipe_IngotCopper", 0, 40, { output: { item: copper, rate: 30 } }),
-        place("box", "storage", 40, 16),
-        place("a", "depot", 80, 0),
-        place("b", "depot", 80, 32),
+        place("m", "machine:Recipe_IngotIron", 0, 0),
+        place("n", "mine:Desc_OreBauxite normal MinerMk2", 0, 40),
+        place("box", "storage", 40, 16, { fills: { [iron]: 10, [bauxite]: 10 }, asks: { [bauxite]: 15 }, signs: { [`fills ${iron}`]: ">", [`fills ${bauxite}`]: ">" } }),
+        place("a", "machine:Recipe_IronPlate", 80, 0),
+        place("b", "machine:Recipe_AluminaSolution", 80, 48),
       ],
-      links = [link("1", "m", "box", iron), link("2", "n", "box", copper), link("3", "box", "a", iron), link("4", "box", "b", copper)];
+      links = [link("1", "m", "box", iron), link("2", "n", "box", bauxite), link("3", "box", "a", iron), link("4", "box", "b", bauxite)];
     await page
       .locator("input[type=file]")
       .first()
-      .setInputFiles({ name: "full.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ composer: 1, manual: true, upload: 240, places, links })) });
+      .setInputFiles({ name: "full.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ composer: 1, manual: true, places, links })) });
     await page.locator(".card").nth(4).waitFor({ state: "attached" });
     await card("Storage Container").locator(".name").click({ button: "right" });
     const warning = page.locator("#chosen .warn");
-    check("full storage: the container says what stops its belt", /full of Iron Ingot and Copper Ingot, that stops the other items/.test(await warning.innerText()));
+    check("full storage: the container says what stops its belt", /full of Iron Ingot and Bauxite, that stops the other items/.test(await warning.innerText()));
     await warning.locator("button").click();
-    await placed(page);
-    const now = await saved(),
-      sinks = now.places.filter((p) => p.source === "sink"),
-      splitter = now.places.find((p) => p.source === "smart splitter"),
-      overflow = Object.values(splitter.rules).filter((rule) => rule === "overflow"),
-      fromIt = now.links.filter((l) => l.from === splitter.id && l.to === sinks[0].id);
-    check("full storage: one sink takes the rest of both", sinks.length === 1 && overflow.length === 1 && fromIt.length === 2 && fromIt[0].fromPort === fromIt[1].fromPort);
-    check("full storage: then nothing is wrong", !(await page.locator("#chosen .warn").count()));
-    check("full storage: the sink says that it gets only the overflow", (await card("AWESOME Sink").innerText()).includes("Only overflow"));
+    await drawn(page, 50);
+    const boxes = (await saved()).places.filter((p) => p.source === "storage"),
+      texts = await card("Storage Container").allInnerTexts();
+    check(
+      "full storage: each item gets a container of its own, which fills as before",
+      boxes.length === 2 && boxes.every((p) => Object.values(p.fills).join() === "10") && texts.every((t) => /10\/min fill/.test(t)),
+    );
+    check("full storage: then nothing is wrong", !(await page.locator("#chosen .warn").count()) && !(await page.locator(".card .wrong, .card .alert").count()));
+    check("full storage: they do not cover each other", boxes[0].node[0] === boxes[1].node[0] && Math.abs(boxes[0].node[1] - boxes[1].node[1]) > 100);
+    await page.click("#undo");
+    await drawn(page, 50);
+    check("full storage: one step back", (await saved()).places.length === 5);
   }),
   visit("points", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card } = toolsOf(page),
