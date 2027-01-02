@@ -1417,7 +1417,7 @@ p > .set {
   margin-inline-start: 8px;
 }
 .chooser.tabbed {
-  width: min(420px, 100vw - 16px);
+  width: min(520px, 100vw - 16px);
   height: min(560px, 100dvh - 16px);
   max-height: none;
 }
@@ -1495,6 +1495,19 @@ p > .set {
   color: var(--dk);
   background: var(--or);
 }
+/* The ways stand alone, and the name of the group is only for a screen reader. */
+.split.untitled {
+  background: #0003;
+}
+.split.untitled.open {
+  background: #43454f;
+}
+.split.untitled > button:not([aria-pressed="true"]) {
+  color: inherit;
+}
+.split.untitled > span {
+  display: none;
+}
 /* Each tab of the list has the width of its text, so that all fit on a phone. */
 .chooser .halves :is(button, .split) {
   flex: 1 1 auto;
@@ -1524,10 +1537,7 @@ p > .set {
 /* What the list leaves out, with the way there */
 .chooser .under {
   flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 16px;
+  margin: 0;
   padding-top: 8px;
   border-top: 1px solid var(--line);
   font-size: 13px;
@@ -1572,6 +1582,10 @@ p > .set {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.choices .path {
+  font-weight: 400;
+  color: var(--soft);
+}
 /* The icon stands beside both lines. */
 .choices button.pictured {
   display: grid;
@@ -1585,6 +1599,14 @@ p > .set {
   align-self: center;
   width: 38px;
   height: 38px;
+}
+/* An outpost has its color, as its card. */
+.choices [style*="--tone"] .item-icon {
+  background-color: color-mix(in srgb, var(--tone) 40%, #2a2c33);
+  box-shadow: 0 0 0 2px var(--tone);
+}
+.choices .item-icon.none {
+  background-image: none;
 }
 .choices h3:has(.item-icon) {
   display: flex;
@@ -2242,11 +2264,13 @@ kbd {
     }
   }
 }
-/* A narrow phone */
-@container (max-width: 345px) {
-  .chooser .halves button {
-    padding-inline: 4px;
-    font-size: 13px;
+/* On a phone, the tabs take two lines, so that their names have room. */
+@container (max-width: 480px) {
+  .chooser .halves {
+    flex-wrap: wrap;
+  }
+  .chooser .halves .untitled {
+    flex-basis: 100%;
   }
 }
 /* A phone on its side has little space above the results. */

@@ -51,6 +51,8 @@ const WIKI = "https://satisfactory.wiki.gg/api.php?format=json&formatversion=2&a
   all = [
     ...[...items, SOMERSLOOP].map(({ key, name }) => ({ key, name })),
     ...buildings.map((key) => ({ key, name: key === "Foundation_8x1_01" ? "Foundation 1m (FICSIT)" : kindOf(key).name })),
+    // Its picture goes from edge to edge, and the others have some room.
+    { key: Item.power.key, name: "ResIcon Power", room: 7 },
   ],
   folder = process.argv[2],
   fileOf = ({ name }) => path.join(folder, name + ".png"),
@@ -78,7 +80,7 @@ for (const more of ["", "&redirects=1"]) {
 const without = waiting.filter(({ name }) => !urls.has(name));
 if (without.length) throw new Error(`The wiki has no icon for ${without.map(({ name }) => name).join(", ")}.`);
 for (const one of waiting) fs.writeFileSync(fileOf(one), Buffer.from(await (await get(urls.get(one.name))).arrayBuffer()));
-const pictures = all.map((one) => fs.readFileSync(fileOf(one)).toString("base64"));
+const pictures = all.map((one) => ({ data: fs.readFileSync(fileOf(one)).toString("base64"), room: one.room ?? 0 }));
 
 const browser = await launch(),
   page = await browser.newPage(),
@@ -87,11 +89,11 @@ const browser = await launch(),
       const c = document.createElement("canvas");
       c.width = SIZE * COLUMNS;
       c.height = SIZE * Math.ceil(pictures.length / COLUMNS);
-      for (const [i, data] of pictures.entries()) {
+      for (const [i, { data, room }] of pictures.entries()) {
         const image = new Image();
         image.src = "data:image/png;base64," + data;
         await image.decode();
-        c.getContext("2d").drawImage(image, (i % COLUMNS) * SIZE, Math.floor(i / COLUMNS) * SIZE, SIZE, SIZE);
+        c.getContext("2d").drawImage(image, (i % COLUMNS) * SIZE + room, Math.floor(i / COLUMNS) * SIZE + room, SIZE - 2 * room, SIZE - 2 * room);
       }
       return c.toDataURL("image/webp", 0.85).split(",")[1];
     },

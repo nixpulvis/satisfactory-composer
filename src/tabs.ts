@@ -18,6 +18,8 @@ export interface TabActions<Visit> {
   /** Another window changed the plan that shows. Show it from its new text, but not if stale says that the person changed it here in the meantime. */
   renew(text: string, stale: () => boolean): Promise<void>;
   text(): string;
+  /** What the other plans show about this one, when the person leaves it. */
+  outposts(): string;
   empty(): boolean;
   /** If a plan that does not show has nothing in it. */
   emptyText(text: string): boolean;
@@ -69,9 +71,12 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
         told = true;
       }
     },
+    /** What a plan says about its outposts stands beside it. */
+    outpostsOf = (id: string) => nameOf(key, id) + " outposts",
     drop = (id: string) => {
       try {
         localStorage.removeItem(nameOf(key, id));
+        localStorage.removeItem(outpostsOf(id));
       } catch {
         // Then there is nothing to remove.
       }
@@ -93,11 +98,13 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
       keep(nameOf(key, now.id), page.text());
       seen = textOf(now.id);
     },
+    saveOutposts = () => void (now && !follows && keep(outpostsOf(now.id), page.outposts())),
     saveList = () => {
       keep(listOf(key), JSON.stringify({ open: now?.id, tabs: tabs.map(({ id, name }) => ({ id, name })) }));
       show();
     };
 
+  addEventListener("pagehide", saveOutposts);
   // Another window can have the same plans.
   addEventListener("storage", (e) => {
     if (!now) return;
@@ -148,6 +155,7 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
     page.fail("");
     if (old) {
       save();
+      saveOutposts();
       const visit = page.leave();
       // What another window changed comes from the storage.
       if (!follows) old.visit = visit;
@@ -463,6 +471,8 @@ export function createTabs<Visit>(box: HTMLElement, key: string, page: TabAction
     /** The plan that shows. */
     id: () => now?.id,
     name: () => now?.name ?? "",
+    /** The plans that do not show, each with its text and what it said about its outposts. */
+    others: () => tabs.flatMap((t) => (t === now || t.bad ? [] : [{ id: t.id, name: t.name, text: textOf(t.id) ?? "", outposts: get(outpostsOf(t.id)) }])),
     /** Give a plan another name, as in its tab. */
     rename(id: string | undefined, name: string) {
       const t = tabs.find((t) => t.id === id);

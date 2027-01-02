@@ -10,7 +10,7 @@ const spots = new Map(order.map((key, i): [string, [number, number]] => [key, [i
 
 /** If there is an icon for the key of an item, or for the type of a building. */
 export const hasIcon = (key: string) => spots.has(key);
-/** The icon of an item or a building, or nothing for what has none, such as power. Its name is always beside it, thus a screen reader does not need it. */
+/** The icon of an item or a building, or nothing for what has none. Its name is always beside it, thus a screen reader does not need it. */
 export function iconOf(key?: string): HTMLElement | undefined {
   const spot = key && spots.get(key);
   if (!spot) return;

@@ -28,7 +28,7 @@ import {
 import { MATERIALS, Model, beltParts, cssColor, box, Viewer, frame, merge, pathLength, repeat, groupAt, type PortLine, type Vec3 } from "satisfactory-engine/model";
 import { pieceOf, type Port } from "./piece.ts";
 import { createBackground } from "./background";
-import { closeChooser, openChooser, type Choice, type Facts, type Tabs } from "./chooser";
+import { closeChooser, openChooser, type Choice, type Facts, type Group, type Tabs } from "./chooser";
 import { $, el, follow, hoverPanel, isRight, MAC, openDialog, padlock, pullLine, selectFields, splitButton, type Child } from "./dom";
 import { createGraph, type Card, type End, type Side, type Wire } from "./graph";
 import {
@@ -104,7 +104,7 @@ import { missingSource } from "./missing";
 import { tradeIn } from "./power";
 import { addCosts, costsOfFactory, costsOfLine, costsOfTube, costsOfType, noCosts, type Costs } from "./cost";
 import { hasIcon, pictured } from "./icons";
-import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, groupsOf, offersFor, type Offer } from "./offers";
+import { ALTERNATES, BLUEPRINTS, LOGISTICS, MACHINERY, OUTPOSTS, groupsOf, offersFor, type Offer } from "./offers";
 import { MACHINES, isAlternate, machineKey, machineOf, machineOrder, machineShape, machineSource, purposeOf, recipeName, shortName, usualMachine } from "./machines";
 import {
   BELOW,
@@ -165,6 +165,7 @@ import { stackFor } from "./arrange";
 import { askOf, keyOf, reflow, type Answer } from "./reflow";
 import { orderRows } from "./rows";
 import { beltMark, fastest, maxBelt, mostOn } from "./belts";
+import { clipFrom, keptRows, mainOutput, rowsOf, type OutpostRow } from "./your-outposts";
 import { BELTS, allUnlocks, canUse, isAlways, isLater, setUnlocked, toUnlock, unlockedIn } from "./unlocks";
 import { canHaveRows, canStack, changesFor, inFront, innerMarks, lanesIn, longest, marksIn, sizeOf, space, stackOf, toWorld, turnedOf } from "./stack";
 import { setApart } from "./apart";
@@ -1029,6 +1030,7 @@ const isEmpty = () => !plan.places.length && !plan.outposts?.length,
   isNew = () => isEmpty() && !plan.started,
   tabs = createTabs<Visit>($("plans"), KEY, {
     text: () => shared().write(),
+    outposts: () => JSON.stringify(rowsOf(plan, sources, result, madeIn)),
     empty: () => isEmpty(),
     emptyText(text) {
       try {
@@ -1567,7 +1569,7 @@ function moveTo(ids: string[], where: string, choose = true) {
 }
 /** The tab of the list that was open last. The browser remembers it. */
 const ADD_TAB = KEY + " add";
-let addTab = [MACHINERY, ALTERNATES, LOGISTICS, BLUEPRINTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
+let addTab = [MACHINERY, ALTERNATES, LOGISTICS, BLUEPRINTS, OUTPOSTS].find((t) => t === setting(ADD_TAB)) ?? MACHINERY;
 /** The tabs of all lists with things to add. They open at the same one. */
 const addTabs = (): Tabs => ({
   list: [
@@ -1579,11 +1581,19 @@ const addTabs = (): Tabs => ({
       ],
     },
     { title: LOGISTICS, parts: [{ part: LOGISTICS, name: LOGISTICS }] },
-    { title: BLUEPRINTS, parts: [{ part: BLUEPRINTS, name: BLUEPRINTS }] },
+    {
+      title: "Blueprints and outposts",
+      // Both are one card with others in it.
+      hidden: true,
+      parts: [
+        { part: BLUEPRINTS, name: BLUEPRINTS },
+        { part: OUTPOSTS, name: OUTPOSTS },
+      ],
+    },
   ],
   open: addTab,
   opened: (part) => keepSetting(ADD_TAB, (addTab = part)),
-  notes: plan.unlocked ? [{ text: "What is locked is not in this list.", button: "Unlocks", run: showUnlocks }] : [],
+  note: plan.unlocked && { text: "What is locked is not in this list.", button: "Unlocks", run: showUnlocks },
 });
 /** Ask which blueprint or machine goes at the end of a connection. */
 function askFor(ends: End[], at: [number, number], drop: Drop, closed?: () => void) {
@@ -1736,17 +1746,58 @@ const copiedText = (text: string) => {
   const { places, outposts } = JSON.parse(text) as Copied;
   return [...outposts, ...places].filter((q) => !q.in).map((q) => ("name" in q ? q.name : (sources.get(q.source)?.name ?? ""))).filter(Boolean).join(", "); // prettier-ignore
 };
+/** The outposts of all plans. A press adds a copy, with all that is in it. */
+function outpostGroups(node?: [number, number]): Group[] {
+  const isOpen = (key: string) => {
+      const s = key === SINK ? sink() : takesParts(key) ? storage(key) : (sources.get(key) ?? mine(key) ?? machine(key));
+      // Of a file that is not here, nobody knows what it needs. The copy then says it.
+      return !s || canUse(plan, ...toUnlock(s));
+    },
+    group = (title: string, rows: OutpostRow[], clip: (id: string) => Clip & { files: PlanFile[] }): Group => ({
+      part: OUTPOSTS,
+      title,
+      choices: rows
+        .filter((o) => !plan.unlocked || o.sources.every(isOpen))
+        .map((o) => {
+          const net = new Map((o.net ?? []).map(([key, v]) => [Item.of(key), v])),
+            main = mainOutput(net),
+            namesOf = (sign: number) =>
+              [...net.keys()]
+                .filter((i) => net.get(i)! * sign > 0)
+                .sort((a, b) => +(b === main) - +(a === main))
+                .map((i) => i.name)
+                .join(" + ");
+          return {
+            name: o.name,
+            icon: () => main?.key,
+            tone: o.color,
+            path: o.path,
+            words: [[...o.path, o.name].join(" / "), ...[...net.keys()].map((i) => i.name)].join("\n"),
+            facts: () => (o.sources.length ? { needs: namesOf(-1), makes: namesOf(1) } : { needs: "Empty" }),
+            run: () => void pasteText(JSON.stringify({ composer: 1, from: "", ...clip(o.id) } satisfies Copied), node),
+          };
+        }),
+    });
+  return [
+    group(tabs.name(), rowsOf(plan, sources, result, madeIn), (id) => {
+      const clip = copyOf(plan, [id]);
+      return { ...clip, files: filesFor(clip.places) };
+    }),
+    ...tabs.others().map(({ name, text, outposts }) => group(name, keptRows(text, outposts), (id) => clipFrom(text, id))),
+  ].filter((g) => g.choices.length);
+}
 /** Ask what to add where the person pressed, or with no place for its card. */
 function askAny(at: [number, number], node?: [number, number], button?: HTMLElement) {
   // Nobody can add something to a blueprint.
   if (inside) enter(open);
-  const tabs = addTabs(),
-    corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)],
+  const corner = (dy: number): [number, number] | undefined => node && [Math.round(node[0] - CARD.w / 2), Math.round(node[1] - dy)],
     newOutpost = () =>
       change(() => {
         pick(addOutpost(plan, open, corner(CARD.head / 2)).id);
         if (node) drawn();
       });
+  // To read the other plans takes time, thus only once for each list.
+  let outposts: Group[] | undefined;
   openChooser(
     "Add to the plan",
     ...at,
@@ -1754,12 +1805,13 @@ function askAny(at: [number, number], node?: [number, number], button?: HTMLElem
       return [
         ...(copied ? [{ part: "Copied", title: "", choices: [{ name: "Paste", facts: () => ({ needs: copiedText(copied!) }), run: () => void pasteText(copied!, node) }] }] : []),
         ...groupsOf(allOffers(searching), (o) => place(o.source(), corner(65))),
+        { part: OUTPOSTS, title: "", choices: [{ name: "New outpost", facts: () => ({ needs: "A nested group of buildings" }), run: newOutpost }] },
+        ...(outposts ??= outpostGroups(node)),
       ];
     },
     undefined,
     {
-      ...tabs,
-      notes: [...tabs.notes!, { button: "New outpost", run: newOutpost }],
+      ...addTabs(),
       head: { part: BLUEPRINTS, element: $("load") },
       button,
     },

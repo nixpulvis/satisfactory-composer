@@ -954,6 +954,78 @@ await Promise.all([
     await page.locator("#chosen button", { hasText: "Take apart" }).click();
     check("outposts: take one apart", (await works.count()) === 0 && (await page.locator(".card").count()) === 11 && (await sums()) === numbers);
   }),
+  visit("your outposts", "", { width: 1600, height: 900 }, async (page) => {
+    const { saved } = toolsOf(page),
+      list = async () => {
+        await page.click("#add");
+        await page.locator(".halves button", { hasText: "Outposts" }).click();
+      },
+      shown = async () => (await page.locator(".choices:not(.above, .rest)").innerText()).replace(/\s+/g, " "),
+      names = () => page.locator(".choices b").allInnerTexts(),
+      current = async () => JSON.parse(await page.evaluate(() => Object.entries(localStorage).find(([k]) => / plan \w+$/.test(k))[1]));
+    await list();
+    check(`your outposts: without any, only a new one: ${await shown()}`, (await names()).join() === "New outpost");
+    await page.keyboard.press("Escape");
+    await page.click("#example");
+    await placed(page);
+    const first = await saved(),
+      { name } = first.outposts[0];
+    // Another plan has the outposts of this one, with the numbers from when the person left it.
+    await page.click("#new-plan");
+    await page.waitForSelector("#empty:visible");
+    await list();
+    const row = await shown();
+    check(`your outposts: another plan shows them: ${row}`, (await names())[0] === "New outpost" && row.includes(` Plan 1 ${name} `) && / → /.test(row) && !/\d\/min/.test(row));
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await page.waitForSelector("#empty:visible");
+    await list();
+    check("your outposts: also after a reload", (await shown()) === row);
+    // An item finds it too.
+    const made = / → (.*)$/.exec(row)[1];
+    await page.fill(".chooser [type=search]", made);
+    check(`your outposts: a search for ${made} finds it`, (await names()).includes(name));
+    await page.fill(".chooser [type=search]", "");
+    await page.locator(".choices button", { hasText: name }).click();
+    await page.waitForSelector(".card.outpost.on");
+    const copy = await current(),
+      inside = (plan) =>
+        plan.places
+          .filter((p) => p.in === plan.outposts[0].id)
+          .map((p) => p.source)
+          .sort()
+          .join();
+    check("your outposts: a press adds a copy with all that is in it", copy.outposts.length === 1 && copy.outposts[0].name === name && inside(copy) === inside(first));
+    check("your outposts: and the first plan stays as it is", JSON.stringify((await saved()).places) === JSON.stringify(first.places));
+    await list();
+    check(`your outposts: those of this plan are first: ${await shown()}`, /^New outpost .* Plan 2 .* Plan 1 /.test(await shown()) && (await names()).length === 3);
+    await page.keyboard.press("Escape");
+    // What is locked is not in the list.
+    await page.click("#way [aria-current]");
+    await page.click("#unlock-none");
+    await list();
+    check("your outposts: none with something locked", (await names()).join() === "New outpost");
+    await page.locator(".choices button", { hasText: "New outpost" }).click();
+    check("your outposts: a new one", (await current()).outposts.length === 2);
+    // It has nothing in it, and is in the list too.
+    await list();
+    check(`your outposts: an empty one: ${await shown()}`, /^New outpost .* Plan 2 \S.* Empty$/.test(await shown()));
+    await page.locator(".choices button", { hasText: "Empty" }).click();
+    check("your outposts: a copy of an empty one", (await current()).outposts.length === 3);
+    // One in another shows what it is in, and comes right after it.
+    await page.click("#way [aria-current]");
+    await page.click("#unlock-all");
+    await page.locator(".card.outpost", { hasText: name }).getByRole("button", { name: "Open" }).click();
+    await list();
+    await page.locator(".choices button", { hasText: "New outpost" }).click();
+    await list();
+    const inner = (await current()).outposts.at(-1).name,
+      lines = () => page.locator(".choices .line > :first-child").allInnerTexts(),
+      paths = await lines();
+    check(`your outposts: with their paths, in that order: ${paths}`, paths.indexOf(`${name} / ${inner}`) === paths.indexOf(name) + 1);
+    await page.fill(".chooser [type=search]", `${name} / ${inner}`);
+    check("your outposts: a search for a path", (await lines()).join() === `${name} / ${inner}`);
+  }),
   visit("outputs", "", { width: 1600, height: 900 }, async (page) => {
     const { saved, card, drop, pull } = toolsOf(page);
     await page.click("#example");
@@ -1105,7 +1177,8 @@ await Promise.all([
     check("inputs: a right click takes it away", !(await saved()).places.some((p) => p.brings) && !/Rotor/.test(await original.innerText()));
     // In an outpost with nothing in it.
     await page.click("#add");
-    await page.locator(".under button", { hasText: "New outpost" }).click();
+    await page.locator(".halves button", { hasText: "Outposts" }).click();
+    await page.locator(".choices button", { hasText: "New outpost" }).click();
     await shut();
     await spaced(page);
     const empty = page.locator(".card.outpost", { hasText: "Empty" });
@@ -3384,7 +3457,7 @@ await Promise.all([
       await page.click("#views [value=model]");
       const { same, own } = await page.evaluate(() => ({ same: window.others() === window.first, own: Object.keys(localStorage).filter((k) => k.includes("/pr-7/")) }));
       check("preview: does not change what the others have", same);
-      check("preview: keeps its own plans and settings", own.length === 4 && own.some((k) => k.endsWith(" views")));
+      check("preview: keeps its own plans and settings", own.length === 5 && [" plans", " views", " outposts"].every((end) => own.some((k) => k.endsWith(end))), own.join());
     },
   ),
   visit(
@@ -4860,12 +4933,13 @@ await Promise.all([
     await page.click("#info");
     check("unlocks: the app info has the version of the game", /game version \d+(\.\d+)+, checked on \w+ \d+, \d{4}\.$/.test(await text("#game-version")));
     await page.locator("dialog button").click();
+    // The page removes a closed dialog a moment later.
     check("unlocks: and closes again", !(await page.locator("dialog[open]").count()));
     await page.click("#unlock-none");
     check("unlocks: one press locks all but Tier 0", (await counted()).startsWith("6 of") && (await saved()).unlocked.length === 6 && (await page.isDisabled("#unlock-none")));
     await page.click("#add");
     const early = await rows();
-    await page.locator(".chooser .under button", { hasText: "Unlocks" }).click();
+    await page.click(".chooser .under button");
     check("unlocks: a line below Add goes to the unlocks", !(await page.locator(".chooser").count()) && (await page.locator("#unlocks").isVisible()));
     await page.click("#add");
     await page.keyboard.type("Plastic");
@@ -5981,7 +6055,13 @@ await Promise.all([
     await page.dblclick("#add");
     check("machines: a double-click leaves it open", (await page.locator(".chooser").count()) === 1);
     check("machines: outposts are not between the machines", !(await choice(/^Outpost/).count()));
-    check("machines: a new one has a button below the list", (await page.locator(".under button").allInnerTexts()).join() === "New outpost");
+    await tab("Outposts").click();
+    check(
+      "machines: they have a tab beside Blueprints, in one group",
+      (await page.locator(".choices button", { hasText: "New outpost" }).isVisible()) &&
+        (await page.locator(".split.untitled.open button").allInnerTexts()).join() === "Blueprints,Outposts",
+    );
+    await tab("Base").click();
     await page.fill(".chooser [type=search]", "iron plate");
     // The arrow keys bring no choice below a heading.
     const seen = () =>

@@ -13,10 +13,14 @@ export interface Facts {
 }
 export interface Choice {
   name: string;
+  /** What it is in, from the outside. It stands before the name. */
+  path?: string[];
   /** Only the choices that show ask for them, because it takes time to read a blueprint. */
   facts?: () => Facts;
   /** The item or the building of its icon. Only the choices that show ask for it, as for the facts. */
   icon?: () => string | undefined;
+  /** The color of an outpost. It stands behind the icon, or alone. */
+  tone?: string;
   /** More words to find it with, such as its items. */
   words?: string;
   run(): void;
@@ -41,8 +45,11 @@ function cross() {
 
 /** Tabs above the list. A search looks in all of them. Nobody can open one without choices. */
 export interface Tabs {
-  /** A tab with more than one part has a button for each, with a short name. A press on its title opens the one that was open last. */
-  list: { title: string; parts: { part: string; name: string }[] }[];
+  /**
+   * A tab with more than one part has a button for each, with a short name. A press on its title opens the one that was open last. Without a visible title,
+   * the tab has only those buttons, which stand together as one group.
+   */
+  list: { title: string; hidden?: boolean; parts: { part: string; name: string }[] }[];
   open: string;
   /** The person opened another one. */
   opened(part: string): void;
@@ -50,8 +57,8 @@ export interface Tabs {
   head?: { part: string; element: HTMLElement };
   /** The list stands on this button, as one shape with it. A second press on it closes the list. */
   button?: HTMLElement;
-  /** In a line below the list, each with a button that closes the list and does something else. They are no choices, thus the search and the arrow keys leave them out. */
-  notes?: { text?: string; button: string; run(): void }[];
+  /** A line below the list, with a button that closes the list and goes somewhere else. It is no choice, thus the search and the arrow keys leave it out. */
+  note?: { text: string; button: string; run(): void };
 }
 
 let shut: (() => void) | undefined;
@@ -64,13 +71,13 @@ export function openChooser(title: string, x: number, y: number, all: (searching
   shut?.();
   const back = document.activeElement as HTMLElement | null,
     // Safari offers the contacts of the person in a field with the word "name" in its texts or its id, whatever autocomplete says.
-    input = el("input", { type: "search", placeholder: "Machine, blueprint or item", ariaLabel: "Find a machine or a blueprint", autocomplete: "off" }),
+    input = el("input", { type: "search", placeholder: "Search", ariaLabel: "Search", autocomplete: "off" }),
     list = el("div", { className: "choices" }),
     above = el("div", { className: "choices above" }),
     rest = el("div", { className: "choices rest" }),
     head = tabs?.head?.element,
     foot = tabs?.button,
-    notes = tabs?.notes ?? [],
+    note = tabs?.note,
     home = head?.parentElement,
     known = (tabs?.list ?? []).flatMap((t) => t.parts.map((p) => p.part)),
     go = (part: string) => {
@@ -83,16 +90,17 @@ export function openChooser(title: string, x: number, y: number, all: (searching
       const top = [...list.querySelectorAll<HTMLElement>(".part")].find((h) => h.dataset.part === part);
       if (top) list.scrollTop = top.getBoundingClientRect().top - list.getBoundingClientRect().top;
     },
-    halves = (tabs?.list ?? []).map(({ title, parts }) => {
+    halves = (tabs?.list ?? []).map(({ title, hidden, parts }) => {
       let last = parts[0].part;
       const ways = parts.length > 1 ? parts : [],
         main = el("button", { type: "button", onclick: () => go(full(last) ? last : parts.find((p) => full(p.part))!.part) }, title),
         split = splitButton(
-          main,
+          hidden ? title : main,
           ways.map(({ part, name }) => ({ name, run: () => go(part) })),
         ),
         some = ways.map(({ part }, i) => ({ part, b: split.parts[i] })),
         whole = some.length ? split.whole : main;
+      if (hidden) whole.classList.add("untitled");
       return {
         whole,
         /** Without an open part, a search shows all of them. */
@@ -119,15 +127,7 @@ export function openChooser(title: string, x: number, y: number, all: (searching
       ...(tabs ? [above, el("div", { className: "halves", role: "group", ariaLabel: "What to add" }, ...halves.map((h) => h.whole)), ...(head ? [head] : [])] : []),
       list,
       ...(tabs ? [rest] : []),
-      ...(notes.length
-        ? [
-            el(
-              "div",
-              { className: "under" },
-              ...notes.map(({ text, button, run }) => el("p", {}, ...(text ? [text, " "] : []), el("button", { type: "button", onclick: () => (close(), run()) }, button))),
-            ),
-          ]
-        : []),
+      ...(note ? [el("p", { className: "under" }, note.text, " ", el("button", { type: "button", onclick: () => (close(), note.run()) }, note.button))] : []),
     ),
     close = () => {
       if (!shut) return;
@@ -144,9 +144,11 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     outside = (e: Event) => box.contains(e.target as Node) || foot?.contains(e.target as Node) || close(),
     button = (c: Choice) => {
       const { power, needs, makes } = c.facts?.() ?? {},
-        name = el("span", { className: "line" }, el("b", {}, c.name), ...(power ? [el("small", {}, power)] : [])),
-        icon = iconOf(c.icon?.()),
+        path = c.path?.length ? [el("span", { className: "path" }, c.path.map((name) => name + " / ").join(""))] : [],
+        name = el("span", { className: "line" }, el("span", {}, ...path, el("b", {}, c.name)), ...(power ? [el("small", {}, power)] : [])),
+        icon = iconOf(c.icon?.()) ?? (c.tone ? el("div", { className: "item-icon none", ariaHidden: "true" }) : undefined),
         b = el("button", { type: "button", className: icon ? "pictured" : "", onclick: () => (close(), c.run()) }, ...(icon ? [icon] : []), name);
+      if (c.tone) b.style.setProperty("--tone", c.tone);
       if (needs || makes) b.append(el("small", {}, needs ?? "", ...(makes ? [needs ? " → " : "→ ", el("span", { className: "makes" }, makes)] : [])));
       return b;
     },
