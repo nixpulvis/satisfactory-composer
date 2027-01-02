@@ -545,16 +545,16 @@ await Promise.all([
       };
     await page.keyboard.press("c");
     await page.keyboard.press("ControlOrMeta+c");
-    check("paste: a copy adds nothing", (await count()) === 11 && /Copied/.test(await text("#hint")));
+    check("paste: a copy adds nothing", (await count()) === 11 && (await text("#hint")) === "Copied Rotor Assembler");
     await page.keyboard.press("ControlOrMeta+v");
     check("paste: Ctrl+V adds the copy", (await reach(12)) && (await count()) === 12 && /Rotor Assembler/.test(await text("#chosen h2")));
     await page.keyboard.press("ControlOrMeta+x");
-    check("cut: Ctrl+X removes it", (await reach(11)) && (await count()) === 11 && /^Cut/.test(await text("#hint")));
+    check("cut: Ctrl+X removes it", (await reach(11)) && (await count()) === 11 && (await text("#hint")) === "Cut Rotor Assembler");
     await page.keyboard.press("ControlOrMeta+v");
     check("cut: and Ctrl+V brings it back", (await reach(12)) && /Rotor Assembler/.test(await text("#chosen h2")));
     await page.click("#more");
     await page.click("#cut");
-    check("cut: the button does the same", (await reach(11)) && /^Cut/.test(await text("#hint")));
+    check("cut: the button does the same", (await reach(11)) && (await text("#hint")) === "Cut Rotor Assembler");
     await page.click("#undo");
     check("cut: Undo brings it back", await reach(12));
     for (let i = 0; i < 3; i++) await page.click("#undo");
@@ -563,7 +563,7 @@ await Promise.all([
     await press("Coal Mine");
     await page.locator(".card .name", { hasText: "Steel Ingot Foundry" }).click({ modifiers: ["Shift"] });
     await page.click("#copy");
-    check("paste: the button adds nothing", (await count()) === 11);
+    check("paste: the button adds nothing, and the page says how many it copied", (await count()) === 11 && (await text("#hint")) === "Copied 2 items");
     await page.click("#new-plan");
     await page.waitForFunction(() => !document.querySelector(".card"));
     await page.keyboard.press("ControlOrMeta+v");
@@ -2248,6 +2248,14 @@ await Promise.all([
       };
     const outpost = await find("left", async () => /^Steel Works/.test(await more.textContent()));
     check("choose in 3D: a click chooses an outpost and opens nothing", !!outpost && !(await showsDetails(page)));
+    check("choose in 3D: its card has the border", (await page.locator(".card.outpost.on").count()) === 1);
+    const nested = await find("left", async () => /^(Coal Mine|Steel Ingot Foundry|Steel Pipe Constructor)/.test(await more.textContent()));
+    check(
+      "choose in 3D: a blueprint in the closed outpost has the buttons, and the card of the outpost has no border",
+      !!nested && (await page.locator("#copy-chosen").isVisible()) && (await page.locator("#remove-chosen").isVisible()) && !(await page.locator(".card.on").count()),
+    );
+    await page.keyboard.press("Escape");
+    await find("left", async () => /^Steel Works/.test(await more.textContent()));
     const was = await where();
     await drag(outpost);
     check("choose in 3D: a drag moves the outpost without the details", (await where()) !== was && !(await showsDetails(page)));
@@ -2279,8 +2287,7 @@ await Promise.all([
     await page.locator(".card .name").first().tap();
     await page.tap("#more");
     await page.tap("#copy");
-    check(`paste on a phone: the page says where Paste is: ${await hint()}`, /Close the details/.test(await hint()));
-    await page.tap("#close");
+    check(`paste on a phone: Copy closes the details, and the page says what it copied: ${await hint()}`, !(await showsDetails(page)) && /^Copied \S/.test(await hint()));
     check("paste on a phone: the button is there, and the bar fits", (await paste.isVisible()) && (await fits(page)));
     await paste.tap();
     await page.waitForFunction((n) => document.querySelectorAll(".card").length > n, before);
@@ -2289,12 +2296,130 @@ await Promise.all([
     await page.tap("#more");
     await page.tap("#cut");
     await page.waitForFunction((n) => document.querySelectorAll(".card").length === n, before);
-    check(`paste on a phone: a cut names the button: ${await hint()}`, /in the bar below/.test(await hint()) && (await paste.isVisible()));
+    check(`paste on a phone: the page says what it cut: ${await hint()}`, /^Cut \S/.test(await hint()) && (await paste.isVisible()));
     await page.tap("#new-plan");
     await paste.tap();
     await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
-    check("paste on a phone: it goes to another plan too", await paste.isVisible());
+    check("paste on a phone: it goes to another plan too", (await count()) === 1);
   }),
+  // The README says that a screen has at least 360 px.
+  ...[360, 382, 701, 761, 1280].map((width) =>
+    visit(`actions ${width}`, "", { width, height: 579, ...(width < 701 && { isMobile: true, hasTouch: true }) }, async (page) => {
+      await page.evaluate(() => void (document.execCommand = () => false));
+      await page.click("#example");
+      await placed(page);
+      const small = width < 701,
+        shows = () =>
+          page
+            .locator("#copy-chosen, #remove-chosen, #paste")
+            .evaluateAll((l) => l.flatMap((b) => (b.checkVisibility() ? [b.ariaLabel + (b.innerText.trim() && ":" + b.innerText.trim())] : [])).join(" ")),
+        // No button has its name cut off, and none gets another size when others show or hide.
+        sizes = {},
+        room = async () => {
+          const now = await page
+            .locator(".bar > *, #views button")
+            .evaluateAll((l) => l.filter((b) => b.checkVisibility()).map((b) => [b.id + b.innerText, b.getBoundingClientRect().width, b.scrollWidth <= b.clientWidth + 1]));
+          return now.every(([id, w, whole]) => whole && Math.abs((sizes[id] ??= w) - w) < 0.1) && (await page.locator(".bar").evaluate((b) => b.scrollWidth <= b.clientWidth));
+        },
+        is = async (what, names) => {
+          const now = await shows(),
+            good = names.map((n) => (width < 761 ? n : `${n}:${n}`)).join(" ");
+          check(`actions ${width}: ${what}: ${now}`, now === good && (await fits(page)) && (await room()));
+        },
+        count = () => page.locator(".card").count(),
+        before = await count(),
+        card = page.locator(".card .name").first();
+      await is("none when nothing is chosen", []);
+      await card.click();
+      await is("for a card", ["Copy", "Remove"]);
+      await page.click("#copy-chosen");
+      await is("after a copy", small ? ["Paste"] : ["Copy", "Remove", "Paste"]);
+      await page.click("#paste");
+      await page.waitForFunction((n) => document.querySelectorAll(".card").length > n, before);
+      await is("the pasted one is chosen", small ? ["Copy", "Remove"] : ["Copy", "Remove", "Paste"]);
+      await page.click("#remove-chosen");
+      await page.waitForFunction((n) => document.querySelectorAll(".card").length === n, before);
+      await is("after Remove", ["Paste"]);
+      await page.click("#undo");
+      await page.waitForFunction((n) => document.querySelectorAll(".card").length > n, before);
+      await card.click();
+      await is("with Redo", small ? ["Copy", "Remove"] : ["Copy", "Remove", "Paste"]);
+      await page.click("#redo");
+      const lines = () => page.locator(".hit").count(),
+        all = await lines();
+      await page.locator(".hit").first().dispatchEvent("pointerdown", { button: 0, isPrimary: true, pointerId: 9 });
+      await is("for a connection", ["Disconnect", "Paste"]);
+      await page.click("#remove-chosen");
+      await page.waitForFunction((n) => document.querySelectorAll(".hit").length < n, all);
+      // The name at the top left chooses the open outpost, which is not in the view.
+      await page.click("#undo");
+      await page.locator(".card.outpost .name").first().dblclick();
+      await page.waitForFunction(() => document.querySelectorAll("#way button").length > 1);
+      await page.locator("#way button").last().click();
+      check(
+        `actions ${width}: the open outpost is not there to remove`,
+        (await showsDetails(page)) && (await page.locator("#copy-chosen, #remove-chosen").evaluateAll((l) => l.every((b) => b.hidden))),
+      );
+      if (width < 1280) return;
+      // What is gone from the view has no buttons.
+      await page.locator("#way button").first().click();
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      const middle = async (name) => {
+          const { x, y, width: w } = await page.locator(".card .name", { hasText: name }).first().boundingBox();
+          return [x + w / 2, y + 8];
+        },
+        gone = () => page.locator("#copy-chosen, #remove-chosen").evaluateAll((l) => l.every((b) => b.hidden)),
+        cards = await count();
+      const into = async () => {
+        await page.mouse.move(...(await middle("Copper Ore Mine")));
+        await page.mouse.down();
+        await page.mouse.move(...(await middle("Steel Works")), { steps: 8 });
+        await page.mouse.up();
+        await page.waitForFunction((n) => document.querySelectorAll(".card").length < n, cards);
+      };
+      await page.mouse.click(...(await middle("Copper Ore Mine")));
+      check(`actions ${width}: a card is chosen`, !(await gone()));
+      await into();
+      check(
+        `actions ${width}: what went into an outpost is not chosen any more`,
+        (await gone()) && !(await page.locator("#more").isVisible()) && !(await page.locator(".card.on").count()),
+      );
+      const left = () => page.evaluate(() => JSON.parse(localStorage["satisfactory-composer"]).places.length),
+        places = await left();
+      await page.keyboard.press("Delete");
+      check(`actions ${width}: thus the Delete key does not remove it`, (await left()) === places);
+      await page.click("#undo");
+      await page.waitForFunction((n) => document.querySelectorAll(".card").length === n, cards);
+      await page.mouse.click(...(await middle("Copper Ore Mine")));
+      await page.click("#more");
+      await into();
+      check(`actions ${width}: open details keep it`, /Copper Ore Mine/.test(await page.locator("#chosen h2").innerText()));
+      await page.click("#close");
+      // Undo of a new connection while it is chosen.
+      await page.click("#undo");
+      await page.locator(".hit").first().dispatchEvent("pointerdown", { button: 0, isPrimary: true, pointerId: 9 });
+      await page.click("#remove-chosen");
+      await page.click("#undo");
+      await page.locator(".hit").first().dispatchEvent("pointerdown", { button: 0, isPrimary: true, pointerId: 9 });
+      check(`actions ${width}: a connection is chosen`, !(await gone()));
+      await page.click("#redo");
+      check(`actions ${width}: no button for a connection that Redo took away`, await gone());
+      // The button pastes what was copied last, as Ctrl+V does, also if that was in another window.
+      const other = await page.context().newPage();
+      await other.goto(page.url());
+      await placed(other);
+      await other.evaluate(() => void (document.execCommand = () => false));
+      await other.locator(".card .name", { hasText: "Iron Ore Mine" }).click();
+      await other.click("#copy-chosen");
+      await other.close();
+      const mines = page.locator(".card .name", { hasText: "Iron Ore Mine" }),
+        had = await mines.count();
+      await page.click("#paste");
+      await page.waitForFunction((n) => [...document.querySelectorAll(".card .name")].filter((e) => e.textContent.includes("Iron Ore Mine")).length > n, had);
+      check(`actions ${width}: Paste brings the copy of another window`, (await mines.count()) === had + 1);
+    }),
+  ),
   visit("taller details", "", { width: 382, height: 579, isMobile: true, hasTouch: true }, async (page) => {
     await page.tap("#example");
     await placed(page);
