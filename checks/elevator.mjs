@@ -144,7 +144,8 @@ for (const [i, key] of PHASES.entries()) {
   giveWork(plan, all);
   leaveIdle(plan, all, new Set(["e"]));
   giveWork(plan, all);
-  const r = work(plan, all),
+  // Water that is left over can stop a part, and the page says so. This is about what the machines are there for.
+  const r = work(plan, all, { stops: false }),
     come = rates(plan, r);
   check(needs.every(([item]) => come.get(item) > 0), `all for Phase ${i + 1}: ${JSON.stringify(come)}`); // prettier-ignore
   // The page never chooses how to make Ficsite Ingots.

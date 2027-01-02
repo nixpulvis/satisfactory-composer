@@ -224,9 +224,9 @@ export interface Result extends Solution {
   /**
    * The copies of each place, and their speed. With a clock speed that the person set exactly or at least, they can wait for a part of the time, as in
    * the game: then efficiency is the part of the time that they work, why says what they wait for, rest is what has nowhere to go, and byOutput if that is
-   * only an output that the person set.
+   * only an output that the person set. fillsLoop is for what works only until a loop after it has enough to run by itself.
    */
-  copies: Record<string, { copies: number; speed: number; efficiency?: number; why?: string; byOutput?: boolean; rest?: { item: Item; rate: number } }>;
+  copies: Record<string, { copies: number; speed: number; efficiency?: number; why?: string; byOutput?: boolean; rest?: { item: Item; rate: number }; fillsLoop?: true }>;
   power: number;
   machines: number;
   /** The machines of each place, with the power that they need, and the power that its generators make. */
@@ -234,11 +234,25 @@ export interface Result extends Solution {
   /**
    * sink is an item that can go to a sink, and then the problem is gone. rate is how much of it, if it is not what is left over at the place.
    * first has the connections that should go in before the others at this merger. greedy takes so much from this place that the others get too little.
+   * stays is there if a machine stops because of what is left over.
    * apart has the items of a container or a depot that should each have one of their own, because they stop each other.
    */
-  problems: { place?: string; text: string; sink?: Item | Item[]; rate?: number; tight?: boolean; short?: boolean; first?: string[]; greedy?: Greedy; apart?: Item[] }[];
+  problems: {
+    place?: string;
+    text: string;
+    sink?: Item | Item[];
+    rate?: number;
+    tight?: boolean;
+    short?: boolean;
+    first?: string[];
+    greedy?: Greedy;
+    apart?: Item[];
+    stays?: Stays;
+  }[];
   /** The outputs that limits hold back: what is possible in a minute, and the places whose limits are too low, with the copies that they need and the speed that would do with the copies that they have. */
   short: Short[];
+  /** What the connections carry while nothing stops, if something does. The belts and the pipes are made for that. */
+  sized?: Pick<Result, "copies" | "flows" | "full">;
   /** What each connection carries when the storage is full: what a container or a depot no longer takes goes to the sink beside it. */
   full: Record<string, number>;
   /** The rates of the outposts that hold something back, with what goes through and what is needed, and the outputs that are too low. */
@@ -255,6 +269,11 @@ export interface Result extends Solution {
    * false for those that make only what a depot uploads, or its part at a splitter.
    */
   more: Record<string, boolean>;
+}
+/** What nothing takes, and how much of its work a machine can't do because of that. */
+interface Stays {
+  item: Item;
+  part: number;
 }
 export interface Short {
   id: string;
@@ -419,15 +438,16 @@ function mostAtEnds(plan: Plan, sources: Sources): Map<string, number> {
   const copy = copied(plan),
     free = { ...copy, places: copy.places.map(ownOf) };
   giveWork(free, sources);
-  const { runs } = work(free, sources);
+  const { runs } = work(free, sources, { stops: false });
   return new Map(ends.map((p) => [p.id, runs[p.id] ?? 0]));
 }
-export function work(whole: Plan, all: Sources): Result {
-  const r = workAsNeeded(whole, all),
+/** The sizes of a plan and all its rates. Without stops, no machine waits because of what nothing takes: that is what the sizes are made for. */
+export function work(whole: Plan, all: Sources, { stops = true }: { stops?: boolean } = {}): Result {
+  const r = workAsNeeded(whole, all, stops),
     limits = countsAsShown(whole, all, r);
-  if (!limits.size) return r;
+  if (!limits.size) return withStarters(whole, all, r);
   const places = whole.places.map((p) => (limits.has(p.id) ? { ...p, limit: limits.get(p.id) } : p)),
-    grown = workAsNeeded({ ...whole, places }, all);
+    grown = workAsNeeded({ ...whole, places }, all, stops);
   // What the belts and the pipes of a place can carry is kept at the place itself.
   for (const [i, p] of whole.places.entries()) {
     if (places[i] === p) continue;
@@ -436,7 +456,31 @@ export function work(whole: Plan, all: Sources): Result {
     if (places[i].most) p.most = places[i].most;
     if (places[i].pipes) p.pipes = places[i].pipes;
   }
-  return grown;
+  return withStarters(whole, all, grown);
+}
+/**
+ * What works only until a loop has enough to run by itself, such as what makes the canisters that then come back. It makes nothing after that, but the
+ * person builds one. So is what works only for that.
+ */
+function withStarters(plan: Plan, sources: Sources, r: Result): Result {
+  const around = goesAround(plan, sources),
+    runs = (l: Joint) => (r.flows[l.id] ?? 0) > LEAST,
+    starts = new Set<string>();
+  for (let size = -1; size !== starts.size;) {
+    size = starts.size;
+    for (const p of plan.places) {
+      const out = plan.links.filter((l) => l.from === p.id && !around.has(l.id)),
+        { copies } = r.copies[p.id] ?? { copies: 1 };
+      if (starts.has(p.id) || copies || p.limit === 0 || takesParts(p.source) || isSink(sources.get(p.source)) || isOnStandby(plan, p)) continue;
+      if (out.some((l) => starts.has(l.to) || plan.links.some((q) => q.to === l.to && q.item === l.item && around.has(q.id) && runs(q)))) starts.add(p.id);
+    }
+  }
+  for (const id of starts) {
+    const p = plan.places.find((q) => q.id === id)!,
+      copies = p.limit ?? 1;
+    r.copies[id] = { copies, speed: p.clock ?? 1, efficiency: 0, why: "It only fills the loop.", fillsLoop: true };
+  }
+  return r;
 }
 /**
  * The counts that hold a machine with at least as the sign of its count or its clock speed. It takes all that the mines before it can bring, and a mine
@@ -463,7 +507,7 @@ function countsAsShown(plan: Plan, sources: Sources, r: Result): Map<string, num
   return new Map([...mines, ...beside].map((p) => [p.id, r.copies[p.id].copies]));
 }
 /** The same, with as many mines as the rest needs. */
-function workAsNeeded(whole: Plan, all: Sources): Result {
+function workAsNeeded(whole: Plan, all: Sources, stops: boolean): Result {
   const { plan, sources } = withoutPassers(withFull(whole), all),
     stopped = stoppedIn(plan),
     enough = mostAtEnds(whole, all),
@@ -537,6 +581,22 @@ function workAsNeeded(whole: Plan, all: Sources): Result {
     }
     if (more) r = solveIt();
   }
+  const planned = r,
+    /** What each of these did in the last turns. */
+    did = new Map<string, number[]>();
+  // What nothing takes stops its machine, and then what that one takes stays too, and so on. What the page shows is what then still flows, with the
+  // machines as they are without that, so that each output is as much as comes in after it.
+  for (let turn = 0, stays = stops ? stuckIn(r) : undefined; stays?.size && turn < 20 + 2 * real.places.length; turn++, stays = stuckIn(r)) {
+    // An end without a number does not grow because another one stops.
+    for (const p of turn ? [] : real.places) if (p.output?.most) enough.set(p.id, Math.min(enough.get(p.id) ?? Infinity, r.runs[p.id] ?? 0));
+    for (const [id, { item, part }] of stays) {
+      const runs = [...(did.get(id) ?? [r.runs[id]]), Math.max(0, r.runs[id] - part)];
+      did.set(id, runs);
+      waiting.set(id, { run: whereItEnds(runs), item });
+    }
+    r = solveIt();
+  }
+  if (r !== planned) r = whileStopped(real, sources, planned, r, waiting);
   for (const l of plan.links) if (stopped.has(l.to) || isKeptOut(plan, stopped, l)) r.flows[l.id] = r.full[l.id] = 0;
   for (const id of first.fills) (delete r.flows[id], delete r.full[id]);
   // What the person puts in a container comes from outside the plan.
@@ -546,6 +606,43 @@ function workAsNeeded(whole: Plan, all: Sources): Result {
     for (const all of [r.runs, r.copies, r.load, r.spare, r.needs, r.reached]) delete all[id];
   }
   return r;
+}
+/** Around a loop, each turn can take the same part of what was left. This is where such numbers end. */
+function whereItEnds(runs: number[]): number {
+  const [a, b, c, d] = runs.slice(-4),
+    now = runs.at(-1)!;
+  if (runs.length < 4 || !(a > b && b > c && c > d)) return now;
+  const part = (d - c) / (c - b);
+  return part < 1 - 1e-6 && Math.abs(part - (c - b) / (b - a)) < 1e-3 ? Math.max(0, d + ((d - c) * part) / (1 - part)) : now;
+}
+/** The machines that do less because of what nothing takes. */
+const stuckIn = (r: Result) => new Map(r.problems.flatMap(({ place, stays }) => (place && stays && stays.part > 1e-6 && r.runs[place] > 1e-6 ? [[place, stays] as const] : [])));
+/** The plan with its sizes, and what each machine does while some of them wait. */
+function whileStopped<R extends Result>(plan: Plan, sources: Sources, planned: R, now: R, waiting: Map<string, Waiting>): R {
+  const copies = { ...now.copies },
+    load = { ...now.load };
+  for (const p of plan.places) {
+    const was = planned.copies[p.id],
+      run = now.runs[p.id] ?? 0,
+      all = was ? was.copies * was.speed : 0,
+      did = all * (was?.efficiency ?? 1);
+    if (!was || !isLess(run, did)) continue;
+    const item = waiting.get(p.id)?.item,
+      rest = item && { item, rate: (did - run) * rateOf(sources.get(p.source)!, item) },
+      late = [...waiting.keys()].some((id) => comesAfter(plan, id, p.id));
+    copies[p.id] = {
+      copies: was.copies,
+      speed: was.speed,
+      efficiency: run / all,
+      why: rest ? `${numberFormat(rest.rate)}${rest.item.unit} of ${rest.item.name} has nowhere to go.` : late ? "Not enough comes in." : "Not all of it can go out.",
+      ...(rest && { rest }),
+    };
+    const { power, makes, machines } = planned.load[p.id];
+    load[p.id] = { power: (power * run) / did, makes: (makes * run) / did, machines };
+  }
+  const sum = (key: "power" | "machines") => Object.values(load).reduce((all, q) => all + q[key], 0),
+    { runs, flows, full, needs, spare } = now;
+  return { ...planned, sized: planned, runs, flows, full, needs, spare, copies, load, power: sum("power"), machines: sum("machines") };
 }
 interface Waiting {
   run: number;
@@ -1638,6 +1735,8 @@ function solved(
           `${name} has ${numberFormat(left.get(i)!)}${i.unit} of ${i.name} left over. When that ${i.isFluid ? "pipe" : "belt"} is full, it stops, and then ` +
           `${listed(before.map((id) => of(id).name))} too, so ${first}${i.sinkPoints ? "sink the rest." : `use the rest. ${whyNotSunk(i)}`}`,
         ...(i.sinkPoints && { sink: i }),
+        rate: left.get(i)!,
+        stays: { item: i, part: left.get(i)! / net.get(i)! },
       });
     }
     // A machine with two products stops when one of them has no place to go.
@@ -1667,6 +1766,8 @@ function solved(
           (other ? `, or get ${less} of the ${other.name} from another blueprint.` : ".") +
           (i.sinkPoints || product ? "" : " " + whyNotSunk(i)),
         ...(i.sinkPoints && { sink: i }),
+        rate: left.get(i)!,
+        stays: { item: i, part: left.get(i)! / net.get(i)! },
       });
     }
   }
@@ -2278,7 +2379,7 @@ export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: 
 }
 /** Leave out what fill brought and nothing needs, because another place has enough left over. old has the places from before, which all stay. */
 export function leaveIdle(plan: Plan, sources: Sources, old: Set<string>) {
-  const none = idle(plan, sources, work(plan, sources)),
+  const none = idle(plan, sources, work(plan, sources, { stops: false })),
     gone = new Set<string>();
   for (let more = true; more;) {
     const next = plan.places.filter((p) => {
@@ -2301,7 +2402,7 @@ const built = (plan: Plan, sources: Sources, { load }: Pick<Result, "load">) =>
 export function useBeside(plan: Plan, sources: Sources, old: Set<string>, sink: () => Source) {
   const solved = (q: Plan) => {
       giveWork(q, sources);
-      const r = work(q, sources);
+      const r = work(q, sources, { stops: false });
       return { r, bad: r.problems.filter((o) => !o.tight).length, machines: built(q, sources, r) };
     },
     /** The plan without a place and all that only feeds it, with sinks for what is then left over. */

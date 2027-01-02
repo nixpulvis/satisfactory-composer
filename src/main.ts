@@ -1821,7 +1821,7 @@ function shapesOf(p: Place, s: Source) {
   const { copies, speed } = result.copies[p.id],
     n = Math.max(1, copies),
     stack = stackOf(p, s, copies),
-    rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
+    rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, sized()) / n])),
     mine = mineOf(s.key);
   if (mine?.nodes) {
     const { item, nodes } = mine,
@@ -1841,8 +1841,8 @@ function shapesOf(p: Place, s: Source) {
   if (passesOn(p.source)) {
     // Each belt has the mark for what goes through its opening, and the lift for what goes to the depot on top.
     const own = sourceOf(p),
-      rates = own.piece.ports.map((port) => ({ at: port.at, rate: rateAt(plan, p, own, port, result) })),
-      up = plan.links.reduce((sum, l) => sum + (l.from === p.id && stacked(plan).has(byId(l.to)) ? (result.flows[l.id] ?? 0) : 0), 0),
+      rates = own.piece.ports.map((port) => ({ at: port.at, rate: rateAt(plan, p, own, port, sized()) })),
+      up = plan.links.reduce((sum, l) => sum + (l.from === p.id && stacked(plan).has(byId(l.to)) ? (sized().flows[l.id] ?? 0) : 0), 0),
       shape = shapeOf(
         p,
         s,
@@ -1858,11 +1858,11 @@ function shapesOf(p: Place, s: Source) {
     return () => shape;
   }
   if (isElevator(s.key)) {
-    const shape = shapeOf(p, s, new Map(s.piece.ports.map((port) => [port.end[0], markOn(rateAt(plan, p, s, port, result), false)])));
+    const shape = shapeOf(p, s, new Map(s.piece.ports.map((port) => [port.end[0], markOn(rateAt(plan, p, s, port, sized()), false)])));
     return () => shape;
   }
   if (s.key === SINK || takesParts(s.key)) {
-    const most = Math.max(...[result.flows, result.full].map((flows) => plan.links.reduce((sum, l) => sum + (l.to === p.id ? (flows[l.id] ?? 0) : 0), 0))),
+    const most = Math.max(...[sized().flows, sized().full].map((flows) => plan.links.reduce((sum, l) => sum + (l.to === p.id ? (flows[l.id] ?? 0) : 0), 0))),
       mark = markOn((most / n) * stack.columns, false),
       shape = shapeOf(p, s, new Map(s.factory.buildings.flatMap((b) => (b instanceof Line || b instanceof Lift ? [[b.id, mark]] : []))));
     return () => shape;
@@ -1892,7 +1892,7 @@ function partsFor(places: Place[], own: Strand[] = []): PartList {
     if (!copies) continue;
     const stack = stackOf(p, s, copies),
       shapeAt = shapesOf(p, s),
-      rate = (port: Port) => rateAt(plan, p, s, port, result),
+      rate = (port: Port) => rateAt(plan, p, s, port, sized()),
       { w, l } = sizeOf(s),
       tiles = (m: number) => Math.ceil(m / 8 - 1e-6);
     // A single machine is in no blueprint.
@@ -1937,7 +1937,10 @@ interface Stretch {
   rate: number;
 }
 /** What a strand carries, if its connection carries this. */
-const partOf = (l: Strand, flows: Record<string, number>) => (result.flows[l.of] > 0 ? (l.flow / result.flows[l.of]) * (flows[l.of] ?? 0) : l.id === l.of ? (flows[l.of] ?? 0) : 0);
+/** What the belts and the pipes are made for, also while something stops. */
+const sized = () => result.sized ?? result;
+const partOf = (l: Strand, flows: Record<string, number>) =>
+  sized().flows[l.of] > 0 ? (l.flow / sized().flows[l.of]) * (flows[l.of] ?? 0) : l.id === l.of ? (flows[l.of] ?? 0) : 0;
 let stretched: { ways: typeof ways; list: Stretch[] } | undefined;
 /** The parts that some strands use, with what the others carry on them too: the model and the lists need the belt that carries it all. */
 function linesBetween(own: Iterable<Strand>): Stretch[] {
@@ -1954,7 +1957,7 @@ function linesBetween(own: Iterable<Strand>): Stretch[] {
         pipe: known.get(links[0])!.item.isFluid,
         now: links.reduce((sum, id) => sum + known.get(id)!.flow, 0),
         // It must also carry what comes when the storage is full.
-        rate: Math.max(...[result.flows, result.full].map((flows) => links.reduce((sum, id) => sum + partOf(known.get(id)!, flows), 0))),
+        rate: Math.max(...[sized().flows, sized().full].map((flows) => links.reduce((sum, id) => sum + partOf(known.get(id)!, flows), 0))),
       })),
     };
   }
@@ -2137,7 +2140,7 @@ function build(model: Model) {
       stack = stackOf(p, s, copies),
       far: [number, number, number] = [stack.columns - 1, stack.rows - 1, stack.floors - 1],
       g = groupAt(model.root, { at: p.at, turns: p.turns }),
-      rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, result) / n])),
+      rate = new Map(s.piece.ports.map((port) => [port, rateAt(plan, p, s, port, sized()) / n])),
       shapeAt = shapesOf(p, s);
     groups.set(p.id, g);
     const items: Vec3[][] = [],
@@ -2207,8 +2210,14 @@ function build(model: Model) {
   for (const p of placesIn(plan, open)) {
     const s = sourceOf(p);
     for (const { port, ...feed } of stackOf(p, s, result.copies[p.id].copies).feeds) {
-      const rate = rateAt(plan, p, s, port, result);
-      model.branches(model.root, { ...feed, pipe: port.pipe, merges: port.out, style: (share) => ({ mark: markOn(rate * share, port.pipe), moving: rate * share > 0.001 }) });
+      const rate = rateAt(plan, p, s, port, sized());
+      const isMoving = rateAt(plan, p, s, port, result) > 0.001;
+      model.branches(model.root, {
+        ...feed,
+        pipe: port.pipe,
+        merges: port.out,
+        style: (share) => ({ mark: markOn(rate * share, port.pipe), moving: isMoving && rate * share > 0.001 }),
+      });
     }
   }
   // The belts and the pipes between the blueprints. What two connections share is one belt that carries both. They have no labels, because
@@ -2884,7 +2893,7 @@ function showGraph() {
     }
     const s = sourceOf(c),
       standby = isOnStandby(plan, c),
-      { copies, speed, efficiency, byOutput, why = "" } = result.copies[c.id],
+      { copies, speed, efficiency, byOutput, why = "", fillsLoop } = result.copies[c.id],
       // With at most or at least, it can be another number than the one of the person. A lock has only numbers that are met.
       countMet = !!c.lock || copies === c.limit,
       clockMet = c.clock !== undefined && isMet(speed, c.clock, signOf(c, "clock")),
@@ -2984,21 +2993,15 @@ function showGraph() {
       h: cardHeight(plan, sources, result, c.id),
       standby,
       locked,
-      ...(efficiency !== undefined && !byOutput && !standby && { efficiency: { text: percent(efficiency, 1) + (c.built ? "" : " efficiency"), why } }),
-      count: s.missing
-        ? "Needs its file"
-        : standby
-          ? "Standby"
-          : copies
-            ? `${countMet && !locked ? markFor(c, "limit") : ""}${numberFormat(copies)} ×`
-            : fillsLoop(c)
-              ? "Only fills the loop"
-              : "Not used",
+      ...(efficiency !== undefined && !byOutput && !standby && !fillsLoop && { efficiency: { text: percent(efficiency, 1) + (c.built ? "" : " efficiency"), why } }),
+      count: s.missing ? "Needs its file" : standby ? "Standby" : copies ? `${countMet && !locked ? markFor(c, "limit") : ""}${numberFormat(copies)} ×` : "Not used",
       speed:
         copies && !s.missing
-          ? c.clock !== undefined && clockMet && !locked && markFor(c, "clock")
-            ? markFor(c, "clock") + percent(speed)
-            : `at ${percent(speed, c.clock)}`
+          ? fillsLoop
+            ? "Only fills the loop"
+            : c.clock !== undefined && clockMet && !locked && markFor(c, "clock")
+              ? markFor(c, "clock") + percent(speed)
+              : `at ${percent(speed, c.clock)}`
           : undefined,
       // A clock speed is only the highest one. If less is enough, the card shows both.
       built: !copies || !c.built ? undefined : isBuilt(c) ? "✓" : `${numberFormat(c.built)} built`,
@@ -4258,13 +4261,11 @@ function connectButton(end: End, more: boolean) {
   );
   return b;
 }
-/** What fills a loop that then runs by itself: what comes back is all that the loop needs. The place that brings it back, and how much. */
-function fillsLoop(p: Place): { from: Place; item: Item; rate: number } | undefined {
-  if (isOnStandby(plan, p) || result.copies[p.id]?.copies) return;
+/** What a loop after a place brings back, if that is all that the loop needs: the place that brings it, the item and how much. */
+function comesAround(p: Place): { from: Place; item: Item; rate: number } | undefined {
   const around = goesAround(plan, sources);
   for (const l of plan.links) {
-    if (l.from !== p.id || around.has(l.id)) continue;
-    const back = plan.links.find((q) => q.to === l.to && q.item === l.item && around.has(q.id) && result.flows[q.id] > 0.01);
+    const back = l.from === p.id && plan.links.find((q) => q.to === l.to && q.item === l.item && around.has(q.id) && result.flows[q.id] > 0.01);
     if (back) return { from: byId(back.from), item: l.item, rate: result.flows[back.id] };
   }
 }
@@ -5092,7 +5093,7 @@ function stackFields(p: Place, s: Source, copies: number): Node[] {
     fixed = !canHaveRows(s),
     auto = !p.stack || !!p.stack.auto,
     // What the choice changes: the belts, because a row shares them, and the space.
-    marks = (pipe: boolean) => s.piece.ports.filter((q) => q.pipe === pipe).map((q) => (rateAt(plan, p, s, q, result) / copies) * Math.min(columns, copies)), // prettier-ignore
+    marks = (pipe: boolean) => s.piece.ports.filter((q) => q.pipe === pipe).map((q) => (rateAt(plan, p, s, q, sized()) / copies) * Math.min(columns, copies)), // prettier-ignore
     needs = [false, true].flatMap((pipe) => {
       const most = Math.max(0, ...marks(pipe));
       return most > 0 ? [`Mk.${markOn(most, pipe)} ${pipe ? "pipes" : "belts"}`] : [];
@@ -5224,7 +5225,7 @@ function changesOf(p: Place, s: Source, copies: number): { marks: string[]; list
       return ` (${isNew ? "after " : ""}${word}${start}${n > 1 ? `–${start + n - 1}` : ""})`;
     },
     list = lanesIn(s).flatMap((lane) => {
-      const { parts, isNew } = changesFor(s, lane, columns, rateAt(plan, p, s, lane.port, result) / copies, maxBelt(plan));
+      const { parts, isNew } = changesFor(s, lane, columns, rateAt(plan, p, s, lane.port, sized()) / copies, maxBelt(plan));
       let start = 1;
       const texts = parts.map((q) => {
         // Each of them stays on one line.
@@ -5253,7 +5254,7 @@ function placeDetails(p: Place): Node[] {
   const s = sourceOf(p),
     m = mineOf(p.source),
     single = machineOf(p.source),
-    { copies, speed, efficiency, why: waits } = result.copies[p.id],
+    { copies, speed, efficiency, why: waits, fillsLoop } = result.copies[p.id],
     feeders = onlyFor(plan, sources, p.id).length,
     made = [...tradeIn(s.piece).keys()].filter((i) => rateOf(s, i) > 0),
     fuels = raw.has(baseOf(p.source)) ? fuelsOf(raw.get(baseOf(p.source))!) : [],
@@ -5262,16 +5263,18 @@ function placeDetails(p: Place): Node[] {
     // What generators make is at Outputs.
     size = [...(m || single || !machines ? [] : [counted(machines, "machine")]), ...(power ? [`${numberFormat(power)} MW`] : [])].join(", "),
     standby = isOnStandby(plan, p),
-    loop = fillsLoop(p),
-    text = copies
-      ? size
-      : standby
-        ? "Standby"
-        : loop
-          ? `Only fills the loop. ${sourceOf(loop.from).name} then brings back all ${numberFormat(loop.rate)}${loop.item.unit} of ${loop.item.name}, and this waits.`
-          : made.length
-            ? "Not used"
-            : "Makes nothing",
+    loop = fillsLoop && !standby && comesAround(p),
+    text = loop
+      ? `Only fills the loop. ${sourceOf(loop.from).name} then brings back all ${numberFormat(loop.rate)}${loop.item.unit} of ${loop.item.name}, and this waits.`
+      : fillsLoop && !standby
+        ? "Only fills the loop, and then waits."
+        : copies
+          ? size
+          : standby
+            ? "Standby"
+            : made.length
+              ? "Not used"
+              : "Makes nothing",
     head: Node[] = [
       placeTitle(p),
       // The count and the clock speed are in the fields.
@@ -5479,7 +5482,7 @@ function placeDetails(p: Place): Node[] {
   const badOutput = unmetAt(p.id, "output");
   if (goal && badOutput) showError(goal.querySelector("input")!, badOutput);
   // What the machines show in the game. An output of the person that is lower is no fault.
-  if (efficiency !== undefined && !standby)
+  if (efficiency !== undefined && !standby && !fillsLoop)
     amounts.append(el("p", { id: "efficiency", className: unmetAt(p.id, "clock") ? "error all" : "note all" }, `Efficiency ${percent(efficiency, 1)}. ${waits}`));
   const why = sizedBy(p),
     // An output and a count decide before all clock speeds.

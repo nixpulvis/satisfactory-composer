@@ -65,8 +65,17 @@ const /** All problems, without where things stand: the page puts them in order 
 
 // The loop runs by itself, and the plastic for it stays. That stops the fuel too, and the page says so, with a sink as the way out.
 const alone = run();
-same("the loop", loop(alone), [0, 60, 60, 20]);
-same("the plastic stays", [round(alone.r.spare.plastic.get(PLASTIC)), alone.r.problems.length, alone.r.problems[0]?.sink], [5, 1, PLASTIC]);
+same("the loop", loop(alone), [0, 60, 60, 0]);
+same(
+  "the plastic stays",
+  [alone.r.problems[0]?.rate, alone.r.problems.length, alone.r.problems[0]?.sink].map((v) => (typeof v === "number" ? round(v) : v)),
+  [5, 1, PLASTIC],
+);
+// Each output is as much as what comes in after it, and the machines that wait are still there.
+for (const id of ["fuel", "plastic", "water"]) same(`${id} stops`, [round(alone.r.runs[id]), alone.r.copies[id].copies, round(alone.r.copies[id].efficiency)], [0, 1, 0]);
+same("the plastic has no place to go", alone.r.copies.plastic.why, "5/min of Plastic has nowhere to go.");
+// The constructor works only until the loop is full, but somebody must build it.
+same("what fills the loop", [alone.r.copies.canisters.copies, alone.r.copies.canisters.fillsLoop], [1, true]);
 check(/5\/min of Plastic left over.* Refinery: Fuel too, so sink the rest\./.test(texts(alone.r)[0]), `the plastic stays: ${texts(alone.r)}`);
 
 // With a sink, all of it goes there, and the loop goes on. Behind a Smart Splitter with Overflow, as the button makes it, or at the output itself.

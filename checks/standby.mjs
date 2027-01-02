@@ -158,7 +158,7 @@ runs("a container before one on standby", plan({ m: [MINE], s: [STORAGE], a: [SM
     RESIDUE = Item.of("Desc_HeavyOilResidue");
   for (const key of [PLASTIC, FUEL]) sources.set(key, machineSource(key));
   const p = plan({ r: [PLASTIC], f: [FUEL, off], k: [STORAGE] }, [`r > f ${RESIDUE}`, "r > k Desc_Plastic"]);
-  runs("a product for one on standby", p, { r: 1, f: 0 }, /of Heavy Oil Residue left over/);
+  runs("a product for one on standby", p, { r: 0, f: 0 }, /of Heavy Oil Residue left over/);
 }
 {
   // Standby acts as if the machine is not there. Two smelters make 40/min. The container takes all rods that the screws leave, thus plates and rods
@@ -243,7 +243,7 @@ runs(
         ],
       );
   runs("a product that waits", p(), { r: 1 });
-  runs("a product that waits at one on standby", p(off), { r: 1 }, /of Heavy Oil Residue left over/);
+  runs("a product that waits at one on standby", p(off), { r: 0 }, /of Heavy Oil Residue left over/);
 }
 // Containers, depots and mergers stop with the outpost around them, and by themselves they have no standby.
 {
