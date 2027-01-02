@@ -10,6 +10,7 @@ import {
   addOutpost,
   anyInputs,
   bringTo,
+  bundleFlow,
   bundlesAt,
   colorOf,
   copyOf,
@@ -27,6 +28,7 @@ import {
   pathTo,
   placesIn,
   sendOut,
+  takeIn,
   tidyInputs,
   tradeOf,
 } from "../src/outposts.ts";
@@ -589,6 +591,34 @@ for (const kind of [SINK, STORAGE, DEPOT]) {
     join(p, smelter, box);
     tidyInputs(p);
     check(!smelter.brings, "inputs: it still waits with a connection");
+  }
+  {
+    // The Input box of an outpost has the same rate as its card: with nothing outside, with a connection inside, and with one outside.
+    const { p, a, b, put, smelter } = make(),
+      plates = put(Item.of("Desc_IronPlate"), b.id),
+      near = (x, y) => Math.abs(x - y) < 0.01,
+      need = -all.get(plates.source).piece.net.get(INGOT),
+      same = (what, rate) => {
+        const r = solved(p);
+        for (const o of [a, b]) {
+          const box = bundlesAt(p, o.id).reduce((sum, q) => sum + (q.from === GATE.in && q.item === INGOT ? bundleFlow(q, r) : 0), 0),
+            card = tradeOf(p, sources, r, o.id).in.get(INGOT);
+          check(near(box, rate) && near(card, rate), `inputs, ${what}: ${box} in ${o.name}, ${card} on its card, and not ${rate}`);
+        }
+      };
+    plates.limit = 1;
+    takeIn(p, plates, INGOT, a.id);
+    same("nothing outside", need);
+    // This one is in the same outpost. Its Count is not enough, but the connection is what the machine waits for, and nothing comes from outside.
+    const inner = put(INGOT, b.id);
+    inner.limit = 1;
+    inner.clock = need / 2 / all.get(inner.source).piece.net.get(INGOT);
+    join(p, inner, plates);
+    same("a connection inside", 0);
+    p.links.pop();
+    p.places.pop();
+    join(p, smelter, plates);
+    same("a connection outside", need);
   }
 }
 // What a storage asks for is made, and it gets no more than that. Another storage gets what is left over.

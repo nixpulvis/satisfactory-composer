@@ -1112,6 +1112,35 @@ await Promise.all([
     plan = await saved();
     check("inputs: a new container takes it", plan.links.some((l) => l.item === "Desc_Rotor") && /Rotor/.test(await box.innerText()));
   }),
+  visit(
+    "empty outpost",
+    "",
+    {
+      before: `localStorage["satisfactory-composer"] ||= ${JSON.stringify(JSON.stringify({ composer: 1, drawn: true, manual: true, places: [], links: [], outposts: [{ id: "o", name: "Outpost 1", node: [0, 0], drawn: true }] }))}`,
+    },
+    async (page) => {
+      const { add, shut } = toolsOf(page),
+        text = page.locator("#bare-outpost"),
+        middle = async (l) => l.boundingBox().then((b) => b.x + b.width / 2),
+        // Its angle, and the point that it looks at.
+        camera = () => page.locator("#view canvas").evaluate((c) => c.dataset.cam);
+      await page.locator(".card.outpost").getByRole("button", { name: "Open" }).click();
+      check("empty outpost: says so", (await text.innerText()) === "This outpost is empty.");
+      await page.click("#views [value=both]");
+      await page.waitForFunction(() => document.querySelector("#view canvas")?.dataset.cam?.startsWith("3.14,"));
+      const first = await camera();
+      for (const view of ["graph", "both", "model", "both"]) {
+        await page.click(`#views [value=${view}]`);
+        if (view !== "model") check(`empty outpost: the text is in the middle of ${view}`, Math.abs((await middle(text)) - (await middle(page.locator("#graph")))) < 1);
+        check(`empty outpost: the grid stays straight in ${view}`, (await camera()) === first && / 0.00,0.00,0.00$|,0.00,0.00,0.00$/.test(first));
+      }
+      // The first thing in it shows from the usual angle.
+      await add("Iron Plate Constructor x4");
+      await shut();
+      await page.waitForFunction(() => document.querySelector("#view canvas").dataset.cam.startsWith("-2.85,"));
+      check("empty outpost: not with something in it", await text.isHidden());
+    },
+  ),
   visit("more inputs", "", { width: 1600, height: 900 }, async (page) => {
     const { add, saved, card, shut, pull, drop } = toolsOf(page),
       INGOT = "Desc_IronIngot",
@@ -1154,6 +1183,8 @@ await Promise.all([
     await undo();
     await drop(dot(plates, "in", "Iron Ingot"), gate);
     check(`more inputs: a machine gets its item from there: ${await gets()}`, (await gets()) === `any 1,${INGOT}` && /Iron Ingot/.test(await gate.innerText()));
+    const [needed, comes] = await Promise.all([plates, gate].map(async (c) => /Iron Ingot\s+([\d.]+\/min)/.exec(await c.innerText())?.[1]));
+    check(`more inputs: the Input has the rate of the machine: ${comes} and ${needed}`, parseFloat(needed) > 0 && comes === needed);
     await plates.locator(".name").click({ button: "right" });
     check("more inputs: the details say so", /Input of Outpost 1/.test(await page.locator("#chosen").innerText()));
     await shut();

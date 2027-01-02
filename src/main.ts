@@ -42,6 +42,7 @@ import {
   tidyInputs,
   SPREAD,
   addOutpost,
+  bundleFlow,
   bundlesAt,
   colorOf,
   copyOf,
@@ -1237,9 +1238,8 @@ interface Drop {
   /** The opening in the 3D view where the connection started. */
   port?: Port;
 }
-/** How much a connection of the graph carries: what is left of an item also goes to the output of the outpost that the person sent it to. */
-const flowOf = (b: Bundle) =>
-  b.links.reduce((sum, l) => sum + (result.flows[l.id] ?? 0), 0) + [...new Set([...b.sends, ...b.brings])].reduce((sum, p) => sum + (result.spare[p.id]?.get(b.item) ?? 0), 0);
+/** How much a connection of the graph carries. */
+const flowOf = (b: Bundle) => bundleFlow(b, result);
 /** The blueprints that an end in the graph means. For the output of an outpost, it is what takes the item outside, and that can be nothing. */
 function meant({ id, item, out }: ItemEnd): Place[] {
   if (id !== GATE.in && id !== GATE.out) return endsFor(plan, sources, result, id, item, out);
@@ -2536,18 +2536,23 @@ function drawModel() {
   $("view").style.visibility = "";
   const name = inside ? sourceOf(byId(inside)).name : (outpostOf(plan, open)?.name ?? tabs.name()),
     piece = inside && sourceOf(byId(inside)).piece,
+    isBare = !inside && !bodies(placesIn(plan, open)).length,
     { min, max } = piece ? new THREE.Box3(new THREE.Vector3(...piece.space.min), new THREE.Vector3(...piece.space.max)) : all();
   viewer.show(
     { name, draw: build },
     {
-      key: `plan ${tabs.id()} ${open ?? ""} ${inside ?? ""}`,
+      // With the first thing in it, the camera starts again, at the usual angle.
+      key: `plan ${tabs.id()} ${open ?? ""} ${inside ?? ""}${isBare ? " bare" : ""}`,
       label: `3D model of ${name}${inside ? "" : `, ${countText(placesIn(plan, open))}`}`,
-      camera: {
-        azimuth: -2.85,
-        elevation: 0.8,
-        distance: Math.max(piece ? 45 : 70, Math.hypot(max.x - min.x, max.z - min.z) * 1.5),
-        target: [(min.x + max.x) / 2, 6, (min.z + max.z) / 2],
-      },
+      // From an angle, an empty grid looks skewed, and only a part of it fits. Thus it stands straight then, and all of it fits in a view of any shape.
+      camera: isBare
+        ? { azimuth: Math.PI, elevation: 0.8, distance: 245, target: [0, 0, 0] }
+        : {
+            azimuth: -2.85,
+            elevation: 0.8,
+            distance: Math.max(piece ? 45 : 70, Math.hypot(max.x - min.x, max.z - min.z) * 1.5),
+            target: [(min.x + max.x) / 2, 6, (min.z + max.z) / 2],
+          },
       focus: chosenBox,
     },
   );
@@ -3160,7 +3165,7 @@ function showGraph() {
   orderRows(cards, lines);
   graph.show(cards, lines, chosenCards(), wires);
   $("bare-outpost").hidden = !open || cards.length > 0;
-  $("bare-outpost").textContent = "This outpost is empty. Double-click to add something.";
+  $("bare-outpost").textContent = "This outpost is empty.";
 }
 for (const type of ["dblclick", "contextmenu"] as const)
   $("empty").addEventListener(type, (e) => {
