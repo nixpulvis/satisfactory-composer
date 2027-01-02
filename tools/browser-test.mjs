@@ -2101,7 +2101,9 @@ await Promise.all([
       pull = async (up) => {
         const q = await grip.boundingBox(),
           y = q.y + q.height / 2;
-        await Promise.all([touch("touchStart", y), ...[1, 2, 3, 4].map((k) => touch("touchMove", y - (up * k) / 4))]);
+        // One after the other and without a rest at the end, as a quick finger. The taps after it must still work.
+        await touch("touchStart", y);
+        for (const k of [1, 2, 3, 4]) await touch("touchMove", y - (up * k) / 4);
         await touch("touchEnd");
         await drawn(page, 200);
         return tall();
@@ -4037,11 +4039,6 @@ await Promise.all([
         return [b.x + b.width / 2, b.y + b.height / 2];
       },
       touch = (type, ...touchPoints) => finger.send("Input.dispatchTouchEvent", { type, touchPoints }),
-      // The finger rests before it goes up. Without that, the browser takes the move for a flick that still runs on, and makes no click of a tap right after it.
-      letGo = async () => {
-        await page.waitForTimeout(100);
-        await touch("touchEnd");
-      },
       // Two fingers move apart, and their middle moves too.
       pinch = async ([x, y], [right, below] = [0, 0], wider = 65) => {
         const two = (part) => [-1, 1].map((side, id) => ({ x: x + right * part + side * (15 + wider * part), y: y + below * part, id }));
@@ -4051,7 +4048,7 @@ await Promise.all([
           await touch("touchMove", ...two(i / 13));
           await page.waitForTimeout(16);
         }
-        await letGo();
+        await touch("touchEnd");
         await page.waitForTimeout(100);
       };
     await page.tap("#example");
@@ -4066,7 +4063,7 @@ await Promise.all([
     // Put the card where that button comes.
     await touch("touchStart", { x: 60, y: 150 });
     for (let i = 1; i <= 10; i++) await touch("touchMove", { x: 60 + ((corner[0] - name[0]) * i) / 10, y: 150 + ((corner[1] - name[1]) * i) / 10 });
-    await letGo();
+    await touch("touchEnd");
     await drawn(page, 200);
     await page.touchscreen.tap(...(await middle(".card .name")));
     await page.waitForTimeout(300);
@@ -4102,7 +4099,7 @@ await Promise.all([
       await touch("touchMove", { x: dx, y: dy - 10 * i });
       await page.waitForTimeout(16);
     }
-    await letGo();
+    await touch("touchEnd");
     await page.waitForTimeout(100);
     const down = await page.locator("#details").evaluate((d) => d.scrollTop);
     check(`fingers: a finger still scrolls the details: ${down}`, down > 50);
@@ -4183,7 +4180,7 @@ await Promise.all([
       // One finger goes up first. The other one no longer changes anything.
       await touch("touchEnd", at(1, tx, ty));
       await touch("touchMove", at(0, x, y));
-      await letGo();
+      await touch("touchEnd");
       await page.waitForTimeout(100);
       const ids = await on();
       check(`fingers: the box chooses what is in it: ${goal} in ${ids}`, ids.split(",").includes(goal));
@@ -4200,7 +4197,7 @@ await Promise.all([
       const before = await look();
       await touch("touchStart", at(0, x, y));
       for (let i = 1; i <= 4; i++) await touch("touchMove", at(0, x + 10 * i, y));
-      await letGo();
+      await touch("touchEnd");
       await page.waitForTimeout(100);
       check("fingers: after a box, one finger moves the view", Math.abs((await look())[0] - before[0] - 40) < 6);
     }
@@ -4227,7 +4224,7 @@ await Promise.all([
     }
     check(`fingers: a second finger and the wheel do not move the graph while a card moves: ${await look()}`, (await look()).join() === still.join());
     check(`fingers: the card follows its finger: ${to.x - from.x}, ${to.y - from.y}`, Math.abs(to.x - from.x - 50) < 3 && Math.abs(to.y - from.y - 40) < 3);
-    await letGo();
+    await touch("touchEnd");
     await turn();
     await page.waitForTimeout(100);
     check("fingers: after that, the graph zooms again", (await look())[2] > still[2]);
@@ -4240,7 +4237,7 @@ await Promise.all([
     await touch("touchStart", at(0, x, y));
     await touch("touchStart", at(0, x, y), at(1, bx, by));
     for (let i = 1; i <= 6; i++) await touch("touchMove", at(0, x - (bx - x) * 0.03 * i, y - (by - y) * 0.03 * i), at(1, bx + (bx - x) * 0.05 * i, by + (by - y) * 0.05 * i));
-    await letGo();
+    await touch("touchEnd");
     await page.waitForTimeout(100);
     check(
       `fingers: a pinch that ends on a card zooms, and the card stays: ${size} to ${(await look())[2]}`,
