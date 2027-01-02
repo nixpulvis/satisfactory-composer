@@ -2,6 +2,7 @@
 import { chromium } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
+import { recordTouches } from "./touches.mjs";
 
 const TYPES = {
   ".html": "text/html",
@@ -47,6 +48,7 @@ export async function open(browser, files, { address = "http://site.test/", widt
     blocked = [];
   let scripts = 0;
   await page.addInitScript(noZoom);
+  const touches = context.hasTouch ? await recordTouches(page) : undefined;
   if (before) await page.addInitScript(before);
   // A test can open more windows of the same browser.
   ctx.on("weberror", (e) => errors.push(String(e.error()?.stack || e.error())));
@@ -62,7 +64,7 @@ export async function open(browser, files, { address = "http://site.test/", widt
   });
   await page.goto(address, { waitUntil: late ? "domcontentloaded" : "load" });
   if (!late) await page.waitForTimeout(300);
-  return { page, errors, blocked, close: () => ctx.close() };
+  return { page, errors, blocked, touches, close: () => ctx.close() };
 }
 
 /** The files of a built site. The preview of a pull request has the same ones in its own folder. */

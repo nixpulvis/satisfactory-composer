@@ -18,10 +18,11 @@ import { elevatorKey } from "../src/elevator.ts";
 const ROOT = path.resolve(import.meta.dirname, ".."),
   files = folder(path.join(ROOT, "dist")),
   fixture = (f) => path.join(ROOT, "test/fixtures", f),
+  /** What failed, and when. */
   problems = [];
 const check = (what, ok) => {
   console.log(ok ? "ok:" : "PROBLEM:", what);
-  if (!ok) problems.push(what);
+  if (!ok) problems.push({ what, at: Date.now() });
 };
 /** The number of colors in the picture of a model. An empty one has one or two. */
 const colors = (page, q) =>
@@ -70,6 +71,7 @@ const visitNow = async (what, address, options, f) => {
     check(`${what}: the page loads: ${String(e).split("\n")[0]}`, false);
     return;
   }
+  const before = problems.length;
   try {
     await f(s.page);
   } catch (e) {
@@ -77,6 +79,9 @@ const visitNow = async (what, address, options, f) => {
     // What Playwright waited for.
     console.log(String(e));
   }
+  // Visits run at the same time, and the texts of most of them start with their name.
+  const failed = problems.slice(before).filter((p) => p.what.startsWith(what.split(" ")[0]) || p.what.startsWith(what.split(" ").at(-1)));
+  if (s.touches && failed.length) console.log((await s.touches(failed)).join("\n"));
   check(`${what}: no errors ${s.errors.join(" ")}`, !s.errors.length);
   check(`${what}: asks no other site for anything ${s.blocked.join(" ")}`, !s.blocked.length);
   await s.close();
