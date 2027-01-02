@@ -83,12 +83,11 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     halves = (tabs?.list ?? []).map(({ title, parts }) => {
       let last = parts[0].part;
       const ways = parts.length > 1 ? parts : [],
+        main = el("button", { type: "button", onclick: () => go(full(last) ? last : parts.find((p) => full(p.part))!.part) }, title),
         split = splitButton(
-          title,
-          () => go(full(last) ? last : parts.find((p) => full(p.part))!.part),
+          main,
           ways.map(({ part, name }) => ({ name, run: () => go(part) })),
         ),
-        { main } = split,
         some = ways.map(({ part }, i) => ({ part, b: split.parts[i] })),
         whole = some.length ? split.whole : main;
       return {

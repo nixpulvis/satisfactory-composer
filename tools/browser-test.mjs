@@ -4575,12 +4575,15 @@ await Promise.all([
       open = async (title) => page.locator("#unlocks summary", { hasText: title }).click();
     // New starts an empty plan, with all unlocked or nothing.
     const isNew = () => page.locator("#empty").isVisible();
-    check("unlocks: a button to start a plan", (await text("#new .split")).split(/\s+/).join() === "New,Start,Unlocked" && (await isNew()));
+    check(
+      "unlocks: a button to start a plan",
+      (await text("#new .split")).split(/\s+/).join() === "New,Start,Unlocked" && (await page.locator("#new .split button").count()) === 2 && (await isNew()),
+    );
     await page.click("#new-start");
     check("unlocks: Start locks all, and shows the unlocks", !(await isNew()) && (await saved()).unlocked.length === 0 && (await page.locator("#unlocks").isVisible()));
     await page.click("#undo");
     check("unlocks: Undo goes back to the start", await isNew());
-    await page.click("#new-usual");
+    await page.click("#new-unlocked");
     await page.reload();
     await page.waitForSelector("#way:visible");
     check("unlocks: a plan that is still empty stays after a reload", !(await isNew()));

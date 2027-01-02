@@ -6039,12 +6039,10 @@ const startPlan = (unlocked: boolean) => {
   // With nothing unlocked, there is nothing to add yet.
   if (!unlocked) showUnlocks();
 };
-const newButton = splitButton("New", () => startPlan(true), [
+const newButton = splitButton("New", [
   { name: "Start", label: "New plan with nothing unlocked", run: () => startPlan(false) },
   { name: "Unlocked", label: "New plan with all unlocked", run: () => startPlan(true) },
 ]);
-newButton.main.id = "new-usual";
-newButton.main.title = "An empty plan with all unlocked";
 newButton.parts[0].id = "new-start";
 newButton.parts[0].title = "For a new game: nothing is unlocked";
 newButton.parts[1].id = "new-unlocked";
@@ -6097,13 +6095,12 @@ const reflowNow = (what: Reflow) => {
   whenPlaced(resetView);
 };
 // Its name opens the settings, and the parts do it.
-const reflowButton = splitButton("Reflow", null, [
+const reflowName = el("button", { type: "button", id: "reflow-name", ariaLabel: "Reflow settings" }, "Reflow");
+const reflowButton = splitButton(reflowName, [
   { name: "Here", label: "Reflow here", run: () => reflowNow("level") },
   { name: "+ Nested", label: "Reflow here and in nested outposts", run: () => reflowNow("all") },
 ]);
-reflowButton.main.id = "reflow-name";
-reflowButton.main.ariaLabel = "Reflow settings";
-hoverPanel(reflowButton.main, $("reflow-settings"));
+hoverPanel(reflowName, $("reflow-settings"));
 reflowButton.parts[0].id = "arrange";
 reflowButton.parts[1].id = "arrange-all";
 $("reflow").append(reflowButton.whole);
