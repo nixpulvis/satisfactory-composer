@@ -8,6 +8,7 @@ import { isEnough, maxBelt, mostOn } from "./belts.ts";
 import { asksOut, gatesIn, hasMost, hasRate, solverGates, timesThrough, type Gate, type PlanNode } from "./gates.ts";
 import { INPUTS, inputFor, levelAt, lowInputs, mergerProblems, portOfInput, type Priorities } from "./priority.ts";
 import { pastJunctions, setSides, splitterProblems, whyFull, type Flat, type Greedy } from "./junctions.ts";
+import { compare, type Order } from "./offers.ts";
 import { machineOf, purposeOf } from "./machines.ts";
 import { mendMixes, mixesOf } from "./mix.ts";
 import { HANDFUL, pastStorage, stepsOf, type Held, type Past } from "./through.ts";
@@ -232,8 +233,9 @@ export interface Result extends Solution {
   /**
    * sink is an item that can go to a sink, and then the problem is gone. rate is how much of it, if it is not what is left over at the place.
    * first has the connections that should go in before the others at this merger. greedy takes so much from this place that the others get too little.
+   * apart has the items of a container or a depot that should each have one of their own, because they stop each other.
    */
-  problems: { place?: string; text: string; sink?: Item | Item[]; rate?: number; tight?: boolean; short?: boolean; first?: string[]; greedy?: Greedy }[];
+  problems: { place?: string; text: string; sink?: Item | Item[]; rate?: number; tight?: boolean; short?: boolean; first?: string[]; greedy?: Greedy; apart?: Item[] }[];
   /** The outputs that limits hold back: what is possible in a minute, and the places whose limits are too low, with the copies that they need and the speed that would do with the copies that they have. */
   short: Short[];
   /** What each connection carries when the storage is full: what a container or a depot no longer takes goes to the sink beside it. */
@@ -1663,8 +1665,9 @@ function solved(
         place: p.id,
         text:
           `${numberFormat(stays)}${i.unit} of ${i.name} can't go on from the ${of(p.id).name}. All its items leave on one belt, so this one stops the others.` +
-          (i.sinkPoints ? "" : ` ${whyNotSunk(i)}`),
-        ...(i.sinkPoints && { sink: i, rate: stays }),
+          (i.sinkPoints || isStorage(p.source) ? "" : ` ${whyNotSunk(i)}`),
+        // A sink behind a container takes all that leaves it. Then that never fills.
+        ...(isStorage(p.source) ? { apart: items } : i.sinkPoints && { sink: i, rate: stays }),
       });
     }
   }
@@ -1687,7 +1690,11 @@ function solved(
       continue;
     }
     if (!passesOn(p.source)) {
-      problems.push({ place: p.id, text: `When the ${of(p.id).name} is full of one item, that item stops the others on its belt. Give each item a depot of its own.` });
+      problems.push({
+        place: p.id,
+        text: `When the ${of(p.id).name} is full of one item, that item stops the others on its belt. Give each item a depot of its own.`,
+        apart: into,
+      });
       continue;
     }
     const out = plan.links.filter((l) => l.from === p.id && carries(l)),
@@ -1695,24 +1702,12 @@ function solved(
         const ends = stuck.has(`${p.id} ${i}`) ? undefined : endsIn(plan, sources, p.id, i, carries);
         // What goes to the same storage is not a reason: that is full too.
         return ends && out.some((l) => l.item !== i && placesPast(plan, l).some((id) => !ends.has(id)));
-      }),
-      sunk = stops.filter((i) => i.sinkPoints);
+      });
     if (stops.length)
       problems.push({
         place: p.id,
-        text:
-          `When the storage is full of ${nameList(stops)}, that stops the other items on the belt from the ${of(p.id).name}.` +
-          stops
-            .filter((i) => !i.sinkPoints)
-            .map((i) => " " + whyNotSunk(i))
-            .join(""),
-        ...(sunk.length && {
-          sink: sunk,
-          rate: out.reduce(
-            (sum, l) => sum + (sunk.includes(l.item) && toStorage(plan, l) ? s.flows[l.id] : 0),
-            sunk.reduce((sum, i) => sum + (fillsOf(p)?.get(i) ?? 0), 0),
-          ),
-        }),
+        text: `When the storage is full of ${nameList(stops)}, that stops the other items on the belt from the ${of(p.id).name}.`,
+        apart: storedAt(plan, p),
       });
   }
   // All connections at one opening share its belt, and so do the copies. It gets the mark that it needs. If the fastest one is not enough, the
@@ -2126,13 +2121,10 @@ export const spacesOf = (plan: Plan, sources: Sources, copies: Result["copies"])
 
 /** The blueprints that make an item, with the best one first: it makes that item and little else, and it is the largest. */
 export function makersOf(item: Item, sources: Iterable<Source>): Source[] {
-  return [...sources]
-    .filter((s) => s.piece.net.get(item)! > 0)
-    .sort((a, b) => {
-      const extra = (s: Source) => [...s.piece.net.values()].filter((v) => v > 0).length;
-      return extra(a) - extra(b) || b.piece.net.get(item)! - a.piece.net.get(item)!;
-    });
+  return [...sources].filter((s) => s.piece.net.get(item)! > 0).sort((a, b) => compare(makerOrder(a, item), makerOrder(b, item)));
 }
+/** What makes the fewest other items comes first, and then what makes the most of this one. */
+export const makerOrder = ({ piece: { net } }: Source, item: Item): Order => [[...net.values()].filter((v) => v > 0).length, -net.get(item)!];
 
 /** Add blueprints for all that a place needs, and for what those need, if there is one. A blueprint that is in the plan already is used again. */
 export function fill(plan: Plan, sources: Sources, start: Place, choose: (item: Item) => Source | undefined) {

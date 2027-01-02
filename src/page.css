@@ -1404,6 +1404,11 @@ p > .set {
   padding-top: 6px;
   border-top: 1px solid var(--line);
 }
+/* The cards to connect to. They stay in view, and leave most of the room to the tabs. */
+.tabbed .choices.above {
+  flex: none;
+  max-height: 30%;
+}
 .choices button {
   display: block;
   width: 100%;
