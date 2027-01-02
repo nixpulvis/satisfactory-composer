@@ -19,8 +19,10 @@ const TYPES = {
 
 // GitHub runs the tests on Linux without a graphics card, thus SwiftShader draws there with the processor. A Mac has Metal, which draws the
 // same pages several times faster.
-export const launch = () =>
-  chromium.launch({ args: process.platform === "darwin" ? ["--use-angle=metal"] : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+export const launch = (...more) =>
+  chromium.launch({
+    args: [...(process.platform === "darwin" ? ["--use-angle=metal"] : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]), ...more],
+  });
 
 /**
  * Chromium does not zoom on a double tap as Safari does, so this makes an error for each child of the body without an onclick. It runs in the page.

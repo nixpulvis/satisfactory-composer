@@ -23,6 +23,7 @@ A general tool that replaces Satisfactory Modeler: people compose factories from
 
 - `npm test` runs all checks. For one part: `npm run check`, or `npm run build && node tools/browser-test.mjs sinks` (the word selects tests by name).
 - If you change the graph or the solver, compare the speed: `npm run benchmark -- --against origin/master`. It is not in `npm test`.
+- If you move or rename styles or parts of the page, nothing may look different: `npm run screenshots -- --against origin/master`. Before a style rule moves, a screenshot must show it: `npm run screenshots -- --unseen`.
 - Run `npm run format` before a commit.
 - Each push to `master` that passes the tests goes live at https://nixpulvis.com/satisfactory-composer/. Look at the live page after it.
 

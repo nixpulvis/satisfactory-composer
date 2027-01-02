@@ -6,16 +6,14 @@
  * npm run benchmark -- --against origin/master   also those of another commit, on the same computer. It fails if something is clearly slower here.
  * npm run benchmark -- --slow 4                  the changes as on a processor that is 4 times slower
  */
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { folder, launch, open } from "./browser.mjs";
+import { build, checkOut, HERE, remove } from "./other-commit.mjs";
 
-const HERE = path.resolve(import.meta.dirname, ".."),
-  PLANS = path.join(HERE, "benchmarks"),
+const PLANS = path.join(HERE, "benchmarks"),
   /** Each factory, with the card that loses a connection and gets it back. */
   CARDS = {
     /** All parts for Phase 5 of the Space Elevator, as "Add automatically" makes them. */
@@ -127,27 +125,17 @@ function prepare(text) {
   };
 }
 
-/** Another commit in a folder of its own, with what it needs. */
-function checkOut(commit) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "benchmark-")),
-    lock = (d) => fs.readFileSync(path.join(d, "package-lock.json"), "utf8");
-  run("git", ["worktree", "add", "--detach", "--force", dir, commit], HERE);
-  if (lock(dir) === lock(HERE)) fs.symlinkSync(path.join(HERE, "node_modules"), path.join(dir, "node_modules"), "junction");
-  else run("npm", ["ci"], dir);
-  return dir;
-}
-const run = (command, args, cwd) => execFileSync(command, args, { cwd, stdio: ["ignore", "ignore", "inherit"] }),
-  msText = (ms) => (ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`);
+const msText = (ms) => (ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`);
 
 const other = values.against && checkOut(values.against),
   /** The other commit first, so that the last column is what is new. */
   dirs = [other, HERE].filter(Boolean),
-  sites = dirs.map((_, i) => fs.mkdtempSync(path.join(os.tmpdir(), `benchmark-site-${i}-`))),
+  sites = [],
   rows = [],
   slower = [];
 const browser = await launch();
 try {
-  dirs.forEach((dir, i) => run(process.execPath, [path.join(HERE, "node_modules/vite/bin/vite.js"), "build", "--outDir", sites[i], "--emptyOutDir", "--logLevel", "error"], dir));
+  for (const dir of dirs) sites.push(build(dir));
   for (const name of names) {
     const text = fs.readFileSync(path.join(PLANS, name + ".json"), "utf8"),
       times = [];
@@ -163,7 +151,7 @@ try {
 } finally {
   await browser.close();
   for (const dir of sites) fs.rmSync(dir, { recursive: true, force: true });
-  if (other) run("git", ["worktree", "remove", "--force", other], HERE);
+  if (other) remove(other);
 }
 const end = slower.length ? `Clearly slower than ${values.against}: ${slower.join("; ")}.` : other ? `Nothing is clearly slower than ${values.against}.` : "";
 console.log("\n" + end);
