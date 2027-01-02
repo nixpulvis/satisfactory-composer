@@ -393,7 +393,8 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
     e.stopPropagation();
     const q = box.getBoundingClientRect(),
       [x, y] = point(end);
-    let line: ReturnType<typeof pullLine> | undefined, over: HTMLElement | undefined;
+    let line: ReturnType<typeof pullLine> | undefined,
+      over: HTMLElement[] = [];
     const at = (p: PointerEvent, what: string) => document.elementFromPoint(p.clientX, p.clientY)?.closest<HTMLElement>(what) ?? undefined,
       under = (p: PointerEvent) => at(p, ".card")?.dataset.id,
       /** If the connection can go to this input or output of a card. */
@@ -416,6 +417,15 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
         if (!id || id === end.id || !takes(end, card(id))) return;
         if (!h || !takesAt(id, h)) return at(p, ".card");
         return has(id, h) ? undefined : h;
+      },
+      /** What lights up for that: the card, and the input or output that the connection goes to, if that is clear. */
+      lit = (goal?: HTMLElement) => {
+        const c = goal?.closest<HTMLElement>(".card");
+        if (!goal || !c) return [];
+        if (goal !== c) return [c, goal];
+        const rows = [...c.querySelectorAll<HTMLElement>(".end")].filter((h) => !h.dataset.port && takesAt(c.dataset.id!, h) && !has(c.dataset.id!, h)),
+          same = rows.filter((h) => h.dataset.item);
+        return [c, ...(same.length ? same : rows).filter((_, i, all) => all.length === 1)];
       };
     follow(
       e,
@@ -428,16 +438,14 @@ export function createGraph(box: HTMLElement, act: GraphActions) {
           }
         }
         line.to(p.clientX, p.clientY);
-        const next = target(p);
-        if (next === over) return;
-        over?.classList.remove("over");
-        over = next;
-        over?.classList.add("over");
+        for (const e of over) e.classList.remove("over");
+        over = lit(target(p));
+        for (const e of over) e.classList.add("over");
       },
       (p, moved, stopped) => {
         line?.end();
         box.classList.remove("pulls");
-        over?.classList.remove("over");
+        for (const e of over) e.classList.remove("over");
         for (const n of nodes.values()) n.classList.remove("no");
         if (!moved || stopped) return;
         const id = under(p),

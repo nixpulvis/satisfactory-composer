@@ -925,7 +925,7 @@ button.dot {
 .end.out.joined i {
   background: var(--or);
 }
-/* During a drag, only the square that the connection goes to is white. */
+/* During a drag, only the square that the connection goes to is white, and its card has a white line. */
 #graph:not(.pulls) .dot:not(:disabled):hover i,
 #graph:not(.pulls) .end.near i,
 .end.over i {
