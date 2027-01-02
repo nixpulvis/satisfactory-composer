@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Satisfactory Composer</title>
+<meta name="description" content="Plan a Satisfactory factory with your own blueprints. It works out the ratios and shows the factory in 3D. Your files stay on your computer.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<link rel="icon" href="./icon.svg">
+  <script type="module" crossorigin src="./assets/index-D8VPJWku.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BCx9pgyH.css">
+</head>
+<body>
+<main class="stage" id="stage">
+<header class="head"><div class="files-of-plan" role="group" aria-label="This plan"><label class="choose" title="Open a plan from a file"><input type="file" id="open" accept=".json" aria-label="Open plan"><span class="icon"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 16V4h6l2 2.5h6V9M2 16l3-7h13.5l-3 7z"/></svg></span></label><button class="icon" id="save" aria-label="Save plan" title="Save the plan as a file"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10M5.5 8.5L10 13l4.5-4.5M3 13v4h14v-4"/></svg></button><button class="icon" id="share" aria-label="Share plan" title="Share the plan with a link"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.2 8.8l5.6-3.1M7.2 11.2l5.6 3.1M7.5 10a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0M17.5 4.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0M17.5 15.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0"/></svg></button></div>
+<nav class="plans" id="plans" onclick="" aria-label="Plans"></nav></header>
+<section class="panes" aria-label="Plan">
+<div class="pane graph-pane"><div id="graph"></div>
+<p class="bare-outpost" id="bare-outpost" hidden></p>
+<div class="tools" onclick=""><button id="tidy" title="Put all cards in order">Arrange</button><button id="fit">Show all</button></div></div>
+<div id="divide" role="separator" tabindex="0" aria-label="Size of the graph" title="Drag to resize. Double-click for the usual size."></div>
+<div class="pane model-pane" id="model"><div id="view"></div>
+<div class="working" id="working" role="status" hidden><i></i>Arranging</div>
+<div class="tools" onclick="" id="controls"><div id="reflow"></div><button data-a="top" title="Look at it from the top">Top</button><button data-a="labels" data-show="Labels" data-hide="Labels" aria-pressed="false" title="The names in the 3D view">Labels</button><button data-a="reset" hidden></button></div></div>
+<div class="empty" id="empty"><h1>Start a plan</h1>
+<p>Add a blueprint or a machine, then drag from its inputs and outputs to add the next.</p>
+<div class="row"><button id="first" class="primary">Add</button><button id="example">Open the example</button></div>
+<p class="soft">You can also drop your own .sbp files here.</p></div>
+<div class="top" id="top"><nav class="way" id="way" aria-label="Where you are" hidden></nav><button class="more" id="more" title="Show the details. A right click does this too" hidden><span></span>Details</button>
+<div class="hint" id="hint" role="status" hidden></div>
+<button class="hint error" id="error" role="alert" title="Close" hidden></button>
+</div>
+</section>
+<section class="details" id="details" onclick="" aria-label="Details" hidden><button class="icon" id="close" aria-label="Close" title="Close (Esc)" aria-keyshortcuts="Escape"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+<div id="chosen"></div><div id="total"></div></section>
+<div class="bar"><button id="add" class="primary">Add</button><button class="icon" id="undo" aria-label="Undo" title="Undo"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4L3 8l4 4M3 8h8a5 5 0 0 1 0 9H8"/></svg></button><button class="icon" id="redo" aria-label="Redo" title="Redo"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13 4l4 4-4 4M17 8H9a5 5 0 0 0 0 9h3"/></svg></button>
+<div id="views" role="group" aria-label="Views"><button value="graph">Graph</button><button value="both">Both<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v14H3zM3 10h14"/></svg></button><button value="model">3D</button></div></div>
+<div id="reflow-settings" popover onclick=""><label id="spread-field" title="How close the blueprints stand: the least space, or each chain in a lane of its own"><span>Compact</span><input type="range" id="spread" aria-label="Space between the blueprints, from compact to one lane for each chain"><span>Chains</span></label><label class="check" id="fixed-field" title="What is here stays where you put it. Outposts in it have their own setting"><input type="checkbox" id="fixed">Disable reflow</label></div>
+<div hidden><div class="load" id="load"><p>Your own blueprints (.sbp)</p><label class="choose"><input type="file" id="file" accept=".sbp,.sbpcfg" multiple><span>Files</span></label><label class="choose"><input type="file" id="folder" webkitdirectory><span>Folder</span></label></div></div>
+</main>
+</body>
+</html>
