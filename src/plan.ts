@@ -2705,25 +2705,14 @@ export function layout(plan: Plan, sources: Sources, result: Result, level: Leve
     CARD.above,
   );
 }
-/** Put the cards of a level in order. The middle of the kept ones stays where it is, and everything else goes around them. */
-export function rearrange(plan: Plan, sources: Sources, result: Result, level: Level, kept: string[]) {
+/** Put the cards of a level in order around some of them: the middle of those stays where it is. */
+export function layoutAround(plan: Plan, sources: Sources, result: Result, level: Level, kept: string[]) {
   const cards = cardsAt(plan, level),
-    middle = () => {
-      const at = cards.flatMap(({ id, node }) => (node && kept.includes(id) ? [{ x: node[0], y: node[1], h: cardHeight(plan, sources, result, id) }] : [])),
-        ends = (from: number[], to: number[]) => (Math.min(...from) + Math.max(...to)) / 2;
-      return at.length
-        ? [
-            ends(
-              at.map((c) => c.x),
-              at.map((c) => c.x + CARD.w),
-            ),
-            ends(
-              at.map((c) => c.y),
-              at.map((c) => c.y + c.h),
-            ),
-          ]
-        : [0, 0];
-    },
+    middle = () =>
+      [0, 1].map((i) => {
+        const at = cards.filter((c) => kept.includes(c.id)).map((c) => c.node![i]);
+        return at.length ? (Math.min(...at) + Math.max(...at)) / 2 : 0;
+      }),
     old = middle();
   layout(plan, sources, result, level);
   const [x, y] = middle().map((v, i) => Math.round(old[i] - v));

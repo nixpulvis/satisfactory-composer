@@ -195,6 +195,7 @@ import {
   itemAt,
   knownItems,
   layout,
+  layoutAround,
   mainItem,
   mendLinks,
   makerOrder,
@@ -216,7 +217,6 @@ import {
   MOST_COUNT,
   takes,
   putCards,
-  rearrange,
   toFree,
   useBeside,
   work,
@@ -2600,7 +2600,7 @@ function show() {
   $<HTMLButtonElement>("add").disabled = !!inside;
   $<HTMLInputElement>("spread").value = String(spreadOf(plan, open));
   $<HTMLInputElement>("fixed").checked = $<HTMLInputElement>("spread").disabled = reflowButton.parts[0].disabled = isFixed(plan, open);
-  $("tidy").hidden = cards.length < 2;
+  $("arrange").hidden = cards.length < 2;
   showDetails();
   graph.follow();
   showModel();
@@ -2870,7 +2870,7 @@ function showInside({ plan: own, parts, speed, s }: NonNullable<ReturnType<typeo
   }, true);
   orderRows(cards, bundles);
   // The cards have all rates. How the machines share a belt is not known for each pair of them.
-  graph.show(cards, bundles.map((b): Wire => ({ id: b.id, from: b.from, to: b.to, item: b.item, text: "", idle: !speed })), part ? [part] : [], []); // prettier-ignore
+  graph.show(cards, bundles.map((b): Wire => ({ id: b.id, from: b.from, to: b.to, item: b.item, text: "", idle: !speed })), chosenCards(), []); // prettier-ignore
   $("bare-outpost").hidden = cards.length > 0;
   $("bare-outpost").textContent = "This blueprint has no machines.";
 }
@@ -2888,8 +2888,8 @@ const anyRows = (level: string | undefined, joined: (item: Item) => boolean): Si
     rate: [...new Set(to.map((p) => sourceOf(p).name))].join(", "),
     joined: joined(port),
   }));
-/** The cards of what is chosen. A blueprint can be in an outpost that does not show its content here. */
-const chosenCards = () => [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []);
+/** The cards of what is chosen. In an open blueprint, that is a machine. A blueprint can be in an outpost that does not show its content here. */
+const chosenCards = () => (inside ? (part ? [part] : []) : [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []));
 function showGraph() {
   const one = openBlueprint();
   if (one) return showInside(one);
@@ -3146,15 +3146,15 @@ for (const type of ["dblclick", "contextmenu"] as const)
     e.preventDefault();
     askAny([e.clientX, e.clientY], graph.middle());
   });
-$("tidy").onclick = () => {
+$("arrange").onclick = () => {
   const one = openBlueprint(),
-    kept = one ? (part ? [part] : []) : chosenCards();
+    kept = chosenCards();
   // What is chosen stays where it is on the screen. Without it, all shows.
   if (kept.length) graph.hold();
   if (one) {
-    rearrange(one.plan, one.sources, one.result, INSIDE, kept);
+    layoutAround(one.plan, one.sources, one.result, INSIDE, kept);
     show();
-  } else change(() => rearrange(plan, sources, result, open, kept));
+  } else change(() => layoutAround(plan, sources, result, open, kept));
   if (!kept.length) graph.fit();
 };
 $("fit").onclick = graph.fit;
@@ -5974,8 +5974,8 @@ const reflowButton = splitButton("Reflow", null, [
 reflowButton.main.id = "reflow-name";
 reflowButton.main.ariaLabel = "Reflow settings";
 hoverPanel(reflowButton.main, $("reflow-settings"));
-reflowButton.parts[0].id = "arrange";
-reflowButton.parts[1].id = "arrange-all";
+reflowButton.parts[0].id = "reflow-here";
+reflowButton.parts[1].id = "reflow-nested";
 $("reflow").append(reflowButton.whole);
 {
   const input = $<HTMLInputElement>("spread");
