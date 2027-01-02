@@ -47,7 +47,7 @@ import { pipesFor } from "./wells.ts";
 import { limitSinks } from "./uploads.ts";
 import { elevatorKey, isElevator, itemsOf, neededOf } from "./elevator.ts";
 import { tradeIn } from "./power.ts";
-import { ownSign, signOf, type Key, type Sign } from "./signs.ts";
+import { isLess, numberBeside, ownSign, signOf, type Key, type Sign } from "./signs.ts";
 import { filled, sizeOf, space } from "./stack.ts";
 import { asOne, putOnTop } from "./stacked.ts";
 import { LEAST } from "./strands.ts";
@@ -1422,7 +1422,7 @@ function solved(
       if (p.clock === undefined || signOf(p, "clock") === "<" || off.has(p.id) || of(p.id).missing) return now;
       const n = now.copies || (signOf(p, "limit") !== "<" && p.limit) || 0,
         all = n * usualClock(p);
-      if (!n || run > all * 0.9995) return now;
+      if (!n || !isLess(run, all)) return now;
       const wait = waiting.get(p.id),
         rest = wait && (all - wait.run) * rateOf(of(p.id), wait.item);
       return {
@@ -1430,10 +1430,10 @@ function solved(
         speed: usualClock(p),
         efficiency: run / all,
         ...(rest && { rest: { item: wait.item, rate: rest } }),
-        ...(!rest && run > output(p) * 0.9995 && { byOutput: true }),
+        ...(!rest && !isLess(run, output(p)) && { byOutput: true }),
         why: rest
           ? `${numberFormat(rest)}${wait.item.unit} of ${wait.item.name} has nowhere to go.`
-          : run > output(p) * 0.9995
+          : !isLess(run, output(p))
             ? `Its ${p.output!.input ? "input" : "output"} is ${numberFormat(rateSet(p, of(p.id))!.rate)}${rateSet(p, of(p.id))!.item.unit}.`
             : [...of(p.id).piece.net.values()].some((v) => v < 0)
               ? "Not enough comes in."
@@ -1442,11 +1442,13 @@ function solved(
     },
     copies = Object.fromEntries(places.map((p) => [p.id, atClock(p)])),
     rates = new Map(all.map((q) => [q.id, q.output?.rate ?? 0])),
-    low = network.shortfalls(asked(all), s).map(({ id, by }): Short & { needs: Map<string, number> } => {
-      const rate = rates.get(id)!;
+    /** How much of an output there is, and if that is less than what is set. Only these are short, thus the messages of the plan and of the page agree. */
+    madeOf = (id: string) => s.reached[id] * rates.get(id)!,
+    reached = Object.fromEntries(all.map((q) => [q.id, isLess(madeOf(q.id), rates.get(q.id)!) ? 0 : 1])),
+    low = network.shortfalls(asked(all), { reached }).map(({ id, by }): Short & { needs: Map<string, number> } => {
       return {
         id,
-        can: s.reached[id] * rate,
+        can: madeOf(id),
         needs: new Map(by.map((q) => [q.id, q.run])),
         gates: gates.filter((g) => by.some((q) => q.id === g.id)),
         stores: past.held.filter((h) => by.some((q) => q.id === h.id)),
@@ -1487,7 +1489,7 @@ function solved(
     tight = gates.flatMap((g): Result["tight"] => {
       const need = Math.max(...low.map((q) => q.needs.get(g.id) ?? 0)),
         ends = extra.stops.some((q) => q.id === g.id);
-      return need > 0 ? [{ ...g, now: now.get(g.id)!, need }] : ends && s.reached[g.id] < 0.999 ? [{ ...g, now: now.get(g.id)! }] : [];
+      return need > 0 ? [{ ...g, now: now.get(g.id)!, need }] : ends && isLess(s.reached[g.id] * g.rate, g.rate) ? [{ ...g, now: now.get(g.id)! }] : [];
     }),
     load: Result["load"] = {},
     problems: Result["problems"] = [];
@@ -1537,7 +1539,13 @@ function solved(
     power += load[p.id].power;
     machines += load[p.id].machines;
     // An end that is locked makes what it can, and less is no fault.
-    if (p.output && !(p.lock && p.output.auto) && !of(p.id).missing && s.reached[p.id] < 0.999 && (!p.output.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))) {
+    if (
+      p.output &&
+      !(p.lock && p.output.auto) &&
+      !of(p.id).missing &&
+      isLess(s.reached[p.id] * p.output.rate, p.output.rate) &&
+      (!p.output.auto || places.some((q) => q.limit && comesAfter(plan, q.id, p.id)))
+    ) {
       const it = short.find((q) => q.id === p.id),
         set = rateSet(p, of(p.id))!,
         now = rateSet(p, of(p.id), s.reached[p.id] * p.output.rate)!,
@@ -1546,7 +1554,7 @@ function solved(
       problems.push({
         place: p.id,
         text:
-          `${name} ${p.output.input ? "takes" : "makes"} only ${numberFormat(now.rate)} of ${set.item === Item.power ? `${numberFormat(set.rate)} MW` : `${numberFormat(set.rate)} ${set.item.name}/min`}` +
+          `${name} ${p.output.input ? "takes" : "makes"} only ${numberBeside(now.rate, set.rate)} of ${numberBeside(set.rate, now.rate)} ${set.item === Item.power ? "MW" : `${set.item.name}/min`}` +
           (why.length ? `, because ${why.join(" and ")}.` : loop ? `, because ${loop.place === p ? "it" : of(loop.place.id).name} ${inLoop(loop)}` : "."),
         short: why.length > 0,
       });
@@ -1557,7 +1565,7 @@ function solved(
     }
   }
   for (const { id, place, item, rate } of asks) {
-    if (s.reached[id] > 0.999) continue;
+    if (!isLess(s.reached[id] * rate, rate)) continue;
     const it = low.find((q) => q.id === id),
       why = orShared(it ? reasons(it) : [], id);
     // What fills a container, and what comes to one that passes its items on, follow below, from the flows in the end.
@@ -1565,7 +1573,7 @@ function solved(
     problems.push({
       place,
       text:
-        `${of(place).name} gets only ${numberFormat(s.reached[id] * rate)} of ${numberFormat(rate)}${item.unit} of ${item.name}` +
+        `${of(place).name} gets only ${numberBeside(s.reached[id] * rate, rate)} of ${numberBeside(rate, s.reached[id] * rate)}${item.unit} of ${item.name}` +
         (why.length ? `, because ${why.join(" and ")}.` : "."),
       short: why.length > 0,
     });
@@ -1588,7 +1596,7 @@ function solved(
     problems.push({
       place: g.outpost,
       text:
-        `${outpostName(g)} sends out only ${numberFormat(g.now)} of ${numberFormat(g.rate)}${g.item.unit} of ${g.item.name}` +
+        `${outpostName(g)} sends out only ${numberBeside(g.now, g.rate)} of ${numberBeside(g.rate, g.now)}${g.item.unit} of ${g.item.name}` +
         (why.length ? `, because ${why.join(" and ")}.` : "."),
       short: why.length > 0,
     });
@@ -1656,7 +1664,7 @@ function solved(
   for (const p of places) {
     const low = least[p.id],
       { efficiency, byOutput, why } = copies[p.id];
-    if (efficiency !== undefined && !byOutput) miss(p.id, "clock", `The efficiency is only ${numberFormat(Math.round(efficiency * 1000) / 10)}%. ${why}`, of(p.id).name);
+    if (efficiency !== undefined && !byOutput) miss(p.id, "clock", `The efficiency is only ${numberBeside(Math.round(efficiency * 1e6) / 1e4, 100)}%. ${why}`, of(p.id).name);
     if (!low) continue;
     const sign = ownSign(p, "output"),
       left = stuckAt(p);
@@ -1668,9 +1676,11 @@ function solved(
       }
       continue;
     }
-    if (s.runs[p.id] < low * 0.9995) {
-      const now = rateSet(p, of(p.id), s.runs[p.id] * rateOf(of(p.id), p.output!.item))!;
-      miss(p.id, "output", `Only ${now.item.rateText(now.rate)} is possible.`, of(p.id).name);
+    const perRun = rateOf(of(p.id), p.output!.item);
+    if (isLess(s.runs[p.id] * perRun, low * perRun)) {
+      const now = rateSet(p, of(p.id), s.runs[p.id] * perRun)!,
+        least = rateSet(p, of(p.id), low * perRun)!;
+      miss(p.id, "output", `Only ${numberBeside(now.rate, least.rate)}${now.item.unit} is possible.`, of(p.id).name);
     }
     for (const q of left.slice(0, 1)) miss(p.id, "output", nowhere(q), of(p.id).name);
   }
@@ -1678,8 +1688,8 @@ function solved(
     if (!g.sign || g.sign === "<" || tight.some((q) => q.id === g.id)) continue;
     const key: Key = `${g.out ? "out" : "in"} ${g.item}`,
       inside = (p: Place) => !!shownAs(plan, p.id, g.outpost);
-    if (extra.caps.some((c) => c.id === g.id) && now.get(g.id)! < g.rate * 0.9995)
-      miss(g.outpost, key, `Only ${numberFormat(now.get(g.id)!)}${g.item.unit} is possible.`, outpostName(g));
+    if (extra.caps.some((c) => c.id === g.id) && isLess(now.get(g.id)!, g.rate))
+      miss(g.outpost, key, `Only ${numberBeside(now.get(g.id)!, g.rate)}${g.item.unit} is possible.`, outpostName(g));
     // What works more for this has more of its products.
     for (const q of places
       .filter((p) => !least[p.id] && inside(p) && extra.caps.some((c) => c.id === g.id && c.least))
@@ -1695,12 +1705,14 @@ function solved(
     if (sign === "<") continue;
     const byHand = past.hands.find((h) => h.place === place && h.item === item),
       comes = plan.links.reduce((sum, l) => sum + (l.to === place && l.item === item ? (s.flows[l.id] ?? 0) : 0), (byHand ? s.runs[byHand.id] : 0) * HANDFUL);
-    if (comes > rate * 0.999) continue;
+    if (!isLess(comes, rate)) continue;
     const it = low.find((q) => q.id === asks.find((a) => a.place === place && a.item === item)?.id),
       why = it ? reasons(it) : [];
     problems.push({
       place,
-      text: `${of(place).name} gets only ${numberFormat(comes)} of ${numberFormat(rate)}${item.unit} of ${item.name}` + (why.length ? `, because ${why.join(" and ")}.` : "."),
+      text:
+        `${of(place).name} gets only ${numberBeside(comes, rate)} of ${numberBeside(rate, comes)}${item.unit} of ${item.name}` +
+        (why.length ? `, because ${why.join(" and ")}.` : "."),
       short: why.length > 0,
     });
   }
@@ -1714,14 +1726,14 @@ function solved(
         end = asks.find((q) => q.item === item && q.place !== p.id && past.ownerOf(q.place) === p.id),
         it = end && low.find((q) => q.id === end.id),
         why = orShared(it ? reasons(it, p) : [], p.id);
-      if (stays > rate * 0.999) continue;
+      if (!isLess(stays, rate)) continue;
       problems.push({
         place: p.id,
         text:
           end && past.blocked.has(end.place)
             ? `${of(p.id).name} can't fill with ${item.name}, because all that is left goes on from it.`
-            : `${of(p.id).name} fills with only ${numberFormat(Math.max(0, stays))} of ${numberFormat(rate)}${item.unit} of ${item.name}` +
-              (why.length ? `, because ${why.join(" and ")}.` : most && comes > most * 0.999 ? `, because it takes in only ${numberFormat(most)}${item.unit}.` : "."),
+            : `${of(p.id).name} fills with only ${numberBeside(Math.max(0, stays), rate)} of ${numberBeside(rate, Math.max(0, stays))}${item.unit} of ${item.name}` +
+              (why.length ? `, because ${why.join(" and ")}.` : most && !isLess(comes, most) ? `, because it takes in only ${numberFormat(most)}${item.unit}.` : "."),
         short: why.length > 0,
       });
     }
