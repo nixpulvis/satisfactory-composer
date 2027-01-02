@@ -41,7 +41,7 @@ jobs:
         env:
           BRANCH: ${{ github.head_ref }}
           PULL_REQUEST: ${{ github.event.pull_request.html_url }}
-        run: node tools/name-preview.mjs
+        run: node tools/name-preview.mjs && node tools/tap-log.mjs
 
       - uses: rossjrw/pr-preview-action@v1
         with:
