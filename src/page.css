@@ -358,22 +358,32 @@ button.icon {
   padding: 0 16px 16px;
   overflow-y: auto;
   /* What gets the focus is not below the title. */
-  scroll-padding-top: 64px;
+  scroll-padding-top: 54px;
   scrollbar-width: thin;
   border-inline-start: 1px solid #34363f;
   background: #202126;
 }
-/* The title and the close button stay at the top, and all else goes below them. The button takes no space, and the title leaves it free. */
-#close {
+/* The title and the buttons beside it stay at the top, and all else goes below them. The buttons take no space, and the title leaves it free. */
+.corner {
+  display: flex;
   position: sticky;
   z-index: 2;
-  top: 16px;
+  top: 10px;
   float: inline-end;
+  margin: 10px -8px -46px 0;
+}
+.corner button {
+  justify-content: center;
   width: 36px;
   min-height: 36px;
-  margin: 16px -8px -52px 0;
   padding: 0;
   background: none;
+}
+/* Only on a phone */
+#least,
+#most,
+.corner .back {
+  display: none;
 }
 .details h2 {
   position: sticky;
@@ -381,15 +391,15 @@ button.icon {
   top: 0;
   margin: 0 -16px;
   /* One line is in the middle of the close button. */
-  padding: 20px 52px 10px 16px;
-  font-size: 24px;
-  line-height: 28px;
+  padding: 16px 52px 4px 16px;
+  font-size: 20px;
+  line-height: 24px;
   overflow-wrap: anywhere;
   background: #202126;
 }
 /* As the cards: a line around an outpost and a blueprint, in the color of its kind. The text is where it is in other titles. */
 .details h2:has(.kind) {
-  padding-block: 16px 6px;
+  padding-block: 12px 4px;
 }
 .details h2 .kind {
   display: inline-block;
@@ -405,7 +415,7 @@ button.icon {
   field-sizing: content;
   width: auto;
   min-width: 80px;
-  min-height: 36px;
+  min-height: 32px;
   padding: 0 28px 0 7px;
   border: 0;
   cursor: text;
@@ -656,6 +666,10 @@ button.icon {
 #divide:is(:hover, :active, :focus-visible) {
   outline: 1px solid var(--or);
   background: var(--or);
+}
+/* Only a phone has it: there, the details are below the views. */
+#grip {
+  display: none;
 }
 [data-views="both"][data-side="true"] .panes {
   flex-direction: row;
@@ -1627,7 +1641,7 @@ h2 .named .item-icon {
 }
 /* What to decide, and what to build */
 .details .halves:not(.small) {
-  margin-top: 14px;
+  margin-top: 8px;
 }
 /* Four buttons are two lines of two, and a fifth one has a line of its own. */
 .actions:has(> :nth-child(4)) {
@@ -1963,13 +1977,84 @@ kbd {
 /* On a phone, the details are below the views. */
 @media (max-width: 700px) {
   .stage {
-    grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr);
+    /* The views always keep some space, however tall the person makes the details. */
+    grid-template: auto minmax(96px, 1fr) auto minmax(0, auto) auto / minmax(0, 1fr);
+  }
+  .stage:has(> .details[hidden]) {
+    grid-template-rows: auto minmax(0, 1fr) auto;
   }
   .details {
     width: auto;
-    max-height: 45dvh;
+    max-height: max(var(--least), calc(var(--tall) * 100dvh));
+    scroll-padding-top: 44px;
     border: 0;
+  }
+  [data-size="least"] .details {
+    max-height: var(--least);
+  }
+  /* Over all of the page. A message still shows above them. */
+  [data-size="most"] .details {
+    position: fixed;
+    z-index: 3;
+    inset: 0;
+    max-height: none;
+  }
+  [data-size="most"] .hint {
+    z-index: 4;
+  }
+  /* The handle above the details makes them taller. A finger can also take it a little above and below. */
+  #grip:has(+ .details:not([hidden])) {
+    display: grid;
+    place-items: center;
+    position: relative;
+    z-index: 3;
+    height: 14px;
     border-top: 1px solid #34363f;
+    background: #202126;
+    cursor: row-resize;
+  }
+  #grip::before {
+    content: "";
+    position: absolute;
+    inset: -10px 0 -6px;
+  }
+  #grip::after {
+    content: "";
+    width: 40px;
+    height: 4px;
+    border-radius: 2px;
+    background: #6d707c;
+  }
+  #grip:is(:hover, :active, :focus-visible)::after {
+    background: var(--or);
+  }
+  /* The handle is the space above the title. */
+  .corner {
+    top: 0;
+    margin-block: 0 -36px;
+  }
+  .corner button,
+  #least,
+  #most {
+    display: inline-flex;
+    width: 32px;
+  }
+  /* The button of the size that it has goes back from there. */
+  .corner [aria-pressed="true"] .back {
+    display: block;
+  }
+  .corner [aria-pressed="true"] .size {
+    display: none;
+  }
+  .details h2 {
+    padding-top: 6px;
+    padding-inline-end: 108px;
+  }
+  .details h2:has(.kind) {
+    padding-top: 2px;
+  }
+  .details .halves:not(.small) button {
+    min-height: 36px;
   }
   #views [value="both"],
   .more span {
@@ -2022,6 +2107,18 @@ kbd {
   }
   .chooser.tabbed {
     container-type: size;
+  }
+  /* Open details get the space of the two bars. The top one keeps its width, so that its tabs stay where the person slid them. */
+  .stage:has(> .details:not([hidden])) {
+    > .head {
+      visibility: hidden;
+      height: 0;
+      border: 0;
+      overflow: hidden;
+    }
+    > .bar {
+      display: none;
+    }
   }
 }
 /* A narrow phone */
