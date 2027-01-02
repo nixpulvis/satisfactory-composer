@@ -1008,7 +1008,7 @@ await Promise.all([
       lines = () => page.locator("#graph .wire").count(),
       spaced = async () => {
         await page.click("#tidy");
-        // All cards must be in sight for the drags.
+        // All cards must be in sight for the drags, also if one is chosen.
         if (await page.locator("#fit").isVisible()) await page.click("#fit");
         await drawn(page, 100);
       };
@@ -1123,7 +1123,7 @@ await Promise.all([
       },
       spaced = async () => {
         await page.click("#tidy");
-        // All cards must be in sight for the drags.
+        // All cards must be in sight for the drags, also if one is chosen.
         if (await page.locator("#fit").isVisible()) await page.click("#fit");
         await drawn(page, 100);
       },
@@ -2783,33 +2783,44 @@ await Promise.all([
     check(`stays: an older file keeps its layout: ${await moved(older, 99)}`, !(await moved(older, 99)));
     await closePlan(page);
     await placed(page);
-    // Arrange keeps the view, zoomed in and also when it shows all.
-    const look = () => page.evaluate(() => document.querySelector("[data-look]").dataset.look),
-      middle = () =>
-        page.evaluate(() => {
-          const at = [...document.querySelectorAll(".card:not(.gate)")].map((c) => c.getBoundingClientRect());
-          return [(Math.min(...at.map((q) => q.left)) + Math.max(...at.map((q) => q.right))) / 2, (Math.min(...at.map((q) => q.top)) + Math.max(...at.map((q) => q.bottom))) / 2];
-        });
-    // The button hides while all shows.
-    if (await page.locator("#fit").isVisible()) await page.click("#fit");
-    const all = [await look(), await middle()];
+    await page.keyboard.press("Escape");
+    const zoomIn = async () => {
+        await page.locator("#graph").hover();
+        await page.mouse.wheel(0, -300);
+      },
+      shows = () => page.evaluate(() => document.querySelector("[data-whole]").dataset.whole),
+      look = () => page.evaluate(() => document.querySelector("[data-look]").dataset.look),
+      chosen = page.locator(".card.on"),
+      where = async () =>
+        Object.values(await chosen.boundingBox())
+          .map(Math.round)
+          .join();
+    await zoomIn();
+    check("stays: nothing is chosen, and not all shows", !(await chosen.count()) && (await shows()) === "false");
     await page.click("#tidy");
     await placed(page);
     check(`stays: Arrange moves only the graph: ${await moved(order, n)}`, (await moved(order, n)) === "graph");
-    const then = [await look(), await middle()];
-    check(`stays: Arrange keeps the view that shows all: ${all[0]} ${then[0]}`, all[0] === then[0]);
-    check(
-      `stays: Arrange keeps the middle of the cards: ${all[1]} ${then[1]}`,
-      all[1].every((v, i) => Math.abs(v - then[1][i]) < 3),
-    );
-    await page.locator("#graph").hover();
-    await page.mouse.wheel(0, -300);
-    const near = await look(),
-      tidied = await saved();
+    check("stays: Arrange shows all if nothing is chosen", (await shows()) === "true");
+    // With a chosen card, that one stays where it is on the screen, and the others go around it.
+    const arranged = nodes(await saved(), 99),
+      last = page.locator(".card:not(.gate)").last(),
+      { x, y } = await last.locator(".name").boundingBox();
+    await page.mouse.move(x + 5, y + 5);
+    await page.mouse.down();
+    await page.mouse.move(x + 60, y + 90, { steps: 4 });
+    await page.mouse.up();
+    await last.locator(".name").click();
+    await zoomIn();
+    const [before, view] = [await where(), await look()];
+    check("stays: a card was dragged, and is chosen", (await chosen.count()) === 1 && nodes(await saved(), 99) !== arranged);
     await page.click("#tidy");
     await placed(page);
-    check(`stays: Arrange keeps the zoom: ${near} ${await look()}`, near !== then[0] && (await look()) === near);
-    check(`stays: Arrange again moves nothing: ${await moved(tidied, 99)}`, !(await moved(tidied, 99)));
+    const around = (text) => {
+      const at = text.split("\n").map((t) => t.split(" ").map(Number));
+      return at.map(([a, b]) => [a - at[0][0], b - at[0][1]].join(" ")).join("\n");
+    };
+    check(`stays: Arrange keeps the chosen card in its place: ${before} ${await where()}`, (await where()) === before && (await look()) === view);
+    check("stays: the others are in order around it", around(nodes(await saved(), 99)) === around(arranged));
   }),
   visit("impossible", "", {}, async (page) => {
     const open = (name) => page.locator(".card .name", { hasText: name }).click({ button: "right" }),

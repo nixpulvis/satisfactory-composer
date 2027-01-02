@@ -2877,6 +2877,8 @@ const anyRows = (level: string | undefined, joined: (item: Item) => boolean): Si
     rate: [...new Set(to.map((p) => sourceOf(p).name))].join(", "),
     joined: joined(port),
   }));
+/** The cards of what is chosen. A blueprint can be in an outpost that does not show its content here. */
+const chosenCards = () => [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []);
 function showGraph() {
   const one = openBlueprint();
   if (one) return showInside(one);
@@ -3124,9 +3126,7 @@ function showGraph() {
     });
   }
   orderRows(cards, lines);
-  // A blueprint can be in an outpost that does not show its content here.
-  const on = [chosen, ...many].flatMap((id) => (id && shownAs(plan, id, open)) || []);
-  graph.show(cards, lines, on, wires);
+  graph.show(cards, lines, chosenCards(), wires);
   $("bare-outpost").hidden = !open || cards.length > 0;
   $("bare-outpost").textContent = "This outpost is empty. Double-click to add something.";
 }
@@ -3136,13 +3136,15 @@ for (const type of ["dblclick", "contextmenu"] as const)
     askAny([e.clientX, e.clientY], graph.middle());
   });
 $("tidy").onclick = () => {
-  graph.hold();
-  const one = openBlueprint();
+  const one = openBlueprint(),
+    kept = one ? (part ? [part] : []) : chosenCards();
+  // What is chosen stays where it is on the screen. Without it, all shows.
+  if (kept.length) graph.hold();
   if (one) {
-    rearrange(one.plan, one.sources, one.result, INSIDE);
-    return show();
-  }
-  change(() => rearrange(plan, sources, result, open));
+    rearrange(one.plan, one.sources, one.result, INSIDE, kept);
+    show();
+  } else change(() => rearrange(plan, sources, result, open, kept));
+  if (!kept.length) graph.fit();
 };
 $("fit").onclick = graph.fit;
 

@@ -2705,17 +2705,27 @@ export function layout(plan: Plan, sources: Sources, result: Result, level: Leve
     CARD.above,
   );
 }
-/** Put the cards of a level in order around the same middle, thus they stay in sight. */
-export function rearrange(plan: Plan, sources: Sources, result: Result, level: Level) {
+/** Put the cards of a level in order. The middle of the kept ones stays where it is, and everything else goes around them. */
+export function rearrange(plan: Plan, sources: Sources, result: Result, level: Level, kept: string[]) {
   const cards = cardsAt(plan, level),
     middle = () => {
-      const at = cards.flatMap(({ id, node }) => (node ? [{ x: node[0], y: node[1], h: cardHeight(plan, sources, result, id) }] : []));
-      return [(Math.min(...at.map((c) => c.x)) + Math.max(...at.map((c) => c.x + CARD.w))) / 2, (Math.min(...at.map((c) => c.y)) + Math.max(...at.map((c) => c.y + c.h))) / 2];
+      const at = cards.flatMap(({ id, node }) => (node && kept.includes(id) ? [{ x: node[0], y: node[1], h: cardHeight(plan, sources, result, id) }] : [])),
+        ends = (from: number[], to: number[]) => (Math.min(...from) + Math.max(...to)) / 2;
+      return at.length
+        ? [
+            ends(
+              at.map((c) => c.x),
+              at.map((c) => c.x + CARD.w),
+            ),
+            ends(
+              at.map((c) => c.y),
+              at.map((c) => c.y + c.h),
+            ),
+          ]
+        : [0, 0];
     },
-    had = cards.some((c) => c.node),
     old = middle();
   layout(plan, sources, result, level);
-  if (!had) return;
   const [x, y] = middle().map((v, i) => Math.round(old[i] - v));
   for (const c of cards) c.node = [c.node![0] + x, c.node![1] + y];
 }
