@@ -1326,6 +1326,7 @@ p > .set {
   border-radius: 8px;
   background: light-dark(#fff, #202126);
   box-shadow: 0 10px 40px #0008;
+  outline: none;
 }
 .chooser h2 {
   margin-bottom: 10px;

@@ -109,7 +109,8 @@ export function openChooser(title: string, x: number, y: number, all: (searching
     }),
     box = el(
       "div",
-      { className: "chooser" + (tabs ? " tabbed" : "") + (foot ? " joined" : ""), onclick: () => {}, role: "dialog", ariaLabel: title },
+      // A press on a heading or between the choices leaves the focus in the list, so that the keys still work there.
+      { className: "chooser" + (tabs ? " tabbed" : "") + (foot ? " joined" : ""), role: "dialog", onclick: () => {}, ariaLabel: title, tabIndex: -1 },
       el("h2", {}, title),
       el("button", { type: "button", className: "icon shut", ariaLabel: "Close", onclick: () => close() }, cross()),
       input,
