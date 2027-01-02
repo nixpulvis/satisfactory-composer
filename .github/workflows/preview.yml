@@ -36,6 +36,13 @@ jobs:
       - run: npm run build
         if: github.event.action != 'closed'
 
+      - name: Write the name of the branch at the top of the page
+        if: github.event.action != 'closed'
+        env:
+          BRANCH: ${{ github.head_ref }}
+          PULL_REQUEST: ${{ github.event.pull_request.html_url }}
+        run: node tools/name-preview.mjs
+
       - uses: rossjrw/pr-preview-action@v1
         with:
           source-dir: dist
