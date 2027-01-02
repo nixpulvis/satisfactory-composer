@@ -16,7 +16,7 @@ import { launch } from "./browser.mjs";
 const WIKI = "https://satisfactory.wiki.gg/api.php?format=json&formatversion=2&action=query&prop=imageinfo&iiprop=url&iiurlwidth=" + SIZE,
   SRC = path.join(import.meta.dirname, "../src"),
   /** The pixels that stay free on each side of an icon. Most of the pictures go from edge to edge. */
-  ROOM = 7,
+  ROOM = 5,
   items = [...new Set(Recipe.all.flatMap((r) => [...r.in, ...r.out].map(([item]) => item)))].sort((a, b) => (a.key < b.key ? -1 : 1)),
   /** What a row or a heading of a list can be. */
   buildings = [
